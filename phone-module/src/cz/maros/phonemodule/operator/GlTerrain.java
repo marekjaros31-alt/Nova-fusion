@@ -1,0 +1,461 @@
+package cz.maros.phonemodule.operator;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.opengl.GLES20;
+import android.opengl.GLSurfaceView;
+import android.opengl.GLUtils;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.ShortBuffer;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import javax.microedition.khronos.egl.EGL10;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.egl.EGLDisplay;
+import javax.microedition.khronos.opengles.GL10;
+
+/**
+ * Vykreslovani terenu a oblohy pres OpenGL ES 2 (beta). Lezi POD SimView: SimView dal kresli silnice, budovy,
+ * vozidla a HUD na pruhledne platno, sem jen posila snimek (kamera + dlazdice s vyskami).
+ * Hloubka z GPU, mipmapy (mene blikani v dalce), opar k horizontu. Vrcholy relativne ke kamere (bez ztraty presnosti).
+ */
+public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Renderer {
+
+    /** Jeden snimek: kamera a dlazdice (vrcholy x, y, z relativne ke kamere [m], u, v). */
+    public static final class Frame {
+        public float[] v = new float[5 * 4096];
+        public int nv;
+        Bitmap[] bmp = new Bitmap[256];
+        int[] start = new int[256], mm = new int[256];
+        int nt;
+        final float[] mat = new float[16];
+        float W, H, F, sP, cP, sR, cR, fog0, fog1;
+
+        /** Misto pro dalsi dlazdici s (m+1)^2 vrcholy; vraci index prvni hodnoty. */
+        public int reserve(int m) {
+            int need = (nv + (m + 1) * (m + 1)) * 5;
+            if (v.length < need) v = java.util.Arrays.copyOf(v, Math.max(need, v.length * 2));
+            return nv * 5;
+        }
+
+        public void commit(Bitmap b, int m) {
+            if (nt == bmp.length) { bmp = java.util.Arrays.copyOf(bmp, nt * 2); start = java.util.Arrays.copyOf(start, nt * 2); mm = java.util.Arrays.copyOf(mm, nt * 2); }
+            bmp[nt] = b; start[nt] = nv; mm[nt] = m; nt++;
+            nv += (m + 1) * (m + 1);
+        }
+
+        void clear() { nv = 0; for (int i = 0; i < nt; i++) bmp[i] = null; nt = 0; ncv = 0; nrv = 0; ncn = 0; near = false; }
+
+        /** Interier: dum a postava/vozidlo uvnitr se kresli az po smazani hloubky – teren (svah nad podlahou) je pak nezakryje. */
+        public boolean near;
+        public float[] cn = new float[7 * 4096];
+        public int ncn;
+
+        // ---- barevne trojuhelniky sceny (budovy, domy, vozidla, letadla...) a silnice: x, y, z relativne ke kamere + r, g, b, a
+        public float[] cv = new float[7 * 8192], rv = new float[7 * 4096];
+        public int ncv, nrv;
+        /** Poloha kamery (vychod, sever, vyska) – vrcholy se ukladaji relativne k ni. */
+        public double oe, on, ou;
+
+        private void put(boolean road, double e, double n, double u, int c) {
+            if (road) {
+                if (rv.length < (nrv + 1) * 7) rv = java.util.Arrays.copyOf(rv, rv.length * 2);
+                int o = nrv++ * 7; w(rv, o, e, n, u, c);
+            } else if (near) {
+                if (cn.length < (ncn + 1) * 7) cn = java.util.Arrays.copyOf(cn, cn.length * 2);
+                int o = ncn++ * 7; w(cn, o, e, n, u, c);
+            } else {
+                if (cv.length < (ncv + 1) * 7) cv = java.util.Arrays.copyOf(cv, cv.length * 2);
+                int o = ncv++ * 7; w(cv, o, e, n, u, c);
+            }
+        }
+
+        private void w(float[] a, int o, double e, double n, double u, int c) {
+            a[o] = (float) (e - oe); a[o + 1] = (float) (n - on); a[o + 2] = (float) (u - ou);
+            a[o + 3] = ((c >> 16) & 255) / 255f; a[o + 4] = ((c >> 8) & 255) / 255f; a[o + 5] = (c & 255) / 255f; a[o + 6] = ((c >>> 24) & 255) / 255f;
+        }
+
+        public void tri(double e0, double n0, double u0, double e1, double n1, double u1, double e2, double n2, double u2, int c) {
+            put(false, e0, n0, u0, c); put(false, e1, n1, u1, c); put(false, e2, n2, u2, c);
+        }
+
+        /** Konvexni mnohouhelnik (vejir). */
+        public void poly(double[] e, double[] n, double[] u, int k, int c) {
+            for (int i = 1; i + 1 < k; i++) tri(e[0], n[0], u[0], e[i], n[i], u[i], e[i + 1], n[i + 1], u[i + 1], c);
+        }
+
+        /** Usek silnice: pas sirky w [m] mezi dvema body (lezi nad terenem). */
+        public void road(double e0, double n0, double u0, double e1, double n1, double u1, double wd, int c) {
+            double de = e1 - e0, dn = n1 - n0, l = Math.hypot(de, dn);
+            if (l < 1e-6) return;
+            double px = -dn / l * wd / 2, py = de / l * wd / 2;
+            put(true, e0 + px, n0 + py, u0, c); put(true, e1 + px, n1 + py, u1, c); put(true, e1 - px, n1 - py, u1, c);
+            put(true, e0 + px, n0 + py, u0, c); put(true, e1 - px, n1 - py, u1, c); put(true, e0 - px, n0 - py, u0, c);
+        }
+
+        /** Silnice jako souvisly pas pres body (e, n, u): spoje "miter" (bez mezer a zubu v zatackach), sirka wd [m]. */
+        public void roadStrip(double[] e, double[] n, double[] u, int k, double wd, int c) {
+            if (k < 2) return;
+            double pxPrev = 0, pyPrev = 0, h = wd / 2;
+            double[] lx = new double[k], ly = new double[k];
+            for (int i = 0; i < k; i++) {
+                double ax, ay;                                                  // smer v bode = prumer sousednich useku
+                double dx1 = 0, dy1 = 0, dx2 = 0, dy2 = 0;
+                if (i > 0) { dx1 = e[i] - e[i - 1]; dy1 = n[i] - n[i - 1]; double l = Math.hypot(dx1, dy1); if (l > 1e-6) { dx1 /= l; dy1 /= l; } }
+                if (i + 1 < k) { dx2 = e[i + 1] - e[i]; dy2 = n[i + 1] - n[i]; double l = Math.hypot(dx2, dy2); if (l > 1e-6) { dx2 /= l; dy2 /= l; } }
+                ax = dx1 + dx2; ay = dy1 + dy2;
+                double l = Math.hypot(ax, ay);
+                if (l < 1e-6) { lx[i] = pxPrev; ly[i] = pyPrev; continue; }
+                ax /= l; ay /= l;
+                double nx = -ay, ny = ax, sc = 1;
+                if (i > 0 && i + 1 < k) { double cosHalf = nx * -dy1 + ny * dx1; sc = 1 / Math.max(0.5, Math.abs(cosHalf)); }   // miter, max 2x
+                lx[i] = nx * h * sc; ly[i] = ny * h * sc; pxPrev = lx[i]; pyPrev = ly[i];
+            }
+            for (int i = 0; i + 1 < k; i++) {
+                put(true, e[i] + lx[i], n[i] + ly[i], u[i], c); put(true, e[i + 1] + lx[i + 1], n[i + 1] + ly[i + 1], u[i + 1], c); put(true, e[i + 1] - lx[i + 1], n[i + 1] - ly[i + 1], u[i + 1], c);
+                put(true, e[i] + lx[i], n[i] + ly[i], u[i], c); put(true, e[i + 1] - lx[i + 1], n[i + 1] - ly[i + 1], u[i + 1], c); put(true, e[i] - lx[i], n[i] - ly[i], u[i], c);
+            }
+        }
+
+        private int[] ix = new int[64];
+
+        /** Mnohouhelnik i nekonvexni (strecha z pudorysu OSM): orezavani usi v rovine (e, n). */
+        public void polyConcave(double[] e, double[] n, double[] u, int k, int c) {
+            if (k < 3) return;
+            if (ix.length < k) ix = new int[k * 2];
+            double area = 0;
+            for (int i = 0; i < k; i++) { int j = (i + 1) % k; area += e[i] * n[j] - e[j] * n[i]; }
+            for (int i = 0; i < k; i++) ix[i] = area > 0 ? i : k - 1 - i;     // CCW
+            int m = k, guard = k * k + 10;
+            while (m > 3 && guard-- > 0) {
+                boolean cut = false;
+                for (int i = 0; i < m; i++) {
+                    int a = ix[(i + m - 1) % m], b = ix[i], d = ix[(i + 1) % m];
+                    double cr = (e[b] - e[a]) * (n[d] - n[a]) - (n[b] - n[a]) * (e[d] - e[a]);
+                    if (cr <= 1e-9) continue;                                   // reflexni vrchol
+                    boolean in = false;
+                    for (int q = 0; q < m && !in; q++) {
+                        int v = ix[q];
+                        if (v == a || v == b || v == d) continue;
+                        in = inTri(e[v], n[v], e[a], n[a], e[b], n[b], e[d], n[d]);
+                    }
+                    if (in) continue;
+                    tri(e[a], n[a], u[a], e[b], n[b], u[b], e[d], n[d], u[d], c);
+                    System.arraycopy(ix, i + 1, ix, i, m - i - 1); m--;
+                    cut = true;
+                    break;
+                }
+                if (!cut) break;                                                // degenerovany: zbytek vejirem
+            }
+            for (int i = 1; i + 1 < m; i++) tri(e[ix[0]], n[ix[0]], u[ix[0]], e[ix[i]], n[ix[i]], u[ix[i]], e[ix[i + 1]], n[ix[i + 1]], u[ix[i + 1]], c);
+        }
+
+        private static boolean inTri(double px, double py, double ax, double ay, double bx, double by, double cx, double cy) {
+            double d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by), d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy), d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+            boolean neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+            return !(neg && pos);
+        }
+    }
+
+    private final Frame[] pool = { new Frame(), new Frame(), new Frame() };
+    private Frame pending, drawing, last;
+    private final Object lock = new Object();
+    public volatile String error;
+    public volatile int texCount, uploads;
+
+    public GlTerrain(Context c) {
+        super(c);
+        setEGLContextClientVersion(2);
+        setEGLConfigChooser(new GLSurfaceView.EGLConfigChooser() {       // 24bit hloubka (dalky teren), jinak 16
+            public EGLConfig chooseConfig(EGL10 egl, EGLDisplay dpy) {
+                int[][] tries = { { 24 }, { 16 } };
+                for (int[] t : tries) {
+                    int[] at = { EGL10.EGL_RED_SIZE, 5, EGL10.EGL_GREEN_SIZE, 6, EGL10.EGL_BLUE_SIZE, 5, EGL10.EGL_DEPTH_SIZE, t[0], EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE };
+                    EGLConfig[] cf = new EGLConfig[1]; int[] n = new int[1];
+                    if (egl.eglChooseConfig(dpy, at, cf, 1, n) && n[0] > 0) return cf[0];
+                }
+                throw new IllegalArgumentException("OpenGL ES 2 bez hloubky");
+            }
+        });
+        setRenderer(this);
+        setRenderMode(RENDERMODE_WHEN_DIRTY);
+    }
+
+    /** Volny snimek pro naplneni (UI vlakno). */
+    public Frame begin() {
+        synchronized (lock) {
+            for (Frame f : pool) if (f != pending && f != drawing && f != last) { f.clear(); return f; }
+            Frame f = pending; pending = null; f.clear(); return f;         // GPU nestiha: nahradit cekajici snimek
+        }
+    }
+
+    /** Hotovy snimek: kamera stejna jako SimView.proj (yaw/pitch/roll ve stupnich, F ohnisko v px). */
+    public void submit(Frame f, double W, double H, double F, double yawDeg, double pitchDeg, double rollDeg, double near, double far, double fogFrom, double fogTo) {
+        matrix(f.mat, W, H, F, yawDeg, pitchDeg, rollDeg, near, far);
+        double p = Math.toRadians(pitchDeg), r = Math.toRadians(rollDeg);
+        f.W = (float) W; f.H = (float) H; f.F = (float) F;
+        f.sP = (float) Math.sin(p); f.cP = (float) Math.cos(p); f.sR = (float) Math.sin(r); f.cR = (float) Math.cos(r);
+        f.fog0 = (float) fogFrom; f.fog1 = (float) fogTo;
+        synchronized (lock) { pending = f; }
+        requestRender();
+    }
+
+    /**
+     * Matice (sloupcove, pro GL) z relativni polohy ke kamere do clip prostoru – presne jako SimView.proj:
+     * x = dx cY - dy sY, y = -dx sY sP - dy cY sP + dz cP, z = dx sY cP + dy cY cP + dz sP, otoceni o roll, X = F x / z.
+     */
+    public static void matrix(float[] m, double W, double H, double F, double yawDeg, double pitchDeg, double rollDeg, double n, double f) {
+        double y = Math.toRadians(yawDeg), p = Math.toRadians(pitchDeg), r = Math.toRadians(rollDeg);
+        double sY = Math.sin(y), cY = Math.cos(y), sP = Math.sin(p), cP = Math.cos(p), sR = Math.sin(r), cR = Math.cos(r);
+        double[] rx = { cY, -sY, 0 }, ry = { -sY * sP, -cY * sP, cP }, rz = { sY * cP, cY * cP, sP };
+        double ax = 2 * F / W, ay = 2 * F / H, A = (f + n) / (f - n), B = -2 * f * n / (f - n);
+        for (int i = 0; i < 3; i++) {
+            m[i * 4] = (float) (ax * (cR * rx[i] - sR * ry[i]));
+            m[i * 4 + 1] = (float) (ay * (sR * rx[i] + cR * ry[i]));
+            m[i * 4 + 2] = (float) (A * rz[i]);
+            m[i * 4 + 3] = (float) rz[i];
+        }
+        m[12] = 0; m[13] = 0; m[14] = (float) B; m[15] = 0;
+    }
+
+    // ------------------------------------------------------------ GL vlakno
+
+    private static final String VS_T =
+            "uniform mat4 uM; uniform vec2 uFd; attribute vec3 aP; attribute vec2 aT; varying vec2 vT; varying float vF;" +
+            "void main(){ vT = aT; vF = clamp((length(aP.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(aP, 1.0); }";
+    private static final String FS_T =
+            "precision mediump float; uniform sampler2D uS; uniform vec3 uFog; varying vec2 vT; varying float vF;" +
+            "void main(){ gl_FragColor = vec4(mix(texture2D(uS, vT).rgb, uFog, vF), 1.0); }";
+    // obloha: smer paprsku z pixelu (stejna kamera), nad horizontem prechod, pod horizontem barva zeme (za dosahem dlazdic)
+    private static final String VS_S = "attribute vec2 aP; void main(){ gl_Position = vec4(aP, 0.9999, 1.0); }";
+    private static final String FS_S =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nuniform vec4 uC; uniform vec4 uR; uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uGnd;" +
+            "void main(){ float X = gl_FragCoord.x - uC.x * 0.5, Y = gl_FragCoord.y - uC.y * 0.5;" +
+            " float x = X * uR.w + Y * uR.z, y = -X * uR.z + Y * uR.w;" +
+            " float dz = y * uR.y + uC.z * uR.x; float l = length(vec3(x, y, uC.z)); float e = dz / l;" +
+            " vec3 c = e < 0.0 ? mix(uHor, uGnd, clamp(-e * 40.0, 0.0, 1.0)) : mix(uHor, uTop, clamp(e * 2.2, 0.0, 1.0));" +
+            " gl_FragColor = vec4(c, 1.0); }";
+
+    private static final String VS_C =
+            "uniform mat4 uM; uniform vec2 uFd; attribute vec3 aP; attribute vec4 aC; varying vec4 vC; varying float vF;" +
+            "void main(){ vC = aC; vF = clamp((length(aP.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(aP, 1.0); }";
+    private static final String FS_C =
+            "precision mediump float; uniform vec3 uFog; varying vec4 vC; varying float vF;" +
+            "void main(){ gl_FragColor = vec4(mix(vC.rgb, uFog, vF), vC.a); }";
+    private int progC, cP, cC, cM, cFd, cFog;
+    private FloatBuffer cb, rb, nb;
+    private int progT, progS, aP, aT, uM, uS, uFog, uFd, sP, sC, sR, sTop, sHor, sGnd;
+    private FloatBuffer vb, quad;
+    private final ShortBuffer[] idx = new ShortBuffer[17];
+    private final int[] idxN = new int[17];
+    private final LinkedHashMap<Bitmap, int[]> tex = new LinkedHashMap<Bitmap, int[]>(256, 0.75f, true);
+    private static final int TEX_MAX = 320, UPLOAD_MAX = 48;
+
+    public void onSurfaceCreated(GL10 unused, EGLConfig cfg) {
+        tex.clear();                                                      // novy kontext: stare textury neplati
+        try {
+            progT = prog(VS_T, FS_T); progS = prog(VS_S, FS_S);
+            aP = GLES20.glGetAttribLocation(progT, "aP"); aT = GLES20.glGetAttribLocation(progT, "aT");
+            uM = GLES20.glGetUniformLocation(progT, "uM"); uS = GLES20.glGetUniformLocation(progT, "uS");
+            uFog = GLES20.glGetUniformLocation(progT, "uFog"); uFd = GLES20.glGetUniformLocation(progT, "uFd");
+            sP = GLES20.glGetAttribLocation(progS, "aP"); sC = GLES20.glGetUniformLocation(progS, "uC"); sR = GLES20.glGetUniformLocation(progS, "uR");
+            sTop = GLES20.glGetUniformLocation(progS, "uTop"); sHor = GLES20.glGetUniformLocation(progS, "uHor"); sGnd = GLES20.glGetUniformLocation(progS, "uGnd");
+            quad = fb(new float[] { -1, -1, 1, -1, -1, 1, 1, 1 });
+            progC = prog(VS_C, FS_C);
+            cP = GLES20.glGetAttribLocation(progC, "aP"); cC = GLES20.glGetAttribLocation(progC, "aC");
+            cM = GLES20.glGetUniformLocation(progC, "uM"); cFd = GLES20.glGetUniformLocation(progC, "uFd"); cFog = GLES20.glGetUniformLocation(progC, "uFog");
+            error = null;
+        } catch (Throwable t) { error = String.valueOf(t.getMessage()); }
+    }
+
+    public void onSurfaceChanged(GL10 unused, int w, int h) { GLES20.glViewport(0, 0, w, h); }
+
+    public void onDrawFrame(GL10 unused) {
+        Frame f;
+        synchronized (lock) {
+            if (pending != null) { last = pending; pending = null; }
+            f = last; drawing = f;
+        }
+        try {
+            GLES20.glClearColor(0.48f, 0.54f, 0.45f, 1);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+            if (f == null || error != null) return;
+            sky(f);
+            terrain(f);
+            colored(f);
+        } catch (Throwable t) { error = t.getClass().getSimpleName() + ": " + t.getMessage(); }
+        finally { synchronized (lock) { drawing = null; } }
+    }
+
+    private static final float[] TOP = { 0x2C / 255f, 0x6C / 255f, 0xB0 / 255f }, HOR = { 0x9C / 255f, 0xC4 / 255f, 0xE4 / 255f }, GND = { 0x7A / 255f, 0x8A / 255f, 0x74 / 255f };
+
+    private void sky(Frame f) {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glUseProgram(progS);
+        GLES20.glUniform4f(sC, f.W, f.H, f.F, 0);
+        GLES20.glUniform4f(sR, f.sP, f.cP, f.sR, f.cR);
+        GLES20.glUniform3fv(sTop, 1, TOP, 0); GLES20.glUniform3fv(sHor, 1, HOR, 0); GLES20.glUniform3fv(sGnd, 1, GND, 0);
+        quad.position(0);
+        GLES20.glEnableVertexAttribArray(sP);
+        GLES20.glVertexAttribPointer(sP, 2, GLES20.GL_FLOAT, false, 0, quad);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glDisableVertexAttribArray(sP);
+    }
+
+    private void terrain(Frame f) {
+        if (f.nt == 0) return;
+        int floats = f.nv * 5;
+        if (vb == null || vb.capacity() < floats) vb = ByteBuffer.allocateDirect(Math.max(floats, 4096) * 2 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        vb.clear(); vb.put(f.v, 0, floats);
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL);
+        GLES20.glDisable(GLES20.GL_CULL_FACE);
+        GLES20.glUseProgram(progT);
+        GLES20.glUniformMatrix4fv(uM, 1, false, f.mat, 0);
+        GLES20.glUniform1i(uS, 0);
+        GLES20.glUniform3fv(uFog, 1, HOR, 0);
+        GLES20.glUniform2f(uFd, f.fog0, f.fog1);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glEnableVertexAttribArray(aP); GLES20.glEnableVertexAttribArray(aT);
+        int up = 0;
+        for (int i = 0; i < f.nt; i++) {
+            Bitmap b = f.bmp[i];
+            int[] t = tex.get(b);
+            if (t == null) {
+                if (up >= UPLOAD_MAX || b == null || b.isRecycled()) continue;     // dalsi snimek (bez zaseknuti)
+                t = upload(b); up++;
+                if (t == null) continue;
+            }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0]);
+            int m = f.mm[i];
+            ShortBuffer ib = indices(m);
+            vb.position(f.start[i] * 5);
+            GLES20.glVertexAttribPointer(aP, 3, GLES20.GL_FLOAT, false, 20, vb);
+            vb.position(f.start[i] * 5 + 3);
+            GLES20.glVertexAttribPointer(aT, 2, GLES20.GL_FLOAT, false, 20, vb);
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES, idxN[m], GLES20.GL_UNSIGNED_SHORT, ib);
+        }
+        GLES20.glDisableVertexAttribArray(aP); GLES20.glDisableVertexAttribArray(aT);
+        uploads = up; texCount = tex.size();
+        if (up >= UPLOAD_MAX) requestRender();
+        // stare textury pryc (LRU)
+        if (tex.size() > TEX_MAX) {
+            Iterator<Map.Entry<Bitmap, int[]>> it = tex.entrySet().iterator();
+            int[] del = new int[tex.size() - TEX_MAX]; int k = 0;
+            while (it.hasNext() && k < del.length) { del[k++] = it.next().getValue()[0]; it.remove(); }
+            GLES20.glDeleteTextures(k, del, 0);
+        }
+    }
+
+    /** Silnice (s posunem hloubky, at neprobliknou terenem) a barevne trojuhelniky sceny (pruhledne az nakonec – poradi z UI). */
+    private void colored(Frame f) {
+        if (f.ncv == 0 && f.nrv == 0 && f.ncn == 0) return;
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glUseProgram(progC);
+        GLES20.glUniformMatrix4fv(cM, 1, false, f.mat, 0);
+        GLES20.glUniform2f(cFd, f.fog0, f.fog1);
+        GLES20.glUniform3fv(cFog, 1, HOR, 0);
+        GLES20.glEnableVertexAttribArray(cP); GLES20.glEnableVertexAttribArray(cC);
+        if (f.nrv > 0) {
+            rb = buf(rb, f.rv, f.nrv * 7);
+            GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL);
+            GLES20.glPolygonOffset(-4f, -16f);
+            draw(rb, f.nrv);
+            GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL);
+        }
+        if (f.ncv > 0) { cb = buf(cb, f.cv, f.ncv * 7); draw(cb, f.ncv); }
+        if (f.ncn > 0) {                                                       // interier: vlastni hloubka (teren ho neprekryje)
+            GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT);
+            nb = buf(nb, f.cn, f.ncn * 7); draw(nb, f.ncn);
+        }
+        GLES20.glDisableVertexAttribArray(cP); GLES20.glDisableVertexAttribArray(cC);
+        GLES20.glDisable(GLES20.GL_BLEND);
+    }
+
+    private void draw(FloatBuffer b, int n) {
+        b.position(0); GLES20.glVertexAttribPointer(cP, 3, GLES20.GL_FLOAT, false, 28, b);
+        b.position(3); GLES20.glVertexAttribPointer(cC, 4, GLES20.GL_FLOAT, false, 28, b);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, n);
+    }
+
+    private static FloatBuffer buf(FloatBuffer b, float[] a, int n) {
+        if (b == null || b.capacity() < n) b = ByteBuffer.allocateDirect(Math.max(n, 8192) * 2 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        b.clear(); b.put(a, 0, n); b.position(0);
+        return b;
+    }
+
+    private int[] upload(Bitmap b) {
+        try {
+            int[] t = new int[1];
+            GLES20.glGenTextures(1, t, 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0]);
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
+            int w = b.getWidth(), h = b.getHeight();
+            boolean pot = (w & (w - 1)) == 0 && (h & (h - 1)) == 0;
+            if (pot) GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, pot ? GLES20.GL_LINEAR_MIPMAP_LINEAR : GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            tex.put(b, t);
+            return t;
+        } catch (Throwable e) { return null; }                         // bitmapa mezitim uvolnena
+    }
+
+    /** Indexy mrizky (m+1)x(m+1), dva trojuhelniky na ctverec. */
+    private ShortBuffer indices(int m) {
+        if (idx[m] != null) return idx[m];
+        short[] a = new short[m * m * 6]; int k = 0;
+        for (int j = 0; j < m; j++) for (int i = 0; i < m; i++) {
+            int p = j * (m + 1) + i, q = p + 1, r = p + m + 1, s = r + 1;
+            a[k++] = (short) p; a[k++] = (short) q; a[k++] = (short) r; a[k++] = (short) q; a[k++] = (short) s; a[k++] = (short) r;
+        }
+        ShortBuffer sb = ByteBuffer.allocateDirect(a.length * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
+        sb.put(a).position(0);
+        idx[m] = sb; idxN[m] = a.length;
+        return sb;
+    }
+
+    private static FloatBuffer fb(float[] a) {
+        FloatBuffer b = ByteBuffer.allocateDirect(a.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        b.put(a).position(0);
+        return b;
+    }
+
+    private static int shader(int type, String src) {
+        int s = GLES20.glCreateShader(type);
+        GLES20.glShaderSource(s, src);
+        GLES20.glCompileShader(s);
+        int[] ok = new int[1];
+        GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0);
+        if (ok[0] == 0) { String l = GLES20.glGetShaderInfoLog(s); GLES20.glDeleteShader(s); throw new RuntimeException("shader: " + l); }
+        return s;
+    }
+
+    private static int prog(String vs, String fs) {
+        int p = GLES20.glCreateProgram();
+        GLES20.glAttachShader(p, shader(GLES20.GL_VERTEX_SHADER, vs));
+        GLES20.glAttachShader(p, shader(GLES20.GL_FRAGMENT_SHADER, fs));
+        GLES20.glLinkProgram(p);
+        int[] ok = new int[1];
+        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) throw new RuntimeException("program: " + GLES20.glGetProgramInfoLog(p));
+        return p;
+    }
+
+    /** Umi telefon OpenGL ES 2? */
+    public static boolean supported(Context c) {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+            return am.getDeviceConfigurationInfo().reqGlEsVersion >= 0x20000;
+        } catch (Throwable t) { return false; }
+    }
+}

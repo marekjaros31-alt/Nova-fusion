@@ -1,0 +1,1059 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MAROS Phone Module</title>
+<style>
+:root{
+  --bg:#000;--panel:#0b0d10;--panel2:#12161b;--line:#1f262e;--txt:#e6e9ec;--dim:#8a949e;
+  --acc:#4fc3f7;--ok:#66bb6a;--warn:#ffb300;--bad:#ef5350;--r:10px;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.4 system-ui,"Segoe UI",Roboto,sans-serif}
+button,select,input{font:inherit;color:var(--txt)}
+header{display:flex;align-items:center;gap:18px;padding:10px 16px;border-bottom:1px solid var(--line);background:#050607;position:sticky;top:0;z-index:5}
+.brand{font-weight:700;letter-spacing:.5px}
+.brand b{color:var(--acc)}
+.ver{color:var(--dim);font-family:var(--mono);font-size:12px}
+nav{display:flex;gap:4px;margin-left:12px}
+nav button{background:none;border:0;padding:7px 14px;border-radius:8px;color:var(--dim);cursor:pointer}
+nav button.on{background:var(--panel2);color:var(--txt)}
+.hstat{margin-left:auto;display:flex;gap:16px;font-family:var(--mono);font-size:12px;color:var(--dim)}
+.hstat span b{color:var(--txt);font-weight:600}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--bad);margin-right:6px;vertical-align:middle}
+.dot.on{background:var(--ok)}
+main{padding:14px 16px}
+.tab{display:none}.tab.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.card h3{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);font-weight:600;display:flex;align-items:center;gap:8px}
+.card h3 .sp{flex:1}
+.live{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(320px,1fr);gap:14px}
+.side{display:flex;flex-direction:column;gap:14px}
+@media (max-width:1000px){.live{grid-template-columns:1fr}}
+.camwrap{position:relative;background:#050505;border-radius:8px;overflow:hidden;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center}
+.camwrap img{max-width:100%;max-height:100%;object-fit:contain;transition:transform .2s}
+.camwrap .ov{position:absolute;left:10px;top:8px;max-width:calc(100% - 100px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:12px;color:#fff;text-shadow:0 0 3px #000;pointer-events:none}
+.camwrap .msg{position:absolute;color:var(--dim)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center}
+.btn{text-decoration:none;display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#33404c}
+.btn.on{background:#10324a;border-color:var(--acc);color:#fff}
+.btn.pri{background:#0d3b57;border-color:#1e6b94}
+.btn.dng:hover{border-color:var(--bad);color:var(--bad)}
+.btn:disabled{opacity:.4;cursor:default}
+.ctl{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
+.ctl select,.ctl input[type=range]{background:transparent;border:0}
+.ctl select option{background:#111}
+.ctl input[type=range]{width:90px;accent-color:var(--acc)}
+.ctl output{font-family:var(--mono);color:var(--txt);min-width:22px}
+.kv{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.kv div{background:var(--panel2);border-radius:8px;padding:6px 8px}
+.kv small{display:block;color:var(--dim);font-size:11px}
+.kv b{font-family:var(--mono);font-size:16px;font-weight:600}
+.imu{display:flex;gap:12px;align-items:center}
+canvas{display:block}
+#joy{touch-action:none;cursor:grab;border-radius:50%}
+.joyov{position:absolute;right:12px;bottom:12px;width:min(36%,190px);height:auto;aspect-ratio:1/1;opacity:.92;z-index:2}
+.minimap{position:absolute;right:12px;top:48px;width:min(30%,240px);height:auto;aspect-ratio:4/3;z-index:2;border:2px solid #4fc3f7;border-radius:6px;cursor:pointer;background:#050607}
+.stopov{position:absolute;right:12px;top:8px;z-index:2;background:rgba(120,20,20,.75);border:1px solid #ef5350;color:#fff;border-radius:8px;padding:6px 14px;font-weight:700;cursor:pointer}
+.chas{position:absolute;left:10px;bottom:8px;font-family:var(--mono);font-size:12px;color:#fff;text-shadow:0 0 3px #000;pointer-events:none;z-index:2}
+.chas.ok{color:#9ff0a5}.chas.warn{color:#ffd27a}
+.radov{position:absolute;left:10px;bottom:28px;width:min(30%,170px);height:auto;aspect-ratio:1/1;z-index:2;pointer-events:none;display:none}
+.hdov{position:absolute;left:50%;transform:translateX(-50%);top:34px;font-family:var(--mono);font-size:12px;color:#9be7ff;text-shadow:0 0 3px #000;pointer-events:none;z-index:2;white-space:nowrap}
+#ptPad{width:100%;aspect-ratio:2/1;display:block;background:#050607;border-radius:8px;touch-action:none;cursor:crosshair}
+#ptRad{width:100%;aspect-ratio:2/1;display:block;background:#050607;border-radius:8px;margin-top:8px}
+#lidarBig{width:100%;max-width:420px;aspect-ratio:1/1;display:block;margin:0 auto;background:#050607;border-radius:8px}
+.row{display:flex;gap:12px;align-items:center}
+.muted{color:var(--dim);font-size:12px}
+a{color:var(--acc)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500;font-size:12px}
+td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
+tr:hover td{background:#0f1317}
+td .lnk{cursor:pointer;color:var(--txt)}
+td .lnk:hover{color:var(--acc)}
+td.act{text-align:right;white-space:nowrap}
+td.act .btn{padding:3px 8px;font-size:12px}
+.crumb{font-family:var(--mono);font-size:13px;color:var(--dim);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drop{border:2px dashed var(--line);border-radius:var(--r);padding:14px;text-align:center;color:var(--dim);margin-top:10px}
+.drop.over{border-color:var(--acc);color:var(--acc)}
+.up{font-family:var(--mono);font-size:12px;margin-top:6px}
+.up .pb{height:4px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:3px}
+.up .pb i{display:block;height:100%;background:var(--acc);width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.ph{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;cursor:pointer}
+.ph img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:#050505}
+.ph div{padding:6px 8px;font-size:12px;color:var(--dim);font-family:var(--mono)}
+.lb{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:20}
+.lb.on{display:flex}
+.lb img{max-width:96vw;max-height:84vh}
+.lb .bar{justify-content:center}
+#toast{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:30}
+#toast div{background:#10324a;border:1px solid var(--acc);padding:9px 14px;border-radius:8px;max-width:420px}
+#toast div.err{background:#3a1212;border-color:var(--bad)}
+pre{font-family:var(--mono);font-size:12px;white-space:pre-wrap;margin:0}
+.st{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.st table td:first-child{color:var(--dim);width:45%}
+@media (max-width:760px){
+  header{flex-wrap:wrap;gap:8px;padding:8px 10px}
+  nav{margin-left:0;order:3;width:100%;overflow-x:auto}
+  nav button{flex:1;padding:9px 6px}
+  .hstat{margin-left:0;gap:10px;font-size:11px;flex-wrap:wrap}
+  main{padding:10px}
+  .live{grid-template-columns:1fr}
+  .kv{grid-template-columns:repeat(2,1fr)}
+  td.act .btn{padding:6px 9px}
+  th:nth-child(3),td:nth-child(3){display:none}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+  .st{grid-template-columns:1fr}
+  .lb img{max-height:70vh}
+}
+.slamp td{padding:3px 4px;font-size:12px}.slamp td:first-child{color:var(--dim);white-space:nowrap}.slamp input[type=range]{width:120px;vertical-align:middle}.slamp output{font-family:var(--mono);margin-left:6px}.slamp select{max-width:190px}
+.slamgrid{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr);gap:12px}
+@media(max-width:900px){.slamgrid{grid-template-columns:1fr}}
+#slamC{width:100%;height:72vh;background:#0b0d10;border-radius:10px;touch-action:none;cursor:grab;display:block}
+#slamSpark{width:100%;height:60px;background:#0b0d10;border-radius:6px;display:block;margin-top:6px}
+body.slamwin header,body.slamwin .slamside,body.slamwin #slamBar{display:none!important}
+body.slamwin main{padding:0}body.slamwin .slamgrid{display:block}body.slamwin #slamC{height:100vh;border-radius:0}
+.st table{table-layout:fixed}
+.st table td{font-family:var(--mono);font-size:12px;padding:5px 6px;word-break:break-all}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>MAROS</b> Phone Module <span class="ver" id="ver"></span></div>
+  <nav>
+    <button data-t="live" class="on">Živě</button>
+    <button data-t="map">Mapa</button>
+    <button data-t="slam">SLAM</button>
+    <button data-t="photos">Fotky</button>
+    <button data-t="files">Soubory</button>
+    <button data-t="status">Stav</button>
+  </nav>
+  <div class="hstat">
+    <span><i class="dot" id="conn"></i><b id="connT">offline</b></span>
+    <span>Baterie <b id="hBat">–</b></span>
+    <span>Wi-Fi <b id="hWifi">–</b></span>
+    <span>Kamera <b id="hCam">–</b></span>
+  </div>
+</header>
+
+<div id="permBar" style="display:none;background:#3a2a05;border-bottom:1px solid var(--warn);color:#ffd27a;padding:8px 16px;font-size:13px"></div>
+<main>
+<!-- ============================== LIVE ============================== -->
+<section class="tab on" id="t-live">
+ <div class="live">
+  <div class="card">
+    <h3>Kamera <span class="sp"></span><span class="muted" id="camErr"></span></h3>
+    <div class="camwrap" id="camwrap">
+      <span class="msg" id="camMsg">Kamera spí – spustí se sama</span>
+      <img id="cam" alt="">
+      <div class="ov" id="camOv"></div>
+      <div class="chas" id="chasOv"></div>
+      <canvas id="radOv" class="radov" width="170" height="170"></canvas>
+      <div class="hdov" id="hdOv"></div>
+      <canvas id="miniMap" class="minimap" title="Náhled mapy – klepni pro celou mapu"></canvas>
+      <button class="stopov" id="bStop" title="Okamžitě zastavit podvozek">STOP</button>
+      <canvas id="joy" class="joyov" width="190" height="190" title="Jízda podvozku: táhni (nebo šipky / WASD)"></canvas>
+    </div>
+    <div class="bar">
+      <button class="btn on" id="bStream">⏸ Stream</button>
+      <button class="btn pri" id="bPhoto">📷 Foto (plné rozlišení)</button>
+      <a class="btn" id="bSnap" href="/snapshot.jpg" download>⬇ Snímek</a>
+      <button class="btn" id="bTorch">💡 Světlo</button>
+      <button class="btn" id="bAf">◎ Zaostřit</button>
+      <button class="btn" id="bRot">⟳ Otočit</button>
+      <button class="btn" id="bMir">⇋ Zrcadlit</button>
+      <button class="btn" id="bFull">⛶</button>
+    </div>
+    <div class="bar">
+      <label class="ctl">Kamera <select id="cCam"></select></label>
+      <label class="ctl">Rozlišení <select id="cSize"></select></label>
+      <label class="ctl">FPS <select id="cFps"><option>5</option><option>10</option><option selected>15</option><option>20</option><option>30</option></select></label>
+      <label class="ctl">Kvalita <input type="range" id="cQ" min="20" max="90" step="5" value="60"><output id="oQ">60</output></label>
+      <label class="ctl" id="wZoom" title="Zoom výřezem senzoru: do „nativního“ pomeru má výřez aspoň tolik pixelů jako stream (bez ztráty ostrosti), dál se už jen zvětšuje">Zoom <input type="range" id="cZoom" min="0" max="1000" value="0"><output id="oZoom">1×</output>
+        <button class="btn" id="bZ1" type="button" style="padding:3px 8px">1×</button><button class="btn" id="bZN" type="button" style="padding:3px 8px">◎ nativní</button> <span class="muted" id="zInfo"></span></label>
+      <label class="ctl" id="wExp">Expozice <input type="range" id="cExp" min="0" max="0" value="0"><output id="oExp">0</output></label>
+      <label class="ctl">Ostření <select id="cFocus"></select></label>
+      <label class="ctl" title="Starý Android (2.3) bez rozsvíceného displeje kameru zastaví">Displej modulu <select id="cScreen"><option value="auto">při používání</option><option value="always">vždy zapnutý</option><option value="system">podle systému</option></select></label>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="card">
+      <h3>IMU <span class="sp"></span><button class="btn" id="bZero" style="padding:2px 8px;font-size:11px" title="Nula je osa kamery na šířku. Doladění: klik = aktuální poloha je nula, dvojklik = zrušit">Doladit nulu</button></h3>
+      <div class="imu">
+        <canvas id="hor" width="200" height="200"></canvas>
+        <canvas id="cmp" width="130" height="130"></canvas>
+      </div>
+      <div class="kv" style="margin-top:10px">
+        <div><small>Náklon (roll)</small><b id="iRoll">–</b></div>
+        <div><small>Klopení (pitch)</small><b id="iPitch">–</b></div>
+        <div><small>Kurz (kompas)</small><b id="iHdg">–</b></div>
+        <div><small>Zrychl. vpřed m/s²</small><b id="iAx">–</b></div>
+        <div><small>vlevo m/s²</small><b id="iAy">–</b></div>
+        <div><small>nahoru m/s²</small><b id="iAz">–</b></div>
+      </div>
+      <canvas id="graph" width="600" height="110" style="width:100%;height:110px;margin-top:10px;background:#050607;border-radius:8px"></canvas>
+      <div class="muted" id="iInfo" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h3>LiDAR <span class="sp"></span><button class="btn" id="bLRange" style="padding:2px 8px;font-size:11px">dosah: auto</button></h3>
+      <canvas id="lidarBig" width="420" height="420"></canvas>
+      <div class="muted" id="lInfo" style="margin-top:6px">Čekám na LiDAR Bridge… (stejná Wi-Fi; bridge se k modulu připojí sám podle jeho beaconu)</div>
+    </div>
+
+    <div class="card">
+      <h3>Pan-Tilt hlava <span class="sp"></span><span class="muted" id="ptWho"></span></h3>
+      <div class="bar" style="margin:0 0 8px">
+        <button class="btn" id="ptServo">Serva</button>
+        <button class="btn" id="ptScan">Scan</button>
+        <button class="btn" id="ptTrack">Sledovat</button>
+        <button class="btn" id="ptCenter">⊕ Střed</button>
+      </div>
+      <canvas id="ptPad" width="440" height="220" title="Táhni: PAN vodorovně (±90°), TILT svisle (±45°)"></canvas>
+      <canvas id="ptRad" width="440" height="220"></canvas>
+      <div class="muted" id="ptInfo" style="margin-top:6px">Čekám na Pan-Tilt hlavu… (stejná Wi-Fi; hlava se k modulu připojí sama podle jeho beaconu)</div>
+    </div>
+
+    <div class="card">
+      <h3>GPS <span class="sp"></span><a id="gMap" target="_blank" style="font-size:12px;text-transform:none;letter-spacing:0"></a></h3>
+      <div class="kv">
+        <div><small>Šířka</small><b id="gLat">–</b></div>
+        <div><small>Délka</small><b id="gLon">–</b></div>
+        <div><small>Výška m</small><b id="gAlt">–</b></div>
+        <div><small>Rychlost km/h</small><b id="gSpd">–</b></div>
+        <div><small>Přesnost m</small><b id="gAcc">–</b></div>
+        <div><small>Satelity</small><b id="gSat">–</b></div>
+      </div>
+      <div class="muted" id="gInfo" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h3>Telefon a podvozek</h3>
+      <div class="row">
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button class="btn" data-ph="vibrate=400">📳 Vibrace</button>
+          <button class="btn" data-ph="beep=1">🔔 Pípnout</button>
+          <button class="btn" data-ph="wake=1">🔆 Rozsvítit displej</button>
+          <div class="muted" id="jInfo">Joystick je vpravo dole v obraze (nebo šipky / WASD).<br>Povely jdou po Wi-Fi (UDP 4211) do podvozku Robot007 / RC auta;<br>kokpit má přednost, po puštění a při výpadku podvozek zastaví.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+ </div>
+</section>
+
+<!-- ============================== MAP ============================== -->
+<section class="tab" id="t-map">
+  <div class="bar" style="margin:0 0 10px">
+    <button class="btn" id="mZin">＋</button><button class="btn" id="mZout">－</button>
+    <button class="btn on" id="mFollow">◎ Sledovat modul</button>
+    <button class="btn" id="mFit">⤢ Modul + operátor</button>
+    <button class="btn" id="mClear">Smazat trasy</button>
+    <label class="ctl"><input type="checkbox" id="mTiles" checked> podklad OSM</label>
+    <span class="muted" id="mMode"></span>
+  </div>
+  <div class="live" style="grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr)">
+    <canvas id="mapC" style="width:100%;height:72vh;background:#050607;border-radius:10px;touch-action:none;cursor:grab"></canvas>
+    <div class="card"><h3>Na mapě</h3><table id="mInfo"></table>
+      <div class="muted" style="margin-top:8px">Modul = šipka se záběrem kamery (kurz z IMU). Modrý bod = operátor (GPS z POCO: MAROS Mobile › Moduly nebo režim Operátor).
+      Body = sken LiDARu, oranžový paprsek = ToF podvozku, azurový = směr Pan-Tilt hlavy s jejím ToF, zelené/žluté = cíle radarů hlavy. Bez GPS fixu: místní mřížka 1 m, robot uprostřed.</div></div>
+  </div>
+</section>
+
+<!-- ============================== PHOTOS ============================== -->
+<section class="tab" id="t-photos">
+  <div class="bar" style="margin:0 0 12px">
+    <button class="btn pri" id="pShoot">📷 Vyfotit</button>
+    <button class="btn" id="pReload">↻ Obnovit</button>
+    <span class="muted" id="pInfo"></span>
+  </div>
+  <div class="grid" id="pGrid"></div>
+</section>
+
+<!-- ============================== FILES ============================== -->
+<section class="tab" id="t-files">
+  <div class="card">
+    <div class="bar" style="margin:0 0 10px">
+      <label class="ctl">Úložiště <select id="fRoot"></select></label>
+      <button class="btn" id="fUp">↑ Nahoru</button>
+      <span class="crumb" id="fPath"></span>
+      <button class="btn" id="fMk">+ Složka</button>
+      <label class="btn pri">⬆ Nahrát<input type="file" id="fIn" multiple hidden></label>
+      <button class="btn" id="fRe">↻</button>
+    </div>
+    <table>
+      <thead><tr><th>Název</th><th style="text-align:right">Velikost</th><th style="text-align:right">Změněno</th><th></th></tr></thead>
+      <tbody id="fList"></tbody>
+    </table>
+    <div class="drop" id="fDrop">Přetáhni sem soubory (APK, fotky, mapy…) – nahrají se do aktuální složky</div>
+    <div id="fUps"></div>
+  </div>
+</section>
+
+<!-- ============================== SLAM ============================== -->
+<section class="tab" id="t-slam">
+  <div class="bar" id="slamBar" style="margin:0 0 10px">
+    <button class="btn on" id="sRun">⏸ Pozastavit</button>
+    <button class="btn" id="sReset">⟲ Nová mapa</button>
+    <button class="btn" id="sSave">💾 Uložit (PNG + ROS)</button>
+    <button class="btn" id="sFit">⤢ Celá mapa</button>
+    <button class="btn on" id="sFollow">◎ Sledovat robota</button>
+    <button class="btn" id="sWin">⧉ Nové okno</button>
+    <span style="width:10px"></span>
+    <button class="btn" id="nExplore" title="Robot sám jezdí k hranicím neprozkoumaného prostoru, dokud je co mapovat">🧭 Auto mapování</button>
+    <button class="btn" id="nGoal" title="Klikni do mapy (i mimo ni) – robot tam dojede po nejlepší bezpečné trase">📍 Cíl kliknutím</button>
+    <button class="btn dng" id="nStop">⏹ Zastavit jízdu</button>
+    <span class="muted" id="sMsg"></span>
+  </div>
+  <div class="slamgrid">
+    <canvas id="slamC"></canvas>
+    <div class="card slamside"><h3>Vyhodnocení SLAM</h3><table id="sInfo"></table>
+      <div class="muted" style="margin-top:8px">Shoda skenu s mapou (posledních 120 skenů, červeně práh):</div><canvas id="slamSpark"></canvas>
+      <div class="muted" style="margin-top:6px">Čas výpočtu na sken [ms]:</div><canvas id="slamSparkMs" style="width:100%;height:40px;background:#0b0d10;border-radius:6px;display:block;margin-top:4px"></canvas>
+      <h3 style="margin-top:14px">Pokročilé ovládání SLAM</h3>
+      <table class="slamp">
+        <tr><td>Kurz z</td><td><select data-k="heading"><option value="auto">automaticky (podvozek, jinak kompas)</option><option value="chassis">IMU podvozku</option><option value="module">kompas modulu</option><option value="none">nepoužívat (jen skeny)</option></select></td></tr>
+        <tr><td>Váha kompasu</td><td><input type="range" data-k="compassW" min="0" max="0.02" step="0.001"><output></output></td></tr>
+        <tr><td>Hledání ± otočení [°]</td><td><input type="range" data-k="thRange" min="1" max="30" step="1"><output></output></td></tr>
+        <tr><td>Hledání ± posun [m]</td><td><input type="range" data-k="tRange" min="0.05" max="1" step="0.05"><output></output></td></tr>
+        <tr><td>Krok hledání [°]</td><td><input type="range" data-k="thStep" min="0.5" max="5" step="0.5"><output></output></td></tr>
+        <tr><td>Krok hledání [m]</td><td><input type="range" data-k="tStep" min="0.02" max="0.2" step="0.01"><output></output></td></tr>
+        <tr><td>Práh shody (přijetí)</td><td><input type="range" data-k="accept" min="0" max="0.6" step="0.01"><output></output></td></tr>
+        <tr><td>LiDAR od [mm]</td><td><input type="range" data-k="minMm" min="50" max="1000" step="10"><output></output></td></tr>
+        <tr><td>LiDAR do [mm]</td><td><input type="range" data-k="maxMm" min="1000" max="16000" step="500"><output></output></td></tr>
+        <tr><td>Zápis po posunu [m]</td><td><input type="range" data-k="insMove" min="0.01" max="0.5" step="0.01"><output></output></td></tr>
+        <tr><td>Zápis po otočení [°]</td><td><input type="range" data-k="insTurn" min="0.5" max="15" step="0.5"><output></output></td></tr>
+        <tr><td>Váha zásahu (log-odds)</td><td><input type="range" data-k="occ" min="5" max="300" step="5"><output></output></td></tr>
+        <tr><td>Váha volna (log-odds)</td><td><input type="range" data-k="free" min="1" max="200" step="1"><output></output></td></tr>
+        <tr><td>Gyroskop modulu</td><td><select data-k="gyro"><option value="true">používat (doporučeno)</option><option value="false">nepoužívat</option></select></td></tr>
+        <tr><td>Šum skenu σ [m] (0 = auto)</td><td><input type="range" data-k="sigma" min="0" max="0.3" step="0.01"><output></output></td></tr>
+        <tr><td>Nevkládat při otáčení nad [°/s]</td><td><input type="range" data-k="fastTurn" min="10" max="360" step="10"><output></output></td></tr>
+        <tr><td>Nejvýš skenů/s</td><td><input type="range" data-k="rate" min="0" max="10" step="0.5"><output></output></td></tr>
+        <tr><td colspan="2" style="color:var(--fg);padding-top:8px"><b>Autonomní jízda</b></td></tr>
+        <tr><td>Poloměr robota [m]</td><td><input type="range" data-n="radius" min="0.1" max="0.8" step="0.01"><output></output></td></tr>
+        <tr><td>Bezpečný odstup [m]</td><td><input type="range" data-n="margin" min="0" max="0.6" step="0.01"><output></output></td></tr>
+        <tr><td>Rychlost (podíl)</td><td><input type="range" data-n="speed" min="0.1" max="1" step="0.05"><output></output></td></tr>
+        <tr><td>Otáčení (podíl)</td><td><input type="range" data-n="turn" min="0.1" max="1" step="0.05"><output></output></td></tr>
+        <tr><td>Zastavit před překážkou [m]</td><td><input type="range" data-n="stopDist" min="0.15" max="1.5" step="0.05"><output></output></td></tr>
+        <tr><td>Dohled trasy [m]</td><td><input type="range" data-n="look" min="0.15" max="1.5" step="0.05"><output></output></td></tr>
+        <tr><td>Tolerance cíle [m]</td><td><input type="range" data-n="goalTol" min="0.05" max="1" step="0.05"><output></output></td></tr>
+        <tr><td>Jet i neprozkoumaným</td><td><select data-n="unknown"><option value="true">ano (cíl i mimo mapu)</option><option value="false">ne, jen po známém volnu</option></select></td></tr>
+        <tr><td>Cena neprozkoumaného</td><td><input type="range" data-n="unknownCost" min="1" max="10" step="0.5"><output></output></td></tr>
+        <tr><td colspan="2" style="color:var(--fg);padding-top:8px"><b>Řízení otáčení (PID s gyroskopem)</b> <button class="btn" id="nPidDef" style="padding:2px 8px">výchozí</button></td></tr>
+        <tr><td>PID regulátor</td><td><select data-n="pid"><option value="true">zapnutý (doporučeno)</option><option value="false">vypnutý (původní řízení)</option></select></td></tr>
+        <tr><td>Zpoždění podvozku [s] (učí se)</td><td><input type="range" data-n="lag" min="0.05" max="0.8" step="0.01"><output></output></td></tr>
+        <tr><td>P kurzu [1/s]</td><td><input type="range" data-n="hKp" min="0.5" max="6" step="0.1"><output></output></td></tr>
+        <tr><td>Brzdění [°/s²]</td><td><input type="range" data-n="hAcc" min="30" max="800" step="10"><output></output></td></tr>
+        <tr><td>P rychlosti otáčení</td><td><input type="range" data-n="rKp" min="0" max="1.5" step="0.05"><output></output></td></tr>
+        <tr><td>I [1/s]</td><td><input type="range" data-n="rKi" min="0" max="3" step="0.05"><output></output></td></tr>
+        <tr><td>D – tlumení [s]</td><td><input type="range" data-n="rKd" min="0" max="0.15" step="0.005"><output></output></td></tr>
+        <tr><td>Práh tření (učí se)</td><td><input type="range" data-n="minTurn" min="0" max="0.35" step="0.01"><output></output></td></tr>
+        <tr><td>Tolerance natočení [°]</td><td><input type="range" data-n="hTol" min="1" max="10" step="0.5"><output></output></td></tr>
+        <tr><td>Rozlišení mapy</td><td><select data-k="res"><option value="0.025">2,5 cm (25 m)</option><option value="0.05">5 cm (51 m)</option><option value="0.1">10 cm (102 m)</option></select></td></tr>
+      </table>
+      <div class="bar" style="margin-top:8px"><button class="btn" id="sDefaults">Výchozí nastavení</button><span class="muted">Změna rozlišení začne novou mapu. Nastavení se ukládá v modulu.</span></div>
+      <div class="muted" style="margin-top:8px">SLAM běží v modulu: skeny z LiDAR Bridge + kurz z IMU (podvozku, jinak kompas modulu). Mřížka 5 cm, nejvýš 51 × 51 m.
+      Shoda = podíl bodů skenu na stěnách mapy (nad 0,5 dobrá, pod 0,08 se sken zahodí). Šedá = volno, tmavá = překážka, černá = neprozkoumáno.
+      Kolečko/prsty = zoom, tažení = posun. Uložení: SD karta modulu MAROS/slam (PNG a ROS mapa PGM + YAML).</div></div>
+  </div>
+</section>
+
+<!-- ============================== STATUS ============================== -->
+<section class="tab" id="t-status">
+  <div class="card" id="netBox" style="margin-bottom:12px">
+    <h3>Vzdálený přístup (ZeroTier / VPN)</h3>
+    <table id="netIf"></table>
+    <div class="bar" style="margin-top:8px">
+      <label class="ctl">Režim <select id="netMode"><option value="password">jen s heslem (doporučeno)</option><option value="open">bez hesla</option><option value="off">vypnuto</option></select></label>
+      <label class="ctl">Heslo <input type="password" id="netPw" placeholder="nové heslo (min. 6 znaků)" style="width:190px"></label>
+      <button class="btn" id="netSave">Uložit</button><button class="btn" id="netClear">Smazat heslo</button>
+    </div>
+    <div class="muted" id="netHelp" style="margin-top:6px"></div>
+  </div>
+  <div class="st" id="stBox"></div>
+</section>
+</main>
+
+<div class="lb" id="lb">
+  <img id="lbImg" alt="">
+  <div class="bar">
+    <span class="muted" id="lbName"></span>
+    <a class="btn" id="lbDl" download>⬇ Stáhnout</a>
+    <button class="btn dng" id="lbDel">🗑 Smazat</button>
+    <button class="btn" id="lbClose">✕ Zavřít</button>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const LS={get(k,d){try{const v=localStorage.getItem('maros.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
+          set(k,v){try{localStorage.setItem('maros.'+k,JSON.stringify(v))}catch(e){}}};
+function toast(t,err){const d=document.createElement('div');d.textContent=t;if(err)d.className='err';$('toast').appendChild(d);setTimeout(()=>d.remove(),err?7000:3500)}
+function qs(o){return Object.entries(o||{}).map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(v)).join('&')}
+async function api(path,params,method){
+  const r=await fetch(path+(params?'?'+qs(params):''),{method:method||'GET',cache:'no-store'});
+  let j;try{j=await r.json()}catch(e){j={}}
+  if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+const post=(p,o)=>api(p,o,'POST');
+function fmtSize(n){if(n==null)return'';const u=['B','kB','MB','GB'];let i=0;while(n>=1024&&i<3){n/=1024;i++}return(i?n.toFixed(n<10?1:0):n)+' '+u[i]}
+function fmtDate(t){const d=new Date(t);const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())}
+const fx=(v,n)=>v==null?'–':Number(v).toFixed(n);
+
+/* ------------------------------------------------ tabs */
+let curTab='live';
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
+function showTab(t){
+  curTab=t;
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
+  updateStream();
+  if(t==='photos')loadPhotos();
+  if(t==='files')loadFiles();
+  if(t==='status'){loadStatus();loadNet()}
+  if(t==='map')loadTracks();
+  if(t==='slam')slamPoll();
+}
+
+/* ------------------------------------------------ live events */
+let es,cam={},imu={},zero=LS.get('zero2',{roll:0,pitch:0}),chas=null,lid=null,lidT=0,hd=null,opr=null,gpsL=null,lRange=LS.get('lrange',0);
+const hist=[];
+function connect(){
+  es=new EventSource('/api/events');
+  es.onopen=()=>{$('conn').classList.add('on');$('connT').textContent='online'};
+  es.onerror=()=>{$('conn').classList.remove('on');$('connT').textContent='offline'};
+  es.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(x){return}onData(d)};
+}
+function onData(d){
+  if(d.imu){imu=d.imu;hist.push([d.imu.af??d.imu.ax,d.imu.al??d.imu.ay,d.imu.au??d.imu.az]);if(hist.length>150)hist.shift()}
+  if('chassis' in d)chas=d.chassis;
+  if(d.lidar){lid=d.lidar;lidT=Date.now()}
+  if(d.head){hd=d.head;onHead()}
+  if(d.operator){opr=d.operator;oprTrack(opr)}
+  if(d.ver)$('ver').textContent='v'+d.ver;
+  if(d.battery){const b=d.battery;$('hBat').textContent=(b.pct??'–')+' %'+(b.charging?' ⚡':'')+' '+fx(b.tempC,0)+'°C'}
+  if(d.wifi){$('hWifi').textContent=(d.wifi.rssi??'–')+' dBm'}
+  if(d.cam)onCam(d.cam);
+  if(d.perm){const p=d.perm,m=[];
+    if(p.camera===false)m.push('kamera');if(p.location===false)m.push('poloha (GPS)');
+    if(p.files===false)m.push('přístup ke všem souborům');if(p.install===false)m.push('instalace aplikací');
+    if(p.battery===false)m.push('bez omezení baterie');
+    $('permBar').style.display=m.length?'':'none';
+    $('permBar').textContent=m.length?'⚠ V telefonu (aplikace MAROS Phone) ještě povol: '+m.join(', '):'';}
+  if(d.gps)onGps(d.gps);
+}
+function onImu(){
+  const r=imu.roll!=null?imu.roll-zero.roll:null, p=imu.pitch!=null?imu.pitch-zero.pitch:null;
+  $('iRoll').textContent=fx(r,1)+'°';$('iPitch').textContent=fx(p,1)+'°';
+  $('iHdg').textContent=imu.heading!=null?fx(imu.heading,0)+'°':'–';
+  $('iAx').textContent=fx(imu.af??imu.ax,2);$('iAy').textContent=fx(imu.al??imu.ay,2);$('iAz').textContent=fx(imu.au??imu.az,2);
+  $('iInfo').innerHTML=(imu.hz||0)+' Hz'+(imu.gyro?` · gyro ${fx(imu.gx,2)} ${fx(imu.gy,2)} ${fx(imu.gz,2)} rad/s`:' · bez gyroskopu')
+    +(imu.lux!=null?` · světlo ${imu.lux} lx`:'')+(imu.prox!=null?` · blízkost ${imu.near?'<b style="color:var(--warn)">BLÍZKO</b>':'volno'} (${imu.prox})`:'')+(imu.mount?` · montáž ${imu.mount}`:'')+((zero.roll||zero.pitch)?` · doladění nuly R ${fx(zero.roll,1)}° P ${fx(zero.pitch,1)}°`:'');
+  drawHorizon(r||0,p||0);drawCompass(imu.heading);drawGraph();
+}
+$('bZero').onclick=()=>{zero={roll:imu.roll||0,pitch:imu.pitch||0};LS.set('zero2',zero);toast('Doladění nuly uloženo (dvojklik = zrušit)')};
+$('bZero').ondblclick=()=>{zero={roll:0,pitch:0};LS.set('zero2',zero);toast('Doladění nuly zrušeno: nula = osa kamery')};
+try{localStorage.removeItem('maros.zero')}catch(e){}   // stará nula z verzí 1.0–1.3 (jiný výpočet) dělala horizont špatně
+
+function drawHorizon(roll,pitch){
+  const c=$('hor'),g=c.getContext('2d'),W=c.width,H=c.height,R=W/2-4;
+  g.clearRect(0,0,W,H);g.save();g.beginPath();g.arc(W/2,H/2,R,0,7);g.clip();
+  g.translate(W/2,H/2);g.rotate(-roll*Math.PI/180);
+  const ppd=R/45,off=pitch*ppd;
+  g.fillStyle='#0d3a66';g.fillRect(-W,-H*2+off,W*2,H*2);
+  g.fillStyle='#4a3020';g.fillRect(-W,off,W*2,H*2);
+  g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.moveTo(-W,off);g.lineTo(W,off);g.stroke();
+  g.lineWidth=1;g.fillStyle='#fff';g.font='10px monospace';g.textAlign='left';
+  for(let a=-60;a<=60;a+=10){if(!a)continue;const y=off-a*ppd,w=a%20?14:26;
+    g.beginPath();g.moveTo(-w,y);g.lineTo(w,y);g.stroke();if(!(a%20))g.fillText(a,w+4,y+3)}
+  g.restore();
+  g.strokeStyle='#ffb300';g.lineWidth=3;g.beginPath();
+  g.moveTo(W/2-46,H/2);g.lineTo(W/2-14,H/2);g.lineTo(W/2,H/2+10);g.lineTo(W/2+14,H/2);g.lineTo(W/2+46,H/2);g.stroke();
+  g.strokeStyle='#2a333c';g.lineWidth=2;g.beginPath();g.arc(W/2,H/2,R,0,7);g.stroke();
+  // roll scale
+  g.save();g.translate(W/2,H/2);g.rotate(-roll*Math.PI/180);g.fillStyle='#ffb300';
+  g.beginPath();g.moveTo(0,-R+2);g.lineTo(-6,-R+12);g.lineTo(6,-R+12);g.fill();g.restore();
+}
+function drawCompass(h){
+  const c=$('cmp'),g=c.getContext('2d'),W=c.width,R=W/2-6;
+  g.clearRect(0,0,W,W);g.save();g.translate(W/2,W/2);
+  g.strokeStyle='#2a333c';g.lineWidth=2;g.beginPath();g.arc(0,0,R,0,7);g.stroke();
+  g.rotate(-(h||0)*Math.PI/180);
+  g.fillStyle='#8a949e';g.font='bold 12px system-ui';g.textAlign='center';g.textBaseline='middle';
+  ['S','V','J','Z'].forEach((t,i)=>{g.save();g.rotate(i*Math.PI/2);g.fillStyle=i?'#8a949e':'#ef5350';g.fillText(t,0,-R+12);g.restore()});
+  for(let a=0;a<360;a+=30){g.save();g.rotate(a*Math.PI/180);g.fillStyle='#3a4550';g.fillRect(-1,-R,2,a%90?5:0);g.restore()}
+  g.restore();
+  g.fillStyle='#4fc3f7';g.beginPath();g.moveTo(W/2,W/2-R+18);g.lineTo(W/2-7,W/2);g.lineTo(W/2+7,W/2);g.fill();
+  g.fillStyle='#e6e9ec';g.font='bold 15px monospace';g.textAlign='center';g.fillText(h==null?'––':Math.round(h)+'°',W/2,W/2+22);
+}
+function drawGraph(){
+  const c=$('graph'),g=c.getContext('2d'),W=c.width,H=c.height;
+  g.clearRect(0,0,W,H);g.strokeStyle='#1f262e';g.beginPath();g.moveTo(0,H/2);g.lineTo(W,H/2);g.stroke();
+  const col=['#ef5350','#66bb6a','#4fc3f7'],sc=H/2/15;
+  for(let k=0;k<3;k++){g.strokeStyle=col[k];g.lineWidth=1.5;g.beginPath();
+    hist.forEach((v,i)=>{const x=i*W/149,y=H/2-(v[k]||0)*sc;i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke()}
+  g.fillStyle='#8a949e';g.font='11px monospace';g.fillText('vpřed (červená)  vlevo (zelená)  nahoru (modrá)  ±15 m/s²  ·  15 s',6,12);
+}
+setInterval(()=>{if(curTab==='live')onImu()},100);
+
+/* ------------------------------------------------ LiDAR (LiDAR Bridge po Wi-Fi, UDP 4213) */
+const LR=[0,1,2,4,8,12];   // 0 = auto
+function lidColor(m){return m<0.35?'#ef5350':m<0.9?'#ffb300':'#66bb6a'}
+function autoRange(r){const v=r.filter(x=>x>0).sort((a,b)=>a-b);if(!v.length)return 4;const p=v[Math.floor(v.length*0.9)]/1000;for(const k of [1,2,4,8,12])if(p<=k)return k;return 12}
+function drawRadar(c,l,rangeM,compact){
+  const g=c.getContext('2d'),W=c.width,cx=W/2,cy=W/2,R=W/2-(compact?4:10);g.clearRect(0,0,W,W);
+  g.fillStyle=compact?'rgba(5,8,12,.45)':'#050607';g.beginPath();g.arc(cx,cy,R,0,7);g.fill();
+  g.strokeStyle='rgba(138,148,158,.45)';g.lineWidth=1;
+  for(let i=1;i<=4;i++){g.beginPath();g.arc(cx,cy,R*i/4,0,7);g.stroke()}
+  g.beginPath();g.moveTo(cx,cy-R);g.lineTo(cx,cy+R);g.moveTo(cx-R,cy);g.lineTo(cx+R,cy);g.stroke();
+  if(!compact){g.fillStyle='#8a949e';g.font='11px monospace';for(let i=1;i<=4;i++)g.fillText((rangeM*i/4).toFixed(rangeM<4?1:0)+' m',cx+3,cy-R*i/4+12)}
+  const k=R/rangeM,ps=compact?2:3;
+  if(l&&l.r){for(let a=0;a<360;a++){const mm=l.r[a];if(!mm)continue;const d=mm/1000;if(d>rangeM)continue;const rad=a*Math.PI/180;
+    const x=cx+Math.sin(rad)*d*k,y=cy-Math.cos(rad)*d*k;g.fillStyle=lidColor(d);g.fillRect(x-ps/2,y-ps/2,ps,ps)}}
+  g.fillStyle='#e6e9ec';g.beginPath();g.moveTo(cx,cy-8);g.lineTo(cx-5,cy+5);g.lineTo(cx+5,cy+5);g.fill();   // robot, vpred nahoru
+  if(compact&&l){g.font='bold 12px monospace';g.textAlign='center';g.fillStyle=l.frontMm&&l.frontMm<350?'#ef5350':'#e6e9ec';
+    g.fillText(l.frontMm?(l.frontMm/1000).toFixed(2)+' m':'-- m',cx,W-6);g.textAlign='left'}
+}
+function onLidar(){
+  const fresh=lid&&Date.now()-lidT<2000,ov=$('radOv');
+  ov.style.display=fresh?'block':'none';
+  if(fresh)drawRadar(ov,lid,4,true);
+  const rng=LR[lRange]||autoRange(lid&&lid.r?lid.r:[]);
+  drawRadar($('lidarBig'),fresh?lid:null,rng,false);
+  $('bLRange').textContent='dosah: '+(LR[lRange]?LR[lRange]+' m':'auto ('+rng+' m)');
+  if(lid)$('lInfo').innerHTML=(fresh?'':'<b style="color:var(--warn)">bez nových dat</b> · ')+
+    `vpřed ${lid.frontMm?(lid.frontMm/1000).toFixed(2)+' m':'--'} · nejblíž ${lid.minMm?(lid.minMm/1000).toFixed(2)+' m':'--'} · ${lid.valid} bodů · ${lid.rpm} ot/min · ${lid.hz} Hz · bridge ${lid.from}`;
+}
+$('bLRange').onclick=()=>{lRange=(lRange+1)%LR.length;LS.set('lrange',lRange);onLidar()};
+setInterval(()=>{if(curTab==='live')onLidar()},200);
+
+/* ------------------------------------------------ Pan-Tilt hlava (C8/C9 po Wi-Fi, UDP 4214/4215) */
+const pt={drag:false,pan:0,tilt:0,lastSend:0};
+function hdFresh(){return hd&&hd.ageMs>=0&&hd.ageMs<1500}
+function onHead(){
+  const f=hdFresh(),c=hd.cmd||{};
+  $('ptServo').classList.toggle('on',!!c.servo);$('ptScan').classList.toggle('on',!!c.scan);$('ptTrack').classList.toggle('on',!!c.track);
+  $('ptServo').textContent=c.servo?'Serva ZAP':'Serva VYP';
+  $('ptWho').textContent=!f?'':(c.servo&&c.mine?'řídí tento modul':(c.servo?'čeká na potvrzení…':'řídí kokpit / nikdo'));
+  $('hdOv').textContent=f?`HLAVA P ${fx(hd.pan,0)}° T ${fx(hd.tilt,0)}°`+(hd.tofMm!=null?` · ToF ${(hd.tofMm/1000).toFixed(2)} m`:'')+` · R1 ${(hd.radar1||[]).length} R2 ${(hd.radar2||[]).length}`+(hd.failsafe?' · FAILSAFE':''):'';
+  if(!f){$('ptInfo').textContent=hd.ageMs<0?'Čekám na Pan-Tilt hlavu… (stejná Wi-Fi; hlava se k modulu připojí sama podle jeho beaconu)':'Hlava neodpovídá ('+Math.round(hd.ageMs/1000)+' s)';}
+  else{$('ptInfo').innerHTML=`PAN ${fx(hd.pan,1)}° · TILT ${fx(hd.tilt,1)}° · ToF ${hd.tofMm!=null?(hd.tofMm/1000).toFixed(2)+' m':'--'}`+
+    (hd.imuOk?` · IMU R ${fx(hd.roll,1)}° P ${fx(hd.pitch,1)}° Y ${fx(hd.yaw,0)}°`:'')+(hd.hPa?` · ${hd.hPa} hPa ${fx(hd.tempC,1)} °C`:'')+
+    `<br>radar LD2451: ${(hd.radar1||[]).map(t=>`${t.ang}° ${t.m} m ${t.kmh} km/h`).join(', ')||'nic'}${hd.alarm?' <b style="color:var(--bad)">ALARM</b>':''} · LD2461: ${(hd.radar2||[]).length} cílů`+
+    `${hd.failsafe?' · <b style="color:var(--warn)">FAILSAFE</b>':''} · hlava ${hd.from}`}
+  drawPad();drawPtRadar();
+}
+function drawPad(){
+  const c=$('ptPad'),g=c.getContext('2d'),W=c.width,H=c.height;g.clearRect(0,0,W,H);
+  g.strokeStyle='#1f262e';for(let a=-90;a<=90;a+=30){const x=W/2+a/90*(W/2-10);g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke()}
+  for(let a=-45;a<=45;a+=15){const y=H/2-a/45*(H/2-10);g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke()}
+  g.strokeStyle='#3a4550';g.beginPath();g.moveTo(W/2,0);g.lineTo(W/2,H);g.moveTo(0,H/2);g.lineTo(W,H/2);g.stroke();
+  g.fillStyle='#8a949e';g.font='11px monospace';g.fillText('PAN ±90°  ·  TILT ±45°  ·  táhni',6,14);
+  const xy=(p,t)=>[W/2+p/90*(W/2-10),H/2-t/45*(H/2-10)];
+  const c2=hd&&hd.cmd;if(c2&&c2.servo){const [x,y]=xy(pt.drag?pt.pan:c2.pan,pt.drag?pt.tilt:c2.tilt);g.strokeStyle='#ffb300';g.lineWidth=2;g.beginPath();g.arc(x,y,10,0,7);g.stroke();g.lineWidth=1}
+  if(hdFresh()){const [x,y]=xy(hd.pan,hd.tilt);g.fillStyle='#4fc3f7';g.beginPath();g.arc(x,y,6,0,7);g.fill()}
+}
+function drawPtRadar(){       // LD2461 cile (x,y v m) pred hlavou, natocene podle PAN; LD2451 jako paprsky (uhel, vzdalenost do 6 m oriznuta)
+  const c=$('ptRad'),g=c.getContext('2d'),W=c.width,H=c.height,cx=W/2,cy=H-8,R=H-16,rng=6,k=R/rng;g.clearRect(0,0,W,H);
+  g.strokeStyle='#1f262e';for(let i=1;i<=3;i++){g.beginPath();g.arc(cx,cy,R*i/3,Math.PI,2*Math.PI);g.stroke()}
+  g.fillStyle='#8a949e';g.font='11px monospace';g.fillText('radary hlavy · 2 / 4 / 6 m · vpřed nahoru',6,14);
+  if(!hdFresh())return;
+  const pan=(hd.pan||0)*Math.PI/180;
+  g.strokeStyle='rgba(79,195,247,.6)';g.beginPath();g.moveTo(cx,cy);g.lineTo(cx+Math.sin(pan)*R,cy-Math.cos(pan)*R);g.stroke();
+  (hd.radar2||[]).forEach(t=>{const a=pan+Math.atan2(t.x,t.y),d=Math.hypot(t.x,t.y);if(d>rng)return;g.fillStyle='#66bb6a';g.beginPath();g.arc(cx+Math.sin(a)*d*k,cy-Math.cos(a)*d*k,5,0,7);g.fill()});
+  (hd.radar1||[]).forEach(t=>{const a=pan+t.ang*Math.PI/180,d=Math.min(t.m,rng);g.fillStyle=hd.alarm?'#ef5350':'#ffb300';g.beginPath();g.arc(cx+Math.sin(a)*d*k,cy-Math.cos(a)*d*k,4,0,7);g.fill();
+    g.fillText(t.m+' m',cx+Math.sin(a)*d*k+6,cy-Math.cos(a)*d*k)});
+  if(hd.tofMm!=null){const d=Math.min(hd.tofMm/1000,rng);g.fillStyle='#e6e9ec';g.beginPath();g.arc(cx+Math.sin(pan)*d*k,cy-Math.cos(pan)*d*k,3,0,7);g.fill()}
+}
+function headCmd(o){post('/api/head',o).then(h=>{hd=Object.assign(hd||{},h);onHead()}).catch(e=>toast('Hlava: '+e.message,true))}
+$('ptServo').onclick=()=>headCmd({servo:hd&&hd.cmd&&hd.cmd.servo?0:1});
+$('ptScan').onclick=()=>headCmd({scan:hd&&hd.cmd&&hd.cmd.scan?0:1});
+$('ptTrack').onclick=()=>headCmd({track:hd&&hd.cmd&&hd.cmd.track?0:1});
+$('ptCenter').onclick=()=>headCmd({center:1});
+(function(){const c=$('ptPad');
+  const set=e=>{const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+    pt.pan=Math.max(-90,Math.min(90,(x-0.5)*2*90*(c.width/(c.width-20))));pt.tilt=Math.max(-45,Math.min(45,(0.5-y)*2*45*(c.height/(c.height-20))));drawPad();
+    const now=Date.now();if(now-pt.lastSend>120){pt.lastSend=now;post('/api/head',{pan:pt.pan.toFixed(1),tilt:pt.tilt.toFixed(1)}).then(h=>{hd=Object.assign(hd||{},h)}).catch(()=>{})}};
+  c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);pt.drag=true;set(e)};
+  c.onpointermove=e=>{if(pt.drag)set(e)};
+  c.onpointerup=c.onpointercancel=e=>{if(!pt.drag)return;pt.drag=false;post('/api/head',{pan:pt.pan.toFixed(1),tilt:pt.tilt.toFixed(1)}).catch(()=>{});drawPad()};
+  drawPad();drawPtRadar();
+})();
+
+/* ------------------------------------------------ Mapa: modul, operátor, IMU, LiDAR, ToF, radary */
+setInterval(()=>{try{tilePrune()}catch(e){}},10000);
+const TZ=19,MZMIN=TZ-2;   // dlazdice jen v nejvyssim rozliseni (z19), oddaleni/priblizeni = zmenseni/zvetseni
+const MP={otrack:[],movedAt:0,z:Math.max(MZMIN,LS.get('mzoom',21)),pend:0,done:0,fail:0,saved:0,store:null,c:null,follow:LS.get('mfollow',true),scale:40,off:[0,0],track:[],tiles:{},drag:null};
+const R2D=180/Math.PI,D2R=Math.PI/180;
+function wpx(lat,lon,z){const n=256*Math.pow(2,z),s=Math.sin(lat*D2R);return[(lon+180)/360*n,(0.5-Math.log((1+s)/(1-s))/(4*Math.PI))*n]}
+function wll(x,y,z){const n=256*Math.pow(2,z),lon=x/n*360-180,m=Math.PI*(1-2*y/n);return[R2D*Math.atan(Math.sinh(m)),lon]}
+function hav(a,b,c,d){const R=6371000,p1=a*D2R,p2=c*D2R,dp=(c-a)*D2R,dl=(d-b)*D2R,h=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function brg(a,b,c,d){const p1=a*D2R,p2=c*D2R,dl=(d-b)*D2R;return (Math.atan2(Math.sin(dl)*Math.cos(p2),Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl))*R2D+360)%360}
+function mapTrack(gp){if(!gp.fix)return;const t=MP.track,l=t[t.length-1];if(!l||hav(l[0],l[1],gp.lat,gp.lon)>1){t.push([gp.lat,gp.lon]);MP.movedAt=Date.now();if(t.length>5000)t.shift()}}
+// dlazdice: poradi podle priority (nejdriv kolem robota a ve smeru jizdy), nejvys 6 naraz.
+// Online primo z internetu (na pozadi se ulozi i do modulu), bez internetu z mezipameti modulu (SD karta).
+let mapRaf=0;function mapSoon(){if(mapRaf||(curTab!=='map'&&curTab!=='live'))return;mapRaf=requestAnimationFrame(()=>{mapRaf=0;if(curTab==='map')drawMap();else drawMap($('miniMap'),true)})}   // nejvys 1 prekresleni za snimek
+const TQ={act:0,max:6,offUntil:0,nf:0,up:[],upAct:0};
+function tileImg(z,x,y,prio){const n=1<<z;if(y<0||y>=n)return {bad:true};x=((x%n)+n)%n;const k=z+'/'+x+'/'+y,now=Date.now();let t=MP.tiles[k];
+  if(t){t.want=now;if(!t.start&&prio<t.prio)t.prio=prio;return t}
+  t=new Image();t.z=z;t.x=x;t.y=y;t.prio=prio||0;t.want=now;MP.tiles[k]=t;if(MP.pend===0){MP.done=0;MP.fail=0}MP.pend++;setTimeout(tPump,0);return t}
+function tPump(){const now=Date.now();while(TQ.act<TQ.max){let best=null;
+  for(const k in MP.tiles){const t=MP.tiles[k];if(t.start||t.fin)continue;if(now-t.want>2000){delete MP.tiles[k];MP.pend--;continue}if(!best||t.prio<best.prio)best=t}
+  if(!best)return;best.start=1;TQ.act++;best.onload=function(){if(this.src.startsWith('blob:'))URL.revokeObjectURL(this.src);tFin(this,true)};best.onerror=function(){tNext(this)};tNext(best)}}
+function tFin(t,ok){if(t.fin)return;t.fin=1;TQ.act--;MP.pend--;MP.done++;if(!ok){MP.fail++;t.bad=true}mapSoon();tPump()}
+function tNext(t){const q=`s=osm&z=${t.z}&x=${t.x}&y=${t.y}`,on=navigator.onLine!==false&&Date.now()>TQ.offUntil;
+  if(!t.tn&&(on||t.tm)){t.tn=1;fetch(`https://tile.openstreetmap.org/${t.z}/${t.x}/${t.y}.png`).then(r=>{if(!r.ok)throw 0;return r.blob()})
+    .then(b=>{TQ.nf=0;TQ.offUntil=0;t.src=URL.createObjectURL(b);tUp(q,b)}).catch(()=>{if(++TQ.nf>=3)TQ.offUntil=Date.now()+30000;tNext(t)});return}
+  if(!t.tm){t.tm=1;t.src='/tiles?'+q;return}
+  tFin(t,false)}
+function tUp(q,b){TQ.up.push([q,b]);if(TQ.up.length>200)TQ.up.shift();tUpPump()}
+function tUpPump(){while(TQ.upAct<2&&TQ.up.length){const [q,b]=TQ.up.shift();TQ.upAct++;
+  fetch('/api/tile?'+q,{method:'POST',body:b}).then(r=>r.json()).then(j=>{if(j.ok)MP.saved++}).catch(()=>{}).finally(()=>{TQ.upAct--;tUpPump()})}}
+function tilePrune(){const ks=Object.keys(MP.tiles);if(ks.length<1500)return;for(const k of ks.slice(0,ks.length-1000)){const t=MP.tiles[k];if(t.fin)delete MP.tiles[k]}}
+// trasy zaznamenane v modulu (robot i operator, i z doby, kdy mapa nebyla otevrena)
+async function loadTracks(){try{const t=await api('/api/track');const m=a=>(a||[]).map(p=>[p[0],p[1]]);
+  if((t.robot||[]).length>=MP.track.length)MP.track=m(t.robot);if((t.operator||[]).length>=MP.otrack.length)MP.otrack=m(t.operator);mapSoon()}catch(e){}}
+function oprTrack(o){if(!o||o.lat==null)return;const t=MP.otrack,l=t[t.length-1];if(!l||hav(l[0],l[1],o.lat,o.lon)>2){t.push([o.lat,o.lon]);if(t.length>5000)t.shift()}}
+function travelVec(hdg){let h=hdg;const t=MP.track;if(t.length>=2&&Date.now()-MP.movedAt<10000){const a=t[t.length-2],b=t[t.length-1];h=brg(a[0],a[1],b[0],b[1])}return h==null?null:[Math.sin(h*D2R),-Math.cos(h*D2R)]}
+function robotHdg(){if(imu&&imu.heading!=null)return {h:imu.heading,src:'IMU modulu'};if(chas&&chas.imu&&chas.ageMs<1500)return {h:chas.hdg,src:'IMU podvozku'};return {h:0,src:'neznámý (vpřed = nahoru)'}}
+function drawMap(cv,mini){   // mini = nahled na hlavni obrazovce (vzdy sleduje modul, bez tabulky)
+  const c=cv||$('mapC'),dpr=window.devicePixelRatio||1,W=Math.round(c.clientWidth*dpr),H=Math.round(c.clientHeight*dpr);if(!W||!H)return;
+  if(c.width!==W||c.height!==H){c.width=W;c.height=H}
+  const g=c.getContext('2d');g.setTransform(1,0,0,1,0,0);g.fillStyle='#050607';g.fillRect(0,0,W,H);
+  const fix=gpsL&&gpsL.fix,{h:hdg,src:hsrc}=robotHdg(),hr=hdg*D2R;let k,rx,ry,toS=null,mode;
+  if(fix){
+    const z=MP.z,[mx,my]=wpx(gpsL.lat,gpsL.lon,z);if(!mini&&(MP.follow||!MP.c))MP.c=[mx,my];const C=mini?[mx,my]:MP.c;
+    const ox=C[0]-W/2,oy=C[1]-H/2;toS=(la,lo)=>{const p=wpx(la,lo,z);return[p[0]-ox,p[1]-oy]};
+    [rx,ry]=toS(gpsL.lat,gpsL.lon);k=1/(156543.03392*Math.cos(gpsL.lat*D2R)/Math.pow(2,z));
+    if($('mTiles').checked){const zt=TZ,f=Math.pow(2,z-zt),ts=256*f,x0=Math.floor(ox/ts),y0=Math.floor(oy/ts);
+      const tv=travelVec(hdg),fx0=rx,fy0=ry;   // poradi: od robota, ve smeru jizdy dvakrat driv
+      for(let tx=x0;tx*ts<ox+W;tx++)for(let ty=y0;ty*ts<oy+H;ty++){const cx=(tx+.5)*ts-ox-fx0,cy=(ty+.5)*ts-oy-fy0,dd=Math.hypot(cx,cy),pr=dd*(1-(dd>1&&tv?0.5*(cx*tv[0]+cy*tv[1])/dd:0));const im=tileImg(zt,tx,ty,pr);if(im.complete&&!im.bad&&im.naturalWidth)g.drawImage(im,tx*ts-ox,ty*ts-oy,ts+1,ts+1)}
+      g.fillStyle='rgba(0,0,0,.35)';g.fillRect(0,0,W,H)}
+    mode=`GPS · zoom ${MP.z.toFixed(1)} · ${(1/k).toFixed(2)} m/px`;
+  }else{k=MP.scale*dpr;rx=W/2+MP.off[0];ry=H/2+MP.off[1];mode='bez GPS fixu: místní mřížka, sever nahoře podle IMU';}
+  // mrizka 1 m (vzdy, jemna)
+  const step=k>=400*dpr?0.1:(k>=80*dpr?0.5:(k>=8?1:(k>=2?5:(k>=0.5?20:100))));g.strokeStyle='rgba(138,148,158,.12)';g.lineWidth=1;
+  for(let x=((rx%(step*k))+step*k)%(step*k);x<W;x+=step*k){g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke()}
+  for(let y=((ry%(step*k))+step*k)%(step*k);y<H;y+=step*k){g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke()}
+  const loc=(fwd,right)=>{const e=fwd*Math.sin(hr)+right*Math.cos(hr),n=fwd*Math.cos(hr)-right*Math.sin(hr);return[rx+e*k,ry-n*k]};
+  const ray=(angDeg,m)=>loc(m*Math.cos(angDeg*D2R),m*Math.sin(angDeg*D2R));
+  // stopa
+  const trk=(pts,col,w,dash)=>{if(pts.length<2)return;g.lineJoin='round';g.lineCap='round';g.beginPath();pts.forEach((p,i)=>{const [x,y]=toS(p[0],p[1]);i?g.lineTo(x,y):g.moveTo(x,y)});
+    g.setLineDash([]);g.strokeStyle='rgba(0,0,0,.6)';g.lineWidth=(w+2.5)*dpr;g.stroke();g.strokeStyle=col;g.lineWidth=w*dpr;g.setLineDash(dash?[8*dpr,5*dpr]:[]);g.stroke();g.setLineDash([]);
+    const [sx,sy]=toS(pts[0][0],pts[0][1]);g.fillStyle=col;g.beginPath();g.arc(sx,sy,4*dpr,0,7);g.fill()};
+  if(fix){trk(MP.otrack,'#4fc3f7',2.5,true);trk(MP.track,'#ffb300',3.5,false)}   // trasy: operator modre, robot oranzove
+  // operator
+  const opOk=opr&&opr.ageMs<15000;
+  if(fix&&opOk){const [ox2,oy2]=toS(opr.lat,opr.lon);
+    if(opr.acc){g.fillStyle='rgba(79,195,247,.12)';g.beginPath();g.arc(ox2,oy2,Math.max(4,opr.acc*k),0,7);g.fill()}
+    g.setLineDash([6*dpr,6*dpr]);g.strokeStyle='rgba(79,195,247,.7)';g.lineWidth=1.5*dpr;g.beginPath();g.moveTo(ox2,oy2);g.lineTo(rx,ry);g.stroke();g.setLineDash([]);
+    g.fillStyle='#4fc3f7';g.beginPath();g.arc(ox2,oy2,7*dpr,0,7);g.fill();g.strokeStyle='#fff';g.lineWidth=2*dpr;g.stroke();
+    g.fillStyle='#e6e9ec';g.font=`${12*dpr}px monospace`;g.fillText(`${opr.name||'operátor'} · ${hav(opr.lat,opr.lon,gpsL.lat,gpsL.lon).toFixed(1)} m`,ox2+10*dpr,oy2-8*dpr)}
+  // LiDAR
+  if(lid&&lid.r&&Date.now()-lidT<2000){const ps=Math.max(2,1.5*dpr);for(let a=0;a<360;a++){const mm=lid.r[a];if(!mm)continue;const m=mm/1000,[x,y]=ray(a,m);g.fillStyle=lidColor(m);g.fillRect(x-ps/2,y-ps/2,ps,ps)}}
+  // ToF podvozku
+  if(chas&&chas.ageMs<1500&&chas.tofMm>=0){const m=chas.tofMm/1000,[x0,y0]=loc(0,0),[x,y]=ray(chas.tofAz||0,m);g.strokeStyle='#ffb300';g.lineWidth=2*dpr;g.beginPath();g.moveTo(x0,y0);g.lineTo(x,y);g.stroke();
+    g.fillStyle='#ffb300';g.beginPath();g.arc(x,y,4*dpr,0,7);g.fill();g.font=`${11*dpr}px monospace`;g.fillText(`ToF podv. ${m.toFixed(2)} m`,x+6*dpr,y+14*dpr)}
+  // Pan-Tilt hlava: smer, ToF, radary
+  if(hdFresh()){const pan=hd.pan||0,[x0,y0]=loc(0,0),[xe,ye]=ray(pan,hd.tofMm!=null?hd.tofMm/1000:3);
+    g.strokeStyle='rgba(79,195,247,.8)';g.lineWidth=1.5*dpr;g.beginPath();g.moveTo(x0,y0);g.lineTo(xe,ye);g.stroke();
+    if(hd.tofMm!=null){g.fillStyle='#e6e9ec';g.beginPath();g.arc(xe,ye,4*dpr,0,7);g.fill();g.font=`${11*dpr}px monospace`;g.fillText(`ToF hlavy ${(hd.tofMm/1000).toFixed(2)} m`,xe+6*dpr,ye-6*dpr)}
+    (hd.radar2||[]).forEach(t=>{const [x,y]=ray(pan+Math.atan2(t.x,t.y)*R2D,Math.hypot(t.x,t.y));g.fillStyle='#66bb6a';g.beginPath();g.arc(x,y,5*dpr,0,7);g.fill()});
+    (hd.radar1||[]).forEach(t=>{const [x,y]=ray(pan+t.ang,t.m);g.fillStyle=hd.alarm?'#ef5350':'#ffb300';g.beginPath();g.arc(x,y,5*dpr,0,7);g.fill()})}
+  // robot: zaber kamery (60 st.) a sipka podle kurzu
+  g.fillStyle='rgba(79,195,247,.12)';g.beginPath();g.moveTo(rx,ry);const [a1x,a1y]=ray(-30,4),[a2x,a2y]=ray(30,4);g.lineTo(a1x,a1y);g.lineTo(a2x,a2y);g.closePath();g.fill();
+  g.save();g.translate(rx,ry);g.rotate(hr);g.strokeStyle='rgba(230,233,236,.85)';g.lineWidth=2*dpr;g.beginPath();g.moveTo(0,0);g.lineTo(0,-40*dpr);g.stroke();g.fillStyle='#e6e9ec';g.strokeStyle='#000';g.beginPath();g.moveTo(0,-20*dpr);g.lineTo(-13*dpr,14*dpr);g.lineTo(0,7*dpr);g.lineTo(13*dpr,14*dpr);g.closePath();g.stroke();g.fill();g.restore();
+  // meritko + sever
+  const sm=[0.1,0.2,0.5,1,2,5,10,20,50,100,200,500].find(v=>v*k>60*dpr)||1000;g.fillStyle='#e6e9ec';g.fillRect(12*dpr,H-18*dpr,sm*k,3*dpr);g.font=`${11*dpr}px monospace`;g.fillText(sm<1?Math.round(sm*100)+' cm':sm+' m',12*dpr,H-24*dpr);
+  g.fillText('S ▲',W-34*dpr,20*dpr);if(fix&&$('mTiles').checked){g.fillStyle='#8a949e';g.fillText('© OpenStreetMap',W-120*dpr,H-8*dpr)}
+  if(!mini&&fix&&$('mTiles').checked&&MP.pend>0){const tot=MP.done+MP.pend,bw=Math.min(W*0.5,360*dpr),bx=(W-bw)/2,by=H-28*dpr;
+    g.fillStyle='rgba(0,0,0,.6)';g.fillRect(bx-6*dpr,by-18*dpr,bw+12*dpr,30*dpr);g.fillStyle='#263038';g.fillRect(bx,by,bw,6*dpr);g.fillStyle='#4fc3f7';g.fillRect(bx,by,bw*MP.done/tot,6*dpr);
+    g.fillStyle='#fff';g.font=(12*dpr)+'px monospace';g.fillText(`Stahuji mapu ${MP.done}/${tot}`,bx,by-5*dpr)}
+  if(!mini){const su=gpsL?gpsL.satsUsed:null,so=opr&&opr.sats!=null?opr.sats:null,col=n=>n==null?'#8a949e':n>=6?'#66bb6a':n>=4?'#ffb300':'#ef5350';
+   g.font=(12*dpr)+'px monospace';const items=[['Modul',su,gpsL&&gpsL.satsSeen],['Operátor',so,opr&&opr.satsSeen]];let yy=10*dpr;
+   for(const [w,u,v] of items){const t=`${w} ${u==null?'–':u+'/'+(v??'?')} sat`,tw=g.measureText(t).width;g.fillStyle='rgba(16,24,32,.75)';g.fillRect(8*dpr,yy,tw+30*dpr,20*dpr);
+     g.fillStyle=col(u);g.beginPath();g.arc(18*dpr,yy+10*dpr,5*dpr,0,7);g.fill();g.fillStyle='#e6e9ec';g.fillText(t,28*dpr,yy+14*dpr);yy+=24*dpr}}
+  if(mini){const su=gpsL?gpsL.satsUsed:null,lab='MAPA'+(su!=null?'  '+su+' sat':'');g.font=(11*dpr)+'px monospace';g.fillStyle='rgba(0,0,0,.6)';g.fillRect(0,0,g.measureText(lab).width+12*dpr,16*dpr);g.fillStyle='#e6e9ec';g.fillText(lab,6*dpr,12*dpr);return}
+  $('mMode').textContent=mode;
+  // tabulka
+  const rows=[['Modul',fix?`${gpsL.lat.toFixed(6)} ${gpsL.lon.toFixed(6)} ±${fx(gpsL.acc,0)} m`:'bez GPS fixu'],['Kurz robota',`${fx(hdg,0)}° (${hsrc})`],
+    ['IMU modulu',imu&&imu.roll!=null?`náklon ${fx(imu.roll-zero.roll,1)}°, klopení ${fx(imu.pitch-zero.pitch,1)}°`:'–']];
+  if(chas&&chas.ageMs<1500)rows.push(['Podvozek',`${chas.name}${chas.imu?` · kurz ${fx(chas.hdg,0)}° R ${fx(chas.roll,1)}° P ${fx(chas.pitch,1)}°`:''}`],['ToF podvozku',chas.tofMm>=0?`${(chas.tofMm/1000).toFixed(2)} m (směr ${fx(chas.tofAz,0)}°)`:'–']);
+  if(hdFresh())rows.push(['ToF hlavy',hd.tofMm!=null?`${(hd.tofMm/1000).toFixed(2)} m (PAN ${fx(hd.pan,0)}°)`:'–'],['Radary hlavy',`LD2451 ${(hd.radar1||[]).length} · LD2461 ${(hd.radar2||[]).length}`]);
+  if(lid&&Date.now()-lidT<2000)rows.push(['LiDAR',`vpřed ${lid.frontMm?(lid.frontMm/1000).toFixed(2)+' m':'--'} · ${lid.valid} bodů`]);
+  {const ra=gpsL&&gpsL.altMsl!=null?gpsL.altMsl:null,oa=opr&&opr.alt!=null?opr.alt:null;
+   rows.push(['Nadmořská výška',`modul ${ra!=null?fx(ra,0)+' m':(gpsL&&gpsL.alt!=null?'GPS '+fx(gpsL.alt,0)+' m (elipsoid)':'–')} · operátor ${oa!=null?fx(oa,0)+' m':'–'}`+
+     (ra!=null&&oa!=null&&fix&&opOk?` · výškově ${(ra-oa>=0?'+':'')+fx(ra-oa,0)} m · 3D ${Math.hypot(hav(opr.lat,opr.lon,gpsL.lat,gpsL.lon),ra-oa).toFixed(1)} m`:'')])}
+  const sc=n=>n==null?'–':n;
+  if(gpsL&&gpsL.kfInfo){const KS={gps:'GPS',still:'stojí (IMU)',coast:'bez signálu – odhad',lost:'bez signálu',init:'start'};
+   rows.push(['Filtr polohy',`Kalman: ${KS[gpsL.kf]||gpsL.kf} · ${gpsL.kfInfo.replace(/^\S+ · /,'')}`+(gpsL.raw?` · surový fix ±${fx(gpsL.raw.acc,0)} m, ${fix?hav(gpsL.raw.lat,gpsL.raw.lon,gpsL.lat,gpsL.lon).toFixed(1):'–'} m od filtru`:'')])}
+  rows.push(['Satelity',`modul ${gpsL?sc(gpsL.satsUsed)+'/'+sc(gpsL.satsSeen):'–'} · operátor ${opr&&opr.sats!=null?opr.sats+'/'+sc(opr.satsSeen):'–'} (použité/viditelné)`]);
+  rows.push(['Operátor',opOk?(fix?`${hav(opr.lat,opr.lon,gpsL.lat,gpsL.lon).toFixed(1)} m, azimut ${brg(gpsL.lat,gpsL.lon,opr.lat,opr.lon).toFixed(0)}° od modulu · ${opr.name}`:`${opr.lat.toFixed(6)} ${opr.lon.toFixed(6)}`):'neposílá polohu']);
+  const st=MP.store;
+  rows.push(['Mapa',`z${TZ} (nejvyšší rozlišení) · ${MP.pend>0?`stahuji ${MP.done}/${MP.done+MP.pend}`:`načteno ${Object.keys(MP.tiles).length} dlaždic`}${MP.fail?` · ${MP.fail} nedostupných`:''} · do modulu uloženo ${MP.saved}`],
+    ['Mezipaměť modulu',st?`${st.count} dlaždic · ${fx(st.mb,1)} MB z ${st.maxMb} MB · volno na SD ${fmtSize(st.free)}`:'–']);
+  $('mInfo').innerHTML=rows.map(r=>`<tr><td class="muted">${r[0]}</td><td>${esc(String(r[1]))}</td></tr>`).join('');
+}
+(function(){const c=$('mapC');
+  const zoom=(d,cx,cy)=>{const fix=gpsL&&gpsL.fix;if(fix){const z0=MP.z,z1=Math.max(MZMIN,Math.min(25,z0+d));if(MP.c){const f=Math.pow(2,z1-z0);MP.c=[MP.c[0]*f,MP.c[1]*f]}MP.z=z1}else MP.scale=Math.max(2,Math.min(3000,MP.scale*Math.pow(2,d)));LS.set('mzoom',MP.z);drawMap()};
+  $('mZin').onclick=()=>zoom(1);$('mZout').onclick=()=>zoom(-1);
+  $('mFollow').classList.toggle('on',MP.follow);
+  $('mFollow').onclick=()=>{MP.follow=!MP.follow;LS.set('mfollow',MP.follow);MP.off=[0,0];$('mFollow').classList.toggle('on',MP.follow);drawMap()};
+  $('mFit').onclick=()=>{if(!(gpsL&&gpsL.fix&&opr))return toast('Potřebuji GPS modulu i polohu operátora',true);const d=Math.max(5,hav(opr.lat,opr.lon,gpsL.lat,gpsL.lon));
+    const W=c.clientWidth||600;MP.z=Math.max(MZMIN,Math.min(21,Math.log2(156543*Math.cos(gpsL.lat*D2R)*W*0.7/d)));MP.follow=false;$('mFollow').classList.remove('on');
+    const a=wpx(gpsL.lat,gpsL.lon,MP.z),b=wpx(opr.lat,opr.lon,MP.z);MP.c=[(a[0]+b[0])/2,(a[1]+b[1])/2];drawMap()};
+  $('mClear').onclick=()=>{MP.track=[];MP.otrack=[];api('/api/track',{clear:1},'POST').catch(()=>{});drawMap()};
+  loadTracks();
+  $('mTiles').onchange=drawMap;
+  setInterval(async()=>{if(curTab!=='map')return;try{MP.store=await api('/api/tiles')}catch(e){}},4000);
+  c.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY<0?0.5:-0.5)},{passive:false});
+  c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);MP.drag=[e.clientX,e.clientY]};
+  c.onpointermove=e=>{if(!MP.drag)return;const dpr=window.devicePixelRatio||1,dx=(e.clientX-MP.drag[0])*dpr,dy=(e.clientY-MP.drag[1])*dpr;MP.drag=[e.clientX,e.clientY];
+    if(MP.follow){MP.follow=false;$('mFollow').classList.remove('on')}if(gpsL&&gpsL.fix&&MP.c)MP.c=[MP.c[0]-dx,MP.c[1]-dy];else MP.off=[MP.off[0]+dx,MP.off[1]+dy];drawMap()};
+  c.onpointerup=c.onpointercancel=()=>{MP.drag=null};
+  setInterval(()=>{if(curTab==='map')drawMap();else if(curTab==='live')drawMap($('miniMap'),true)},250);
+  $('miniMap').onclick=()=>showTab('map');
+})();
+
+/* ------------------------------------------------ GPS */
+function onGps(gp){
+  gpsL=gp;mapTrack(gp);
+  $('gLat').textContent=gp.fix?gp.lat.toFixed(6):'–';$('gLon').textContent=gp.fix?gp.lon.toFixed(6):'–';
+  $('gAlt').textContent=fx(gp.alt,0);$('gSpd').textContent=fx(gp.kmh,1);$('gAcc').textContent=fx(gp.acc,0);
+  $('gSat').textContent=(gp.satsUsed||0)+'/'+(gp.satsSeen||0);
+  $('gInfo').textContent=!gp.enabled?'GPS je v telefonu vypnuté (Nastavení → Poloha)':gp.fix?`zdroj ${gp.provider} · stáří ${gp.ageS} s`+(gp.bearing!=null?` · směr ${gp.bearing}°`:''):'hledá satelity… (venku pod otevřeným nebem)';
+  const m=$('gMap');if(gp.fix){m.href=`https://www.openstreetmap.org/?mlat=${gp.lat}&mlon=${gp.lon}#map=18/${gp.lat}/${gp.lon}`;m.textContent='mapa ↗'}else m.textContent='';
+}
+
+/* ------------------------------------------------ camera */
+let streamOn=LS.get('streamOn',true),rot=LS.get('rot',0),mir=LS.get('mir',false),camInit=false;
+function updateStream(){
+  const want=streamOn&&curTab==='live'&&!document.hidden,img=$('cam');
+  if(want&&!img.dataset.on){img.dataset.on=1;img.src='/stream?fps='+$('cFps').value+'&t='+Date.now();$('camMsg').textContent='Spouštím kameru…'}
+  if(!want&&img.dataset.on){delete img.dataset.on;img.src='';img.removeAttribute('src');$('camMsg').textContent=streamOn?'Stream pozastaven (jiná záložka)':'Stream vypnut'}
+  $('bStream').textContent=streamOn?'⏸ Stream':'▶ Stream';$('bStream').classList.toggle('on',streamOn);
+}
+function restartStream(){const img=$('cam');delete img.dataset.on;img.src='';setTimeout(updateStream,600)}
+$('cam').onload=()=>{$('camMsg').textContent=''};
+$('cam').onerror=()=>{if($('cam').dataset.on){$('camMsg').textContent='Kamera nedostupná, zkouším znovu…';setTimeout(restartStream,2500)}};
+document.addEventListener('visibilitychange',updateStream);
+$('bStream').onclick=()=>{streamOn=!streamOn;LS.set('streamOn',streamOn);updateStream()};
+function applyView(){const img=$('cam');img.style.transform=`rotate(${rot}deg) scaleX(${mir?-1:1})`+(rot%180?' scale(.75)':'')}
+$('bRot').onclick=()=>{rot=(rot+90)%360;LS.set('rot',rot);applyView()};
+$('bMir').onclick=()=>{mir=!mir;LS.set('mir',mir);applyView();$('bMir').classList.toggle('on',mir)};
+$('bFull').onclick=()=>{const w=$('camwrap');document.fullscreenElement?document.exitFullscreen():w.requestFullscreen()};
+applyView();$('bMir').classList.toggle('on',mir);
+
+function onCam(c){
+  cam=c;
+  $('hCam').textContent=c.running?`${c.w}×${c.h} ${c.fps} fps`:'spí';
+  $('camOv').textContent=c.running?`${c.cameraLabel?c.cameraLabel+' · ':''}${c.w}×${c.h} · ${c.fps} fps${c.zoomRatio?' · '+c.zoomRatio+'×':''} · ${fmtSize(c.jpegBytes)}/snímek`:(c.starting?'Spouštím kameru…':'');
+  if(c.running&&$('camMsg').textContent.startsWith('Přepínám'))$('camMsg').textContent='';
+  $('camErr').textContent=c.error||'';
+  zoomUi(c);
+  $('bTorch').classList.toggle('on',!!c.torch);$('bTorch').disabled=c.running&&!c.hasFlash;
+  $('bTorch').textContent=c.torch?'💡 Světlo ZAP':'💡 Světlo';$('bTorch').title=c.running&&!c.hasFlash?'Tato kamera ani telefon nemá LED':(c.torchVia?'Svítí '+c.torchVia+' (otevřená kamera vlastní LED nemá)':'Přisvětlení zap/vyp (klávesa L)');
+  if(camInit!==(c.camera||true)&&c.sizes&&c.sizes.length&&c.running){   // znovu po prepnuti kamery
+    camInit=c.camera||true;if($('cCam').options.length&&c.camera)$('cCam').value=c.camera;
+    $('cSize').innerHTML=c.sizes.map(s=>`<option>${s}</option>`).join('');
+    $('cSize').value=c.w+'x'+c.h;
+    $('cFocus').innerHTML=(c.focusModes||[]).map(s=>`<option>${s}</option>`).join('');$('cFocus').value=c.focusMode;
+    $('cQ').value=c.quality;$('oQ').textContent=c.quality;
+    $('cFps').value=[5,10,15,20,30].includes(c.maxFps)?c.maxFps:15;
+
+    $('cExp').min=c.minExp;$('cExp').max=c.maxExp;$('cExp').value=c.exposure;$('oExp').textContent=c.exposure;$('wExp').style.display=c.maxExp>c.minExp?'':'none';
+  }
+}
+async function camSet(o,msg){try{const c=await post('/api/camera',o);onCam(c);if(msg)toast(msg)}catch(e){toast('Kamera: '+e.message,true)}}
+$('cSize').onchange=()=>{camSet({size:$('cSize').value});restartStream()};
+async function loadCams(){try{const r=await api('/api/cameras');$('cCam').innerHTML=(r.cameras||[]).map(c=>`<option value="${esc(c.key)}">${esc(c.label)}</option>`).join('');$('cCam').value=r.selected}catch(e){}}
+$('cScreen').onchange=async()=>{try{await post('/api/phone',{screen:$('cScreen').value});toast('Displej modulu: '+$('cScreen').selectedOptions[0].text)}catch(e){toast(e.message,true)}};
+api('/api/status').then(st=>{if(st.screen)$('cScreen').value=st.screen}).catch(()=>{});
+$('cCam').onchange=()=>{camSet({select:$('cCam').value});$('camMsg').textContent='Přepínám kameru…';setTimeout(restartStream,400)};
+loadCams();
+$('cFps').onchange=()=>{camSet({fps:$('cFps').value});restartStream()};
+$('cQ').oninput=()=>$('oQ').textContent=$('cQ').value;$('cQ').onchange=()=>camSet({q:$('cQ').value});
+// zoom jako pomer (logaritmicky posuvnik), nativni = bezeztratovy podle rozliseni senzoru
+const zA=()=>cam&&cam.zoomMin||1,zB=()=>cam&&cam.zoomMax||1;
+function zr2s(r){const a=zA(),b=zB();return b>a+0.01?Math.round(1000*Math.log(Math.max(a,Math.min(b,r))/a)/Math.log(b/a)):0}
+function s2zr(v){const a=zA(),b=zB();return a*Math.pow(b/a,v/1000)}
+function zoomUi(c,r){const has=(c.zoomMax||1)>(c.zoomMin||1)+0.01;$('wZoom').style.display=has?'':'none';if(!has)return;
+  r=r!=null?r:(c.zoomRatio||1);if(document.activeElement!==$('cZoom')&&r===c.zoomRatio)$('cZoom').value=zr2s(r);
+  const nat=c.nativeZoom||1;$('oZoom').textContent=r.toFixed(r<10?1:0).replace('.',',')+'×';
+  $('bZN').textContent='◎ nativní '+nat.toFixed(1).replace('.',',')+'×';$('bZN').style.display=nat>1.05?'':'none';
+  const ok=r<=nat*1.02;$('oZoom').style.color=ok?'':'#ffb300';
+  $('zInfo').textContent=c.sensorW?`výřez ${Math.round((c.cropW||0)*(c.zoomRatio||1)/r)}×${Math.round((c.cropH||0)*(c.zoomRatio||1)/r)} z ${c.sensorW}×${c.sensorH} px · ${ok?'✓ bez ztráty':'⚠ jen zvětšuje'}`:''}
+let zT=0,zPend=null;function zSend(r){zPend=r;if(zT)return;zT=setTimeout(()=>{zT=0;camSet({zoomRatio:zPend.toFixed(2)})},150)}
+$('cZoom').oninput=()=>{const r=s2zr(+$('cZoom').value);zoomUi(cam,r);zSend(r)};
+$('bZ1').onclick=()=>camSet({zoomRatio:1});$('bZN').onclick=()=>camSet({zoomRatio:'native'},'Nativní zoom podle rozlišení senzoru');
+$('cam').addEventListener('wheel',e=>{if(!cam||!((cam.zoomMax||1)>(cam.zoomMin||1)))return;e.preventDefault();const r=Math.max(zA(),Math.min(zB(),(cam.zoomRatio||1)*(e.deltaY<0?1.12:1/1.12)));cam.zoomRatio=r;zoomUi(cam,r);zSend(r)},{passive:false});
+document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'||e.target.tagName==='TEXTAREA')return;if(!e.repeat&&(e.key==='l'||e.key==='L')&&curTab==='live')$('bTorch').click()});
+$('cExp').oninput=()=>$('oExp').textContent=$('cExp').value;$('cExp').onchange=()=>camSet({exp:$('cExp').value});
+$('cFocus').onchange=()=>camSet({focus:$('cFocus').value});
+$('bTorch').onclick=()=>camSet({torch:cam.torch?0:1});
+$('bAf').onclick=()=>camSet({af:1},'Ostřím…');
+$('bSnap').onclick=()=>{$('bSnap').href='/snapshot.jpg?t='+Date.now();$('bSnap').download='snimek_'+fmtDate(Date.now()).replace(/[ :]/g,'-')+'.jpg'};
+async function shoot(){
+  toast('Fotím v plném rozlišení…');
+  try{const r=await post('/api/photo');toast(`Uloženo ${r.name} (${fmtSize(r.size)})`);if(curTab==='photos')loadPhotos();restartStream()}
+  catch(e){toast('Foto selhalo: '+e.message,true)}
+}
+$('bPhoto').onclick=shoot;$('pShoot').onclick=shoot;
+document.querySelectorAll('[data-ph]').forEach(b=>b.onclick=()=>{const [k,v]=b.dataset.ph.split('=');post('/api/phone',{[k]:v}).catch(e=>toast(e.message,true))});
+
+/* ------------------------------------------------ joystick + podvozek */
+function chasInfo(){
+  const o=$('chasOv');
+  if(chas&&chas.ageMs<1500){o.className='chas '+(chas.cockpit?'warn':'ok');
+    o.textContent=(chas.cockpit?`${chas.name}: jede kokpit (má přednost)`:`${chas.name} · L ${chas.l} R ${chas.r}`)+(chas.tofMm>=0?` · ToF ${(chas.tofMm/1000).toFixed(2)} m`:'')+(joy.on?`  ·  x ${joy.x.toFixed(2)} y ${joy.y.toFixed(2)}`:'');}
+  else if(joy.on){o.className='chas warn';o.textContent=`podvozek neodpovídá (UDP 4211)  ·  x ${joy.x.toFixed(2)} y ${joy.y.toFixed(2)}`}
+  else{o.className='chas';o.textContent=chas?'podvozek: bez spojení':''}
+}
+const joy={x:0,y:0,on:false};
+(function(){
+  const c=$('joy'),g=c.getContext('2d'),W=c.width,R=W/2-8;
+  function draw(){
+    g.clearRect(0,0,W,W);g.fillStyle='rgba(5,8,12,.45)';g.beginPath();g.arc(W/2,W/2,R,0,7);g.fill();
+    g.strokeStyle='rgba(79,195,247,.7)';g.lineWidth=2;g.stroke();
+    g.strokeStyle='#1a2128';g.beginPath();g.moveTo(W/2,10);g.lineTo(W/2,W-10);g.moveTo(10,W/2);g.lineTo(W-10,W/2);g.stroke();
+    const x=W/2+joy.x*R,y=W/2-joy.y*R;
+    g.fillStyle=joy.on?'rgba(79,195,247,.95)':'rgba(79,195,247,.45)';g.beginPath();g.arc(x,y,24,0,7);g.fill();
+  }
+  function setFrom(e){const r=c.getBoundingClientRect();let x=((e.clientX-r.left)/r.width*W-W/2)/R,y=-((e.clientY-r.top)/r.height*W-W/2)/R;
+    const m=Math.hypot(x,y);if(m>1){x/=m;y/=m}joy.x=x;joy.y=y;draw()}
+  c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);joy.on=true;setFrom(e)};
+  c.onpointermove=e=>{if(joy.on)setFrom(e)};
+  c.onpointerup=c.onpointercancel=()=>{joy.on=false;joy.x=joy.y=0;draw();post('/api/drive',{x:0,y:0}).catch(()=>{})};
+  const keys={};
+  addEventListener('keydown',e=>{if(curTab!=='live'||e.target.tagName==='INPUT')return;const k=e.key.toLowerCase();
+    if(['arrowup','arrowdown','arrowleft','arrowright','w','a','s','d'].includes(k)){keys[k]=1;e.preventDefault();kb()}});
+  addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(keys[k]){delete keys[k];kb()}});
+  function kb(){const y=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),x=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);
+    joy.on=!!(x||y);joy.x=x*.7;joy.y=y*.7;draw();if(!joy.on)post('/api/drive',{x:0,y:0}).catch(()=>{})}
+  setInterval(()=>{if(joy.on)post('/api/drive',{x:joy.x.toFixed(2),y:joy.y.toFixed(2)}).catch(()=>{});chasInfo()},100);
+  $('bStop').onclick=()=>{joy.on=false;joy.x=joy.y=0;draw();post('/api/drive',{x:0,y:0}).catch(()=>{});post('/api/cmd',{c:'stop'}).then(()=>toast('STOP odeslán')).catch(e=>toast(e.message,true))};
+  draw();
+})();
+
+/* ------------------------------------------------ photos */
+let photos=[],lbItem=null;
+async function loadPhotos(){
+  try{photos=await api('/api/photos')}catch(e){toast(e.message,true);return}
+  $('pInfo').textContent=photos.length+' fotek · DCIM/MAROS a DCIM/Camera';
+  $('pGrid').innerHTML='';
+  photos.forEach((p,i)=>{const d=document.createElement('div');d.className='ph';
+    d.innerHTML=`<img loading="lazy" src="/api/thumb?s=260&path=${encodeURIComponent(p.path)}"><div>${p.name}<br>${fmtDate(p.mtime)} · ${fmtSize(p.size)}</div>`;
+    d.onclick=()=>openLb(p);$('pGrid').appendChild(d)});
+}
+$('pReload').onclick=loadPhotos;
+function openLb(p){lbItem=p;$('lbImg').src='/dl?inline=1&path='+encodeURIComponent(p.path);$('lbName').textContent=p.name+' · '+fmtSize(p.size);
+  $('lbDl').href='/dl?path='+encodeURIComponent(p.path);$('lb').classList.add('on')}
+$('lbClose').onclick=()=>{$('lb').classList.remove('on');$('lbImg').src=''};
+$('lbDel').onclick=async()=>{if(!lbItem||!confirm('Smazat '+lbItem.name+'?'))return;
+  try{await post('/api/delete',{path:lbItem.path});toast('Smazáno');$('lbClose').onclick();loadPhotos()}catch(e){toast(e.message,true)}};
+addEventListener('keydown',e=>{if(e.key==='Escape')$('lbClose').onclick()});
+
+/* ------------------------------------------------ files */
+let fCur=LS.get('fCur',''),roots=[];
+async function loadRoots(){
+  roots=await api('/api/roots');
+  $('fRoot').innerHTML=roots.map(r=>`<option value="${r.path}">${r.path} (volno ${fmtSize(r.free)} / ${fmtSize(r.total)})</option>`).join('');
+  if(!fCur||!roots.some(r=>fCur===r.path||fCur.startsWith(r.path+'/')))fCur=roots.length?roots[0].path:'';
+  const r=roots.find(r=>fCur===r.path||fCur.startsWith(r.path+'/'));if(r)$('fRoot').value=r.path;
+}
+async function loadFiles(path){
+  try{
+    if(!roots.length)await loadRoots();
+    if(path!=null)fCur=path;
+    const d=await api('/api/list',{path:fCur});fCur=d.path;LS.set('fCur',fCur);
+    $('fPath').textContent=d.path;$('fUp').disabled=!d.parent;$('fUp').dataset.p=d.parent;
+    const tb=$('fList');tb.innerHTML='';
+    d.items.forEach(it=>{
+      const full=d.path+'/'+it.name,tr=document.createElement('tr'),ext=it.name.split('.').pop().toLowerCase();
+      const img=['jpg','jpeg','png','gif','bmp'].includes(ext),apk=ext==='apk';
+      tr.innerHTML=`<td><span class="lnk">${it.dir?'📁':apk?'📦':img?'🖼':'📄'} ${esc(it.name)}</span></td><td class="num">${it.dir?'':fmtSize(it.size)}</td><td class="num">${fmtDate(it.mtime)}</td><td class="act"></td>`;
+      const act=tr.lastChild,add=(t,f,c)=>{const b=document.createElement('button');b.className='btn'+(c?' '+c:'');b.textContent=t;b.onclick=f;act.appendChild(b);act.append(' ')};
+      tr.querySelector('.lnk').onclick=()=>it.dir?loadFiles(full):img?openLb({path:full,name:it.name,size:it.size}):location.href='/dl?path='+encodeURIComponent(full);
+      if(apk)add('Instalovat',()=>install(full),'pri');
+      if(!it.dir)add('⬇',()=>location.href='/dl?path='+encodeURIComponent(full));
+      add('Přejmenovat',async()=>{const n=prompt('Nový název',it.name);if(!n||n===it.name)return;
+        try{await post('/api/rename',{path:full,name:n});loadFiles()}catch(e){toast(e.message,true)}});
+      add('🗑',async()=>{if(!confirm('Smazat '+(it.dir?'složku (i s obsahem) ':'')+it.name+'?'))return;
+        try{await post('/api/delete',{path:full});loadFiles()}catch(e){toast(e.message,true)}},'dng');
+      tb.appendChild(tr);
+    });
+    if(!d.items.length)tb.innerHTML='<tr><td colspan="4" class="muted">Prázdná složka</td></tr>';
+  }catch(e){toast('Soubory: '+e.message,true)}
+}
+function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function install(p){try{const r=await post('/api/install',{path:p});toast(r.msg||'Instalace spuštěna – potvrď na telefonu')}catch(e){toast('Instalace: '+e.message,true)}}
+$('fRoot').onchange=()=>loadFiles($('fRoot').value);
+$('fUp').onclick=()=>{if($('fUp').dataset.p)loadFiles($('fUp').dataset.p)};
+$('fRe').onclick=()=>{roots=[];loadFiles()};
+$('fMk').onclick=async()=>{const n=prompt('Název nové složky');if(!n)return;try{await post('/api/mkdir',{dir:fCur,name:n});loadFiles()}catch(e){toast(e.message,true)}};
+$('fIn').onchange=()=>{uploadFiles([...$('fIn').files]);$('fIn').value=''};
+const drop=$('fDrop');
+['dragenter','dragover'].forEach(ev=>document.addEventListener(ev,e=>{if(curTab==='files'){e.preventDefault();drop.classList.add('over')}}));
+['dragleave','drop'].forEach(ev=>document.addEventListener(ev,e=>{if(curTab==='files'){e.preventDefault();if(ev==='drop'||e.target===drop)drop.classList.remove('over')}}));
+document.addEventListener('drop',e=>{if(curTab==='files'&&e.dataTransfer.files.length)uploadFiles([...e.dataTransfer.files])});
+async function uploadFiles(list){
+  const dir=fCur;
+  for(const f of list){
+    const row=document.createElement('div');row.className='up';row.innerHTML=`${esc(f.name)} · ${fmtSize(f.size)} <span></span><div class="pb"><i></i></div>`;$('fUps').prepend(row);
+    try{
+      const r=await new Promise((ok,ko)=>{const x=new XMLHttpRequest();
+        x.open('POST','/api/upload?'+qs({dir,name:f.name}));
+        x.upload.onprogress=e=>{if(e.lengthComputable){row.querySelector('i').style.width=(e.loaded/e.total*100)+'%';row.querySelector('span').textContent=Math.round(e.loaded/e.total*100)+' %'}};
+        x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}x.status===200&&j.ok?ok(j):ko(new Error(j.error||'HTTP '+x.status))};
+        x.onerror=()=>ko(new Error('spojení přerušeno'));x.send(f)});
+      row.querySelector('span').textContent='✔ hotovo';
+      if(/\.apk$/i.test(f.name)){const b=document.createElement('button');b.className='btn pri';b.style.marginLeft='8px';b.textContent='Instalovat';b.onclick=()=>install(r.path);row.querySelector('span').after(b)}
+    }catch(e){row.querySelector('span').textContent='✖ '+e.message;row.style.color='var(--bad)'}
+    if(curTab==='files'&&fCur===dir)loadFiles();
+  }
+}
+
+/* ------------------------------------------------ status */
+async function loadNet(){try{const n=await api('/api/net');
+  $('netIf').innerHTML=(n.ifaces||[]).map(f=>`<tr><td class="muted">${esc(f.kind)}</td><td>${esc(f.name)}</td><td><b>${esc(f.ip)}</b>/${f.prefix}${f.vpn?' · <span style="color:#66bb6a">vzdálený přístup: http://'+esc(f.ip)+':'+n.port+'</span>':''}</td></tr>`).join('')+
+    `<tr><td class="muted">Ty</td><td colspan="2">${esc(n.client)} · ${n.clientLocal?'místní síť (bez hesla)':'vzdáleně (přes heslo)'}</td></tr>`;
+  $('netMode').value=n.mode;
+  $('netHelp').innerHTML=(n.vpn?'ZeroTier/VPN v modulu běží. ':'V modulu neběží ZeroTier ani VPN – Android 5+: nainstaluj aplikaci ZeroTier One a připoj síť; starý telefon (Android 2.3) ZeroTier neumí, pak přístup přes bránu v síti robota (ZEROTIER-CZ.md). ')+
+    'Z místní sítě (stejná Wi-Fi) se heslo nikdy nechce. '+(n.mode==='password'?(n.hasPassword?'Heslo je nastavené.':'<b style="color:#ef9a9a">Heslo zatím není – vzdálený přístup je zavřený, dokud ho nenastavíš.</b>'):n.mode==='open'?'<b style="color:#ef9a9a">Bez hesla – kdokoli ve tvé ZeroTier síti ovládá robota.</b>':'Vzdálený přístup je vypnutý.')}catch(e){$('netHelp').textContent='Síť: '+e.message}}
+$('netSave').onclick=async()=>{const o={mode:$('netMode').value};if($('netPw').value)o.password=$('netPw').value;try{await post('/api/net',o);$('netPw').value='';toast('Vzdálený přístup uložen');loadNet()}catch(e){toast(e.message,true)}};
+$('netClear').onclick=async()=>{if(!confirm('Smazat heslo? Vzdálený přístup s heslem se tím zavře.'))return;try{await post('/api/net',{password:''});toast('Heslo smazáno');loadNet()}catch(e){toast(e.message,true)}};
+if(location.search.includes('key='))history.replaceState(null,'',location.pathname+location.hash);   // heslo nenechat v adrese
+let stTimer=null;
+async function loadStatus(){
+  clearTimeout(stTimer);if(curTab!=='status')return;
+  try{
+    const s=await api('/api/status');
+    const sec=(title,o)=>`<div class="card"><h3>${title}</h3><table>${Object.entries(o).map(([k,v])=>`<tr><td>${k}</td><td>${esc(typeof v==='object'?JSON.stringify(v):String(v))}</td></tr>`).join('')}</table></div>`;
+    const base={app:s.app,verze:s.ver,zařízení:s.device,android:s.android,ip:s.ip+':'+s.port,běží:Math.floor(s.uptimeS/60)+' min',http_spojení:s.httpConn,streamy:s.streams,udp_příkazů:s.udpSent,heap:s.heapUsedKB+' / '+s.heapMaxKB+' kB'};
+    let h=sec('Modul',base)+sec('Baterie',s.battery||{})+sec('Wi-Fi',s.wifi||{})+sec('Kamera',s.cam||{})+sec('IMU',s.imu||{})+sec('GPS',s.gps||{});
+    h+=`<div class="card"><h3>Úložiště</h3><table>${(s.storage||[]).map(r=>`<tr><td>${r.path}</td><td>volno ${fmtSize(r.free)} z ${fmtSize(r.total)}</td></tr>`).join('')}</table></div>`;
+    h+=`<div class="card"><h3>Senzory v telefonu</h3><pre>${esc((s.sensors||[]).join('\n'))}</pre></div>`;
+    h+=`<div class="card"><h3>Síť modulu</h3><pre>HTTP     ${s.ip}:${s.port}
+Beacon   UDP broadcast :4210 každé 2 s
+Příkazy  UDP broadcast :4211 (joystick → podvozek, stop při ztrátě)
+Hlava    C8 UDP :4214 / C9 :4215 (${s.head&&s.head.ageMs>=0?s.head.from+', před '+s.head.ageMs+' ms':'zatím nic'})
+LiDAR    UDP :4213 z LiDAR Bridge (${s.lidar?s.lidar.from+', '+s.lidar.hz+' Hz':'zatím nic'})
+Podvozek odpovídá na :4212 (${s.chassis?s.chassis.name+' před '+s.chassis.ageMs+' ms':'zatím nic'})
+Stream   http://${s.ip}:${s.port}/stream   (MJPEG)
+Snímek   http://${s.ip}:${s.port}/snapshot.jpg
+Data     http://${s.ip}:${s.port}/api/status  ·  /api/events (SSE)</pre></div>`;
+    $('stBox').innerHTML=h;
+  }catch(e){$('stBox').innerHTML='<div class="card">'+esc(e.message)+'</div>'}
+  stTimer=setTimeout(loadStatus,2000);
+}
+
+/* ------------------------------------------------ start */
+connect();
+
+// ============================== SLAM ==============================
+const SL={d:null,img:new Image(),seq:-1,z:LS.get('slamZ',60),c:null,follow:true,drag:null,busy:false};   // z = px na metr (CSS)
+SL.img.onload=()=>drawSlam();
+async function slamPoll(){if(SL.busy)return;SL.busy=true;try{const d=await api('/api/slam');SL.d=d;
+  if(d.mapSeq!==SL.seq){SL.seq=d.mapSeq;SL.img.src='/api/slam/map.png?s='+d.mapSeq}
+  slamInfo();drawSlam()}catch(e){$('sMsg').textContent='SLAM: '+e.message}finally{SL.busy=false}}
+setInterval(()=>{if(curTab==='slam')slamPoll()},1000);
+function slamInfo(){const d=SL.d;if(!d)return;
+  $('sRun').textContent=d.running?'⏸ Pozastavit':'▶ Spustit';$('sRun').classList.toggle('on',d.running);
+  const q=d.avgScore>=0.5?'dobrá':d.avgScore>=0.25?'střední':d.scans?'slabá':'–';
+  const rows=[['Stav',d.running?(d.scans?'běží':'čeká na skeny z LiDARu'):'pozastaveno'],['Skeny',`${d.scans} · přijato ${d.accepted} (${d.acceptPct} %) · zapsáno ${d.inserted}`],
+    ['Shoda',`poslední ${fx(d.score,2)} · průměr ${fx(d.avgScore,2)} (${q})`],['Výpočet',`${d.ms} ms/sken (průměr ${d.avgMs} ms)`],
+    ['Poloha',`x ${fx(d.pose.x,2)} m · y ${fx(d.pose.y,2)} m · kurz ${fx(d.pose.th,0)}°`],['Ujeto',d.distM+' m'],
+    ['Zmapováno',`${d.areaM2} m² · překážek ${d.occCells} buněk${d.edge?' · ⚠ mapa u okraje 51 m':''}`],
+    ['Fúze senzorů',d.headingSrc+(d.hdgDelta!=null?` · SLAM − kompas ${fx(d.hdgDelta,1)}°`:'')],
+    ['Gyro / šum',`měřítko ${fx(d.gyroScale,2)} · drift ${fx(d.gyroBias,2)} °/s · σ skenu ${fx((d.sigma||0)*100,1)} cm`],
+    ['Lokalizace',d.lost?`⚠ ztracená (${d.lost} skenů) – hledám polohu`:`OK · relokalizací ${d.relocs||0}`],['Bodů ve skenu',d.points],['Geo kotva',d.anchor?`${d.anchor.lat.toFixed(6)} ${d.anchor.lon.toFixed(6)}${d.anchor.alt!=null?' · '+fx(d.anchor.alt,0)+' m n. m.':''}`:'bez GPS fixu']];
+  const nv=d.nav;if(nv){rows.unshift(['Autonomní jízda',`${nv.mode==='explore'?'auto mapování':nv.mode==='goto'?'jízda k cíli':'vypnuto'} · ${nv.state}${nv.msg?' · '+nv.msg:''}`]);
+    if(nv.mode!=='idle')rows.splice(1,0,['Povel',`zatáčení ${fx(nv.cmd[0],2)} · plyn ${fx(nv.cmd[1],2)}${nv.goal?` · cíl ${fx(nv.goal[0],1)} / ${fx(nv.goal[1],1)} m`:''}`],
+      ['Otáčení',nv.pidOn?`PID · chci ${nv.wDes} °/s · gyro ${nv.wMeas} °/s${nv.hErr!=null?' · do cíle '+fx(nv.hErr,1)+'°':''} · přestřelení ${fx(nv.overshoot,1)}°`:(nv.params&&nv.params.pid?'PID čeká na kalibraci gyra (pár otočení)':'bez PID')],
+      ['Bezpečnost',`volno ${nv.clear!=null?fx(nv.clear,2)+' m':'–'} · zotavení ${nv.recoveries||0} · kalibrace ${nv.params?fx(nv.params.vCal,2)+' m/s · '+nv.params.wCal+' °/s':'–'}`]);
+    $('nExplore').classList.toggle('on',nv.mode==='explore');$('nExplore').textContent=nv.mode==='explore'?'🧭 Mapuji…':'🧭 Auto mapování';
+    const np=nv.params||{};document.querySelectorAll('.slamp [data-n]').forEach(el=>{const k=el.dataset.n;if(np[k]==null||document.activeElement===el||el.dataset.busy)return;el.value=String(np[k]);const o=el.nextElementSibling;if(o&&o.tagName==='OUTPUT')o.textContent=el.value})}
+  $('sInfo').innerHTML=rows.map(r=>`<tr><td class="muted">${r[0]}</td><td>${esc(String(r[1]))}</td></tr>`).join('');
+  const pr=d.params||{};document.querySelectorAll('.slamp [data-k]').forEach(el=>{const k=el.dataset.k;if(pr[k]==null||document.activeElement===el||el.dataset.busy)return;
+    el.value=String(pr[k]);if(el.tagName==='SELECT'&&k==='res')el.value=pr[k]<0.04?'0.025':pr[k]<0.08?'0.05':'0.1';const o=el.nextElementSibling;if(o&&o.tagName==='OUTPUT')o.textContent=el.value});
+  {const c2=$('slamSparkMs'),dp=window.devicePixelRatio||1,W2=Math.round(c2.clientWidth*dp),H2=Math.round(c2.clientHeight*dp);if(W2){c2.width=W2;c2.height=H2;const g2=c2.getContext('2d'),m=d.msHist||[],mx=Math.max(50,...m);
+    g2.fillStyle='#0b0d10';g2.fillRect(0,0,W2,H2);g2.strokeStyle='#ffb300';g2.lineWidth=1.5*dp;g2.beginPath();m.forEach((v,i)=>{const x=i*W2/Math.max(1,m.length-1),y=H2*(1-v/mx);i?g2.lineTo(x,y):g2.moveTo(x,y)});g2.stroke();
+    g2.fillStyle='#8a949e';g2.font=(10*dp)+'px monospace';g2.fillText('max '+Math.round(mx)+' ms',4*dp,11*dp)}}
+  const c=$('slamSpark'),dpr=window.devicePixelRatio||1,W=Math.round(c.clientWidth*dpr),H=Math.round(c.clientHeight*dpr);if(!W)return;c.width=W;c.height=H;
+  const g=c.getContext('2d'),h=d.scoreHist||[];g.fillStyle='#0b0d10';g.fillRect(0,0,W,H);const th=(d.params&&d.params.accept!=null)?d.params.accept:0.08;g.strokeStyle='rgba(239,83,80,.6)';g.beginPath();g.moveTo(0,H*(1-th));g.lineTo(W,H*(1-th));g.stroke();
+  g.strokeStyle='#4fc3f7';g.lineWidth=1.5*dpr;g.beginPath();h.forEach((v,i)=>{const x=i*W/Math.max(1,h.length-1),y=H*(1-Math.min(1,v));i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke()}
+function drawSlam(){const c=$('slamC'),d=SL.d;if(!c)return;const dpr=window.devicePixelRatio||1,W=Math.round(c.clientWidth*dpr),H=Math.round(c.clientHeight*dpr);if(!W||!H)return;
+  if(c.width!==W||c.height!==H){c.width=W;c.height=H}const g=c.getContext('2d');g.fillStyle='#0b0d10';g.fillRect(0,0,W,H);
+  if(!d){g.fillStyle='#8a949e';g.font=(14*dpr)+'px sans-serif';g.fillText('Načítám SLAM…',20*dpr,30*dpr);return}
+  const k=SL.z*dpr;if(SL.follow||!SL.c)SL.c=[d.pose.x,d.pose.y];
+  const toS=(x,y)=>[W/2+(x-SL.c[0])*k,H/2-(y-SL.c[1])*k];
+  if(d.bounds&&SL.img.complete&&SL.img.naturalWidth){const [x0,y0]=toS(d.bounds.x0,d.bounds.y1),[x1,y1]=toS(d.bounds.x1,d.bounds.y0);g.imageSmoothingEnabled=k<20*dpr;g.drawImage(SL.img,x0,y0,x1-x0,y1-y0)}
+  // mrizka 1 m
+  const st=k>=30?1:k>=6?5:20;g.strokeStyle='rgba(138,148,158,.12)';g.lineWidth=1;const [ox,oy]=toS(0,0);
+  for(let x=((ox%(st*k))+st*k)%(st*k);x<W;x+=st*k){g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke()}
+  for(let y=((oy%(st*k))+st*k)%(st*k);y<H;y+=st*k){g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke()}
+  // trajektorie
+  if(d.traj&&d.traj.length>1){g.strokeStyle='#ffb300';g.lineWidth=2*dpr;g.beginPath();d.traj.forEach((p,i)=>{const [x,y]=toS(p[0],p[1]);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke()}
+  // navigace: hranice (fialove), trasa (azurove), cil
+  const nv=d.nav;if(nv){g.fillStyle='rgba(206,147,216,.9)';(nv.frontiers||[]).forEach(p=>{const [x,y]=toS(p[0],p[1]);g.beginPath();g.arc(x,y,4*dpr,0,7);g.fill()});
+    if(nv.path&&nv.path.length>1){g.strokeStyle='#4fc3f7';g.lineWidth=3*dpr;g.setLineDash([10*dpr,6*dpr]);g.beginPath();nv.path.forEach((p,i)=>{const [x,y]=toS(p[0],p[1]);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();g.setLineDash([])}
+    if(nv.goal){const [x,y]=toS(nv.goal[0],nv.goal[1]);g.strokeStyle='#ef5350';g.lineWidth=2.5*dpr;g.beginPath();g.arc(x,y,9*dpr,0,7);g.moveTo(x-13*dpr,y);g.lineTo(x+13*dpr,y);g.moveTo(x,y-13*dpr);g.lineTo(x,y+13*dpr);g.stroke()}}
+  if(SL.goalMode){g.fillStyle='rgba(239,83,80,.85)';g.fillRect(0,22*dpr,W,20*dpr);g.fillStyle='#fff';g.font=(12*dpr)+'px sans-serif';g.fillText('Klikni do mapy na cíl (i mimo prozkoumanou oblast) – Esc = zrušit',8*dpr,36*dpr)}
+  // aktualni sken
+  g.fillStyle='rgba(102,187,106,.9)';(d.scan||[]).forEach(p=>{const [x,y]=toS(p[0],p[1]);g.fillRect(x-1.5*dpr,y-1.5*dpr,3*dpr,3*dpr)});
+  // robot
+  const [rx,ry]=toS(d.pose.x,d.pose.y);g.save();g.translate(rx,ry);g.rotate(d.pose.th*D2R);g.fillStyle='#e6e9ec';g.strokeStyle='#000';g.lineWidth=1.5*dpr;
+  g.beginPath();g.moveTo(0,-14*dpr);g.lineTo(-9*dpr,10*dpr);g.lineTo(0,5*dpr);g.lineTo(9*dpr,10*dpr);g.closePath();g.fill();g.stroke();g.restore();
+  // popisky
+  g.fillStyle='rgba(0,0,0,.6)';g.fillRect(0,0,W,22*dpr);g.fillStyle='#e6e9ec';g.font=(12*dpr)+'px monospace';
+  g.fillText(`SLAM ${d.running?'běží':'stojí'} · shoda ${fx(d.score,2)} · ${d.areaM2} m² · skenů ${d.scans} · ${d.ms} ms`,8*dpr,15*dpr);
+  const sm=[0.5,1,2,5,10,20].find(v=>v*k>60*dpr)||50;g.fillRect(12*dpr,H-16*dpr,sm*k,3*dpr);g.fillText(sm+' m',12*dpr,H-22*dpr);g.fillText('S ▲',W-34*dpr,40*dpr)}
+$('sRun').onclick=async()=>{try{SL.d=await post('/api/slam',{run:SL.d&&SL.d.running?0:1});slamInfo();drawSlam()}catch(e){toast(e.message,true)}};
+$('sReset').onclick=async()=>{if(!confirm('Začít novou SLAM mapu? Stávající se zahodí (ulož ji dřív).'))return;try{SL.d=await post('/api/slam',{reset:1});SL.seq=-1;slamPoll()}catch(e){toast(e.message,true)}};
+$('sSave').onclick=async()=>{try{const d=await post('/api/slam',{save:1});toast('Uloženo: '+d.saved)}catch(e){toast(e.message,true)}};
+$('sFit').onclick=()=>{const d=SL.d;if(!d||!d.bounds)return;const c=$('slamC'),bw=d.bounds.x1-d.bounds.x0,bh=d.bounds.y1-d.bounds.y0;
+  SL.z=Math.max(2,Math.min(400,0.9*Math.min(c.clientWidth/bw,c.clientHeight/bh)));SL.c=[(d.bounds.x0+d.bounds.x1)/2,(d.bounds.y0+d.bounds.y1)/2];SL.follow=false;$('sFollow').classList.remove('on');drawSlam()};
+$('sFollow').onclick=()=>{SL.follow=!SL.follow;$('sFollow').classList.toggle('on',SL.follow);drawSlam()};
+document.querySelectorAll('.slamp [data-k]').forEach(el=>{const o=el.nextElementSibling;
+  el.oninput=()=>{if(o&&o.tagName==='OUTPUT')o.textContent=el.value};
+  el.onchange=async()=>{el.dataset.busy=1;try{if(el.dataset.k==='res'&&!confirm('Změna rozlišení začne novou mapu. Pokračovat?')){delete el.dataset.busy;slamInfo();return}
+    SL.d=await post('/api/slam',{[el.dataset.k]:el.value});if(el.dataset.k==='res')SL.seq=-1;slamInfo();toast('SLAM: nastaveno')}catch(e){toast(e.message,true)}finally{delete el.dataset.busy}}});
+$('sDefaults').onclick=async()=>{try{SL.d=await post('/api/slam',{defaults:1});SL.seq=-1;slamInfo();toast('SLAM: výchozí nastavení')}catch(e){toast(e.message,true)}};
+async function navCmd(o,okMsg){try{SL.d=await post('/api/nav',o);slamInfo();drawSlam();if(okMsg)toast(okMsg)}catch(e){toast('Navigace: '+e.message,true)}}
+function armOk(){if(SL.armed)return true;if(!confirm('Robot se rozjede sám (autonomně).\nMěj po ruce STOP – zastaví ho i joystick, tlačítko „Zastavit jízdu“ nebo kokpit.\nPokračovat?'))return false;SL.armed=true;return true}
+function setGoal(x,y){SL.goalMode=false;$('nGoal').classList.remove('on');if(!armOk()){drawSlam();return}navCmd({goto:x.toFixed(2)+','+y.toFixed(2)},`Jedu k cíli ${x.toFixed(1)} / ${y.toFixed(1)} m`)}
+$('nGoal').onclick=()=>{SL.goalMode=!SL.goalMode;$('nGoal').classList.toggle('on',SL.goalMode);drawSlam()};
+addEventListener('keydown',e=>{if(e.key==='Escape'&&SL.goalMode){SL.goalMode=false;$('nGoal').classList.remove('on');drawSlam()}});
+$('nExplore').onclick=()=>{if(SL.d&&SL.d.nav&&SL.d.nav.mode==='explore'){navCmd({stop:1},'Auto mapování zastaveno');return}if(!armOk())return;navCmd({explore:1},'Auto mapování spuštěno')};
+$('nStop').onclick=()=>navCmd({stop:1},'Jízda zastavena');
+$('nPidDef').onclick=async()=>{try{SL.d=await post('/api/nav',{pidDefaults:1});slamInfo();toast('PID: výchozí hodnoty')}catch(e){toast(e.message,true)}};
+document.querySelectorAll('.slamp [data-n]').forEach(el=>{const o=el.nextElementSibling;el.oninput=()=>{if(o&&o.tagName==='OUTPUT')o.textContent=el.value};
+  el.onchange=async()=>{el.dataset.busy=1;try{SL.d=await post('/api/nav',{[el.dataset.n]:el.value});slamInfo();toast('Navigace: nastaveno')}catch(e){toast(e.message,true)}finally{delete el.dataset.busy}}});
+$('sWin').onclick=()=>window.open(location.pathname+'#slamwin','maros_slam','width=1000,height=760');
+{const c=$('slamC');c.addEventListener('wheel',e=>{e.preventDefault();SL.z=Math.max(2,Math.min(400,SL.z*(e.deltaY<0?1.25:0.8)));LS.set('slamZ',SL.z);drawSlam()},{passive:false});
+ const pts=new Map();let pd=0;
+ let down=null;
+ c.addEventListener('pointerdown',e=>{c.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);if(pts.size===1)down=[e.clientX,e.clientY,false];if(pts.size===2){const [a,b]=[...pts.values()];pd=Math.hypot(a[0]-b[0],a[1]-b[1])}});
+ c.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;const o=pts.get(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);
+   if(pts.size===2){const [a,b]=[...pts.values()],nd=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pd>0){SL.z=Math.max(2,Math.min(400,SL.z*nd/pd))}pd=nd;drawSlam();return}
+   if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)down[2]=true;if(SL.goalMode&&down&&!down[2])return;
+   if(!SL.c)return;SL.follow=false;$('sFollow').classList.remove('on');SL.c=[SL.c[0]-(e.clientX-o[0])/SL.z,SL.c[1]+(e.clientY-o[1])/SL.z];drawSlam()});
+ const up=e=>{pts.delete(e.pointerId);pd=0;
+   if(e.type==='pointerup'&&SL.goalMode&&down&&!down[2]&&SL.c){const r=c.getBoundingClientRect(),cx=e.clientX-r.left,cy=e.clientY-r.top;
+     const gx=SL.c[0]+(cx-r.width/2)/SL.z,gy=SL.c[1]-(cy-r.height/2)/SL.z;setGoal(gx,gy)}down=null};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);}
+// samostatne okno jen s nahledem SLAM
+if(location.hash==='#slamwin'){document.body.classList.add('slamwin');document.title='MAROS SLAM';showTab('slam');addEventListener('resize',drawSlam)}
+{const t=location.hash.replace('#','');if(['live','map','slam','photos','files','status'].includes(t))showTab(t);else if(t!=='slamwin')updateStream();}
+addEventListener('hashchange',()=>{const t=location.hash.replace('#','');if(['live','map','slam','photos','files','status'].includes(t))showTab(t)});
+</script>
+</body>
+</html>

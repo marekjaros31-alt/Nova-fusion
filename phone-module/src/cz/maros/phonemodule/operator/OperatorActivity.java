@@ -1,0 +1,1203 @@
+package cz.maros.phonemodule.operator;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.text.InputType;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+
+import cz.maros.phonemodule.MainActivity;
+
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Operator mode: this phone controls another MAROS module (e.g. Galaxy W)
+ * over Wi-Fi. Finds it automatically from its UDP beacon.
+ */
+public class OperatorActivity extends Activity implements Discovery.Listener, RemoteApi.EventListener, android.location.LocationListener,
+        android.location.GpsStatus.Listener, cz.maros.phonemodule.compat.SatSink,
+        android.location.GpsStatus.NmeaListener, cz.maros.phonemodule.compat.Nmea.Sink {
+
+    public static final String PREFS = "maros";
+
+    private final Handler h = new Handler();
+    private SharedPreferences prefs;
+    private RemoteApi api;
+    private Discovery discovery;
+    private MjpegView video;
+    private HudView hud;
+    private JoystickView joy;
+    private List<Discovery.Device> devices = new ArrayList<Discovery.Device>();
+    private String currentUrl = "";
+    private boolean torch;
+    private boolean resumed;
+    private float d;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        HeadingCal.init(this);                                   // kalibrace severu kompasu zarizeni (panel IMU)
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        d = getResources().getDisplayMetrics().density;
+        prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        api = new RemoteApi(h);
+        // cookie s heslem pro vzdaleny pristup (ZeroTier) sdili vsechny HTTP pozadavky aplikace (API, obraz, mapa, SLAM)
+        try { if (java.net.CookieHandler.getDefault() == null) java.net.CookieHandler.setDefault(new java.net.CookieManager(null, java.net.CookiePolicy.ACCEPT_ALL)); } catch (Throwable ignored) { }
+        RemoteApi.auth = new RemoteApi.AuthListener() {
+            public void needLogin(final String base, final String msg) { h.post(new Runnable() { public void run() { askPassword(base, msg); } }); }
+        };
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+
+        video = new MjpegView(this);
+        video.setRotation90(prefs.getInt("op.rot", 0));
+        video.setMirror(prefs.getBoolean("op.mirror", false));
+        root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+        videoGestures();
+
+        // nativni mapa operatora (nezavisla na webove mape modulu): GPS + IMU tohoto telefonu + data z modulu
+        opImu = new OperatorSensors(this);
+        map = new OperatorMapView(this, opImu);
+        map.setOperatorFilter(opKf);
+        map.onSimulate = new Runnable() { public void run() { simulate(true); } };
+        map.onSendRoute = new Runnable() { public void run() {
+            String js = map.routeJson();
+            if (js == null) return;
+            if (currentUrl.length() == 0) { hud.showToast("Modul není připojen"); return; }
+            api.postJson("/api/route", js, new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+                hud.showToast(err == null ? "Trasa odeslána do modulu (uložená pro podvozek / letový kontrolér)" : "Trasu se nepodařilo odeslat: " + err);
+            } });
+        } };
+        map.leftInset = dp(108);
+        map.onMiniTap = new Runnable() { public void run() { if (!mapOn) toggleMap(); } };
+
+        // SLAM mapa z modulu: okno vedle nahledu, klepnuti = cela obrazovka a zpet
+        slam = new SlamView(this);
+        slam.setVisibility(View.GONE);
+        slam.onTap = new Runnable() { public void run() { slamState = slamState == 1 ? 2 : 1; layoutMap(); } };
+        slam.onCmd = new SlamView.Cmd() {
+            public void send(String k, String v) {
+                if ("reset".equals(k)) {
+                    new AlertDialog.Builder(OperatorActivity.this).setTitle("Nová SLAM mapa").setMessage("Stávající mapa v modulu se zahodí (ulož ji dřív).")
+                            .setPositiveButton("Začít novou", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { api.post("/api/slam", p("reset", "1"), toastResult("SLAM: nová mapa")); } })
+                            .setNegativeButton("Zrušit", null).show();
+                    return;
+                }
+                if (k.startsWith("nav.")) {                     // autonomni jizda (POST /api/nav)
+                    final String nk = k.substring(4);
+                    if (("goto".equals(nk) || "explore".equals(nk)) && !navArmed) {
+                        final String fv = v;
+                        new AlertDialog.Builder(OperatorActivity.this).setTitle("Autonomní jízda")
+                                .setMessage("Robot se rozjede sám. Zastaví ho joystick, STOP, STOP JÍZDY nebo kokpit.\nPokračovat?")
+                                .setPositiveButton("Jeď", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { navArmed = true; send("nav." + nk, fv); } })
+                                .setNegativeButton("Zrušit", null).show();
+                        return;
+                    }
+                    api.post("/api/nav", p(nk, v), new RemoteApi.Result() {
+                        public void done(JSONObject o, String err) {
+                            JSONObject nv = o != null ? o.optJSONObject("nav") : null;
+                            hud.showToast(err != null ? "Jízda: " + err : nv != null ? "Jízda: " + nv.optString("state") : "Jízda: OK");
+                        }
+                    });
+                    return;
+                }
+                api.post("/api/slam", p(k, v), new RemoteApi.Result() {
+                    public void done(JSONObject o, String err) { hud.showToast(err != null ? "SLAM: " + err : o.has("saved") ? "Uloženo v modulu: " + o.optString("saved") : "SLAM: " + (o.optBoolean("running") ? "běží" : "pozastaveno")); }
+                });
+            }
+        };
+        slamState = prefs.getInt("op.slam", 1);     // okno SLAM je videt (vypnout tlacitkem SLAM)
+        root.addView(slam, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(map, new FrameLayout.LayoutParams(-1, -1));
+
+        hud = new HudView(this);
+        hud.video = video;
+        // nula IMU = osa kamery (od 1.3); stare doladeni z drivejsich verzi (jiny vypocet) se zahodi
+        prefs.edit().remove("op.zeroR").remove("op.zeroP").commit();
+        hud.zeroRoll = prefs.getFloat("op.zeroR2", 0);
+        hud.zeroPitch = prefs.getFloat("op.zeroP2", 0);
+        hud.leftInset = dp(108);
+        hud.device = "hledám modul…";
+        root.addView(hud, new FrameLayout.LayoutParams(-1, -1));
+
+        joy = new JoystickView(this);
+        int js = dp(150);
+        FrameLayout.LayoutParams jl = new FrameLayout.LayoutParams(js, js, Gravity.BOTTOM | Gravity.RIGHT);   // joystick vpravo (palec prave ruky)
+        jl.setMargins(0, 0, dp(16), dp(34));
+        root.addView(joy, jl);
+        joy.setListener(new JoystickView.Listener() {
+            public void onMove(float x, float y, boolean active) {
+                if (!active) { api.drive(0, 0); h.postDelayed(stopAgain, 200); }
+            }
+        });
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(4), dp(28), dp(4), dp(4));
+        Button stop = btn("STOP", new Runnable() { public void run() { stopChassis(); } });
+        style(stop, 0xE0B71C1C, 0xFFEF9A9A);
+        col.addView(stop);
+        // prepinani mezi moduly: klepnuti = seznam se stavem, podrzeni = dalsi modul online
+        modBtn = btn("⇄ Modul", new Runnable() { public void run() { chooseDevice(); } });
+        modBtn.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { nextModule(); return true; } });
+        col.addView(modBtn);
+        col.addView(btn("Foto", new Runnable() { public void run() { photo(); } }));
+        torchBtn = btn("Světlo", new Runnable() { public void run() { torch(); } });
+        col.addView(torchBtn);
+        col.addView(btn("Zoom", new Runnable() { public void run() { zoomMenu(); } }));
+        col.addView(btn("Mapa", new Runnable() { public void run() { toggleMap(); } }));
+        col.addView(btn("SLAM", new Runnable() { public void run() { slamState = slamState == 0 ? 1 : 0; prefs.edit().putInt("op.slam", slamState == 0 ? 0 : 1).commit(); layoutMap(); } }));
+        col.addView(btn("Simulace", new Runnable() { public void run() { simulate(false); } }));
+        col.addView(btn("GPS/RTK", new Runnable() { public void run() { gnssDiag(); } }));
+        col.addView(btn("IMU", new Runnable() { public void run() { imuPanel(); } }));
+        col.addView(btn("Domy", new Runnable() { public void run() { properties(); } }));
+        col.addView(btn("Data", new Runnable() { public void run() { dataPanel(); } }));
+        col.addView(btn("Nastavení", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SettingsActivity.class)); } }));
+        col.addView(btn("Menu", new Runnable() { public void run() { menu(); } }));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        buttons = sv;
+        root.addView(sv, new FrameLayout.LayoutParams(dp(104), -1, Gravity.LEFT));                          // tlacitka vlevo
+        root.post(new Runnable() { public void run() { layoutMap(); } });                                  // nahled mapy na hlavni obrazovce
+
+        setContentView(root);
+
+        discovery = new Discovery(this, h, this);
+        discovery.start();
+        String last = prefs.getString("op.lastUrl", "");
+        if (last.length() > 0) connect(last, false);
+    }
+
+    private Button btn(String label, final Runnable r) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(13);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        style(b, 0xB3101820, 0x5537474F);
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        lp.setMargins(0, dp(3), 0, dp(3));
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private int dp(int v) { return Math.round(v * d); }
+
+    /** Zaoblene tlacitko s jemnym okrajem a stisknutym stavem (jednotny vzhled panelu operatora). */
+    private void style(Button b, int fill, int stroke) {
+        android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();
+        sl.addState(new int[] { android.R.attr.state_pressed }, Ui.round(0xEE1565C0, 0xFF90CAF9, 12 * d, 1.2f * d));
+        sl.addState(new int[0], Ui.round(fill, stroke, 12 * d, 1.2f * d));
+        b.setBackgroundDrawable(sl);
+        b.setPadding(dp(4), 0, dp(4), 0);
+    }
+
+    // ------------------------------------------------------------ connection
+
+    private Button modBtn, torchBtn;
+    private JSONObject camSt;
+    private double pinchR = 1;
+    private long zoomSentAt;
+
+    // ------------------------------------------------------------ zoom kamery (prsty na videu) a svetlo
+
+    private double zMin() { return camSt != null ? camSt.optDouble("zoomMin", 1) : 1; }
+    private double zMax() { return camSt != null ? camSt.optDouble("zoomMax", 1) : 1; }
+    private double zNow() { return camSt != null ? camSt.optDouble("zoomRatio", 1) : 1; }
+    private double zNative() { return camSt != null ? camSt.optDouble("nativeZoom", 1) : 1; }
+
+    private void sendZoom(double r, boolean fin) {
+        r = Math.max(zMin(), Math.min(zMax(), r));
+        long now = System.currentTimeMillis();
+        if (!fin && now - zoomSentAt < 150) return;
+        zoomSentAt = now;
+        api.post("/api/camera", p("zoomRatio", String.format(Locale.US, "%.2f", r)), null);
+        if (camSt != null) try { camSt.put("zoomRatio", r); } catch (Exception ignored) { }
+        double n = zNative();
+        hud.showToast(String.format(Locale.US, "Zoom %.1f×", r).replace('.', ',')
+                + (n > 1.05 ? (r <= n * 1.02 ? String.format(Locale.US, "  ✓ bez ztráty (nativně do %.1f×)", n) : String.format(Locale.US, "  ⚠ jen zvětšuje (nativně do %.1f×)", n)).replace('.', ',') : ""));
+    }
+
+    private void videoGestures() {
+        final ScaleGestureDetector sg = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            public boolean onScaleBegin(ScaleGestureDetector d) { pinchR = zNow(); return zMax() > zMin() + 0.01; }
+            public boolean onScale(ScaleGestureDetector d) { pinchR = Math.max(zMin(), Math.min(zMax(), pinchR * d.getScaleFactor())); sendZoom(pinchR, false); return true; }
+            public void onScaleEnd(ScaleGestureDetector d) { sendZoom(pinchR, true); }
+        });
+        final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            public boolean onDown(MotionEvent e) { return true; }
+            public boolean onSingleTapConfirmed(MotionEvent e) { if (mapOn) toggleMap(); return true; }
+            public boolean onDoubleTap(MotionEvent e) {                 // dvojklepnuti: 1x <-> nativni zoom
+                if (zMax() <= zMin() + 0.01) { hud.showToast("Kamera zoom nemá"); return true; }
+                double n = zNative() > 1.05 ? zNative() : Math.min(2, zMax());
+                sendZoom(zNow() > 1.05 ? 1 : n, true);
+                return true;
+            }
+        });
+        video.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent e) {
+                sg.onTouchEvent(e);
+                if (!sg.isInProgress()) gd.onTouchEvent(e);
+                return true;
+            }
+        });
+    }
+
+    private void zoomMenu() {
+        if (zMax() <= zMin() + 0.01) { hud.showToast("Kamera zoom nemá"); return; }
+        final double n = zNative();
+        final List<Double> vals = new ArrayList<Double>();
+        List<String> names = new ArrayList<String>();
+        vals.add(1.0); names.add("1× (bez zoomu)");
+        if (n > 1.05) { vals.add(n); names.add(String.format(Locale.US, "Nativní %.1f× – nejvíc bez ztráty ostrosti", n).replace('.', ',')); }
+        double[] steps = { 2, 4, 8 };
+        for (double st : steps) if (st <= zMax() + 0.01 && Math.abs(st - n) > 0.2) { vals.add(st); names.add(String.format(Locale.US, "%.0f×%s", st, st > n * 1.02 ? " (zvětšuje)" : "")); }
+        if (zMax() > 8.5) { vals.add(zMax()); names.add(String.format(Locale.US, "Max %.0f× (zvětšuje)", zMax())); }
+        if (zMin() < 0.99) { vals.add(0, zMin()); names.add(0, String.format(Locale.US, "%.1f× (širokoúhlá)", zMin()).replace('.', ',')); }
+        String info = camSt != null && camSt.has("sensorW") ? "Senzor " + camSt.optInt("sensorW") + "×" + camSt.optInt("sensorH") + " px, stream " + camSt.optInt("w") + "×" + camSt.optInt("h")
+                + String.format(Locale.US, ", teď %.1f×", zNow()).replace('.', ',') + "\nNa videu: dva prsty = zoom, dvojklepnutí = 1× / nativní" : "Na videu: dva prsty = zoom, dvojklepnutí = 1× / nativní";
+        new AlertDialog.Builder(this).setTitle("Zoom kamery").setMessage(null)
+                .setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { sendZoom(vals.get(w), true); }
+                }).setNegativeButton("Zavřít", null).show();
+        hud.showToast(info);
+    }
+
+    private void updateTorchBtn() {
+        if (torchBtn == null) return;
+        boolean can = camSt == null || !camSt.optBoolean("running") || camSt.optBoolean("hasFlash");
+        torchBtn.setText(torch ? "Světlo ●" : "Světlo");
+        style(torchBtn, torch ? 0xE0B37400 : 0xB3101820, torch ? 0xFFFFE082 : 0x5537474F);
+        torchBtn.setTextColor(can ? Color.WHITE : 0xFF777777);
+    }
+
+    /** Ostatni moduly v siti do mapy: stav kazde 2 s, trasa kazdych 30 s. */
+    private long othersTick;
+    private int baseTick;
+    private final Runnable othersPoll = new Runnable() {
+        public void run() {
+            if (!resumed) return;
+            if (map != null) { String[][] dn = deviceLists(); map.setDevices(dn[0], dn[1]); }
+            final boolean trackToo = android.os.SystemClock.uptimeMillis() - othersTick > 30000;
+            if (trackToo) othersTick = android.os.SystemClock.uptimeMillis();
+            if (map != null && currentUrl.length() > 0) {                                  // RTK zakladna a rovery (Sensor Hub, dron) do mapy, kazde ~2 s
+                api.getFrom(currentUrl, "/api/gnss/nodes", 2500, new RemoteApi.Result() {
+                    public void done(JSONObject o, String err) {
+                        if (o == null || map == null) return;
+                        String[] lb = new String[1];
+                        map.setBase(BaseStation.find(o, lb), lb[0]);
+                        map.setRovers(Rovers.find(o, 10000));
+                    }
+                });
+            }
+            java.util.Set<String> alive = new java.util.HashSet<String>();
+            for (final Discovery.Device dv : devices) {
+                final String u = dv.url();
+                if (u.equals(currentUrl)) { map.removeOther(u); continue; }
+                alive.add(u);
+                api.getFrom(u, "/api/status", 1500, new RemoteApi.Result() {
+                    public void done(JSONObject o, String err) {
+                        if (o == null || u.equals(currentUrl)) return;
+                        map.updateOther(u, dv.name, o);
+                        if (trackToo) api.getFrom(u, "/api/track", 3000, new RemoteApi.Result() {
+                            public void done(JSONObject t, String e2) { if (t != null) map.seedOther(u, t); }
+                        });
+                    }
+                });
+            }
+            h.postDelayed(this, 2000);
+        }
+    };
+
+    private void connect(String url, boolean remember) {
+        String prev = currentUrl;
+        if (prev.length() > 0 && !prev.equals(url)) {
+            // prepnuti na jiny modul: stary zastavit (joystick), data starého zahodit
+            api.stopDrive(prev);
+            hud.clearModule();
+            if (map != null) map.resetModule();
+            hud.showToast("Přepnuto na " + moduleName(url));
+            if (map != null) map.removeOther(url);
+        }
+        currentUrl = url;
+        rememberModule(url, moduleName(url));
+        updateModBtn();
+        if (remember) prefs.edit().putString("op.lastUrl", url).commit();
+        api.setBase(url);
+        if (slam != null) slam.setModule(url);
+        if (map != null) {
+            map.setModule(url);
+            api.get("/api/track", new RemoteApi.Result() {      // trasy zaznamenane v modulu
+                public void done(JSONObject o, String err) { if (o != null && err == null) map.seedTracks(o); }
+            });
+        }
+        hud.device = url.replace("http://", "");
+        hud.link = false;
+        if (resumed) startLive();
+    }
+
+    private void startLive() {
+        if (currentUrl.length() == 0) return;
+        video.start(currentUrl + "/stream?fps=" + prefs.getInt("op.fps", 15));
+        api.startEvents(this);
+    }
+
+    private void stopLive() {
+        video.stop();
+        api.stopEvents();
+    }
+
+    public void onDevices(List<Discovery.Device> list) {
+        devices = list;
+        updateModBtn();
+        if (list.isEmpty()) return;
+        boolean known = false;
+        for (Discovery.Device dv : list) if (dv.url().equals(currentUrl)) known = true;
+        // automatic: no device yet, or the current one is gone and the link is down
+        if (currentUrl.length() == 0 || (!known && !hud.link)) {
+            connect(list.get(0).url(), true);
+            hud.showToast("Připojeno k " + list.get(0).label());
+        }
+    }
+
+    public void onEvent(JSONObject o) {
+        hud.update(o);
+        map.update(o);
+        JSONObject cam = o.optJSONObject("cam");
+        if (cam != null) { torch = cam.optBoolean("torch"); camSt = cam; updateTorchBtn(); }
+        if (o.has("ver")) checkModuleVersion(o.optString("ver"));
+        if (o.has("ver")) hud.device = o.optString("ver").length() > 0
+                ? currentUrl.replace("http://", "") + "  v" + o.optString("ver") : hud.device;
+    }
+
+    public void onLink(boolean up) {
+        hud.link = up;
+        hud.invalidate();
+        if (up) prefs.edit().putString("op.lastUrl", currentUrl).commit();
+    }
+
+    // ------------------------------------------------------------ drive loop
+
+    private final Runnable driveTick = new Runnable() {
+        public void run() {
+            if (joy.isActive()) api.drive(joy.getX1(), joy.getY1());
+            h.postDelayed(this, 100);
+        }
+    };
+
+    private final Runnable stopAgain = new Runnable() {
+        public void run() { if (!joy.isActive()) api.drive(0, 0); }
+    };
+
+    // ------------------------------------------------------------ actions
+
+    private Map<String, String> p(String k, String v) {
+        Map<String, String> m = new HashMap<String, String>();
+        m.put(k, v);
+        return m;
+    }
+
+    private RemoteApi.Result toastResult(final String okMsg) {
+        return new RemoteApi.Result() {
+            public void done(JSONObject o, String err) {
+                hud.showToast(err != null ? "Chyba: " + err : okMsg);
+            }
+        };
+    }
+
+    private void cam(String k, String v, String msg) {
+        api.post("/api/camera", p(k, v), toastResult(msg));
+    }
+
+    private void stopChassis() {
+        api.drive(0, 0);
+        api.post("/api/cmd", p("c", "stop"), toastResult("STOP odeslán"));
+    }
+
+    private void torch() {
+        if (camSt != null && camSt.optBoolean("running") && !camSt.optBoolean("hasFlash")) { hud.showToast("Tato kamera ani telefon modulu nemá LED"); return; }
+        torch = !torch;
+        updateTorchBtn();
+        cam("torch", torch ? "1" : "0", torch ? "Světlo zapnuto" : "Světlo vypnuto");
+    }
+
+    private void photo() {
+        hud.showToast("Fotím v plném rozlišení…");
+        api.post("/api/photo", null, new RemoteApi.Result() {
+            public void done(JSONObject o, String err) {
+                if (err != null) hud.showToast("Foto selhalo: " + err);
+                else hud.showToast("Uloženo v modulu: " + o.optString("name") + " (" + o.optLong("size") / 1024 + " kB)");
+                // preview restarts after a full photo
+                h.postDelayed(new Runnable() { public void run() { if (resumed) video.start(currentUrl + "/stream?fps=" + prefs.getInt("op.fps", 15)); } }, 800);
+            }
+        });
+    }
+
+    private void saveSnapshot() {
+        if (currentUrl.length() == 0) return;
+        try {
+            String name = "snimek_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".jpg";
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            DownloadManager.Request r = new DownloadManager.Request(Uri.parse(currentUrl + "/snapshot.jpg"));
+            r.setTitle("MAROS " + name);
+            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "MAROS/" + name);
+            dm.enqueue(r);
+            hud.showToast("Snímek se ukládá do Stažené/MAROS");
+        } catch (Exception e) {
+            hud.showToast("Snímek: " + e.getMessage());
+        }
+    }
+
+    private void web(String tab) {
+        if (currentUrl.length() == 0) { hud.showToast("Žádný modul"); return; }
+        Intent i = new Intent(this, OperatorWebActivity.class);
+        i.putExtra("url", currentUrl + "/#" + tab);
+        startActivity(i);
+    }
+
+    // ------------------------------------------------------------ mapa
+
+    private OperatorMapView map;
+    private OperatorSensors opImu;
+    private boolean mapOn;
+    private View buttons;
+
+    /**
+     * Video na celou obrazovku + nahled mapy vpravo nahore (klepnuti = cela mapa),
+     * nebo mapa na celou obrazovku + nahled videa (klepnuti = zpet na video). Joystick a tlacitka zustavaji.
+     */
+    private void toggleMap() { mapOn = !mapOn; if (mapOn && slamState == 2) slamState = 1; layoutMap(); }
+
+    private SlamView slam;
+    private boolean navArmed;
+    private int slamState;      // 0 = skryto, 1 = okno, 2 = cela obrazovka
+
+    private void layoutMap() {
+        View root = (View) video.getParent();
+        int w = Math.max(root.getWidth(), getResources().getDisplayMetrics().widthPixels);
+        int pw = (int) (w * 0.24f), ph = pw * 3 / 4;
+        FrameLayout.LayoutParams pip = new FrameLayout.LayoutParams(pw, ph, Gravity.TOP | Gravity.RIGHT);
+        pip.setMargins(0, dp(30), dp(8), 0);
+        FrameLayout.LayoutParams full = new FrameLayout.LayoutParams(-1, -1);
+        map.setVisibility(View.VISIBLE);
+        if (lastLoc != null) map.setOperator(lastLoc);
+        if (mapOn) {
+            map.mini = false;
+            map.btnTop = dp(30);
+            map.btnRight = pw + dp(16);
+            map.setLayoutParams(full);
+            video.setLayoutParams(pip);
+            map.bringToFront();
+            video.bringToFront();
+        } else {
+            map.mini = true;
+            map.setLayoutParams(pip);
+            video.setLayoutParams(full);
+            video.bringToFront();
+            map.bringToFront();
+        }
+        // SLAM: okno vlevo od nahledu (mapy/videa), nebo cela obrazovka
+        if (slamState == 0) {
+            slam.setVisibility(View.GONE);
+        } else {
+            slam.setVisibility(View.VISIBLE);
+            slam.mini = slamState == 1;
+            if (slamState == 1) {
+                FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(pw, ph, Gravity.TOP | Gravity.RIGHT);
+                sp.setMargins(0, dp(30), pw + dp(16), 0);
+                slam.setLayoutParams(sp);
+            } else slam.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+            slam.bringToFront();
+        }
+        slam.setActive(slamState > 0 && resumed);
+        hud.bringToFront();
+        if (!mapOn) map.bringToFront();       // nahled mapy nad pruhem HUD
+        if (slamState == 1) slam.bringToFront();
+        joy.bringToFront();
+        buttons.bringToFront();
+        hud.mapMode = mapOn;
+        hud.invalidate();
+        map.invalidate();
+    }
+
+    // ------------------------------------------------------------ vyber kamery modulu
+
+    /** Seznam kamer modulu (ultrasiroka, tele, makro, predni...) a prepnuti. */
+    private void chooseCamera() {
+        if (currentUrl.length() == 0) { hud.showToast("Žádný modul"); return; }
+        api.get("/api/cameras", new RemoteApi.Result() {
+            public void done(JSONObject o, String err) {
+                if (err != null || o == null) { hud.showToast("Kamery: " + err); return; }
+                final org.json.JSONArray a = o.optJSONArray("cameras");
+                if (a == null || a.length() == 0) { hud.showToast("Modul nehlásí žádnou kameru"); return; }
+                String sel = o.optString("selected");
+                String[] labels = new String[a.length()];
+                int checked = -1;
+                for (int i = 0; i < a.length(); i++) {
+                    labels[i] = a.optJSONObject(i).optString("label");
+                    if (sel.equals(a.optJSONObject(i).optString("key"))) checked = i;
+                }
+                new AlertDialog.Builder(OperatorActivity.this).setTitle("Kamera modulu")
+                        .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dlg, int w) {
+                                dlg.dismiss();
+                                hud.showToast("Přepínám na: " + a.optJSONObject(w).optString("label"));
+                                api.post("/api/camera", p("select", a.optJSONObject(w).optString("key")), null);
+                            }
+                        }).setNegativeButton("Zavřít", null).show();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ menu
+
+    private void menu() {
+        final String[] items = {
+                "Vybrat modul…", "Zadat IP ručně…", "Kvalita obrazu…",
+                "Otočit obraz o 90°", video.getMirror() ? "Zrcadlení vypnout" : "Zrcadlit obraz",
+                "Nastavit nulu IMU", "Vibrace modulu", "Pípnout modulem", "Rozsvítit displej modulu",
+                "Přepnout tento telefon na režim Modul",
+                hud.headServo() ? "Hlava: vypnout serva" : "Hlava: zapnout serva",
+                "Hlava: na střed", hud.headScan() ? "Hlava: zastavit scan" : "Hlava: scan",
+                "Mapa modulu (web)", "Smazat trasy na mapě", "Kamera modulu…", "Displej modulu…",
+                "Ostřit kameru", "Uložit snímek do telefonu", "Soubory modulu", "Fotky modulu", "Stav modulu", "Aktualizovat modul na verzi tohoto telefonu", "Vzdálený přístup (ZeroTier)…", "Simulace 3D (dron, robot, RC auto, auto, letadlo)", "GPS a RTK – diagnostika", "Nastavení (doprava IDS JMK, simulace, mapa)…", "Nemovitosti – 3D modely a interiér…", "Data a mapové podklady (úložiště, offline oblasti)…",
+                "IMU – horizonty a kompasy všech zařízení (kalibrace severu)"
+        };
+        new AlertDialog.Builder(this).setTitle("MAROS Operátor").setItems(items, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dlg, int w) {
+                switch (w) {
+                    case 0: chooseDevice(); break;
+                    case 1: manualIp(); break;
+                    case 2: quality(); break;
+                    case 3:
+                        video.setRotation90(video.getRotation90() + 90);
+                        prefs.edit().putInt("op.rot", video.getRotation90()).commit();
+                        break;
+                    case 4:
+                        video.setMirror(!video.getMirror());
+                        prefs.edit().putBoolean("op.mirror", video.getMirror()).commit();
+                        break;
+                    case 5:
+                        hud.zeroRoll = hud.roll();
+                        hud.zeroPitch = hud.pitch();
+                        prefs.edit().putFloat("op.zeroR2", hud.zeroRoll).putFloat("op.zeroP2", hud.zeroPitch).commit();
+                        hud.showToast("Nula IMU nastavena");
+                        break;
+                    case 6: api.post("/api/phone", p("vibrate", "400"), null); break;
+                    case 7: api.post("/api/phone", p("beep", "1"), null); break;
+                    case 8: api.post("/api/phone", p("wake", "1"), null); break;
+                    case 9: switchToModule(); break;
+                    case 10: api.post("/api/head", p("servo", hud.headServo() ? "0" : "1"), toastResult(hud.headServo() ? "Hlava: serva vypnuta" : "Hlava: serva zapnuta")); break;
+                    case 11: api.post("/api/head", p("center", "1"), toastResult("Hlava: střed")); break;
+                    case 12: api.post("/api/head", p("scan", hud.headScan() ? "0" : "1"), toastResult("Hlava: scan")); break;
+                    case 13: web("map"); break;
+                    case 14:
+                        map.clearTracks();
+                        api.post("/api/track", p("clear", "1"), toastResult("Trasy smazány"));
+                        break;
+                    case 15: chooseCamera(); break;
+                    case 17: cam("af", "1", "Ostřím…"); break;
+                    case 18: saveSnapshot(); break;
+                    case 19: web("files"); break;
+                    case 20: web("photos"); break;
+                    case 21: web("status"); break;
+                    case 22: updateModule(); break;
+                    case 23: zeroTier(); break;
+                    case 24: simulate(false); break;
+                    case 25: gnssDiag(); break;
+                    case 26: startActivity(new Intent(OperatorActivity.this, SettingsActivity.class)); break;
+                    case 27: properties(); break;
+                    case 28: dataPanel(); break;
+                    case 29: imuPanel(); break;
+                    case 16: {
+                        final String[] modes = { "auto", "always", "system" };
+                        new AlertDialog.Builder(OperatorActivity.this).setTitle("Displej modulu")
+                                .setItems(new String[] { "Při používání (kamera, stream) + 2 min", "Vždy zapnutý (ztlumený)", "Podle systému" }, new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface d2, int k) { api.post("/api/phone", p("screen", modes[k]), toastResult("Displej modulu nastaven")); }
+                                }).show();
+                        break;
+                    }
+                }
+            }
+        }).show();
+    }
+
+    // ------------------------------------------------------------ vzdaleny pristup (ZeroTier)
+
+    private long askedAt;
+    private boolean asking;
+
+    /** Modul mimo mistni sit chce heslo: zeptat se (nejvys jednou za 15 s) a prihlasit. */
+    private void askPassword(final String base, String msg) {
+        if (asking || android.os.SystemClock.uptimeMillis() - askedAt < 15000 || isFinishing()) return;
+        asking = true;
+        askedAt = android.os.SystemClock.uptimeMillis();
+        final EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        e.setHint("heslo modulu");
+        new AlertDialog.Builder(this).setTitle("Vzdálený přístup – " + moduleName(base))
+                .setMessage((msg.length() > 0 ? msg + "\n\n" : "") + "Modul je připojený přes ZeroTier/VPN (ne přes místní Wi-Fi) a chce heslo. Nastavuje se ve webovém GUI modulu › Stav › Vzdálený přístup.")
+                .setView(e)
+                .setPositiveButton("Přihlásit", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dd, int w) {
+                        asking = false;
+                        final String pw = e.getText().toString();
+                        new Thread("login") {
+                            public void run() {
+                                String m;
+                                try { RemoteApi.login(base, pw); m = "Přihlášeno k " + moduleName(base); }
+                                catch (Exception ex) { m = "Přihlášení: " + ex.getMessage(); }
+                                final String fm = m;
+                                h.post(new Runnable() { public void run() { hud.showToast(fm); askedAt = 0; if (resumed && base.equals(currentUrl)) startLive(); } });
+                            }
+                        }.start();
+                    }
+                })
+                .setNegativeButton("Zrušit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { asking = false; } })
+                .setOnCancelListener(new DialogInterface.OnCancelListener() { public void onCancel(DialogInterface dd) { asking = false; } })
+                .show();
+    }
+
+    /** Stav ZeroTier/VPN v tomto telefonu, adresy modulu v ZeroTier siti, ID site, otevreni aplikace ZeroTier One. */
+    private void zeroTier() {
+        final StringBuilder sb = new StringBuilder();
+        boolean vpn = false;
+        for (cz.maros.phonemodule.NetInfo.If f : cz.maros.phonemodule.NetInfo.list()) {
+            sb.append(f.kind).append(": ").append(f.ip).append('/').append(f.prefix).append(" (").append(f.name).append(")\n");
+            vpn |= f.vpn;
+        }
+        sb.insert(0, vpn ? "Tento telefon: ZeroTier/VPN připojen.\n" : "Tento telefon: ZeroTier/VPN NEběží – otevři ZeroTier One a připoj síť.\n");
+        final String netId = prefs.getString("op.ztNet", "");
+        if (currentUrl.length() == 0) { showZt(sb.toString(), null, netId); return; }
+        api.getFrom(currentUrl, "/api/net", 3000, new RemoteApi.Result() {
+            public void done(JSONObject o, String err) {
+                String ztUrl = null;
+                sb.append("\nModul ").append(moduleName(currentUrl)).append(":\n");
+                if (o == null) sb.append("  nedostupný (").append(err).append(")\n");
+                else {
+                    org.json.JSONArray a = o.optJSONArray("ifaces");
+                    for (int i = 0; a != null && i < a.length(); i++) {
+                        JSONObject f = a.optJSONObject(i);
+                        sb.append("  ").append(f.optString("kind")).append(": ").append(f.optString("ip")).append('\n');
+                        if (f.optBoolean("vpn") && ztUrl == null) ztUrl = "http://" + f.optString("ip") + ":" + o.optInt("port", 8080);
+                    }
+                    String mode = o.optString("mode");
+                    sb.append("  vzdálený přístup: ").append("open".equals(mode) ? "bez hesla" : "off".equals(mode) ? "vypnutý" : o.optBoolean("hasPassword") ? "s heslem" : "s heslem – heslo zatím NENÍ nastavené").append('\n');
+                    if (ztUrl == null) sb.append("  modul nemá ZeroTier (starý Android) – použij bránu v síti robota (ZEROTIER-CZ.md)\n");
+                }
+                showZt(sb.toString(), ztUrl, netId);
+            }
+        });
+    }
+
+    private void showZt(String text, final String ztUrl, String netId) {
+        final EditText id = new EditText(this);
+        id.setHint("ID ZeroTier sítě (16 znaků z my.zerotier.com)");
+        id.setText(netId);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        android.widget.TextView tv = new android.widget.TextView(this);
+        tv.setText(text);
+        tv.setPadding(dp(16), dp(8), dp(16), dp(8));
+        box.addView(tv);
+        box.addView(id);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Vzdálený přístup (ZeroTier)").setView(box)
+                .setPositiveButton("Otevřít ZeroTier", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dd, int w) {
+                        prefs.edit().putString("op.ztNet", id.getText().toString().trim()).commit();
+                        copy(id.getText().toString().trim());
+                        android.content.Intent i = getPackageManager().getLaunchIntentForPackage("com.zerotier.one");
+                        if (i == null) i = new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("market://details?id=com.zerotier.one"));
+                        try { startActivity(i); } catch (Exception e) { hud.showToast("ZeroTier One: nainstaluj z Google Play"); }
+                    }
+                })
+                .setNegativeButton("Zavřít", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dd, int w) { prefs.edit().putString("op.ztNet", id.getText().toString().trim()).commit(); }
+                });
+        if (ztUrl != null) b.setNeutralButton("Uložit ZT adresu modulu", new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dd, int w) { rememberModule(ztUrl, moduleName(currentUrl) + " (ZeroTier)"); hud.showToast("Uloženo: " + ztUrl + " – najdeš v ⇄ Modul"); }
+        });
+        b.show();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void copy(String t) {
+        if (t.length() == 0) return;
+        try {
+            android.text.ClipboardManager cm = (android.text.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setText(t);
+            hud.showToast("ID sítě zkopírováno – vlož ho v ZeroTier One (Join network)");
+        } catch (Exception ignored) { }
+    }
+
+    // ------------------------------------------------------------ verze a aktualizace modulu
+
+    private final java.util.Set<String> warnedVer = new java.util.HashSet<String>();
+
+    private String myVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }
+    }
+
+    /** -1 a < b, 0 stejne, 1 a > b (cisla oddelena teckou). */
+    static int cmpVer(String a, String b) {
+        String[] x = a.split("\\."), y = b.split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = 0, q = 0;
+            try { p = i < x.length ? Integer.parseInt(x[i].replaceAll("[^0-9]", "")) : 0; } catch (Exception ignored) { }
+            try { q = i < y.length ? Integer.parseInt(y[i].replaceAll("[^0-9]", "")) : 0; } catch (Exception ignored) { }
+            if (p != q) return p < q ? -1 : 1;
+        }
+        return 0;
+    }
+
+    /** Modul ma starsi aplikaci nez tento telefon: upozornit (jednou na modul). */
+    private void checkModuleVersion(String ver) {
+        if (ver.length() == 0 || warnedVer.contains(currentUrl)) return;
+        warnedVer.add(currentUrl);
+        String mine = myVersion();
+        if (cmpVer(ver, mine) < 0) {
+            new AlertDialog.Builder(this).setTitle("Modul má starší verzi")
+                    .setMessage("Modul " + moduleName(currentUrl) + " má MAROS Phone " + ver + ", tento telefon " + mine
+                            + ".\nNové funkce (SLAM, výběr kamery, displej…) potřebují stejnou verzi i v modulu.\n\nNahrát aplikaci z tohoto telefonu do modulu a spustit instalaci?")
+                    .setPositiveButton("Aktualizovat modul", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { updateModule(); } })
+                    .setNegativeButton("Teď ne", null).show();
+        }
+    }
+
+    /** Nahraje APK tohoto telefonu (stejna univerzalni aplikace) do modulu a spusti instalaci; potvrzeni je na displeji modulu. */
+    private void updateModule() {
+        if (currentUrl.length() == 0) { hud.showToast("Žádný modul"); return; }
+        final String base = currentUrl;
+        hud.showToast("Nahrávám aplikaci do modulu…");
+        api.getFrom(base, "/api/status", 3000, new RemoteApi.Result() {
+            public void done(JSONObject st, String err) {
+                if (st == null) { hud.showToast("Modul nedostupný: " + err); return; }
+                org.json.JSONArray roots = st.optJSONArray("storage");
+                String dir = roots != null && roots.length() > 0 ? roots.optJSONObject(0).optString("path") : "";
+                if (dir.length() == 0) { hud.showToast("Modul nehlásí úložiště"); return; }
+                final String fdir = dir;
+                new Thread("module-update") {
+                    public void run() {
+                        String msg;
+                        try {
+                            java.io.File apk = new java.io.File(getPackageCodePath());
+                            String name = "MAROS_Phone_Module_" + myVersion() + ".apk";
+                            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(base + "/api/upload?dir=" + java.net.URLEncoder.encode(fdir, "UTF-8")
+                                    + "&name=" + java.net.URLEncoder.encode(name, "UTF-8")).openConnection();
+                            c.setDoOutput(true); c.setRequestMethod("POST"); c.setConnectTimeout(5000); c.setReadTimeout(60000);
+                            c.setFixedLengthStreamingMode((int) apk.length());
+                            java.io.OutputStream o = c.getOutputStream();
+                            java.io.FileInputStream in = new java.io.FileInputStream(apk);
+                            try { byte[] b = new byte[32768]; int r; while ((r = in.read(b)) > 0) o.write(b, 0, r); } finally { in.close(); o.close(); }
+                            int code = c.getResponseCode();
+                            c.disconnect();
+                            if (code != 200) throw new Exception("nahrání HTTP " + code);
+                            c = (java.net.HttpURLConnection) new java.net.URL(base + "/api/install?path=" + java.net.URLEncoder.encode(fdir + "/" + name, "UTF-8")).openConnection();
+                            c.setRequestMethod("POST"); c.setConnectTimeout(5000); c.setReadTimeout(15000);
+                            code = c.getResponseCode();
+                            c.disconnect();
+                            msg = code == 200 ? "Potvrď instalaci na displeji modulu (" + name + ")" : "instalace HTTP " + code;
+                        } catch (Exception e) {
+                            msg = "Aktualizace modulu: " + e.getMessage();
+                        }
+                        final String m = msg;
+                        h.post(new Runnable() { public void run() { hud.showToast(m); } });
+                    }
+                }.start();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ vice modulu
+
+    /** Jmeno modulu: z beaconu, jinak zapamatovane, jinak IP. */
+    private String moduleName(String url) {
+        for (Discovery.Device dv : devices) if (dv.url().equals(url)) return dv.name;
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs.getString("op.modules", "[]"));
+            for (int i = 0; i < a.length(); i++) if (url.equals(a.getJSONObject(i).optString("url"))) return a.getJSONObject(i).optString("name");
+        } catch (Exception ignored) { }
+        return url.replace("http://", "").replace(":8080", "");
+    }
+
+    /** Zapamatovane moduly (i rucne zadane), nejnovejsi prvni, nejvys 12. */
+    private void rememberModule(String url, String name) {
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs.getString("op.modules", "[]")), b = new org.json.JSONArray();
+            b.put(new JSONObject().put("url", url).put("name", name));
+            for (int i = 0; i < a.length() && b.length() < 12; i++) if (!url.equals(a.getJSONObject(i).optString("url"))) b.put(a.getJSONObject(i));
+            prefs.edit().putString("op.modules", b.toString()).commit();
+        } catch (Exception ignored) { }
+    }
+
+    /** Vsechny moduly: nalezene v siti (online) + zapamatovane. */
+    private List<String[]> allModules() {
+        List<String[]> out = new java.util.ArrayList<String[]>();     // {url, name, "1" = hlasi se v siti}
+        for (Discovery.Device dv : devices) out.add(new String[] { dv.url(), dv.name, "1" });
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs.getString("op.modules", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                String u = a.getJSONObject(i).optString("url");
+                boolean have = false;
+                for (String[] m : out) if (m[0].equals(u)) have = true;
+                if (!have) out.add(new String[] { u, a.getJSONObject(i).optString("name"), "0" });
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private void updateModBtn() {
+        if (modBtn == null) return;
+        String n = currentUrl.length() == 0 ? "Modul" : moduleName(currentUrl);
+        if (n.length() > 9) n = n.substring(0, 9) + "…";
+        int online = devices.size();
+        modBtn.setText("⇄ " + n + (online > 1 ? " (" + online + ")" : ""));
+    }
+
+    /** Podrzeni tlacitka: dalsi modul, ktery se hlasi v siti. */
+    private void nextModule() {
+        if (devices.size() < 2) { hud.showToast(devices.isEmpty() ? "Žádný modul se v síti nehlásí" : "V síti je jen tento modul"); return; }
+        int i = 0;
+        for (int k = 0; k < devices.size(); k++) if (devices.get(k).url().equals(currentUrl)) i = k + 1;
+        connect(devices.get(i % devices.size()).url(), true);
+    }
+
+    /** Seznam modulu se stavem (dotaz /api/status na vsechny, max 1,5 s) a prepnuti. */
+    private void chooseDevice() {
+        final List<String[]> list = allModules();
+        if (list.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Moduly v síti")
+                    .setMessage("Zatím žádný modul nehlásí. Je telefon modulu zapnutý a na stejné Wi-Fi?\n\nMůžeš zadat IP ručně.")
+                    .setPositiveButton("Zadat IP", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface dlg, int w) { manualIp(); }
+                    }).setNegativeButton("Zavřít", null).show();
+            return;
+        }
+        hud.showToast("Zjišťuji stav modulů…");
+        final String[] info = new String[list.size()];
+        final int[] left = { list.size() };
+        for (int i = 0; i < list.size(); i++) {
+            final int idx = i;
+            api.getFrom(list.get(i)[0], "/api/status", 1500, new RemoteApi.Result() {
+                public void done(JSONObject o, String err) {
+                    if (o != null) {
+                        JSONObject bt = o.optJSONObject("battery");
+                        JSONObject cm = o.optJSONObject("cam");
+                        info[idx] = "online" + (bt != null ? " · bat " + bt.optInt("pct") + " %" : "")
+                                + (cm != null && cm.optBoolean("running") ? " · kamera" : "") + " · v" + o.optString("ver", "?");
+                    } else info[idx] = "nedostupný";
+                    if (--left[0] == 0) showModules(list, info);
+                }
+            });
+        }
+    }
+
+    private void showModules(final List<String[]> list, String[] info) {
+        if (isFinishing()) return;
+        String[] names = new String[list.size() + 2];
+        for (int i = 0; i < list.size(); i++) {
+            String[] m = list.get(i);
+            names[i] = (m[0].equals(currentUrl) ? "● " : "○ ") + m[1] + "  " + m[0].replace("http://", "") + "\n    " + info[i];
+        }
+        names[list.size()] = "+ Zadat IP ručně…";
+        names[list.size() + 1] = "Zapomenout nedostupné";
+        new AlertDialog.Builder(this).setTitle("Moduly (" + devices.size() + " v síti)").setItems(names, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dlg, int w) {
+                if (w < list.size()) connect(list.get(w)[0], true);
+                else if (w == list.size()) manualIp();
+                else forgetOffline(list);
+            }
+        }).show();
+    }
+
+    private void forgetOffline(List<String[]> list) {
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs.getString("op.modules", "[]")), b = new org.json.JSONArray();
+            for (int i = 0; i < a.length(); i++) {
+                String u = a.getJSONObject(i).optString("url");
+                boolean online = u.equals(currentUrl);
+                for (Discovery.Device dv : devices) if (dv.url().equals(u)) online = true;
+                if (online) b.put(a.getJSONObject(i));
+            }
+            prefs.edit().putString("op.modules", b.toString()).commit();
+            hud.showToast("Zapomenuto " + (a.length() - b.length()) + " modulů");
+        } catch (Exception ignored) { }
+    }
+
+    private void manualIp() {
+        final EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_PHONE);
+        String cur = currentUrl.replace("http://", "").replace(":8080", "");
+        e.setText(cur.length() > 0 ? cur : "10.0.0.");
+        e.setSelection(e.getText().length());
+        new AlertDialog.Builder(this).setTitle("IP adresa modulu").setView(e)
+                .setPositiveButton("Připojit", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dlg, int w) {
+                        String ip = e.getText().toString().trim();
+                        if (ip.length() == 0) return;
+                        connect("http://" + (ip.contains(":") ? ip : ip + ":8080"), true);
+                    }
+                }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private void quality() {
+        final String[] names = { "Úsporná – 320×240, 10 fps", "Standard – 640×480, 15 fps",
+                "Vysoká – 800×480, 15 fps", "HD – 1280×720, 15 fps (nové telefony)" };
+        final String[][] set = { { "320x240", "50", "10" }, { "640x480", "60", "15" },
+                { "800x480", "70", "15" }, { "1280x720", "70", "15" } };
+        new AlertDialog.Builder(this).setTitle("Kvalita obrazu").setItems(names, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dlg, int w) {
+                Map<String, String> m = new HashMap<String, String>();
+                m.put("size", set[w][0]);
+                m.put("q", set[w][1]);
+                m.put("fps", set[w][2]);
+                prefs.edit().putInt("op.fps", Integer.parseInt(set[w][2])).commit();
+                api.post("/api/camera", m, new RemoteApi.Result() {
+                    public void done(JSONObject o, String err) {
+                        if (err != null) { hud.showToast("Chyba: " + err); return; }
+                        hud.showToast("Kvalita: " + o.optInt("w") + "×" + o.optInt("h"));
+                        h.postDelayed(new Runnable() { public void run() { if (resumed) startLive(); } }, 700);
+                    }
+                });
+            }
+        }).show();
+    }
+
+    private void switchToModule() {
+        prefs.edit().putString("mode", "module").commit();
+        startActivity(new Intent(this, MainActivity.class));
+        finish();
+    }
+
+    // ------------------------------------------------------------ poloha operatora -> modul (mapa v GUI modulu)
+
+    private android.location.LocationManager lm;
+    private android.location.Location lastLoc;
+    private long lastLocSent;
+
+    private void startLocation() {
+        try {
+            if (!cz.maros.phonemodule.CompatAccess.granted(this, "android.permission.ACCESS_FINE_LOCATION")) {
+                cz.maros.phonemodule.CompatAccess.request(this, new String[] { "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION" });
+                return;
+            }
+            lm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            PhoneGps g = PhoneGps.get(this);                             // jedna GPS pro celou aplikaci (prechody mezi obrazovkami ji nevypnou)
+            g.acquire(this);
+            g.retry();
+        } catch (Throwable ignored) { }
+    }
+
+    private void stopLocation() {
+        PhoneGps.get(this).release(this, 120000);                       // jeste 2 min bezi (navrat z jine obrazovky bez noveho hledani)
+    }
+
+    private Object nmeaCb;
+    private volatile double altMsl = Double.NaN;
+    private volatile long altMslAt;
+
+    /** Android 2.3-6. */
+    public void onNmeaReceived(long timestamp, String nmea) { onNmea(nmea); }
+
+    /** Nadmorska vyska tohoto telefonu z NMEA GGA (muze prijit z jineho vlakna). */
+    public void onNmea(String msg) {
+        double[] g = cz.maros.phonemodule.compat.Nmea.parseGga(msg);
+        if (g == null) return;
+        altMsl = g[0];
+        altMslAt = android.os.SystemClock.uptimeMillis();
+        if (map != null) map.setOperatorAlt(altMsl);
+    }
+
+    private Object gnssCb;
+    private volatile int satsUsed = -1, satsSeen;
+
+    /** Android 7+: GNSS callback (muze prijit z jineho vlakna). */
+    public void setSats(final int used, final int seen) {
+        satsUsed = used; satsSeen = seen;
+        if (map != null) map.setOperatorSats(used, seen);
+    }
+
+    /** Android 2.3-6. */
+    public void onGpsStatusChanged(int event) {
+        if (event != android.location.GpsStatus.GPS_EVENT_SATELLITE_STATUS || lm == null) return;
+        try {
+            int used = 0, seen = 0;
+            for (android.location.GpsSatellite st : lm.getGpsStatus(null).getSatellites()) { seen++; if (st.usedInFix()) used++; }
+            setSats(used, seen);
+        } catch (Throwable ignored) { }
+    }
+
+    /** No @Override: Android 6+ callback, compiled against Android 2.3. */
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (resumed) startLocation();
+    }
+
+    public void onLocationChanged(android.location.Location l) {
+        if (lastLoc != null && "gps".equals(lastLoc.getProvider()) && !"gps".equals(l.getProvider())
+                && System.currentTimeMillis() - lastLoc.getTime() < 10000) return;
+        lastLoc = l;
+        l = fuse(l);                                           // Kalman: plynula a presnejsi poloha operatora
+        if (mapOn) map.setOperator(l);
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastLocSent < 1500 || currentUrl.length() == 0) return;
+        lastLocSent = now;
+        Map<String, String> m = new HashMap<String, String>();
+        m.put("lat", String.valueOf(l.getLatitude()));
+        m.put("lon", String.valueOf(l.getLongitude()));
+        if (l.hasAccuracy()) m.put("acc", String.valueOf(l.getAccuracy()));
+        if (l.hasSpeed()) m.put("kmh", String.valueOf(l.getSpeed() * 3.6f));
+        if (l.hasBearing()) m.put("bearing", String.valueOf(l.getBearing()));
+        if (satsUsed >= 0) { m.put("sats", String.valueOf(satsUsed)); m.put("satsSeen", String.valueOf(satsSeen)); }
+        if (!Double.isNaN(altMsl) && android.os.SystemClock.uptimeMillis() - altMslAt < 5000) m.put("alt", String.valueOf(Math.round(altMsl * 10) / 10.0));
+        m.put("name", "operátor " + android.os.Build.MODEL);
+        api.post("/api/operator", m, null);
+        for (Discovery.Device dv : devices) if (!dv.url().equals(currentUrl)) api.postTo(dv.url(), "/api/operator", m);   // i ostatnim modulum
+    }
+
+    /** Diagnostika GPS / IMU / RTK: tento telefon, aktualni modul a dalsi moduly v siti. */
+    /** Adresy a jmena modulu (aktualni prvni) pro panely. */
+    private String[][] deviceLists() {
+        List<String> u = new ArrayList<String>(), n = new ArrayList<String>();
+        if (currentUrl.length() > 0) { u.add(currentUrl); n.add(moduleName(currentUrl)); }
+        for (Discovery.Device dv : devices) if (!u.contains(dv.url())) { u.add(dv.url()); n.add(dv.name); }
+        return new String[][] { u.toArray(new String[0]), n.toArray(new String[0]) };
+    }
+
+    private void dataPanel() {
+        Intent di = new Intent(OperatorActivity.this, DataActivity.class);
+        double[] c = map != null ? map.center() : null;
+        if (c != null) { di.putExtra("lat", c[0]); di.putExtra("lon", c[1]); }
+        startActivity(di);
+    }
+
+    private void properties() {
+        String[][] dn = deviceLists();
+        Intent pi = new Intent(OperatorActivity.this, PropertyActivity.class);
+        pi.putExtra("urls", dn[0]); pi.putExtra("names", dn[1]);
+        startActivity(pi);
+    }
+
+    private void gnssDiag() {
+        List<String> u = new ArrayList<String>(), n = new ArrayList<String>();
+        if (currentUrl.length() > 0) { u.add(currentUrl); n.add(moduleName(currentUrl)); }
+        for (Discovery.Device dv : devices) if (!u.contains(dv.url())) { u.add(dv.url()); n.add(dv.name); }
+        Intent gi = new Intent(OperatorActivity.this, GnssActivity.class);
+        gi.putExtra("urls", u.toArray(new String[0]));
+        gi.putExtra("names", n.toArray(new String[0]));
+        startActivity(gi);
+    }
+
+    /** Panel IMU: horizonty a kompasy vsech zarizeni, kalibrace severu. */
+    private void imuPanel() {
+        String[][] dn = deviceLists();
+        Intent ii = new Intent(OperatorActivity.this, ImuActivity.class);
+        ii.putExtra("urls", dn[0]); ii.putExtra("names", dn[1]);
+        startActivity(ii);
+    }
+
+    /** Simulace (s trasou z mapy, kdyz withRoute a trasa existuje). */
+    private void simulate(boolean withRoute) {
+        Intent si = new Intent(OperatorActivity.this, SimActivity.class);
+        double[] mc = map.center();
+        if (mc != null) { si.putExtra("lat", mc[0]); si.putExtra("lon", mc[1]); }
+        if (currentUrl.length() > 0) si.putExtra("module", currentUrl);
+        String js = withRoute ? map.routeJson() : null;
+        if (js != null && js.length() < 400000) si.putExtra("route", js);
+        startActivity(si);
+    }
+
+    /** Filtr polohy operatora (GPS + Doppler + klid z akcelerometru). */
+    public final cz.maros.phonemodule.GeoKalman opKf = new cz.maros.phonemodule.GeoKalman();
+
+    private android.location.Location fuse(android.location.Location l) {
+        long now = android.os.SystemClock.uptimeMillis();
+        Boolean st = opImu != null ? opImu.still.still(now) : null;
+        if (st != null) opKf.setStill(st, now);
+        boolean msl = !Double.isNaN(altMsl) && now - altMslAt < 5000;
+        opKf.update(now, l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : -1,
+                l.hasSpeed() ? l.getSpeed() : Double.NaN, l.hasBearing() ? l.getBearing() : Double.NaN,
+                satsUsed > 0 ? satsUsed : -1, "gps".equals(l.getProvider()), msl ? altMsl : l.hasAltitude() ? l.getAltitude() : Double.NaN, msl, Double.NaN);
+        double[] f = opKf.get(now);
+        if (f == null) return l;
+        android.location.Location o = new android.location.Location(l);
+        o.setLatitude(f[0]); o.setLongitude(f[1]); o.setAccuracy((float) f[2]); o.setSpeed((float) f[5]);
+        if (!Double.isNaN(f[6])) o.setBearing((float) f[6]); else o.removeBearing();
+        return o;
+    }
+
+    public void onStatusChanged(String p, int s, Bundle b) { }
+    public void onProviderEnabled(String p) { }
+    public void onProviderDisabled(String p) { }
+
+    // ------------------------------------------------------------ lifecycle
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        startLive();
+        h.post(driveTick);
+        startLocation();
+        opImu.start();    // kompas telefonu i pro nahled mapy
+        othersTick = 0;
+        h.removeCallbacks(othersPoll);
+        h.postDelayed(othersPoll, 1000);
+        if (slam != null) slam.setActive(slamState > 0);
+        if (map != null) map.reloadPrefs();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        resumed = false;
+        h.removeCallbacks(driveTick);
+        stopLocation();
+        opImu.stop();
+        slam.setActive(false);
+        h.removeCallbacks(othersPoll);
+        map.saveView();
+        if (joy.isActive()) api.drive(0, 0);
+        stopLive();
+    }
+
+    @Override
+    protected void onDestroy() {
+        discovery.quit();
+        api.shutdown();
+        map.shutdown();
+        super.onDestroy();
+    }
+}

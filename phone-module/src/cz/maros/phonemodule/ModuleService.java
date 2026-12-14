@@ -1,0 +1,243 @@
+package cz.maros.phonemodule;
+
+import android.app.Notification;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.util.Log;
+
+import cz.maros.phonemodule.http.HttpServer;
+
+import java.io.IOException;
+
+/**
+ * Background service that owns everything: web server, camera, sensors,
+ * files and UDP. Runs in the foreground (notification) so Android keeps it alive.
+ */
+public class ModuleService extends Service {
+
+    public static final int HTTP_PORT = 8080;
+    private static final String TAG = "MarosSvc";
+
+    private static volatile ModuleService instance;
+
+    public static ModuleService get() { return instance; }
+
+    Handler main;
+    HttpServer http;
+    ApiRouter router;
+    CameraCtl cam;
+    SensorHub sensors;
+    FileApi files;
+    TileStore tiles;
+    TrackLog track;
+    SlamEngine slam;
+    Navigator nav;
+    UdpLink udp;
+    LidarLink lidar;
+    PanTiltLink head;
+    GnssNodes gnodes;                 // uzly GNSS na ESP32 (telemetrie UDP 4216, A-GNSS prikazy 4217)
+    private WifiManager.MulticastLock bcastLock;
+    String version = "?";
+    long startedAt;
+    volatile String httpError = "";
+
+    private PowerManager pm;
+    private PowerManager.WakeLock cpuLock;
+    private PowerManager.WakeLock dimLock;
+    private WifiManager.WifiLock wifiLock;
+    private volatile boolean alive;
+    private String lastUrl = "";
+
+    public boolean isAlive() { return alive; }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        alive = true;
+        startedAt = SystemClock.uptimeMillis();
+        main = new Handler();
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            version = pi.versionName;
+        } catch (Exception ignored) { }
+
+        pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        cpuLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "maros:cpu");
+        cpuLock.acquire();
+        //noinspection deprecation
+        // ztlumeny displej; ACQUIRE_CAUSES_WAKEUP = kdyz uz zhasl, rozsviti ho (Android 2.3 bez displeje kameru zastavi)
+        dimLock = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "maros:cam");
+        dimLock.setReferenceCounted(false);
+        WifiManager wm = (WifiManager) getSystemService(Context.WIFI_SERVICE);
+        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL, "maros:wifi");
+        wifiLock.acquire();
+
+        cam = new CameraCtl(this, main);
+        sensors = new SensorHub(this, main);
+        files = new FileApi(this);
+        tiles = new TileStore(this);
+        tiles.trimAsync();
+        track = new TrackLog(getFilesDir());
+        udp = new UdpLink(this, version, HTTP_PORT);
+        udp.start();
+        lidar = new LidarLink();
+        lidar.start();
+        slam = new SlamEngine(this);     // SLAM z LiDARu (bezi sam, jakmile chodi skeny)
+        head = new PanTiltLink();
+        head.start();
+        slam.start();
+        nav = new Navigator(this);      // autonomni jizda po SLAM mape (stoji, dokud ji nekdo nespusti)
+        nav.start();
+        router = new ApiRouter(this);
+        try { bcastLock = wm.createMulticastLock("maros:gnss"); bcastLock.setReferenceCounted(false); bcastLock.acquire(); } catch (Throwable ignored) { }   // nektere telefony bez nej zahazuji broadcast
+        gnodes = new GnssNodes(new GnssNodes.Pos() {
+            public double[] module() {
+                try {
+                    org.json.JSONObject g = sensors.gpsJson();
+                    if (!g.optBoolean("fix")) return null;
+                    double alt = g.optDouble("altMsl", Double.NaN);
+                    return new double[] { g.optDouble("lat"), g.optDouble("lon"), Double.isNaN(alt) ? 0 : alt, Math.max(5, g.optDouble("acc", 50)) };
+                } catch (Throwable e) { return null; }
+            }
+            public double[] operator() {
+                org.json.JSONObject o = router.operatorJson();
+                if (o == null || o.optLong("ageMs", 0) > 120000) return null;
+                double alt = o.optDouble("alt", Double.NaN);
+                return new double[] { o.optDouble("lat"), o.optDouble("lon"), Double.isNaN(alt) ? 0 : alt, Math.max(5, o.optDouble("acc", 50)) };
+            }
+        }, new java.io.File(getFilesDir(), "agnss.json"));
+        gnodes.start();
+        http = new HttpServer(HTTP_PORT, router);
+        startHttp();
+        goForeground();
+        main.postDelayed(tick, 2000);
+        main.postDelayed(trackTick, 1000);
+    }
+
+    private void startHttp() {
+        try {
+            http.start();
+            httpError = "";
+        } catch (IOException e) {
+            httpError = String.valueOf(e);
+            Log.e(TAG, "http", e);
+            // port still held by a dying instance: retry
+            main.postDelayed(new Runnable() { public void run() { if (alive) startHttp(); } }, 3000);
+        }
+    }
+
+    private Notification buildNotification() {
+        Intent open = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, open, Compat.immutable());
+        return Compat.notification(this, "MAROS Phone Module " + version, url(), pi, false);
+    }
+
+    private void goForeground() {
+        Compat.startForeground(this, 1, buildNotification());
+    }
+
+    /**
+     * Called when the app comes to the front: Android 14 only lets a service
+     * use the camera / location if they were declared while the app was visible.
+     */
+    public void refreshForeground() {
+        goForeground();
+    }
+
+    /** Keeps the screen dimmed-on while the camera runs (preview may stop with the screen off). */
+    /** Trasa robota: GPS modulu kazdou sekundu (bod az po posunu o 1 m). */
+    private final Runnable trackTick = new Runnable() {
+        public void run() {
+            try {
+                org.json.JSONObject g = sensors.gpsJson();
+                if (g.optBoolean("fix")) track.robot(g.optDouble("lat"), g.optDouble("lon"), g.optDouble("acc", 0), g.optDouble("altMsl", Double.NaN));
+                track.maybeSave(false);
+            } catch (Throwable ignored) { }
+            if (alive) main.postDelayed(this, 1000);
+        }
+    };
+
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            boolean camOn = cam.isRunning();
+            // displej: stare telefony (Android 2.3) bez displeje kameru zastavi -> drzet ho zapnuty (ztlumeny),
+            // dokud modul nekdo pouziva (kamera, stream, udalosti) a jeste 2 minuty potom; "always" = porad; "system" = nedrzet
+            long now = SystemClock.uptimeMillis();
+            if (camOn || cam.getClients() > 0 || (router != null && (router.getStreamClients() > 0 || router.getEventClients() > 0))) lastUseAt = now;
+            String mode = screenMode();
+            boolean needDim = "always".equals(mode) || ("auto".equals(mode) && Compat.SDK < 21 && now - lastUseAt < 120000);
+            //noinspection deprecation
+            if (needDim && dimLock.isHeld() && !pm.isScreenOn()) dimLock.release();     // zhasnuto tlacitkem: znovu rozsvitit
+            if (needDim && !dimLock.isHeld()) dimLock.acquire();
+            else if (!needDim && dimLock.isHeld()) dimLock.release();
+            String u = url();
+            if (!u.equals(lastUrl)) { lastUrl = u; goForeground(); }
+            main.postDelayed(this, 2000);
+        }
+    };
+
+    private long lastUseAt;
+
+    /** Displej modulu: "auto" (pri pouzivani, jen Android 2.3-4.4), "always" (porad zapnuty, ztlumeny), "system" (podle systemu). */
+    public String screenMode() { return getSharedPreferences("maros", Context.MODE_PRIVATE).getString("screen", "auto"); }
+
+    public void setScreenMode(String m) {
+        if (!"auto".equals(m) && !"always".equals(m) && !"system".equals(m)) return;
+        getSharedPreferences("maros", Context.MODE_PRIVATE).edit().putString("screen", m).commit();
+        main.removeCallbacks(tick);
+        main.post(tick);
+    }
+
+    @SuppressWarnings("deprecation")
+    public void wakeScreen(long ms) {
+        PowerManager.WakeLock w = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE, "maros:wake");
+        w.acquire(ms);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        alive = false;
+        main.removeCallbacks(tick);
+        main.removeCallbacks(trackTick);
+        if (track != null) track.maybeSave(true);
+        if (http != null) http.stop();
+        if (udp != null) udp.stop();
+        if (lidar != null) lidar.stop();
+        if (nav != null) { nav.stop("modul se vypíná"); nav.quit(); }
+        if (slam != null) slam.quit();
+        if (head != null) head.stop();
+        if (gnodes != null) gnodes.stop();
+        if (bcastLock != null && bcastLock.isHeld()) bcastLock.release();
+        if (cam != null) cam.shutdown();
+        if (sensors != null) sensors.shutdown();
+        if (dimLock != null && dimLock.isHeld()) dimLock.release();
+        if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        stopForeground(true);
+        instance = null;
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    public String url() {
+        String ip = sensors.getIp();
+        return ip.length() == 0 || ip.equals("0.0.0.0") ? "(není Wi-Fi)" : "http://" + ip + ":" + HTTP_PORT;
+    }
+}

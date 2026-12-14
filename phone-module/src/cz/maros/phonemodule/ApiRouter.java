@@ -1,0 +1,680 @@
+package cz.maros.phonemodule;
+
+import android.content.Context;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.os.Build;
+import android.os.SystemClock;
+import android.os.Vibrator;
+
+import org.json.JSONObject;
+
+import cz.maros.phonemodule.http.HttpServer;
+import cz.maros.phonemodule.http.HttpServer.Request;
+import cz.maros.phonemodule.http.HttpServer.Response;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** All HTTP routes of the module. */
+public class ApiRouter implements HttpServer.Handler {
+
+    private final ModuleService svc;
+    private final Context ctx;
+    private byte[] indexHtml;
+    private final AtomicInteger streamClients = new AtomicInteger();
+    private final AtomicInteger eventClients = new AtomicInteger();
+    // poloha operatora (MAROS Mobile / rezim Operator ji posila POST /api/operator)
+    private volatile JSONObject operator;
+    private volatile long operatorAt;
+
+    public ApiRouter(ModuleService svc) {
+        this.svc = svc;
+        this.ctx = svc;
+    }
+
+    public int getStreamClients() { return streamClients.get(); }
+    public int getEventClients() { return eventClients.get(); }
+
+    public void handle(Request req, Response res) throws IOException {
+        String p = req.path;
+        boolean post = "POST".equals(req.method);
+        if (!NetInfo.isLocal(req.remote) && !remoteOk(req, res)) return;     // ZeroTier / VPN / jina sit: heslo
+        try {
+            if (p.equals("/") || p.equals("/index.html")) { index(res); return; }
+            if (p.equals("/stream") || p.equals("/stream.mjpg")) { stream(req, res); return; }
+            if (p.equals("/snapshot.jpg") || p.equals("/snapshot")) { snapshot(res); return; }
+            if (p.equals("/dl")) { download(req, res); return; }
+            if (p.equals("/tiles")) { tileGet(req, res); return; }
+            if (p.equals("/api/track") && !post) { res.sendJson(svc.track.json().toString()); return; }
+            if (p.equals("/api/tiles")) { res.sendJson(svc.tiles.statsJson().toString()); return; }
+            if (p.equals("/api/cameras")) { cameras(res); return; }
+            if (p.equals("/api/login")) { res.sendJson("{\"ok\":true,\"local\":" + NetInfo.isLocal(req.remote) + "}"); return; }
+            if (p.equals("/api/net")) { net(req, res, post); return; }
+            if (p.equals("/api/slam") && !post) { res.sendJson(slamJson().toString()); return; }
+            if (p.equals("/api/nav") && !post) { res.sendJson(svc.nav.json().toString()); return; }
+            if (p.equals("/api/route")) { route(req, res, post); return; }
+            if (p.equals("/api/gnss/nodes")) { res.sendJson(svc.gnodes.json(svc.gnodes.now()).toString()); return; }
+            if (p.equals("/api/gnss/agnss")) { agnss(req, res, post); return; }
+            if (p.equals("/api/gnss/eph")) { ephApi(req, res, post); return; }
+            if (p.equals("/api/gnss/cmd")) { if (!post) { res.sendError(405, "use POST"); return; } gnssCmd(req, res); return; }
+            if (p.equals("/api/gnss")) { svc.sensors.touch(); res.sendJson(svc.sensors.gnssJson().toString()); return; }
+            if (p.equals("/api/slam/map.png")) {
+                Map<String, String> hh = new HashMap<String, String>();
+                hh.put("Cache-Control", "no-store");
+                res.send(200, "image/png", svc.slam.png(), hh);
+                return;
+            }
+            if (p.equals("/api/status")) { svc.sensors.touch(); res.sendJson(status().toString()); return; }
+            if (p.equals("/api/events")) { events(res); return; }
+            if (p.equals("/api/roots")) { res.sendJson(svc.files.rootsJson().toString()); return; }
+            if (p.equals("/api/list")) { list(req, res); return; }
+            if (p.equals("/api/lidar")) {
+                JSONObject l = svc.lidar.scan();
+                if (l == null) res.sendError(404, "zadny sken z LiDAR Bridge (lidar_wifi_enabled v lidarbridge.yaml, stejna Wi-Fi)");
+                else res.sendJson(l.toString());
+                return;
+            }
+            if (p.equals("/api/photos")) { res.sendJson(svc.files.photos().toString()); return; }
+            if (p.equals("/api/thumb")) { thumb(req, res); return; }
+
+            if (p.startsWith("/api/") && !post) { res.sendError(405, "use POST"); return; }
+
+            if (p.equals("/api/camera")) { camera(req, res); return; }
+            if (p.equals("/api/photo")) { photo(res); return; }
+            if (p.equals("/api/phone")) { phone(req, res); return; }
+            if (p.equals("/api/drive")) {
+                svc.nav.manual();                    // rucni rizeni ma vzdy prednost pred autonomii
+                svc.udp.drive(req.qf("x", 0), req.qf("y", 0));
+                res.sendJson("{\"ok\":true}");
+                return;
+            }
+            if (p.equals("/api/head")) { head(req, res); return; }
+            if (p.equals("/api/operator")) { operator(req, res); return; }
+            if (p.equals("/api/cmd")) { if ("stop".equals(req.q("c", ""))) svc.nav.stop("STOP"); svc.udp.command(req.q("c", "")); res.sendJson("{\"ok\":true}"); return; }
+            if (p.equals("/api/tile")) { tilePut(req, res); return; }
+            if (p.equals("/api/nav")) {         // goto=x,y | explore=1 | stop=1 | parametry (radius, margin, speed, turn, look, stopDist, goalTol, unknownCost, unknown)
+                svc.nav.set(req.query);
+                if (req.qb("stop")) svc.nav.stop("zastaveno z GUI");
+                if (req.qb("explore")) svc.nav.explore();
+                String gt = req.q("goto", null);
+                if (gt != null) {
+                    String[] xy = gt.split(",");
+                    try { svc.nav.goTo(Double.parseDouble(xy[0]), Double.parseDouble(xy[1])); }
+                    catch (Exception e) { res.sendError(400, "goto=x,y v metrech SLAM mapy"); return; }
+                }
+                res.sendJson(slamJson().toString());
+                return;
+            }
+            if (p.equals("/api/slam")) {        // run=1/0, reset=1, save=1
+                if (req.query.containsKey("run")) svc.slam.setRunning(req.qb("run"));
+                if (req.qb("defaults")) svc.slam.defaults();
+                svc.slam.set(req.query);                 // pokrocile parametry (heading, thRange, tRange, accept, res, ...)
+                if (req.qb("reset")) { svc.nav.stop("nová mapa"); svc.slam.reset(); }
+                String saved = null;
+                if (req.qb("save")) {
+                    try { saved = svc.slam.save(new File(android.os.Environment.getExternalStorageDirectory(), "MAROS/slam")); }
+                    catch (Exception e) { res.sendError(500, "uložení: " + e.getMessage()); return; }
+                }
+                JSONObject o = slamJson();
+                try { if (saved != null) o.put("saved", "MAROS/slam/" + saved); } catch (Exception ignored) { }
+                res.sendJson(o.toString());
+                return;
+            }
+            if (p.equals("/api/track")) { if (req.qb("clear")) svc.track.clear(); res.sendJson("{\"ok\":true}"); return; }
+            if (p.equals("/api/upload")) { upload(req, res); return; }
+            if (p.equals("/api/mkdir")) { mkdir(req, res); return; }
+            if (p.equals("/api/delete")) { delete(req, res); return; }
+            if (p.equals("/api/rename")) { rename(req, res); return; }
+            if (p.equals("/api/install")) { install(req, res); return; }
+            res.sendError(404, "not found: " + p);
+        } catch (IOException e) {
+            if (!res.isCommitted()) res.sendError(400, e.getMessage());
+        } catch (Exception e) {
+            if (!res.isCommitted()) res.sendError(500, String.valueOf(e));
+        }
+    }
+
+    // ------------------------------------------------------------ GUI
+
+    private void index(Response res) throws IOException {
+        byte[] b = indexHtml;
+        if (b == null) {
+            b = FileApi.readAll(ctx.getAssets().open("index.html"));
+            indexHtml = b;
+        }
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("Cache-Control", "no-cache");
+        res.send(200, "text/html; charset=utf-8", b, h);
+    }
+
+    // ------------------------------------------------------------ camera
+
+    private void stream(Request req, Response res) throws IOException {
+        int fps = req.qi("fps", svc.cam.getMaxFps());
+        if (fps < 1) fps = 1;
+        if (fps > 30) fps = 30;
+        long minGap = 1000 / fps;
+        String boundary = "marosframe";
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("Cache-Control", "no-cache, no-store");
+        h.put("Pragma", "no-cache");
+        res.head(200, "multipart/x-mixed-replace; boundary=" + boundary, -1, h);
+        OutputStream out = res.stream();
+        svc.cam.acquire();
+        streamClients.incrementAndGet();
+        try {
+            long last = 0;
+            long lastSent = 0;
+            int empty = 0;
+            while (svc.isAlive()) {
+                long wait = minGap - (SystemClock.uptimeMillis() - lastSent);
+                if (wait > 0) Thread.sleep(wait);
+                CameraCtl.Jpeg j = svc.cam.nextJpeg(last, 3000);
+                if (j == null) {
+                    // kamera zatim nedava snimky (startuje / opakuje start): spojeni drzet, vzdat to po ~60 s
+                    if (++empty > 20) break;
+                    continue;
+                }
+                empty = 0;
+                last = j.seq;
+                lastSent = SystemClock.uptimeMillis();
+                String hdr = "--" + boundary + "\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                        + j.data.length + "\r\n\r\n";
+                out.write(hdr.getBytes("US-ASCII"));
+                out.write(j.data);
+                out.write("\r\n".getBytes("US-ASCII"));
+                out.flush();
+            }
+        } catch (InterruptedException ignored) {
+        } finally {
+            streamClients.decrementAndGet();
+            svc.cam.release();
+        }
+    }
+
+    private void snapshot(Response res) throws IOException {
+        svc.cam.acquire();
+        try {
+            CameraCtl.Jpeg j = svc.cam.nextJpeg(0, 6000);
+            if (j == null) { res.sendError(503, "camera not ready"); return; }
+            Map<String, String> h = new HashMap<String, String>();
+            h.put("Cache-Control", "no-store");
+            res.send(200, "image/jpeg", j.data, h);
+        } catch (InterruptedException e) {
+            res.sendError(503, "interrupted");
+        } finally {
+            svc.cam.release();
+        }
+    }
+
+    private void camera(Request req, Response res) throws IOException {
+        CameraCtl c = svc.cam;
+        String size = req.q("size", null);
+        if (size != null) {
+            int x = size.indexOf('x');
+            if (x > 0) {
+                try {
+                    c.setSize(Integer.parseInt(size.substring(0, x)), Integer.parseInt(size.substring(x + 1)));
+                } catch (NumberFormatException ignored) { }
+            }
+        }
+        if (req.query.containsKey("q")) c.setQuality(req.qi("q", 60));
+        if (req.query.containsKey("fps")) c.setMaxFps(req.qi("fps", 15));
+        if (req.query.containsKey("torch")) c.setTorch(req.qb("torch"));
+        if (req.query.containsKey("zoom")) c.setZoom(req.qi("zoom", 0));
+        if (req.query.containsKey("zoomRatio")) {       // pomer (2.5), "native" = bezeztratovy podle senzoru, "1" = bez zoomu
+            String z = req.q("zoomRatio", "1");
+            try { c.setZoomRatio("native".equals(z) ? c.nativeZoom() : Double.parseDouble(z)); } catch (NumberFormatException ignored) { }
+        }
+        if (req.query.containsKey("exp")) c.setExposure(req.qi("exp", 0));
+        if (req.query.containsKey("focus")) c.setFocusMode(req.q("focus", "auto"));
+        if (req.qb("af")) c.focusNow();
+        if (req.query.containsKey("select")) c.select(req.q("select", ""));
+        try { Thread.sleep(150); } catch (InterruptedException ignored) { }
+        try {
+            res.sendJson(c.status().toString());
+        } catch (Exception e) {
+            res.sendError(500, String.valueOf(e));
+        }
+    }
+
+    // ------------------------------------------------------------ vzdaleny pristup (ZeroTier / VPN)
+
+    private android.content.SharedPreferences rprefs() { return ctx.getSharedPreferences("maros", Context.MODE_PRIVATE); }
+
+    /** Rezim vzdaleneho pristupu: "password" (vychozi: jen s heslem), "open" (bez hesla), "off" (vypnuto). */
+    private String remoteMode() { return rprefs().getString("remote.mode", "password"); }
+
+    /** Klient mimo mistni sit: podle rezimu pustit, chtit heslo (cookie maros_key / ?key=) nebo odmitnout. */
+    private boolean remoteOk(Request req, Response res) throws IOException {
+        String mode = remoteMode();
+        if ("open".equals(mode)) return true;
+        if ("off".equals(mode)) { res.sendText(403, "Vzdálený přístup je v modulu vypnutý (Stav › Vzdálený přístup, z místní sítě)."); return false; }
+        String hash = rprefs().getString("remote.hash", "");
+        if (hash.length() == 0) {
+            loginPage(res, 403, "Vzdálený přístup potřebuje heslo. Nastav ho v modulu z místní sítě: webové GUI › Stav › Vzdálený přístup.", false);
+            return false;
+        }
+        String key = req.query.get("key");
+        if (key != null && NetInfo.hash(key).equals(hash)) {
+            res.extraHeader = "Set-Cookie: maros_key=" + hash + "; Path=/; Max-Age=2592000; HttpOnly";
+            return true;
+        }
+        String ck = req.headers.get("cookie");
+        if (ck != null && ck.contains("maros_key=" + hash)) return true;
+        if (p(req).equals("/") || p(req).equals("/index.html")) loginPage(res, 401, key != null ? "Špatné heslo." : "", true);
+        else res.sendError(401, "vzdálený přístup: přihlas se heslem (login)");
+        return false;
+    }
+
+    private static String p(Request r) { return r.path; }
+
+    private void loginPage(Response res, int code, String msg, boolean form) throws IOException {
+        String html = "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>MAROS Phone – přihlášení</title>"
+                + "<style>body{font-family:sans-serif;background:#0b0d10;color:#e6e9ec;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
+                + "form,div.b{background:#151a20;padding:24px;border-radius:12px;max-width:340px}input,button{font-size:16px;padding:10px;border-radius:8px;border:1px solid #333;width:100%;box-sizing:border-box;margin-top:10px}"
+                + "button{background:#4fc3f7;color:#000;border:0;font-weight:bold}.m{color:#ef9a9a;margin-top:8px}</style></head><body>"
+                + (form ? "<form onsubmit=\"location.href='/?key='+encodeURIComponent(document.getElementById('k').value)+location.hash;return false\"><b>MAROS Phone</b> – vzdálený přístup<br>"
+                + "<input id=k type=password placeholder='Heslo modulu' autofocus><button>Přihlásit</button>" : "<div class=b><b>MAROS Phone</b> – vzdálený přístup")
+                + (msg.length() > 0 ? "<div class=m>" + HttpServer.jsonEscape(msg) + "</div>" : "") + (form ? "</form>" : "</div>") + "</body></html>";
+        res.send(code, "text/html; charset=utf-8", html.getBytes("UTF-8"));
+    }
+
+    /** GET: rozhrani (Wi-Fi, ZeroTier, VPN...) a nastaveni; POST mode=password|open|off, password=... (prazdne = smazat). */
+    private void net(Request req, Response res, boolean post) throws IOException {
+        if (post) {
+            android.content.SharedPreferences.Editor e = rprefs().edit();
+            String m = req.q("mode", null);
+            if (m != null && ("password".equals(m) || "open".equals(m) || "off".equals(m))) e.putString("remote.mode", m);
+            String pw = req.q("password", null);
+            if (pw != null) {
+                if (pw.length() == 0) e.remove("remote.hash");
+                else if (pw.length() < 6) { res.sendError(400, "heslo aspoň 6 znaků"); return; }
+                else e.putString("remote.hash", NetInfo.hash(pw));
+            }
+            e.commit();
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ifaces", NetInfo.json());
+            o.put("vpn", NetInfo.vpnUp());
+            o.put("clientLocal", NetInfo.isLocal(req.remote));
+            o.put("client", req.remote != null ? req.remote.getHostAddress() : "");
+            o.put("mode", remoteMode());
+            o.put("hasPassword", rprefs().getString("remote.hash", "").length() > 0);
+            o.put("port", ModuleService.HTTP_PORT);
+            res.sendJson(o.toString());
+        } catch (Exception ex) { res.sendError(500, String.valueOf(ex)); }
+    }
+
+    /** SLAM + stav navigace (jeden dotaz pro GUI). */
+    private JSONObject slamJson() {
+        JSONObject o = svc.slam.json();
+        try { o.put("nav", svc.nav.json()); } catch (Exception ignored) { }
+        return o;
+    }
+
+    /** Kamery telefonu a vybrana: {cameras: [{key, label, facing, mm, api}], selected}. */
+    private void cameras(Response res) throws IOException {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("cameras", svc.cam.cameras());
+            o.put("selected", svc.cam.status().optString("camera"));
+            res.sendJson(o.toString());
+        } catch (Exception e) {
+            res.sendError(500, String.valueOf(e));
+        }
+    }
+
+    private void photo(Response res) throws IOException {
+        File f = svc.cam.takePhoto(CameraCtl.photoDir(), 20000);
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true);
+            o.put("path", f.getPath());
+            o.put("name", f.getName());
+            o.put("size", f.length());
+        } catch (Exception ignored) { }
+        res.sendJson(o.toString());
+    }
+
+    // ------------------------------------------------------------ status / events
+
+    JSONObject status() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("app", "MAROS Phone Module");
+            o.put("ver", svc.version);
+            o.put("device", Build.MANUFACTURER + " " + Build.MODEL);
+            o.put("android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+            o.put("uptimeS", (SystemClock.uptimeMillis() - svc.startedAt) / 1000);
+            o.put("ip", svc.sensors.getIp());
+            o.put("port", ModuleService.HTTP_PORT);
+            o.put("httpConn", svc.http.getActiveConnections());
+            o.put("streams", streamClients.get());
+            o.put("udpSent", svc.udp.getSentCommands());
+            o.put("chassis", svc.udp.chassis() != null ? svc.udp.chassis() : JSONObject.NULL);
+            o.put("battery", svc.sensors.batteryJson());
+            o.put("wifi", svc.sensors.wifiJson());
+            o.put("cam", svc.cam.status());
+            o.put("imu", svc.sensors.imuJson());
+            o.put("gps", svc.sensors.gpsJson());
+            o.put("sensors", svc.sensors.sensorList());
+            o.put("storage", svc.files.rootsJson());
+            o.put("net", NetInfo.json());
+            o.put("screen", svc.screenMode());
+            o.put("tiles", svc.tiles.statsJson());
+            o.put("perm", perms());
+            o.put("install", InstallReceiver.last);
+            o.put("head", svc.head.status());
+            o.put("operator", operatorJson() != null ? operatorJson() : JSONObject.NULL);
+            JSONObject li = svc.lidar.info();
+            o.put("lidar", li != null ? li : JSONObject.NULL);
+            Runtime rt = Runtime.getRuntime();
+            o.put("heapUsedKB", (rt.totalMemory() - rt.freeMemory()) / 1024);
+            o.put("heapMaxKB", rt.maxMemory() / 1024);
+        } catch (Exception e) {
+            try { o.put("error", String.valueOf(e)); } catch (Exception ignored) { }
+        }
+        return o;
+    }
+
+    /** Server-Sent Events: live IMU/GPS/camera/battery at 10 Hz. */
+    private void events(Response res) throws IOException {
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("Cache-Control", "no-cache");
+        res.head(200, "text/event-stream; charset=utf-8", -1, h);
+        OutputStream out = res.stream();
+        out.write("retry: 2000\n\n".getBytes("UTF-8"));
+        out.flush();
+        eventClients.incrementAndGet();
+        try {
+            int n = 0;
+            long lidarSent = -1;
+            while (svc.isAlive()) {
+                svc.sensors.touch();
+                JSONObject o = new JSONObject();
+                o.put("t", System.currentTimeMillis());
+                o.put("imu", svc.sensors.imuJson());
+                svc.head.keepAlive();
+                if (n % 2 == 0) o.put("head", svc.head.status());
+                if (n % 5 == 0) { JSONObject op = operatorJson(); if (op != null) o.put("operator", op); }
+                long lc = svc.lidar.counter();
+                if (lc != lidarSent && lc > 0) {             // nova otacka LiDARu (max ~5x/s): plny sken
+                    JSONObject ls = svc.lidar.scan();
+                    if (ls != null) o.put("lidar", ls);
+                    lidarSent = lc;
+                }
+                JSONObject ch = svc.udp.chassis();
+                if (ch != null) o.put("chassis", ch);
+                if (n % 5 == 0) {
+                    o.put("gps", svc.sensors.gpsJson());
+                    o.put("cam", svc.cam.status());
+                    o.put("battery", svc.sensors.batteryJson());
+                    o.put("wifi", svc.sensors.wifiJson());
+                    o.put("streams", streamClients.get());
+                    o.put("ver", svc.version);
+                    o.put("perm", perms());
+                }
+                out.write(("data: " + o.toString() + "\n\n").getBytes("UTF-8"));
+                out.flush();
+                n++;
+                Thread.sleep(100);
+            }
+        } catch (InterruptedException ignored) {
+        } catch (org.json.JSONException ignored) {
+        } finally {
+            eventClients.decrementAndGet();
+        }
+    }
+
+    /** What the phone still has to allow (shown as a banner in the GUI). */
+    JSONObject perms() {
+        JSONObject p = new JSONObject();
+        try {
+            p.put("camera", Compat.granted(ctx, Compat.P_CAMERA));
+            p.put("location", Compat.granted(ctx, Compat.P_FINE) || Compat.granted(ctx, Compat.P_COARSE));
+            p.put("files", Compat.allFiles() && (Compat.SDK >= 30 || Compat.granted(ctx, Compat.P_WRITE)));
+            p.put("install", Compat.canInstall(ctx));
+            p.put("battery", Compat.ignoringBattery(ctx));
+        } catch (Exception ignored) { }
+        return p;
+    }
+
+    // ------------------------------------------------------------ files
+
+    private File need(Request req, String key) throws IOException {
+        if (!svc.files.storageAccess()) throw new IOException("V telefonu povol MAROS Phone 'Přístup ke všem souborům'");
+        File f = svc.files.resolve(req.q(key, ""));
+        if (f == null) throw new IOException("path not allowed");
+        if (!f.exists()) throw new IOException("not found: " + f.getPath());
+        return f;
+    }
+
+    private void list(Request req, Response res) throws Exception {
+        if (!svc.files.storageAccess()) { res.sendError(403, "V telefonu povol MAROS Phone 'Přístup ke všem souborům'"); return; }
+        File d = svc.files.resolve(req.q("path", ""));
+        if (d == null || !d.isDirectory()) { res.sendError(404, "no such directory"); return; }
+        res.sendJson(svc.files.list(d).toString());
+    }
+
+    private void download(Request req, Response res) throws IOException {
+        File f = need(req, "path");
+        if (f.isDirectory()) { res.sendError(400, "is a directory"); return; }
+        svc.files.download(req, res, f, req.qb("inline"));
+    }
+
+    private void thumb(Request req, Response res) throws IOException {
+        File f = need(req, "path");
+        int s = req.qi("s", 240);
+        if (s < 32) s = 32;
+        if (s > 1024) s = 1024;
+        byte[] b = svc.files.thumbnail(f, s);
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("Cache-Control", "max-age=3600");
+        res.send(200, "image/jpeg", b, h);
+    }
+
+    // ------------------------------------------------------------ mapove dlazdice (mezipamet v modulu)
+
+    private void tileGet(Request req, Response res) throws IOException {
+        byte[] b = svc.tiles.read(req.q("s", ""), req.qi("z", -1), req.qi("x", -1), req.qi("y", -1));
+        if (b == null) { res.sendError(404, "tile not cached"); return; }
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("Cache-Control", "max-age=2592000");
+        res.send(200, TileStore.type(b, b.length), b, h);
+    }
+
+    /**
+     * Planovana trasa z mapy operatora (RoutePlan JSON): POST ulozi, GET vrati {"ok":true,"route":{...}|null}.
+     * Zatim jen uloziste – pripraveno pro rizeni podvozku podle GPS a pro letovy kontroler (mise dronu).
+     */
+    private void route(Request req, Response res, boolean post) throws IOException {
+        File f = new File(svc.getFilesDir(), "route.json");
+        if (post) {
+            if (req.contentLength <= 0 || req.contentLength > 2000000) { res.sendError(413, "route size"); return; }
+            byte[] b = new byte[(int) req.contentLength];
+            int off = 0, r;
+            while (off < b.length && (r = req.body.read(b, off, b.length - off)) > 0) off += r;
+            try { new JSONObject(new String(b, 0, off, "UTF-8")); } catch (Exception e) { res.sendError(400, "bad json"); return; }
+            java.io.FileOutputStream o = new java.io.FileOutputStream(f);
+            try { o.write(b, 0, off); } finally { o.close(); }
+            res.sendJson("{\"ok\":true,\"bytes\":" + off + "}");
+            return;
+        }
+        if (!f.exists()) { res.sendJson("{\"ok\":true,\"route\":null}"); return; }
+        byte[] b = new byte[(int) f.length()];
+        java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f));
+        try { in.readFully(b); } finally { in.close(); }
+        res.sendJson("{\"ok\":true,\"route\":" + new String(b, "UTF-8") + "}");
+    }
+
+    private void tilePut(Request req, Response res) throws IOException {
+        if (req.contentLength <= 0 || req.contentLength > TileStore.MAX_TILE) { res.sendError(413, "tile size"); return; }
+        byte[] b = new byte[(int) req.contentLength];
+        int off = 0, r;
+        while (off < b.length && (r = req.body.read(b, off, b.length - off)) > 0) off += r;
+        boolean ok = off == b.length && svc.tiles.write(req.q("s", ""), req.qi("z", -1), req.qi("x", -1), req.qi("y", -1), b, off);
+        res.sendJson("{\"ok\":" + ok + "}");
+    }
+
+    private void upload(Request req, Response res) throws IOException {
+        File dir = need(req, "dir");
+        String name = req.q("name", "");
+        if (req.contentLength <= 0) { res.sendError(411, "Content-Length required"); return; }
+        File f = svc.files.upload(req, dir, name);
+        res.sendJson("{\"ok\":true,\"path\":\"" + HttpServer.jsonEscape(f.getPath()) + "\",\"size\":" + f.length() + "}");
+    }
+
+    private void mkdir(Request req, Response res) throws IOException {
+        File dir = need(req, "dir");
+        svc.files.mkdir(dir, req.q("name", ""));
+        res.sendJson("{\"ok\":true}");
+    }
+
+    private void delete(Request req, Response res) throws IOException {
+        svc.files.delete(need(req, "path"));
+        res.sendJson("{\"ok\":true}");
+    }
+
+    private void rename(Request req, Response res) throws IOException {
+        File t = svc.files.rename(need(req, "path"), req.q("name", ""));
+        res.sendJson("{\"ok\":true,\"path\":\"" + HttpServer.jsonEscape(t.getPath()) + "\"}");
+    }
+
+    private void install(Request req, Response res) throws IOException {
+        File f = need(req, "path");
+        svc.wakeScreen(30000);
+        svc.files.installApk(f);
+        res.sendJson("{\"ok\":true,\"msg\":\"Potvrď instalaci na displeji telefonu\"}");
+    }
+
+    // ------------------------------------------------------------ A-GNSS uzlu GNSS
+
+    private void agnss(Request req, Response res, boolean post) throws IOException {
+        if (post) {
+            try {
+                JSONObject s = new JSONObject();
+                for (String k : new String[] { "mode", "pos", "eph" }) if (req.query.containsKey(k)) s.put(k, req.q(k, ""));
+                if (req.query.containsKey("autonomous")) s.put("autonomous", req.qb("autonomous"));
+                if (req.query.containsKey("lat") && req.query.containsKey("lon")) {
+                    s.put("lat", Double.parseDouble(req.q("lat", "0"))); s.put("lon", Double.parseDouble(req.q("lon", "0")));
+                    s.put("alt", Double.parseDouble(req.q("alt", "0")));
+                }
+                svc.gnodes.settings(s);
+            } catch (Exception e) { res.sendError(400, String.valueOf(e)); return; }
+        }
+        res.sendJson(svc.gnodes.settingsJson().toString());
+    }
+
+    /** Efemeridy z telefonu operatora (NTRIP/TCP): f = ramce RTCM v hex oddelene carkou; GET = stav mezipameti. */
+    private void ephApi(Request req, Response res, boolean post) throws IOException {
+        int ok = 0;
+        if (post) {
+            String f = req.q("f", "");
+            long t = System.currentTimeMillis();
+            for (String h : f.split(",")) {
+                h = h.trim();
+                if (h.length() < 12 || h.length() > 400 || (h.length() & 1) != 0) continue;
+                byte[] b = new byte[h.length() / 2];
+                try { for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16); } catch (Exception e) { continue; }
+                if (svc.gnodes.eph.ingestFrame(b, 0, b.length, GnssEph.SRC_NTRIP, req.q("name", "operátor"), t)) ok++;
+            }
+        }
+        JSONObject o = svc.gnodes.eph.json(System.currentTimeMillis());
+        try { o.put("accepted", ok); } catch (Exception ignored) { }
+        res.sendJson(o.toString());
+    }
+
+    private void gnssCmd(Request req, Response res) throws IOException {
+        final GnssNodes g = svc.gnodes;
+        GnssNodes.Out o = g.command(req.q("node", ""), req.q("dev", ""), req.q("op", ""), req.q("arg", null), g.now(), System.currentTimeMillis());
+        if (o == null) { res.sendError(400, "neznámý přijímač, příkaz nebo ho čip neumí"); return; }
+        final GnssNodes.Out out = o;
+        new Thread(new Runnable() { public void run() { g.send(out); } }, "gnss-cmd").start();
+        res.sendJson("{\"ok\":true,\"bytes\":" + o.data.length + "}");
+    }
+
+    // ------------------------------------------------------------ operator
+
+    private void operator(Request req, Response res) throws IOException {
+        if (!req.query.containsKey("lat") || !req.query.containsKey("lon")) { res.sendError(400, "lat a lon"); return; }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("lat", Double.parseDouble(req.q("lat", "0")));   // double: float by souradnice orezal na ~1 m
+            o.put("lon", Double.parseDouble(req.q("lon", "0")));
+            if (req.query.containsKey("acc")) o.put("acc", req.qf("acc", 0));
+            if (req.query.containsKey("kmh")) o.put("kmh", req.qf("kmh", 0));
+            if (req.query.containsKey("bearing")) o.put("bearing", req.qf("bearing", 0));
+            if (req.query.containsKey("hdg")) o.put("hdg", req.qf("hdg", 0));
+            if (req.query.containsKey("alt")) o.put("alt", req.qf("alt", 0));     // nadmorska vyska (NMEA GGA telefonu operatora)
+            if (req.query.containsKey("sats")) { o.put("sats", req.qi("sats", 0)); o.put("satsSeen", req.qi("satsSeen", 0)); }
+            o.put("name", req.q("name", "operátor"));
+            o.put("ip", req.remote != null ? req.remote.getHostAddress() : "");
+            operator = o;
+            operatorAt = SystemClock.uptimeMillis();
+            svc.track.operator(o.getDouble("lat"), o.getDouble("lon"), o.optDouble("acc", 0), o.optDouble("alt", Double.NaN));
+            res.sendJson("{\"ok\":true}");
+        } catch (Exception e) {
+            res.sendError(400, String.valueOf(e));
+        }
+    }
+
+    JSONObject operatorJson() {
+        JSONObject o = operator;
+        if (o == null) return null;
+        try {
+            JSONObject c = new JSONObject(o.toString());
+            c.put("ageMs", SystemClock.uptimeMillis() - operatorAt);
+            return c;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------ pan-tilt hlava
+
+    private static Boolean qbool(Request req, String k) {
+        return req.query.containsKey(k) ? Boolean.valueOf(req.qb(k)) : null;
+    }
+
+    private static Integer qdeg10(Request req, String k) {
+        if (!req.query.containsKey(k)) return null;
+        return Integer.valueOf(Math.round(req.qf(k, 0) * 10));
+    }
+
+    private void head(Request req, Response res) throws IOException {
+        svc.head.command(qbool(req, "servo"), qbool(req, "scan"), qbool(req, "track"), qdeg10(req, "pan"), qdeg10(req, "tilt"), req.qb("center"));
+        try {
+            res.sendJson(svc.head.status().toString());
+        } catch (Exception e) {
+            res.sendError(500, String.valueOf(e));
+        }
+    }
+
+    // ------------------------------------------------------------ phone
+
+    private void phone(Request req, Response res) throws IOException {
+        if (req.query.containsKey("vibrate")) {
+            Vibrator v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (v != null) v.vibrate(Math.max(20, Math.min(3000, req.qi("vibrate", 300))));
+        }
+        if (req.qb("beep")) {
+            try {
+                ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100);
+                tg.startTone(ToneGenerator.TONE_PROP_BEEP, 250);
+                Thread.sleep(300);
+                tg.release();
+            } catch (Exception ignored) { }
+        }
+        if (req.qb("wake")) svc.wakeScreen(15000);
+        if (req.query.containsKey("screen")) svc.setScreenMode(req.q("screen", "auto"));
+        res.sendJson("{\"ok\":true,\"screen\":\"" + svc.screenMode() + "\"}");
+    }
+
+}

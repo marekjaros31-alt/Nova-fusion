@@ -1,0 +1,37 @@
+name: MAROS Phone APK (release)
+
+# Sestavi aplikaci MAROS Phone ze slozky phone-module (build.sh: aapt2 + javac + d8 + apksigner)
+# a zverejni APK jako GitHub Release "phone-<verze>", aby se dala stahnout bez prihlaseni.
+on:
+  push:
+    branches: [main]
+    paths: ["phone-module/**", ".github/workflows/maros-phone-apk.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: phone-module
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build APK
+        run: bash build.sh
+      - name: Version
+        id: v
+        run: echo "ver=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: phone-${{ steps.v.outputs.ver }}
+          name: MAROS Phone ${{ steps.v.outputs.ver }}
+          target_commitish: ${{ github.sha }}
+          files: phone-module/dist/*.apk

@@ -1,0 +1,2945 @@
+package cz.maros.phonemodule.operator;
+
+import cz.maros.phonemodule.RouteFollower;
+import cz.maros.phonemodule.RoutePlan;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.View;
+
+import cz.maros.phonemodule.CompatAccess;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Simulace ve 3D mape: letecka/OSM mapa na vyskovem terenu, OSM budovy a silnice, Slunce, Mesic a skutecny letecky provoz.
+ * Rezimy: volna kamera, dron, robot na podvozku, RC auto 1:10, auto, letadlo. Pohled 3. osoby, z kokpitu nebo obeh kolem.
+ * Souradnice: metry vychod/sever od startu, vyska = metry nad morem.
+ */
+public class SimView extends View implements TileCache.Listener {
+    public static final int FREE = 0, DRONE = 1, ROBOT = 2, RC = 3, CAR = 4, PLANE = 5;
+    /** Dalsi vozidla (za kamerovymi rezimy kvuli ulozenym cislum rezimu). */
+    public static final int WALK = 11, BIKE = 12, MOTO = 13, JET = 14, HELI = 15;
+    /** Poradi v nabidce: vozidla, pak kamery. */
+    public static final int[] MENU = { 0, 11, 1, 2, 3, 12, 13, 4, 5, 14, 15, 6, 7, 8, 9, 10 };
+    /** Kamerove simulace (bez vozidla): pozorovatel, za letadlem, z letadla na modul/operatora, telefon operatora, kamera modulu. */
+    public static final int SPOT = 6, CHASE = 7, AIRVIEW = 8, OPCAM = 9, MODCAM = 10;
+    public static final String[] MODE_NAME = { "Volná kamera", "Dron", "Robot (podvozek)", "RC auto 1:10", "Auto", "Letadlo",
+            "Pozorovatel 10 m → skutečné letadlo", "Za skutečným letadlem (3. osoba)", "Z letadla na modul / operátora",
+            "Telefon operátora (GPS + IMU)", "Kamera vzdáleného modulu", "Chodec (pěšky)", "Jízdní kolo", "Motorka", "Stíhačka (typ F-22)", "Bitevní vrtulník" };
+    public static final String[] VIEW_NAME = { "3. osoba", "kokpit / FPV", "obíhání" };
+    public static boolean camMode(int m) { return m >= SPOT && m <= MODCAM; }
+    /** Letadlo (Cessna nebo stihacka). */
+    private boolean airplane() { return mode == PLANE || mode == JET; }
+    private boolean twoWheel() { return mode == BIKE || mode == MOTO; }
+    /** Cil pohledu z letadla: 0 = modul, 1 = operator. */
+    public int target;
+
+
+    // kamera operatora (GPS + orientace tohoto telefonu) a kamera modulu (GPS, IMU, hlava z /api/status modulu)
+    public volatile boolean opValid, modValid, opPos;
+    public volatile double opLat, opLon, opYaw, opPitch, opRoll, modLat, modLon, modYaw, modPitch, modRoll, modCamH = 0.35;
+    public volatile long modAt;
+    public volatile String modInfo = "";
+    private static final double D2R = Math.PI / 180, G = 9.81;
+
+    private final float d;
+    private final SharedPreferences prefs;
+    private final TileCache tiles;
+    private final DemCache dem;
+    private final OsmLayer osm;
+    private final TerrainGrid grid;
+    private final AirTraffic air;
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG), bg = new Paint();
+    private final Paint tilePaint = new Paint(Paint.FILTER_BITMAP_FLAG), meshPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Matrix mx = new Matrix();
+    private final Path pth = new Path();
+
+    // start a prevody
+    private final double lat0, lon0, ox, oy, k20;
+    private double h0 = Double.NaN;               // teren ve startu
+
+    // ovladani (z aktivity)
+    public JoystickView joyL, joyR;
+    public volatile boolean upHeld, downHeld;
+    public boolean aerial = true, roadsOn = true, bldOn = true, terrainOn = true, airOn = true;
+    public int mode = DRONE, view = 0;
+
+    // kamera
+    private double cx, cy, cz, cyaw, cpitch, croll;
+    private double sY, cY, sP, cP, sR, cR, F;
+    private int W, H;
+    private double orbYaw = 200, orbPitch = 20, orbDist = -1;
+
+    // vozidlo
+    private double ve_, vn_, vu_, e, n, u, yaw, pitch, roll, spd, thr, wrate;
+    private boolean onGround, crashed;
+    // autopilot (kurz + vyska) a automaticky plyn (rychlost); paka vykonu 0..1
+    public volatile float lever = 0.6f;
+    public boolean apOn, atOn;
+    private double apHdg, apAlt, apSpd;
+    private boolean roadPending, aimPending;
+    private long roadPendingSince;
+    private double spotE, spotN;                   // misto pozorovatele (pohled na skutecne letadlo)
+    private long crashAt, lastT, msgUntil;
+    private String msg = "";
+    private float fps;
+
+    public SimView(Context c, double lat, double lon) {
+        super(c);
+        d = c.getResources().getDisplayMetrics().density;
+        prefs = c.getSharedPreferences("operator_map", Context.MODE_PRIVATE);
+        SharedMaps.acquire(c, this);
+        tiles = SharedMaps.tiles(); dem = SharedMaps.dem(); osm = SharedMaps.osm(); air = SharedMaps.air(); transit = SharedMaps.transit();
+        lat0 = lat; lon0 = lon;
+        double[] w = OsmLayer.w20(lat, lon);
+        ox = w[0]; oy = w[1];
+        k20 = 1 / (156543.03392 * Math.cos(lat * D2R) / (1 << 20));
+        grid = SharedMaps.grid();
+        aerial = prefs.getBoolean("sim.aerial", true); roadsOn = prefs.getBoolean("sim.roads", true); bldOn = prefs.getBoolean("sim.bld", true);
+        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true);
+        mode = prefs.getInt("sim.mode", DRONE); view = prefs.getInt("sim.view", 0); target = prefs.getInt("sim.target", 0);
+        if (mode < 0 || mode >= MODE_NAME.length) mode = DRONE;
+        if (view < 0 || view > 2) view = 0;
+        if (airOn) air.setEnabled(true);
+        transitOn = prefs.getBoolean("transit", true); transitSynth = prefs.getBoolean("sim.transitSynth", true);
+        synthN = prefs.getInt("transit.synthN", 8);
+        for (int i = 0; i < transit.show.length; i++) transit.show[i] = prefs.getBoolean("transit.t" + i, i != 3);
+        transit.url = prefs.getString("transit.url", Transit.STREAMS[0]);
+        if (transitOn) transit.setEnabled(true);
+        txt.setColor(Color.WHITE); txt.setTextSize(12 * d); txt.setTypeface(Typeface.MONOSPACE); txt.setShadowLayer(2 * d, 0, 0, Color.BLACK);
+        bg.setColor(0xAA000000);
+        reset(false);
+    }
+
+    public void onTile() { postInvalidate(); }
+    public void shutdown() { SharedMaps.release(this); }
+
+    public void savePrefs() {
+        prefs.edit().putBoolean("sim.aerial", aerial).putBoolean("sim.roads", roadsOn).putBoolean("sim.bld", bldOn).putBoolean("sim.terrain", terrainOn)
+                .putBoolean("sim.air", airOn).putInt("sim.mode", mode).putInt("sim.view", view).putInt("sim.target", target).commit();
+        air.setEnabled(airOn);
+    }
+
+    // ------------------------------------------------------------ teren a prevody
+
+    private double wx(double ee) { return ox + ee * k20; }
+    private double wy(double nn) { return oy - nn * k20; }
+
+    /** Teren [m n. m.]; dokud data nejsou, vyska startu (nebo 0). */
+    public double ground(double ee, double nn) {
+        boolean far = Math.abs(ee - cx) + Math.abs(nn - cy) > 8000 && Math.abs(ee - e) + Math.abs(nn - n) > 8000;
+        double h;
+        dem.peekOnly = far;                                                 // vzdaleny teren: jen co uz je v pameti
+        try { h = terrainOn ? dem.heightWorld(wx(ee) / 32, wy(nn) / 32) : Double.NaN; }
+        finally { dem.peekOnly = false; }
+        if (!Double.isNaN(h)) return h;
+        return Double.isNaN(h0) ? 0 : h0;
+    }
+
+    // ---- nemovitosti (3D modely uzivatele): kresleni, podlahy pater, steny jako prekazky
+    private Props props;
+    private final PropRender propRend = new PropRender();
+
+    private List<Props.Prop> propCache = new ArrayList<Props.Prop>();
+    private int propVer = -1;
+
+    private List<Props.Prop> propList() {
+        Props st = PropertyActivity.store(getContext());
+        if (st != props) { props = st; propVer = -1; }                       // po smazani v panelu Data je novy
+        if (props.version != propVer) {
+            propVer = props.version;
+            List<Props.Prop> out = new ArrayList<Props.Prop>();
+            for (Props.Prop q : props.all()) if (q.placed() && q.model != null) out.add(q);
+            propCache = out;
+        }
+        return propCache;
+    }
+
+    /** Nemovitost a souradnice modelu {x, y, z} bodu (ee, nn, abs. vyska hh), kdyz je v pudorysu; jinak null. */
+    private Object[] inProp(double ee, double nn, double hh) {
+        for (Props.Prop q : propList()) {
+            double[] o = en(q.lat, q.lon);
+            double[] m = q.fromEN(ee - o[0], nn - o[1]);
+            if (!q.inside(m[0], m[1])) continue;
+            double base = ground(o[0], o[1]) + q.alt - q.zGround();
+            return new Object[] { q, new double[] { m[0], m[1], hh - base, base } };
+        }
+        return null;
+    }
+
+    /** Podlaha pod bodem: v dome patro pod vyskou hh (tolerance 0,6 m), jinak teren. */
+    private double floorAt(double ee, double nn, double hh) {
+        double g = ground(ee, nn);
+        Object[] ip = inProp(ee, nn, hh);
+        if (ip == null) return g;
+        Props.Prop q = (Props.Prop) ip[0];
+        double[] m = (double[]) ip[1];
+        if (q.model.storeys.isEmpty()) return g;
+        double best = Double.NaN;
+        for (PropModel.Storey st : q.model.storeys) if (st.z <= m[2] + 0.6 && (Double.isNaN(best) || st.z > best)) best = st.z;
+        return Double.isNaN(best) ? g : Math.max(g - 5, m[3] + best);
+    }
+
+    /** Stena modelu v ceste (prekazkova mrizka patra) nebo strop (mimo schodiste). */
+    private boolean hitsProp(double ee, double nn, double z0, double z1, double rr) {
+        Object[] ip = inProp(ee, nn, z0);
+        if (ip == null) return false;
+        Props.Prop q = (Props.Prop) ip[0];
+        double[] m = (double[]) ip[1];
+        double r1 = m[2] + (z1 - z0);
+        if (m[2] > q.model.maxZ + 0.1 || r1 < q.model.minZ) return false;        // nad strechou / pod domem (let nad domem)
+        int st = q.storeyAt(m[2]);
+        for (int k = 0; k < 5; k++) {
+            double dx = k == 1 ? rr : k == 2 ? -rr : 0, dy = k == 3 ? rr : k == 4 ? -rr : 0;
+            double[] mm = q.fromEN(dx, dy);
+            if (q.blocked(st, m[0] + mm[0], m[1] + mm[1])) return true;
+        }
+        if (st + 1 < q.model.storeys.size() && m[2] + (z1 - z0) > q.model.storeys.get(st + 1).z - 0.35) {        // strop
+            PropModel.Room r = q.roomAt(m[0], m[1], st);
+            if (r == null || !r.name.toLowerCase(java.util.Locale.ROOT).startsWith("schodi")) return true;
+        }
+        return false;
+    }
+
+    /** Dum; vraci true, kdyz se do nej (z-buffer) nakreslil i chodec. */
+    private final double[] ge3 = new double[3], gn3 = new double[3], gu3 = new double[3];
+
+    private boolean drawProp(Canvas c, final Props.Prop q) {
+        double[] l = sunVec();
+        double[] vref = mode == FREE || camMode(mode) ? null : new double[] { e, n, u };
+        {
+            final double[] o = en(q.lat, q.lon);
+            final double base = ground(o[0], o[1]) + q.alt - q.zGround();
+            final double a = Math.toRadians(q.yaw), ca = Math.cos(a), sa = Math.sin(a);
+            PropRender.ModelProj mp = new PropRender.ModelProj() {
+                public boolean proj(double x, double y, double z, float[] out) { return SimView.this.proj(o[0] + x * ca + y * sa, o[1] - x * sa + y * ca, base + z, out); }
+            };
+            double cut = Double.NaN;
+            boolean near = Math.hypot(o[0] - cx, o[1] - cy) < 60;
+            if (vref != null) {                                          // vozidlo v dome: rez nad jeho patrem
+                Object[] ip = inProp(vref[0], vref[1], vref[2]);
+                if (ip != null && ip[0] == q && !q.model.storeys.isEmpty()) {
+                    int st = q.storeyAt(((double[]) ip[1])[2]);
+                    cut = st + 1 < q.model.storeys.size() ? q.model.storeys.get(st + 1).z - 0.45 : Double.NaN;
+                }
+            }
+            if (Double.isNaN(cut)) {                                     // kamera v dome (volny pohled): rez nad jejim patrem
+                Object[] ic = inProp(cx, cy, cz);
+                if (ic != null && ic[0] == q && !q.model.storeys.isEmpty()) {
+                    int st = q.storeyAt(((double[]) ic[1])[2]);
+                    cut = st + 1 < q.model.storeys.size() ? q.model.storeys.get(st + 1).z - 0.45 : Double.NaN;
+                }
+            }
+            double lx = l[0] * ca - l[1] * sa, ly = l[0] * sa + l[1] * ca;
+            if (gs != null && q.model != null) {                              // GPU: vsechny trojuhelniky, hloubka z grafickeho cipu
+                PropModel pm = near && q.inner != null ? q.inner : q.lod != null ? q.lod : q.model;
+                Object[] cin2 = inProp(cx, cy, cz);
+                boolean camIn2 = cin2 != null && cin2[0] == q;
+                Object[] vin2 = vref != null ? inProp(vref[0], vref[1], vref[2]) : null;
+                boolean interior = camIn2 || vin2 != null && vin2[0] == q;              // kamera nebo postava uvnitr: vlastni hloubkovy pruchod
+                gs.near = interior;
+                double cutG = camIn2 ? Double.NaN : cut;
+                int nt = pm.tris();
+                for (int t = 0; t < nt; t++) {
+                    int o3 = t * 9;
+                    if (!Double.isNaN(cutG) && Math.min(pm.v[o3 + 2], Math.min(pm.v[o3 + 5], pm.v[o3 + 8])) > cutG) continue;
+                    for (int k = 0; k < 3; k++) {
+                        double x = pm.v[o3 + k * 3], y = pm.v[o3 + k * 3 + 1];
+                        ge3[k] = o[0] + x * ca + y * sa; gn3[k] = o[1] - x * sa + y * ca; gu3[k] = base + Math.min(pm.v[o3 + k * 3 + 2], Double.isNaN(cutG) ? 1e9 : cutG);
+                    }
+                    gs.poly(ge3, gn3, gu3, 3, pm.col[t]);
+                }
+                gs.near = false;
+                return false;                                                    // postavu/vozidlo kresli drawVehicle (v interieru taky do vlastniho pruchodu)
+            }
+            // chodec v dome nebo kamera v dome: hloubkova pamet (spravne steny, postava za zdi schovana)
+            Object[] wn = mode == WALK ? propNear(e, n, 1.0) : null;
+            Object[] cin = inProp(cx, cy, cz);
+            boolean camIn = cin != null && cin[0] == q && ((double[]) cin[1])[2] > q.model.minZ - 0.5 && ((double[]) cin[1])[2] < q.model.maxZ;
+            if (near && q.model != null && (wn != null && wn[0] == q || camIn)) {
+                PropRender.ClipProj cp = new PropRender.ClipProj() {
+                    public boolean proj(double x, double y, double z, float[] out) { return SimView.this.proj(o[0] + x * ca + y * sa, o[1] - x * sa + y * ca, base + z, out); }
+                    public void cam(double x, double y, double z, double[] out) { toCam(o[0] + x * ca + y * sa, o[1] - x * sa + y * ca, base + z, out, 0); }
+                    public void screen(double r, double uu, double f, float[] out) { scr(r, uu, f, out, 0); out[2] = (float) f; }
+                    public double near() { return NEAR; }
+                };
+                double[] fv = q.fromEN(sY * cP, cY * cP);
+                float sc = (float) Math.min(1, Math.sqrt(zPx / ((double) W * H)));
+                zr.begin(W, H, sc, true);
+                zr.model(q.model, cp, lx, ly, l[2], fv[0], fv[1], sP, camIn ? Double.NaN : cut, 0);
+                boolean withWalker = wn != null && wn[0] == q && view != 1;
+                if (withWalker) zr.model(meshToModel(model(), q, o, base), cp, lx, ly, l[2], fv[0], fv[1], sP, Double.NaN, 1 << 24);
+                zr.end(c, W, H, 0x66263238);
+                if (zr.ms > 60) zPx = Math.max(100000, zPx * 0.85); else if (zr.ms < 25) zPx = Math.min(900000, zPx * 1.1);
+                return withWalker || wn != null && wn[0] == q;
+            }
+            propRend.draw(c, p, pth, near && q.inner != null ? q.inner : q.lod, mp, lx, ly, l[2], cut, Double.NaN, 1f, false);
+        }
+        return false;
+    }
+
+    private final ZRender zr = new ZRender();
+    private double zPx = 400000;
+
+    /** Model vozidla (telo) do souradnic modelu domu – pro spolecnou hloubkovou pamet. */
+    private PropModel meshToModel(Model3D.Mesh m, Props.Prop q, double[] o, double base) {
+        int nt = 0;
+        for (int f = 0; f < m.st.length; f++) nt += Math.max(0, m.cnt[f] - 2);
+        PropModel r = new PropModel();
+        r.v = new float[nt * 9]; r.col = new int[nt]; r.kind = new byte[nt]; r.group = new int[nt];
+        double[] w = new double[3];
+        int t = 0;
+        float[] pv = new float[64 * 3];
+        for (int f = 0; f < m.st.length; f++) {
+            int s0 = m.st[f], cnt = m.cnt[f];
+            if (pv.length < cnt * 3) pv = new float[cnt * 3];
+            for (int i = 0; i < cnt; i++) {
+                Model3D.toWorld(m.v[(s0 + i) * 3], m.v[(s0 + i) * 3 + 1], m.v[(s0 + i) * 3 + 2], yaw, pitch, roll, e, n, u, w);
+                double[] mm = q.fromEN(w[0] - o[0], w[1] - o[1]);
+                pv[i * 3] = (float) mm[0]; pv[i * 3 + 1] = (float) mm[1]; pv[i * 3 + 2] = (float) (w[2] - base);
+            }
+            for (int i = 1; i + 1 < cnt; i++) {
+                System.arraycopy(pv, 0, r.v, t * 9, 3); System.arraycopy(pv, i * 3, r.v, t * 9 + 3, 3); System.arraycopy(pv, (i + 1) * 3, r.v, t * 9 + 6, 3);
+                r.col[t] = m.col[f]; r.group[t] = f + 1; t++;
+            }
+        }
+        return r;
+    }
+
+    private double[] en(double la, double lo) {
+        double[] w = OsmLayer.w20(la, lo);
+        return new double[] { (w[0] - ox) / k20, -(w[1] - oy) / k20 };
+    }
+
+    // ------------------------------------------------------------ vozidla: rozmery a parametry
+
+    private static final double[] SIZE = { 1, 0.35, 0.5, 0.45, 5.0, 8, 1, 1, 1, 1, 1, 0.6, 1.8, 2.1, 18.9, 16 };   // delka [m] (kamera, srazky)
+    private double size() { return mode >= 0 && mode < SIZE.length ? SIZE[mode] : 1; }
+
+    /** Detail (vykon): 0 = usporny, 1 = stredni, 2 = vysoky. Dosah mapy, pocet budov a snimky za sekundu. */
+    public int detail = 1;
+    public SimAudio audio;
+    private String lastError;
+
+    /** Zmena rezimu: vozidlo se objevi pod volnou kamerou (pred ni), jinak na miste predchoziho vozidla. */
+    public void setMode(int m) {
+        int old = mode;
+        mode = m;
+        sYaw = Double.NaN; rpE = Double.NaN;
+        if (camMode(m)) {                                   // kamerova simulace: vozidlo zustane, kde bylo
+            if (!camMode(old)) { spotE = old == FREE ? cx : e; spotN = old == FREE ? cy : n; }
+            if ((m == SPOT || m == CHASE || m == AIRVIEW) && !airOn) { airOn = true; savePrefs(); }
+            msg(MODE_NAME[m]);
+            return;
+        }
+        if (m == FREE) { cyaw = cyaw % 360; return; }
+        if (camMode(old)) { e = spotE; n = spotN; }
+        if (old == FREE) { e = cx + 8 * Math.sin(cyaw * D2R); n = cy + 8 * Math.cos(cyaw * D2R); yaw = cyaw; }
+        place(m == PLANE || m == JET);
+        msg(MODE_NAME[m]);
+    }
+
+    /** Postavi vozidlo v (e, n): letadlo ve vzduchu za letu smerem k nejblizsimu skutecnemu letadlu, auto na silnici. */
+    private void place(boolean airborne) {
+        ve_ = vn_ = vu_ = 0; spd = 0; pitch = roll = 0; wrate = 0; thr = 0; crashed = false; orbDist = -1;
+        double g = ground(e, n);
+        u = g; onGround = true;
+        apOn = atOn = false;
+        rearm();
+        shots.clear();
+        if (airplane() && airborne) {
+            u = g + (mode == JET ? 600 : 300); spd = mode == JET ? 220 : 50; thr = lever = mode == JET ? 0.7f : 0.62f; onGround = false;
+            AirTraffic.Track t = mode == PLANE ? air.nearestTrack(lat(n), lon(e), System.currentTimeMillis()) : null;   // stihacka drzi svuj kurz
+            if (t != null) {
+                double[] st = t.state(System.currentTimeMillis()), w = en(st[0], st[1]);
+                yaw = (Math.atan2(w[0] - e, w[1] - n) / D2R + 360) % 360;
+                msg("Let k " + t.label() + String.format(Locale.US, " (%.1f km)", Math.hypot(w[0] - e, w[1] - n) / 1000));
+            } else aimPending = mode == PLANE;
+            apHdg = yaw; apAlt = u; apSpd = spd;
+        } else if (mode == DRONE && airborne) { u = g + 30; onGround = false; }
+        if (mode == WALK || mode == ROBOT || mode == HELI) freeSpot();
+        if (mode == CAR || mode == RC || twoWheel() || mode == JET && !airborne) { roadPending = true; roadPendingSince = SystemClock.uptimeMillis(); onRoad(); }
+    }
+
+    /** Auto (RC auto) na nejblizsi silnici do 600 m, natocene po smeru silnice, v pravem pruhu. */
+    private boolean onRoad() {
+        double x = wx(e), y = wy(n), best = 600 * k20, bx = 0, by = 0, bdx = 0, bdy = 0, bw = 0;
+        boolean found = false;
+        for (OsmLayer.Tile t : osm.around(x, y, 600 * k20)) for (OsmLayer.Road r : t.r) {
+            if ((mode == CAR || mode == MOTO || mode == JET) && r.kind > 5) continue;
+            if (x < r.x0 - best || x > r.x1 + best || y < r.y0 - best || y > r.y1 + best) continue;
+            for (int i = 1; i < r.x.length; i++) {
+                double ax = r.x[i - 1], ay = r.y[i - 1], dx = r.x[i] - ax, dy = r.y[i] - ay, l2 = dx * dx + dy * dy;
+                if (l2 < 1e-9) continue;
+                double tt = clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0, 1), px = ax + dx * tt, py = ay + dy * tt, dd = Math.hypot(px - x, py - y);
+                if (dd < best) { best = dd; bx = px; by = py; bdx = dx; bdy = dy; bw = r.w; found = true; }
+            }
+        }
+        if (!found) return false;
+        double de = bdx / k20, dn = -bdy / k20, l = Math.hypot(de, dn);
+        double hd = (Math.atan2(de, dn) / D2R + 360) % 360;
+        if (Math.abs(((hd - yaw + 540) % 360) - 180) > 90) { hd = (hd + 180) % 360; de = -de; dn = -dn; }
+        double lane = mode == CAR || mode == MOTO ? Math.max(1, bw / 4) : mode == BIKE ? Math.max(0.8, bw / 2 - 0.6) : 0.4;
+        e = (bx - ox) / k20 + dn / l * lane; n = -(by - oy) / k20 - de / l * lane;
+        yaw = hd; u = ground(e, n);
+        roadPending = false;
+        msg(MODE_NAME[mode] + " na silnici");
+        return true;
+    }
+
+    private double lat(double nn) { return lat0 + nn / 111320.0; }
+    private double lon(double ee) { return lon0 + ee / (111320.0 * Math.cos(lat0 * D2R)); }
+
+    public void reset(boolean airborne) {
+        e = n = 0;
+        if (mode == FREE) { cz = ground(0, 0) + 60; cx = cy = 0; cpitch = -20; }
+        place(airborne || airplane() && !groundStart);
+        groundStart = false;
+        msg(airplane() && !onGround ? (mode == JET ? "Stíhačka za letu" : "Letadlo za letu") : airborne ? "Start ve vzduchu" : "Start");
+    }
+
+    /** Letadlo jednou na zemi (volba v Resetu). */
+    public boolean groundStart;
+
+    /** Autopilot: drzi kurz a vysku z okamziku zapnuti (pravou packou se meni). */
+    public void toggleAp() {
+        if (!airplane()) { msg("Autopilot je pro letadlo"); return; }
+        if (onGround) { msg("Autopilot až ve vzduchu"); return; }
+        apOn = !apOn; apHdg = yaw; apAlt = u;
+        msg(apOn ? String.format(Locale.US, "AP: kurz %03.0f°, výška %.0f m", apHdg, apAlt) : "AP vypnut");
+    }
+
+    /** Automaticky plyn: drzi rychlost z okamziku zapnuti (pohyb pakou ho vypne). */
+    public void toggleAt() {
+        if (!airplane()) { msg("Automatický plyn je pro letadlo"); return; }
+        atOn = !atOn; apSpd = Math.max(mode == JET ? 90 : 32, spd);
+        msg(atOn ? String.format(Locale.US, "A/T: %.0f km/h", apSpd * 3.6) : "A/T vypnut");
+    }
+
+    /** Ruční posun páky výkonu vypne automatický plyn. */
+    public void leverMoved(float v) { lever = v; atOn = false; }
+
+    public void speedTarget(double dv) { apSpd = mode == JET ? clamp(apSpd + dv * 4, 90, 330) : clamp(apSpd + dv, 30, 70); }
+
+    private void msg(String s) { msg = s; msgUntil = SystemClock.uptimeMillis() + 3000; }
+
+    // ------------------------------------------------------------ fyzika
+
+    private double clamp(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
+
+    /** Narazi telo v (ee, nn) v rozsahu vysek [z0, z1] do budovy? (polomer rr) */
+    private List<OsmLayer.Tile> nearTiles;
+    private long nearAt = -1;
+
+    private boolean hitsBuilding(double ee, double nn, double z0, double z1, double rr) {
+        if (!bldOn) return false;
+        double x = wx(ee), y = wy(nn), r = rr * k20;
+        if (nearAt != lastT || nearTiles == null) { nearAt = lastT; nearTiles = osm.around(x, y, 200 * k20); }   // jednou za snimek
+        if (hitsProp(ee, nn, z0, z1, rr)) return true;
+        for (OsmLayer.Tile t : nearTiles) for (OsmLayer.Bld b : t.b) {
+            if (x < b.x0 - r || x > b.x1 + r || y < b.y0 - r || y > b.y1 + r) continue;
+            if (inProp((b.cx - ox) / k20, -(b.cy - oy) / k20, 0) != null) continue;          // misto ni model nemovitosti
+            double base = OsmLayer.base(b, dem);
+            if (Double.isNaN(base)) base = ground((b.cx - ox) / k20, -(b.cy - oy) / k20);
+            if (z1 < base + b.minH || z0 > base + b.h) continue;
+            if (OsmLayer.inside(b, x, y) || OsmLayer.inside(b, x + r, y) || OsmLayer.inside(b, x - r, y) || OsmLayer.inside(b, x, y + r) || OsmLayer.inside(b, x, y - r)) return true;
+        }
+        return false;
+    }
+
+    /** Po havarii: v miste nehody (letadlo znovu za letu 300 m nad terenem; v budove -> na start). */
+    private void recover() {
+        double g = ground(e, n);
+        if (hitsBuilding(e, n, g, g + 1, size() * 0.5)) { e = n = 0; }
+        place(airplane());
+        msg("Obnoveno");
+    }
+
+    private void crash(String why) {
+        if (crashed) return;
+        crashed = true; crashAt = SystemClock.uptimeMillis();
+        if (audio != null) audio.bang++;
+        ve_ = vn_ = vu_ = 0; spd = 0;
+        msg(why + " – reset za 2 s");
+    }
+
+    private float lx, ly, rx, ry;
+    private float slip;
+
+    private void step(double dt) {
+        lx = joyL != null ? joyL.getX1() : 0; ly = joyL != null ? joyL.getY1() : 0;
+        rx = joyR != null ? joyR.getX1() : 0; ry = joyR != null ? joyR.getY1() : 0;
+        if (crashed) { if (SystemClock.uptimeMillis() - crashAt > 2000) recover(); return; }
+        if (roadPending && (onRoad() || SystemClock.uptimeMillis() - roadPendingSince > 20000)) roadPending = false;
+        if (aimPending && mode == PLANE && !onGround) {                    // data ADS-B prisla pozdeji: autopilot nasmeruje k nejblizsimu letadlu
+            AirTraffic.Track t = air.nearestTrack(lat(n), lon(e), System.currentTimeMillis());
+            if (t != null) {
+                double[] st = t.state(System.currentTimeMillis()), w = en(st[0], st[1]);
+                apHdg = (Math.atan2(w[0] - e, w[1] - n) / D2R + 360) % 360; apAlt = u; apOn = true; aimPending = false;
+                msg("AP: kurz k " + t.label() + String.format(Locale.US, " (%.1f km)", Math.hypot(w[0] - e, w[1] - n) / 1000));
+            }
+        }
+        if (camMode(mode)) return;
+        if (route != null && routeAp && rf != null && mode != FREE) routeAutopilot();
+        switch (mode) {
+            case FREE: stepFree(dt); return;
+            case DRONE: stepDrone(dt); break;
+            case ROBOT: stepGround(dt, 1.0, 1.2, 0, 0.45, 0.25, true); break;
+            case RC: stepGround(dt, 18, 0.27, 30, 1.0, 0.12, false); break;
+            case CAR: stepGround(dt, 84, 2.93, 34, 1.1, 0.95, false); break;    // sportovni liftback: ~600 k, 0-100 za ~3,6 s, max ~305 km/h
+            case PLANE: stepPlane(dt); break;
+            case WALK: stepWalk(dt); break;
+            case BIKE: stepGround(dt, 9, 1.05, 35, 0.8, 0.35, false); break;
+            case MOTO: stepGround(dt, 55, 1.45, 30, 1.0, 0.45, false); break;
+            case JET: stepPlane(dt); break;
+            case HELI: stepHeli(dt); break;
+        }
+        if (mode == WALK) { pitch = 0; roll = 0; }                          // chodec stoji rovne
+        if (twoWheel()) roll = clamp(Math.atan(spd * wrate * D2R / G) / D2R, -45, 45);     // naklon v zatacce
+        animPhase = (animPhase + Math.abs(spd) * dt / (mode == BIKE ? 5.0 : 0.7) * Math.PI * (mode == BIKE ? 2 : 1)) % (Math.PI * 2);
+        double at = mode == WALK ? Math.min(1, Math.abs(spd) / 1.1) : 0;
+        animAmp += (at - animAmp) * Math.min(1, dt * 6);
+        stepShots(dt);
+    }
+
+    private void stepFree(double dt) {
+        double agl = Math.max(1, cz - ground(cx, cy)), v = Math.min(300, 4 + agl * 0.8);
+        double fwd = ly * v * dt, side = lx * v * dt;
+        cx += fwd * Math.sin(cyaw * D2R) + side * Math.cos(cyaw * D2R);
+        cy += fwd * Math.cos(cyaw * D2R) - side * Math.sin(cyaw * D2R);
+        cyaw = (cyaw + rx * 90 * dt + 360) % 360;
+        cpitch = clamp(cpitch + ry * 60 * dt, -89, 89);
+        if (upHeld) cz += v * dt;
+        if (downHeld) cz -= v * dt;
+        cz = Math.max(cz, ground(cx, cy) + 0.5);
+        croll = 0;
+    }
+
+    private void stepDrone(double dt) {
+        double pT = -ry * 25, rT = rx * 25, a = 1 - Math.exp(-dt / 0.15);
+        pitch += (pT - pitch) * a; roll += (rT - roll) * a;
+        yaw = (yaw + lx * 120 * dt + 360) % 360;
+        double af = G * Math.tan(-pitch * D2R), ar = G * Math.tan(roll * D2R), s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
+        ve_ += (af * s + ar * c - 0.3 * ve_) * dt;
+        vn_ += (af * c - ar * s - 0.3 * vn_) * dt;
+        vu_ += (ly * 5 - vu_) * (1 - Math.exp(-dt / 0.3));
+        moveAir(dt, 0.2);
+        if (onGround) { ve_ *= 0.8; vn_ *= 0.8; if (ly <= 0.05) { pitch *= 0.8; roll *= 0.8; } }
+        spd = Math.hypot(ve_, vn_);
+    }
+
+    /** Vrtulnik: leva paka = kolektiv (stoupani) a pedaly (otaceni), prava = cyklika (klopeni, naklon); v zatacce se stoci sam. */
+    private double rotorPh, rotorRps;
+
+    private void stepHeli(double dt) {
+        double pT = -ry * 22, rT = rx * 32, a = 1 - Math.exp(-dt / 0.5);
+        pitch += (pT - pitch) * a; roll += (rT - roll) * a;
+        double hv = Math.hypot(ve_, vn_);
+        double turn = onGround ? 0 : G * Math.tan(roll * D2R) / Math.max(12, hv) / D2R * Math.min(1, hv / 15);   // koordinovana zatacka
+        yaw = (yaw + (lx * 70 + turn) * dt + 360) % 360;
+        double af = G * Math.tan(-pitch * D2R), ar = G * Math.tan(roll * D2R), s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
+        double kd = 0.02 + 0.0004 * hv;                                        // odpor: max ~280 km/h pri plnem predklonu
+        if (!onGround) {
+            ve_ += (af * s + ar * c - kd * ve_) * dt;
+            vn_ += (af * c - ar * s - kd * vn_) * dt;
+        }
+        double vt = ly * 10 + (onGround && ly < 0.05 ? -1 : 0);
+        vu_ += (vt - vu_) * (1 - Math.exp(-dt / 0.8));
+        if (onGround && vu_ <= 0) { ve_ *= 0.85; vn_ *= 0.85; pitch *= 0.85; roll *= 0.85; }
+        moveAir(dt, 1.5);
+        spd = Math.hypot(ve_, vn_);
+        double rt = onGround && ly <= 0.05 ? 3.0 : 4.6;                       // otacky rotoru (ot/s)
+        rotorRps += (rt - rotorRps) * Math.min(1, dt * 0.8);
+        rotorPh = (rotorPh + rotorRps * 2 * Math.PI * dt) % (Math.PI * 2);
+    }
+
+    /** Pohyb ve vzduchu se srazkou s terenem a budovami. */
+    private void moveAir(double dt, double rad) {
+        double ne = e + ve_ * dt, nn = n + vn_ * dt, nu = u + vu_ * dt;
+        if (hitsBuilding(ne, nn, nu, nu + rad, rad)) {
+            if (airplane() || Math.hypot(ve_, vn_) > 6) { crash("Náraz do budovy"); return; }
+            ve_ = -ve_ * 0.3; vn_ = -vn_ * 0.3; msg("Budova!"); return;
+        }
+        e = ne; n = nn; u = nu;
+        double g = floorAt(e, n, u);
+        onGround = u <= g + 0.02;
+        if (onGround) { if (vu_ < -6 && mode == DRONE || vu_ < -5 && mode == HELI) { crash("Tvrdý dopad"); return; } u = g; vu_ = Math.max(0, vu_); }
+    }
+
+    /**
+     * Pozemni vozidla (kinematicky "bicycle" model s prilnavosti): robot = diferencialni podvozek (otaceni na miste),
+     * RC auto a auto = Ackermann, prilnavost mu*g omezuje boční zrychleni (pri prekroceni auto klouze).
+     */
+    private void stepGround(double dt, double vmax, double wheelbase, double maxSteer, double mu, double rad, boolean diff) {
+        double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
+        double vl = ve_ * s + vn_ * c, vt = ve_ * c - vn_ * s;            // podelna a pricna rychlost
+        double steerIn = Math.abs(rx) > 0.05 ? rx : lx;
+        if (diff) {
+            double vt0 = ly * vmax;
+            vl += clamp(vt0 - vl, -2 * dt, 2 * dt);
+            double wt = steerIn * 90;
+            wrate += clamp(wt - wrate, -360 * dt, 360 * dt);
+            vt = 0;
+        } else {
+            double acc = mode == BIKE ? 1.6 : mode == MOTO ? 6.5 : mode == CAR ? 8.0 : vmax > 20 ? 4.5 : 9, brk = mode == BIKE ? 4 : mode == CAR ? 11 : vmax > 20 ? 9 : 12, a;
+            if (ly > 0.02) a = vl < -0.3 ? brk * ly : acc * ly * (1 - vl / vmax);
+            else if (ly < -0.02) a = vl > 0.3 ? brk * ly : acc * 0.5 * ly * (1 + vl / (vmax * 0.3));
+            else a = -Math.signum(vl) * Math.min(Math.abs(vl) / dt, 0.4);
+            a -= G * Math.sin(pitch * D2R) + 0.002 * vl * Math.abs(vl) * (vmax > 20 ? 0.2 : 1);
+            vl += a * dt;
+            double st = steerIn * maxSteer / (1 + (vmax > 20 ? vl * vl / 300 : vl * vl / 400));
+            double wKin = vl / wheelbase * Math.tan(st * D2R) / D2R;          // st/s
+            double latDemand = Math.abs(vl * wKin * D2R), grip = mu * G;
+            wrate = latDemand > grip * 1.5 ? wKin * grip * 1.5 / latDemand : wKin;
+            slip = (float) clamp((latDemand - grip) / grip, 0, 1) + (float) (Math.abs(a) > (vmax > 20 ? 7.5 : 10) && Math.abs(vl) > 3 ? 0.4 : 0);
+            vt *= Math.exp(-dt * (latDemand > grip ? 2 : 10));                // smyk: pricna rychlost dobiha pomaleji
+        }
+        yaw = (yaw + wrate * dt + 360) % 360;
+        s = Math.sin(yaw * D2R); c = Math.cos(yaw * D2R);
+        double nve = vl * s + vt * c, nvn = vl * c - vt * s;
+        double ne = e + nve * dt, nn = n + nvn * dt;
+        double g = floorAt(ne, nn, u);
+        if (hitsBuilding(ne, nn, g + 0.05, g + 1, rad)) {
+            if (Math.abs(vl) > 8) msg("Náraz do budovy!"); else msg("Překážka");
+            if (audio != null && Math.abs(vl) > 1) audio.bang++;
+            ve_ = -nve * 0.3; vn_ = -nvn * 0.3; return;
+        }
+        e = ne; n = nn; ve_ = nve; vn_ = nvn;
+        u = g; onGround = true;
+        double L = Math.max(0.3, size() * 0.5);                             // sklon podle terenu pod vozidlem
+        pitch = Math.atan2(ground(e + L * s, n + L * c) - ground(e - L * s, n - L * c), 2 * L) / D2R;
+        roll = Math.atan2(ground(e - L * c * 0.5, n + L * s * 0.5) - ground(e + L * c * 0.5, n - L * s * 0.5), L) / D2R;
+        spd = vl;
+    }
+
+    /** Letadlo: tah, odpor, prepadnuti pod 26 m/s, koordinovana zatacka podle naklonu, vzlet od 30 m/s. */
+    private void stepPlane(double dt) {
+        final boolean jet = mode == JET;
+        final double VS = jet ? 65 : 26, VR = jet ? 75 : 30, VMAX = jet ? 320 : 70, TH = jet ? 16 : 4.2, DK = jet ? 15.5 : 4;
+        final double ROLLR = jet ? 200 : 70, PITCHR = jet ? 45 : 25, ROLLMAX = jet ? 85 : 75, PITCHMAX = jet ? 85 : 60;
+        if (Math.abs(ly) > 0.05) { lever = (float) clamp(lever + ly * 0.4 * dt, 0, 1); atOn = false; }
+        if (atOn && !onGround) {                                            // A/T: potrebny tah + korekce rychlosti, paka se pohybuje sama
+            double need = (DK * Math.pow(spd / VMAX, 2) + G * Math.sin(pitch * D2R)) / TH + (jet ? 0.015 : 0.06) * (apSpd - spd);
+            lever = (float) clamp(lever + clamp(need - lever, -0.3 * dt, 0.3 * dt), 0.05, 1);
+        }
+        thr += clamp(lever - thr, -0.6 * dt, 0.6 * dt);                   // motor se roztaci/ubira s mirnym zpozdenim
+        double g = ground(e, n);
+        if (onGround) {
+            double a = thr * TH - DK * Math.pow(spd / VMAX, 2) - (thr < 0.05 ? 1.5 : 0.15) * Math.signum(spd);
+            spd = Math.max(0, spd + a * dt);
+            yaw = (yaw + (lx + rx) * (spd < 20 ? 25 : 6) * dt + 360) % 360;
+            roll *= 0.9;
+            double pr = -ry * 12;
+            pitch = spd > VR ? clamp(pitch + pr * dt, 0, 15) : Math.max(0, pitch - 5 * dt);
+            if (spd > VR && pitch > 5) onGround = false;
+            u = g;
+        } else {
+            if (apOn) {                                                     // autopilot: packy meni cilovy kurz a vysku
+                apHdg = (apHdg + rx * 25 * dt + 360) % 360;
+                apAlt = Math.max(ground(e, n) + (jet ? 150 : 60), apAlt - ry * (jet ? 40 : 12) * dt);
+                double he = ((apHdg - yaw + 540) % 360) - 180;
+                double rollT = clamp(he * 1.2, jet ? -45 : -25, jet ? 45 : 25);
+                roll += clamp(rollT - roll, (jet ? -40 : -15) * dt, (jet ? 40 : 15) * dt);
+                double vsT = clamp((apAlt - u) * 0.12, jet ? -40 : -6, jet ? 40 : 6);
+                if (spd < VS + 6) vsT = Math.min(vsT, -1);                  // ochrana proti preetazeni
+                double pT = clamp(Math.asin(clamp(vsT / Math.max(20, spd), -0.5, 0.5)) / D2R + 1.5, -12, 15);
+                pitch += clamp(pT - pitch, -4 * dt, 4 * dt);
+            } else {
+                roll = clamp(roll + rx * ROLLR * dt, -ROLLMAX, ROLLMAX);
+                if (Math.abs(rx) < 0.05) roll -= Math.signum(roll) * Math.min(Math.abs(roll), 4 * dt);   // mirne vyrovnani
+                pitch = clamp(pitch - ry * PITCHR * dt * Math.cos(roll * D2R), -PITCHMAX, PITCHMAX);
+            }
+            if (spd < VS) { pitch -= (VS - spd) * 3 * dt; msg("PŘETAŽENÍ – potlač, přidej plyn"); }
+            double a = thr * TH - DK * Math.pow(spd / VMAX, 2) - G * Math.sin(pitch * D2R);
+            spd = clamp(spd + a * dt, 0, jet ? 420 : 120);
+            yaw = (yaw + (G * Math.tan(roll * D2R) / Math.max(10, spd) / D2R + lx * 10) * dt + 360) % 360;
+        }
+        double cp = Math.cos(pitch * D2R);
+        ve_ = spd * cp * Math.sin(yaw * D2R); vn_ = spd * cp * Math.cos(yaw * D2R);
+        vu_ = onGround ? 0 : spd * Math.sin(pitch * D2R) - (spd < VS ? (VS - spd) * 0.6 : 0);
+        double ne = e + ve_ * dt, nn = n + vn_ * dt, nu = u + vu_ * dt;
+        if (hitsBuilding(ne, nn, nu + (onGround ? 0.5 : 0), nu + (jet ? 4 : 2), onGround ? 1.5 : jet ? 6 : 4)) { crash("Náraz do budovy"); return; }
+        e = ne; n = nn; u = nu;
+        g = ground(e, n);
+        if (!onGround && u <= g) {
+            if (vu_ < (jet ? -6 : -4) || Math.abs(roll) > 20 || pitch < -8) { u = g; crash("Havárie při dosednutí"); return; }
+            u = g; onGround = true; msg("Přistání");
+        }
+        if (onGround) u = g;
+    }
+
+    // ------------------------------------------------------------ kamera
+
+    /** Vybrane (jinak nejblizsi) skutecne letadlo. */
+    public AirTraffic.Track realPlane() {
+        AirTraffic.Track t = air.track(air.selected);
+        if (t == null || System.currentTimeMillis() - t.t > 120000) {
+            double[] ref = mode == AIRVIEW ? targetPos(target) : null;
+            if (ref == null) ref = camMode(mode) ? new double[] { spotE, spotN } : mode == FREE ? new double[] { cx, cy } : new double[] { e, n };
+            t = air.nearestTrack(lat(ref[1]), lon(ref[0]), System.currentTimeMillis());
+        }
+        return t;
+    }
+
+    private double rpE = Double.NaN, rpN, rpU;
+
+    private double sYaw = Double.NaN, sPitch, sRoll;
+
+    /** Kamera zadana zemepisne a natocenim (vyhlazene, at sum senzoru obrazem necuka). */
+    private void geoCam(double la, double lo, double hAbove, double yw, double pt2, double rl, double dt) {
+        double[] w = en(la, lo);
+        cx = w[0]; cy = w[1]; cz = ground(cx, cy) + hAbove;
+        double a = Double.isNaN(sYaw) ? 1 : 1 - Math.exp(-dt / 0.12);
+        if (Double.isNaN(sYaw)) { sYaw = yw; sPitch = pt2; sRoll = rl; }
+        sYaw = (sYaw + (((yw - sYaw + 540) % 360) - 180) * a + 360) % 360;
+        sPitch += (pt2 - sPitch) * a; sRoll += (((rl - sRoll + 540) % 360) - 180) * a;
+        cyaw = sYaw; cpitch = clamp(sPitch, -89, 89); croll = sRoll;
+    }
+
+    /** Poloha cile (modul / operator) v m, nebo null. */
+    public double[] targetPos(int t) {
+        if (t == 0 && modValid) return en(modLat, modLon);
+        if (t == 1 && opPos) return en(opLat, opLon);
+        return null;
+    }
+
+    private void lookAt(double pe, double pn, double pu) {
+        double hd = Math.hypot(pe - cx, pn - cy);
+        cyaw = Math.atan2(pe - cx, pn - cy) / D2R;
+        cpitch = Math.atan2(pu - cz, Math.max(0.01, hd)) / D2R;
+        croll = 0;
+    }
+
+    private void wait(String s) { if (now() - msgUntil > -2500) msg(s); }
+
+    private void camera(double dt) {
+        if (mode == OPCAM) {
+            if (opValid) geoCam(opLat, opLon, 1.5, opYaw, opPitch, opRoll, dt); else wait("Čekám na GPS a orientaci telefonu");
+            return;
+        }
+        if (mode == MODCAM) {
+            if (modValid) geoCam(modLat, modLon, modCamH, modYaw, modPitch, modRoll, dt); else wait("Čekám na polohu (GPS) modulu: " + modInfo);
+            return;
+        }
+        if (mode == SPOT || mode == CHASE || mode == AIRVIEW) {
+            AirTraffic.Track t = realPlane();
+            double[] st = t != null ? t.state(System.currentTimeMillis()) : null;
+            if (st == null || Double.isNaN(st[2])) { wait("Žádné letadlo v okolí – čekám na data ADS-B"); return; }
+            double[] w = en(st[0], st[1]);
+            double pe = w[0], pn = w[1], pu = st[2];
+            double a = 1 - Math.exp(-dt / 0.6);
+            if (mode == SPOT) {                                   // pozorovatel 10 m nad terenem, diva se na letadlo
+                cx = spotE; cy = spotN; cz = ground(spotE, spotN) + 10;
+                lookAt(pe, pn, pu);
+            } else if (mode == CHASE) {                           // za letadlem, plynule
+                double tx = pe - 160 * Math.sin(st[3] * D2R), ty = pn - 160 * Math.cos(st[3] * D2R), tz = pu + 35;
+                if (Double.isNaN(rpE) || Math.abs(tx - cx) + Math.abs(ty - cy) > 3000) a = 1;
+                cx += (tx - cx) * a; cy += (ty - cy) * a; cz += (tz - cz) * a;
+                cz = Math.max(cz, ground(cx, cy) + 5);
+                lookAt(pe, pn, pu);
+            } else {                                              // nad letadlem a za nim, pohled pres letadlo na modul / operatora
+                double[] tg = targetPos(target);
+                if (tg == null) tg = targetPos(1 - target);
+                if (tg == null) { wait("Cíl nemá polohu (modul bez GPS / telefon bez GPS)"); tg = new double[] { spotE, spotN }; }
+                double tu = ground(tg[0], tg[1]);
+                double dx = pe - tg[0], dy = pn - tg[1], dz = pu - tu, L = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                if (L < 1) L = 1;
+                double back = 140, tx = pe + dx / L * back, ty = pn + dy / L * back, tz = pu + dz / L * back + 45;
+                if (Double.isNaN(rpE) || Math.abs(tx - cx) + Math.abs(ty - cy) > 3000) a = 1;
+                cx += (tx - cx) * a; cy += (ty - cy) * a; cz += (tz - cz) * a;
+                cz = Math.max(cz, ground(cx, cy) + 5);
+                lookAt(tg[0], tg[1], tu);
+            }
+            rpE = pe; rpN = pn; rpU = pu;
+            return;
+        }
+        if (mode == FREE) return;
+        double sz = size(), eye = mode == HELI ? 2.4 : mode == PLANE ? 2.2 : mode == CAR ? 1.2 : mode == DRONE ? 0.05 : mode == WALK ? 1.6 : twoWheel() ? 1.5 : mode == JET ? 2.6 : sz * 0.35;
+        if (view == 1) {                                     // kokpit / FPV: ridic a pilot sedi vlevo
+            double fwd = mode == HELI ? 3.55 : mode == CAR ? 0.05 : mode == PLANE ? 1.35 : mode == DRONE ? 0.16 : mode == WALK ? 0.12 : mode == BIKE ? 0.15 : mode == MOTO ? 0.25 : mode == JET ? 5.0 : sz * 0.45;
+            double lat = mode == CAR ? -0.37 : mode == PLANE ? -0.25 : 0;
+            double up = mode == HELI ? 2.35 : mode == CAR ? 1.15 : mode == PLANE ? 1.98 : mode == DRONE ? 0.055 : mode == RC ? 0.1 : mode == WALK ? 1.66 : mode == BIKE ? 1.62 : mode == MOTO ? 1.6 : mode == JET ? 2.95 : 0.3;
+            double sr = Math.sin(roll * D2R), cr = Math.cos(roll * D2R), sp = Math.sin(pitch * D2R), cp = Math.cos(pitch * D2R);
+            double y1 = lat * cr + up * sr, z1 = up * cr - lat * sr, x2 = fwd * cp - z1 * sp, z2 = fwd * sp + z1 * cp;
+            double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
+            cx = e + x2 * s + y1 * c; cy = n + x2 * c - y1 * s; cz = u + z2;
+            cyaw = yaw; cpitch = mode == WALK ? -lookPitch : pitch + (mode == DRONE ? 0 : mode == CAR ? -4 : -3); croll = roll;
+            return;
+        }
+        double dist, hgt, yw;
+        if (view == 2) {
+            if (orbDist < 0) orbDist = Math.max(2, sz * 3);
+            dist = orbDist * Math.cos(orbPitch * D2R); hgt = orbDist * Math.sin(orbPitch * D2R); yw = orbYaw;
+        } else {
+            dist = mode == HELI ? 20 : mode == PLANE ? 22 : mode == CAR ? 9.5 : mode == DRONE ? 2.2 : mode == WALK ? 3.4 : mode == BIKE ? 4.2 : mode == MOTO ? 5 : mode == JET ? 36 : Math.max(1.4, sz * 3.2);
+            hgt = dist * (airplane() ? 0.22 : 0.38);
+            if (mode == WALK) { double el = clamp(lookPitch + 6, -35, 75) * D2R; hgt = dist * Math.sin(el); dist *= Math.cos(el); }   // tah nahoru/dolu = vyska pohledu
+            if (Double.isNaN(chaseYaw) || Math.abs(e - cx) + Math.abs(n - cy) > 500) chaseYaw = yaw;
+            chaseYaw = (chaseYaw + (((yaw - chaseYaw + 540) % 360) - 180) * (1 - Math.exp(-dt / 0.18)) + 360) % 360;   // drzi smer vozidla
+            yw = chaseYaw;
+            if (mode == WALK) dist = walkCamDist(dist, yw);
+        }
+        double tx = e - dist * Math.sin(yw * D2R), ty = n - dist * Math.cos(yw * D2R), tz = u + eye + hgt;
+        double a = view == 2 || mode == WALK ? 1 : 1 - Math.exp(-dt / 0.12);
+        if (Math.abs(tx - cx) + Math.abs(ty - cy) > 500) a = 1;
+        cx += (tx - cx) * a; cy += (ty - cy) * a; cz += (tz - cz) * a;
+        cz = Math.max(cz, ground(cx, cy) + 0.3);
+        double lz = u + eye * 0.7, hd = Math.hypot(e - cx, n - cy);
+        cyaw = Math.atan2(e - cx, n - cy) / D2R;
+        cpitch = Math.atan2(lz - cz, Math.max(0.01, hd)) / D2R;
+        croll = 0;
+    }
+
+    // ------------------------------------------------------------ projekce
+
+    private void setupCam() {
+        sY = Math.sin(cyaw * D2R); cY = Math.cos(cyaw * D2R); sP = Math.sin(cpitch * D2R); cP = Math.cos(cpitch * D2R);
+        sR = Math.sin(croll * D2R); cR = Math.cos(croll * D2R);
+        F = (H / 2.0) / Math.tan((mode == OPCAM || mode == MODCAM ? 24 : 30) * D2R);      // telefonni kamery maji uzsi zaber
+    }
+
+    private final float[] pt = new float[3];
+
+    /** Bod (vychod, sever od startu, vyska n. m.) na obrazovku; false = za kamerou. */
+    private boolean proj(double ee, double nn, double hh, float[] out) {
+        double dx = ee - cx, dy = nn - cy, dz = hh - cz;
+        double zc = dx * sY * cP + dy * cY * cP + dz * sP;
+        if (zc < 0.08) return false;
+        double x = dx * cY - dy * sY, y = -dx * sY * sP - dy * cY * sP + dz * cP;
+        double X = F * x / zc, Y = F * y / zc;
+        double Xr = X * cR - Y * sR, Yr = X * sR + Y * cR;
+        out[0] = (float) (W / 2.0 + Xr); out[1] = (float) (H / 2.0 - Yr); out[2] = (float) zc;
+        return true;
+    }
+
+    private static final double NEAR = 0.08;
+
+    /** Do souradnic kamery: {vpravo, nahoru, hloubka}. */
+    private void toCam(double ee, double nn, double hh, double[] o, int k) {
+        double dx = ee - cx, dy = nn - cy, dz = hh - cz;
+        o[k + 2] = dx * sY * cP + dy * cY * cP + dz * sP;
+        o[k] = dx * cY - dy * sY; o[k + 1] = -dx * sY * sP - dy * cY * sP + dz * cP;
+    }
+
+    /** Z kamery na obrazovku (hloubka musi byt >= NEAR). */
+    private void scr(double x, double y, double z, float[] out, int k) {
+        double X = F * x / z, Y = F * y / z;
+        out[k] = (float) (W / 2.0 + X * cR - Y * sR); out[k + 1] = (float) (H / 2.0 - (X * sR + Y * cR));
+    }
+
+    // ---- hrubý hloubkovy buffer terenu (1 bunka = ZS px): co je za kopcem, se nekresli
+    private static final int ZS = 8;
+    private float[] zb = new float[0];
+    private int zw, zh;
+
+    private void zbReset() {
+        zw = W / ZS + 1; zh = H / ZS + 1;
+        if (zb.length < zw * zh) zb = new float[zw * zh];
+        java.util.Arrays.fill(zb, 0, zw * zh, Float.MAX_VALUE);
+    }
+
+    /** Trojuhelnik terenu do hloubkoveho bufferu (interpolace 1/z). */
+    private void zbTri(float x0, float y0, double z0, float x1, float y1, double z1, float x2, float y2, double z2) {
+        double area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (Math.abs(area) < 1e-3) return;
+        int c0 = Math.max(0, (int) (Math.min(x0, Math.min(x1, x2)) / ZS)), c1 = Math.min(zw - 1, (int) (Math.max(x0, Math.max(x1, x2)) / ZS));
+        int r0 = Math.max(0, (int) (Math.min(y0, Math.min(y1, y2)) / ZS)), r1 = Math.min(zh - 1, (int) (Math.max(y0, Math.max(y1, y2)) / ZS));
+        if (c1 < c0 || r1 < r0) return;
+        double i0 = 1 / z0, i1 = 1 / z1, i2 = 1 / z2;
+        for (int r = r0; r <= r1; r++) {
+            float py = r * ZS + ZS / 2f;
+            for (int cc = c0; cc <= c1; cc++) {
+                float px = cc * ZS + ZS / 2f;
+                double w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) / area;
+                double w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) / area;
+                double w2 = 1 - w0 - w1;
+                if (w0 < -0.02 || w1 < -0.02 || w2 < -0.02) continue;
+                float z = (float) (1 / (w0 * i0 + w1 * i1 + w2 * i2));
+                int k = r * zw + cc;
+                if (z < zb[k]) zb[k] = z;
+            }
+        }
+    }
+
+    /** Je bod (obrazovka, hloubka) schovany za terenem? */
+    private boolean hidden(float sx, float sy, double z) {
+        if (sx < 0 || sy < 0 || sx >= W || sy >= H || zb.length == 0) return false;
+        int c0 = (int) (sx / ZS), r0 = (int) (sy / ZS);
+        float t = zb[r0 * zw + c0];
+        if (t == Float.MAX_VALUE) return false;
+        return z > t * 1.05 + 6;
+    }
+
+    /** Projekce s kontrolou zakryti terenem. */
+    private boolean projVis(double ee, double nn, double hh, float[] out) {
+        return proj(ee, nn, hh, out) && !hidden(out[0], out[1], out[2]);
+    }
+
+    // ---- mnohouhelnik orezany predni rovinou kamery -> Path (budovy blizko kamery nezmizi)
+    private double[] pc = new double[96], qc = new double[96];
+    private final float[] sp2 = new float[2];
+
+    /** Body (e, n, h) -> orezany mnohouhelnik v pth; false = cely za kamerou. maxZ = nejvzdalenejsi hloubka. */
+    private boolean polyPath(double[] es, double[] ns, double[] hs, int k) {
+        if (pc.length < k * 6 + 6) { pc = new double[k * 6 + 6]; qc = new double[k * 6 + 6]; }
+        for (int i = 0; i < k; i++) toCam(es[i], ns[i], hs[i], pc, i * 3);
+        int m = 0;
+        for (int i = 0; i < k; i++) {
+            int j = (i + 1) % k;
+            double za = pc[i * 3 + 2], zb2 = pc[j * 3 + 2];
+            boolean ina = za >= NEAR, inb = zb2 >= NEAR;
+            if (ina) { qc[m * 3] = pc[i * 3]; qc[m * 3 + 1] = pc[i * 3 + 1]; qc[m * 3 + 2] = za; m++; }
+            if (ina != inb) {
+                double t = (NEAR - za) / (zb2 - za);
+                qc[m * 3] = pc[i * 3] + (pc[j * 3] - pc[i * 3]) * t; qc[m * 3 + 1] = pc[i * 3 + 1] + (pc[j * 3 + 1] - pc[i * 3 + 1]) * t; qc[m * 3 + 2] = NEAR; m++;
+            }
+        }
+        if (m < 3) return false;
+        pth.reset();
+        for (int i = 0; i < m; i++) {
+            scr(qc[i * 3], qc[i * 3 + 1], qc[i * 3 + 2], sp2, 0);
+            if (i == 0) pth.moveTo(sp2[0], sp2[1]); else pth.lineTo(sp2[0], sp2[1]);
+        }
+        pth.close();
+        return true;
+    }
+
+    private boolean projDir(double az, double el, float[] out) {
+        double far = 1e6;
+        return proj(cx + far * Math.cos(el * D2R) * Math.sin(az * D2R), cy + far * Math.cos(el * D2R) * Math.cos(az * D2R), cz + far * Math.sin(el * D2R), out);
+    }
+
+    // ------------------------------------------------------------ dotyk: tazeni = rozhled / obihani, dva prsty = vzdalenost
+
+    private float tx0, ty0; private double pd0 = -1;
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        int a = ev.getAction() & MotionEvent.ACTION_MASK;
+        if (camMode(mode)) return true;                              // kamerove rezimy rizeni dat (letadlo, telefon, modul)
+        if (ev.getPointerCount() >= 2) {
+            double dd = Math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1));
+            if (pd0 > 0 && dd > 10) {
+                double f = pd0 / dd;
+                if (mode != FREE) { if (orbDist < 0) orbDist = size() * 3; orbDist = clamp(orbDist * f, 0.5, 2000); view = 2; }
+            }
+            pd0 = dd;
+            return true;
+        }
+        if (a == MotionEvent.ACTION_DOWN) { tx0 = ev.getX(); ty0 = ev.getY(); pd0 = -1; }
+        else if (a == MotionEvent.ACTION_MOVE) {
+            float dx = ev.getX() - tx0, dy = ev.getY() - ty0;
+            tx0 = ev.getX(); ty0 = ev.getY();
+            if (mode == FREE) { cyaw = (cyaw - dx * 0.25 + 360) % 360; cpitch = clamp(cpitch + dy * 0.25, -89, 89); }
+            else if (mode == WALK && view != 2) { yaw = (yaw + dx * 0.25 + 360) % 360; lookPitch = clamp(lookPitch + dy * 0.15, -60, 70); }   // jako v dome: tah = rozhlednout
+            else { view = 2; orbYaw = (orbYaw + dx * 0.4 + 360) % 360; orbPitch = clamp(orbPitch + dy * 0.3, -5, 85); }
+        } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_POINTER_UP) pd0 = -1;
+        return true;
+    }
+
+    /** Pri prepnuti na obihani: zacni za vozidlem. */
+    public void viewChanged() {
+        sYaw = Double.NaN;
+        if (view == 2) { orbYaw = yaw; orbPitch = 20; orbDist = -1; }
+
+    }
+
+    private long now() { return SystemClock.uptimeMillis(); }
+
+    // ------------------------------------------------------------ kresleni
+
+    @Override
+    protected void onDraw(Canvas c) {
+        try { frame(c); lastError = null; }
+        catch (Throwable t) {                                      // chyba v jednom snimku nesmi shodit aplikaci
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            c.drawColor(0xFF101418);
+            txt.setTextSize(13 * d);
+            c.drawText("Chyba simulace: " + lastError, 10 * d, H / 2f, txt);
+            txt.setTextSize(12 * d);
+            postInvalidateDelayed(500);
+        }
+    }
+
+    private void frame(Canvas c) {
+        W = getWidth(); H = getHeight();
+        long now = SystemClock.uptimeMillis();
+        double dt = lastT == 0 ? 0.016 : Math.min(0.1, (now - lastT) / 1000.0);
+        lastT = now;
+        fps = fps * 0.9f + (float) (1 / Math.max(0.005, dt)) * 0.1f;
+        if (Double.isNaN(h0)) {                                   // vyska startu: az prijdou vyskova data (prvnich 10 s se vozidlo posadi znovu)
+            double h = dem.heightWorld(ox / 32, oy / 32);
+            if (!Double.isNaN(h)) { h0 = h; if (now - startedAt() < 10000 && Math.hypot(e, n) < 5) { u = Math.max(u, ground(e, n)); if (mode == FREE) cz = Math.max(cz, h + 60); } }
+        }
+        int sub = (int) Math.ceil(dt / 0.02);
+        for (int i = 0; i < sub; i++) step(dt / sub);
+        camera(dt);
+        setupCam();
+        if (gl != null && gl.error != null) {                     // OpenGL selhalo: zpet na kresleni platnem
+            glFail = gl.error; gl.setVisibility(View.GONE); gl = null;
+        }
+        sky(c);
+        zbReset();
+        drawGround(c);
+        if (gl != null) skyDots(c);
+        osmVisible();
+        gs = glF; Model3D.gl = glF;                                     // OpenGL: 3D do GPU, na platno jen popisky a HUD
+        try {
+            if (roadsOn) drawRoads(c);
+            drawRoute(c);
+            shadow(c);
+            drawScene(c);
+            if (airOn) drawPlanes(c);
+            drawTransit(c, dt);
+        } finally { gs = null; Model3D.gl = null; }
+        if (glF != null) {
+            gl.submit(glF, W, H, F, cyaw, cpitch, croll, glNear, Math.max(glFar, 4000), glFog0, glFog1);
+            glF = null;
+        }
+        hud(c, now);
+        sound(dt);
+        long spent = SystemClock.uptimeMillis() - now, frameMs = detail == 0 ? 50 : detail == 2 ? 16 : 33;   // 20 / 30 / 60 snimku/s
+        postInvalidateDelayed(Math.max(1, frameMs - spent));
+    }
+
+    // ------------------------------------------------------------ zvuk: zdroj vozidla a nejblizsi skutecne letadlo
+    private int gear = 1;
+    private double prevVehDist = Double.NaN, prevJetDist = Double.NaN, carRpm = 800;
+
+    private void sound(double dt) {
+        SimAudio a = audio;
+        if (a == null) return;
+        // vozidlo
+        SimAudio.Src v = a.veh;
+        if (mode == FREE || camMode(mode)) v.type = SimAudio.NONE;
+        else {
+            double sz = size(), sx = e, sy = n, sz2 = u + sz * 0.25;
+            double dist = Math.sqrt((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy) + (sz2 - cz) * (sz2 - cz));
+            boolean inside = view == 1;
+            double ref = mode == CAR ? 4 : mode == PLANE ? 15 : mode == JET ? 60 : mode == MOTO ? 6 : mode == DRONE ? 1.5 : mode == RC ? 1.0 : 0.8;
+            double gain = inside ? (mode == CAR ? 0.55 : mode == PLANE ? 0.9 : mode == JET ? 0.6 : 0.8) : Math.min(1, ref / Math.max(0.3, dist));
+            double rr = Double.isNaN(prevVehDist) || dt <= 0 ? 0 : (dist - prevVehDist) / dt;
+            prevVehDist = dist;
+            v.doppler = inside ? 1 : (float) clamp(343 / (343 + clamp(rr, -150, 150)), 0.6, 1.6);
+            v.pan = inside ? 0 : (float) Math.sin((Math.atan2(sx - cx, sy - cy) / D2R - cyaw) * D2R);
+            v.muffle = (float) (inside ? (mode == CAR ? 0.65 : 0.35) : clamp(dist / 400, 0, 0.85));
+            v.speed = (float) Math.abs(spd);
+            v.slip = mode == CAR || mode == RC ? slip : 0;
+            v.stall = airplane() && !onGround && spd < (mode == JET ? 66 : 27) ? 1 : 0;
+            switch (mode) {
+                case CAR: {                                          // automat: 6 rychlosti, radi podle plynu
+                    double[] ratio = { 0, 3.6, 2.1, 1.45, 1.1, 0.87, 0.7 };
+                    double thrIn = Math.max(0, ly), wheel = Math.abs(spd) / 0.32 * 60 / (2 * Math.PI) * 4.0;
+                    double up = 2400 + 3000 * thrIn, down = 1300 + 800 * thrIn;
+                    double r0 = wheel * ratio[gear];
+                    if (r0 > up && gear < 6) gear++; else if (r0 < down && gear > 1) gear--;
+                    double target = Math.max(800 + 2600 * thrIn * (Math.abs(spd) < 2 ? 1 : 0), wheel * ratio[gear]);
+                    carRpm += (Math.min(6800, target) - carRpm) * Math.min(1, dt * 8);
+                    v.rpm = (float) carRpm; v.load = (float) (0.15 + 0.85 * thrIn); v.small = 0;
+                    v.type = SimAudio.CAR;
+                    break;
+                }
+                case RC: case ROBOT:
+                    v.type = SimAudio.ELECTRIC; v.small = mode == RC ? 1 : 0; v.load = (float) Math.abs(ly); v.rpm = 0;
+                    break;
+                case DRONE: {
+                    boolean off = onGround && ly <= 0.05 && Math.hypot(ve_, vn_) < 0.1;
+                    double tilt = Math.max(Math.abs(pitch), Math.abs(roll));
+                    double thrust = clamp(1 + ly * 0.5 + tilt / 60, 0.4, 1.8);
+                    v.type = off ? SimAudio.NONE : SimAudio.DRONE;
+                    v.rpm = (float) (175 * Math.sqrt(thrust)); v.load = (float) clamp(thrust - 0.4, 0, 1);
+                    break;
+                }
+                case MOTO: {                                         // jednovalec: otacky podle rychlosti a plynu (5 stupnu)
+                    double vv = Math.abs(spd), gearV = vv < 8 ? 8 : vv < 16 ? 16 : vv < 25 ? 25 : vv < 35 ? 35 : 55;
+                    double target = 1300 + 7500 * Math.min(1, vv / gearV) * (0.6 + 0.4 * Math.max(0, ly));
+                    carRpm += (target - carRpm) * Math.min(1, dt * 8);
+                    v.rpm = (float) carRpm; v.load = (float) (0.2 + 0.8 * Math.max(0, ly)); v.small = 0; v.type = SimAudio.CAR;
+                    break;
+                }
+                case HELI:
+                    v.type = SimAudio.PROP; v.rpm = (float) (rotorRps * 130); v.load = (float) (0.4 + 0.6 * Math.abs(ly)); v.small = 0;
+                    break;
+                case JET:
+                    v.type = SimAudio.JET; v.rpm = (float) (0.3 + 0.7 * thr); v.load = (float) thr;
+                    break;
+                case PLANE:
+                    v.type = SimAudio.PROP; v.rpm = (float) (600 + 1900 * thr + 200 * Math.min(1, spd / 60));     // Lycoming: volnobeh ~600, max ~2700 v.load = (float) thr;
+                    break;
+                default: v.type = SimAudio.NONE;
+            }
+            v.gain = (float) gain;
+        }
+        // nejblizsi skutecne letadlo do 15 km (proudove)
+        SimAudio.Src j = a.jet;
+        AirTraffic.Track best = null; double bd = 15000;
+        if (airOn) for (AirTraffic.Track t : air.tracks()) {
+            if (t.last == null || t.last.ground || System.currentTimeMillis() - t.t > 90000) continue;
+            double[] st = t.state(System.currentTimeMillis());
+            if (Double.isNaN(st[2])) continue;
+            double[] w = en(st[0], st[1]);
+            double dd = Math.sqrt((w[0] - cx) * (w[0] - cx) + (w[1] - cy) * (w[1] - cy) + (st[2] - cz) * (st[2] - cz));
+            if (dd < bd) { bd = dd; best = t; }
+        }
+        if (best == null) { j.type = SimAudio.NONE; prevJetDist = Double.NaN; }
+        else {
+            double[] st = best.state(System.currentTimeMillis()), w = en(st[0], st[1]);
+            double rr = Double.isNaN(prevJetDist) || dt <= 0 ? 0 : (bd - prevJetDist) / dt;
+            prevJetDist = bd;
+            j.type = SimAudio.JET;
+            j.gain = (float) Math.min(0.9, 300 / Math.max(50, bd));
+            j.doppler = (float) clamp(343 / (343 + clamp(rr, -250, 250)), 0.5, 2);
+            j.pan = (float) Math.sin((Math.atan2(w[0] - cx, w[1] - cy) / D2R - cyaw) * D2R);
+            j.muffle = (float) clamp(bd / 4000, 0.3, 0.92);
+        }
+    }
+
+    private long started;
+    private long startedAt() { if (started == 0) started = SystemClock.uptimeMillis(); return started; }
+
+    private double[] sunAE = { 180, 35 }, moonAE;
+    private long skyAt;
+
+    private void sky(Canvas c) {
+        long t = System.currentTimeMillis();
+        if (t - skyAt > 20000) { skyAt = t; sunAE = Sky.sun(t, lat0, lon0); moonAE = Sky.moon(t, lat0, lon0); }
+        int skyTop = 0xFF2C6CB0, skyHor = 0xFF9CC4E4, groundCol = 0xFF7A8A74;   // vzdy denni barvy (bez zatmavovani), za dosahem dlazdic opar
+        if (gl != null) { c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR); return; }   // obloha a teren v OpenGL pod timto platnem
+        c.drawColor(groundCol);
+        float[] a = new float[3], b = new float[3], s = new float[3];
+        boolean ok1 = projDir(cyaw - 40, 0, a), ok2 = projDir(cyaw + 40, 0, b), okS = projDir(cyaw, 45, s);
+        if (ok1 && ok2) {
+            double dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+            if (L < 1e-3) return;
+            dx /= L; dy /= L;
+            double nx = dy, ny = -dx;                                 // normala
+            if (okS ? (s[0] - a[0]) * nx + (s[1] - a[1]) * ny < 0 : ny > 0) { nx = -nx; ny = -ny; }
+            double big = 4 * Math.max(W, H);
+            pth.reset();
+            pth.moveTo((float) (a[0] - dx * big), (float) (a[1] - dy * big));
+            pth.lineTo((float) (a[0] + dx * big), (float) (a[1] + dy * big));
+            pth.lineTo((float) (a[0] + dx * big + nx * big), (float) (a[1] + dy * big + ny * big));
+            pth.lineTo((float) (a[0] - dx * big + nx * big), (float) (a[1] - dy * big + ny * big));
+            pth.close();
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new android.graphics.LinearGradient(a[0], a[1], (float) (a[0] + nx * H * 0.6), (float) (a[1] + ny * H * 0.6), skyHor, skyTop, Shader.TileMode.CLAMP));
+            c.drawPath(pth, p);
+            p.setShader(null);
+        } else if (cpitch > 0) c.drawColor(skyTop);
+        // slunce a mesic: jen jednoduche body na skutecne poloze na obloze
+        if (sunAE[1] > -2 && projDir(sunAE[0], sunAE[1], s)) {
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFE082); c.drawCircle(s[0], s[1], 9 * d, p);
+        }
+        if (moonAE != null && moonAE[1] > -2 && projDir(moonAE[0], moonAE[1], s)) {
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFFECEFF1); c.drawCircle(s[0], s[1], 7 * d, p);
+        }
+    }
+
+    /** Slunce a mesic nad terenem z OpenGL (schovane za kopcem podle hloubkoveho bufferu). */
+    private void skyDots(Canvas c) {
+        float[] s = new float[3];
+        if (sunAE[1] > -2 && projDir(sunAE[0], sunAE[1], s) && !hidden(s[0], s[1], 1e7)) { p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFE082); c.drawCircle(s[0], s[1], 9 * d, p); }
+        if (moonAE != null && moonAE[1] > -2 && projDir(moonAE[0], moonAE[1], s) && !hidden(s[0], s[1], 1e7)) { p.setStyle(Paint.Style.FILL); p.setColor(0xFFECEFF1); c.drawCircle(s[0], s[1], 7 * d, p); }
+    }
+
+    /** OpenGL teren (beta) – null = klasicke kresleni na platno. */
+    public GlTerrain gl;
+    private String glFail;
+    /** Snimek GL pro scenu (budovy, silnice, modely) – jen behem kresleni sceny. */
+    private GlTerrain.Frame gs;
+    private double glNear, glFar, glFog0, glFog1;
+    private GlTerrain.Frame glF;
+
+    // ---- teren s dlazdicemi
+    private TileCache.Source src;
+    private final List<double[]> tileList = new ArrayList<double[]>();
+
+    private double th(double ee, double nn) { return ground(ee, nn); }
+
+    private void drawGround(Canvas c) {
+        src = aerial ? TileCache.aerialFor(lat0, lon0) : TileCache.OSM;
+        tiles.setFocus(lat(cy), lon(cx), cyaw);                          // nacitat od kamery, pred ni drive nez do stran
+        int maxL = src.maxZoom, root = Math.max(TileCache.FAR_MIN, Math.min(TileCache.minLevel(src), 10));   // hrube dlazdice daleko (ne jen z17)
+        double agl = Math.max(0, cz - ground(cx, cy));
+        double rmax = clamp(1500 + agl * 15, 1500, 30000) * (detail == 0 ? 0.6 : detail == 2 ? 1.3 : 1);
+        int cap = Math.min(220, TileCache.MEM / 2);
+        collectAll(root, maxL, rmax, lodHold);
+        if (tileList.size() > cap) {                                        // prilis mnoho: hrubsi hned (ne diry)
+            for (int pass = 0; pass < 3 && tileList.size() > cap; pass++) { lodHold *= 1.35; collectAll(root, maxL, rmax, lodHold); }
+        } else if (tileList.size() < cap * 0.55 && lodHold > 320) {
+            lodHold = Math.max(320, lodHold / 1.05);                         // zjemnovat pomalu (bez blikani mezi urovnemi)
+        }
+        Collections.sort(tileList, new Comparator<double[]>() { public int compare(double[] a, double[] b) { return Double.compare(a[3], b[3]); } });
+        int lim = Math.min(tileList.size(), cap);
+        glF = gl != null ? gl.begin() : null;
+        if (glF != null) { glF.oe = cx; glF.on = cy; glF.ou = cz; }
+        for (int i = lim - 1; i >= 0; i--) {                              // od nejvzdalenejsi
+            double[] t = tileList.get(i);
+            drawTileAt(c, (int) t[0], (int) t[1], (int) t[2], t[3]);
+        }
+        if (glF != null) { glNear = agl < 5 ? 0.08 : clamp(agl * 0.02, 0.25, 20); glFar = Math.max(rmax * 1.6, agl * 3) + 2000; glFog0 = rmax * 0.55; glFog1 = rmax * 1.05; }
+    }
+
+    private void collectAll(int root, int maxL, double rmax, double lod) {
+        lodPx = lod;
+        tileList.clear();
+        double ts0 = 256.0 * (1 << (20 - root));                         // dlazdice root v px z20
+        double camX = wx(cx), camY = wy(cy), rpx = rmax * k20;
+        int x0 = (int) Math.floor((camX - rpx) / ts0), x1 = (int) Math.floor((camX + rpx) / ts0);
+        int y0 = (int) Math.floor((camY - rpx) / ts0), y1 = (int) Math.floor((camY + rpx) / ts0);
+        for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) collect(root, x, y, maxL, rmax);
+    }
+
+    private void collect(int lvl, int tx, int ty, int maxL, double rmax) {
+        double ts = 256.0 * (1 << (20 - lvl)), L = ts / k20;
+        double e0 = (tx * ts - ox) / k20, n0 = -(ty * ts - oy) / k20;     // severozapadni roh
+        double ne = clamp(cx, e0, e0 + L), nn = clamp(cy, n0 - L, n0);
+        double hd = Math.hypot(ne - cx, nn - cy);
+        if (hd > rmax) return;
+        double dist = Math.hypot(hd, cz - ground(ne, nn));
+        // za kamerou (vsechny rohy): preskocit
+        boolean any = false;
+        double[][] cs = { { e0, n0 }, { e0 + L, n0 }, { e0 + L, n0 - L }, { e0, n0 - L } };
+        for (double[] q : cs) if ((q[0] - cx) * sY * cP + (q[1] - cy) * cY * cP + (ground(q[0], q[1]) - cz) * sP > -L) { any = true; break; }
+        if (!any) return;
+        if (F * L / Math.max(1, dist) > lodPx && lvl < maxL) {
+            for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) collect(lvl + 1, tx * 2 + i, ty * 2 + j, maxL, rmax);
+            return;
+        }
+        tileList.add(new double[] { lvl, tx, ty, dist });
+    }
+
+    private int gLvl, gTx, gTy;
+    private double lodPx = 320, lodHold = 320;
+
+    private void drawTileAt(Canvas c, int lvl, int tx, int ty, double dist) {
+        gLvl = lvl; gTx = tx; gTy = ty;
+        double ts = 256.0 * (1 << (20 - lvl)), L = ts / k20;
+        double e0 = (tx * ts - ox) / k20, n0 = -(ty * ts - oy) / k20;
+        Bitmap b = tiles.get(src, lvl, tx, ty, dist);
+        float sl = 0, st = 0, sr = 256, sb = 256;
+        if (b == null) {
+            for (int up = 1; up <= 7 && lvl - up >= TileCache.FAR_MIN; up++) {
+                Bitmap pb = tiles.peek(src, lvl - up, tx >> up, ty >> up);
+                if (pb == null) continue;
+                float s = pb.getWidth() / (float) (1 << up);
+                sl = (tx & ((1 << up) - 1)) * s; st = (ty & ((1 << up) - 1)) * s; sr = sl + s; sb = st + s;
+                b = pb;
+                break;
+            }
+            if (b == null) return;
+        } else { sr = b.getWidth(); sb = b.getHeight(); }
+        mesh(c, b, sl, st, sr, sb, e0, n0, L, dist);
+    }
+
+    private final java.util.LinkedHashMap<Bitmap, BitmapShader> shaders = new java.util.LinkedHashMap<Bitmap, BitmapShader>(256, 0.75f, true) {
+        protected boolean removeEldestEntry(java.util.Map.Entry<Bitmap, BitmapShader> e) { return size() > 300; }
+    };
+    private float[] mv = new float[0], mt = new float[0];
+    private int[] mc = new int[0];
+    private short[] mi = new short[0];
+    private double[] mcam = new double[0];
+    private Boolean hw;
+    private int nvOut;
+
+    private boolean meshOk(Canvas c) {
+        if (CompatAccess.sdk() >= 29) return true;
+        if (hw == null) { try { hw = (Boolean) Canvas.class.getMethod("isHardwareAccelerated").invoke(c); } catch (Throwable t) { hw = Boolean.FALSE; } }
+        return !hw;
+    }
+
+    /** Novy vrchol sitě (orez predni rovinou): interpolace mezi a a b v pomeru t. */
+    private int addVert(int a, int b, double t) {
+        int k = nvOut++;
+        if (mv.length < (k + 1) * 2) { mv = java.util.Arrays.copyOf(mv, (k + 16) * 2); mt = java.util.Arrays.copyOf(mt, (k + 16) * 2); mc = java.util.Arrays.copyOf(mc, k + 16); mcam = java.util.Arrays.copyOf(mcam, (k + 16) * 3); }
+        for (int q = 0; q < 3; q++) mcam[k * 3 + q] = mcam[a * 3 + q] + (mcam[b * 3 + q] - mcam[a * 3 + q]) * t;
+        mcam[k * 3 + 2] = NEAR;
+        mt[k * 2] = (float) (mt[a * 2] + (mt[b * 2] - mt[a * 2]) * t); mt[k * 2 + 1] = (float) (mt[a * 2 + 1] + (mt[b * 2 + 1] - mt[a * 2 + 1]) * t);
+        int ga = mc[a] & 255, gb = mc[b] & 255, g = (int) (ga + (gb - ga) * t);
+        mc[k] = 0xFF000000 | (g << 16) | (g << 8) | g;
+        scr(mcam[k * 3], mcam[k * 3 + 1], NEAR, mv, k * 2);
+        return k;
+    }
+
+    private int ni;
+    private void tri(int a, int b, int cc) {
+        if (mi.length < ni + 12) mi = java.util.Arrays.copyOf(mi, mi.length * 2 + 24);
+        int[] v = { a, b, cc };
+        int inCnt = 0;
+        for (int x : v) if (mcam[x * 3 + 2] >= NEAR) inCnt++;
+        if (inCnt == 0) return;
+        if (inCnt == 3) { emit(a, b, cc); return; }
+        // orez: Sutherland–Hodgman na z >= NEAR
+        int[] out = new int[4]; int m = 0;
+        for (int i = 0; i < 3; i++) {
+            int p0 = v[i], p1 = v[(i + 1) % 3];
+            double z0 = mcam[p0 * 3 + 2], z1 = mcam[p1 * 3 + 2];
+            if (z0 >= NEAR) out[m++] = p0;
+            if ((z0 >= NEAR) != (z1 >= NEAR)) out[m++] = addVert(p0, p1, (NEAR - z0) / (z1 - z0));
+        }
+        for (int i = 1; i + 1 < m; i++) emit(out[0], out[i], out[i + 1]);
+    }
+
+    private void emit(int a, int b, int cc) {
+        mi[ni++] = (short) a; mi[ni++] = (short) b; mi[ni++] = (short) cc;
+        zbTri(mv[a * 2], mv[a * 2 + 1], mcam[a * 3 + 2], mv[b * 2], mv[b * 2 + 1], mcam[b * 3 + 2], mv[cc * 2], mv[cc * 2 + 1], mcam[cc * 3 + 2]);
+    }
+
+    /**
+     * Dlazdice jako sit trojuhelniku na terenu: trojuhelniky od vzdalenejsich k blizsim (kopec nezakryje to, co je pred nim),
+     * orez predni rovinou kamery (zadne diry pod kamerou), zapis do hloubkoveho bufferu.
+     */
+    private void mesh(Canvas c, Bitmap b, float sl, float st, float sr, float sb, double e0, double n0, double L, double dist) {
+        int m = dist < L * 2 ? 8 : dist < L * 6 ? 4 : 2;
+        float[] gh = terrainOn ? grid.get(gLvl, gTx, gTy, m) : null;
+        double hDef = Double.isNaN(h0) ? 0 : h0;
+        final GlTerrain.Frame gf = glF;
+        int go = gf != null ? gf.reserve(m) : 0;
+        float bw = b.getWidth(), bh = b.getHeight();
+        if (gf == null && !meshOk(c)) {
+            float[] q = new float[8], sp = { sl, st, sr, st, sr, sb, sl, sb };
+            double[][] cs = { { e0, n0 }, { e0 + L, n0 }, { e0 + L, n0 - L }, { e0, n0 - L } };
+            int[] gi = { 0, m, (m + 1) * (m + 1) - 1, m * (m + 1) };
+            double[] zz = new double[4];
+            for (int i = 0; i < 4; i++) {
+                double h = gh == null || Float.isNaN(gh[gi[i]]) ? hDef : gh[gi[i]];
+                if (!proj(cs[i][0], cs[i][1], h, pt)) return;
+                q[i * 2] = pt[0]; q[i * 2 + 1] = pt[1]; zz[i] = pt[2];
+            }
+            if (!mx.setPolyToPoly(sp, 0, q, 0, 4)) return;
+            zbTri(q[0], q[1], zz[0], q[2], q[3], zz[1], q[4], q[5], zz[2]); zbTri(q[0], q[1], zz[0], q[4], q[5], zz[2], q[6], q[7], zz[3]);
+            c.save();
+            pth.reset(); pth.moveTo(q[0], q[1]); pth.lineTo(q[2], q[3]); pth.lineTo(q[4], q[5]); pth.lineTo(q[6], q[7]); pth.close();
+            c.clipPath(pth);
+            c.drawBitmap(b, mx, tilePaint);
+            c.restore();
+            return;
+        }
+        int nv = (m + 1) * (m + 1);
+        if (mv.length < nv * 2) { mv = new float[nv * 2 + 64]; mt = new float[nv * 2 + 64]; mc = new int[nv + 32]; mcam = new double[nv * 3 + 96]; }
+        double sa = sunAE[0] * D2R, se = Math.max(5, sunAE[1]) * D2R;
+        double lx = Math.cos(se) * Math.sin(sa), ly = Math.cos(se) * Math.cos(sa), lz = Math.sin(se);
+        float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+        double fog = clamp((dist - 1200) / 1500, 0, 0.6);
+        boolean any = false, allFront = true;
+        for (int j = 0; j <= m; j++) for (int i = 0; i <= m; i++) {
+            int v = j * (m + 1) + i;
+            double ee = e0 + L * i / m, nn = n0 - L * j / m, h = gh == null || Float.isNaN(gh[v]) ? hDef : gh[v];
+            toCam(ee, nn, h, mcam, v * 3);
+            if (gf != null) {
+                int o = go + v * 5;
+                gf.v[o] = (float) (ee - cx); gf.v[o + 1] = (float) (nn - cy); gf.v[o + 2] = (float) (h - cz);
+                gf.v[o + 3] = (sl + (sr - sl) * i / m) / bw; gf.v[o + 4] = (st + (sb - st) * j / m) / bh;
+            }
+            double z = mcam[v * 3 + 2];
+            if (z >= NEAR) {
+                scr(mcam[v * 3], mcam[v * 3 + 1], z, mv, v * 2);
+                any = true;
+                minx = Math.min(minx, mv[v * 2]); maxx = Math.max(maxx, mv[v * 2]); miny = Math.min(miny, mv[v * 2 + 1]); maxy = Math.max(maxy, mv[v * 2 + 1]);
+            } else { mv[v * 2] = W / 2f; mv[v * 2 + 1] = H / 2f; allFront = false; }
+            mt[v * 2] = sl + (sr - sl) * i / m; mt[v * 2 + 1] = st + (sb - st) * j / m;
+            mc[v] = 0xFFFFFFFF;                                                 // bez stinovani podle slunce
+        }
+        if (!any || allFront && (maxx < 0 || minx > W || maxy < 0 || miny > H)) return;     // mimo obrazovku
+        nvOut = nv; ni = 0;
+        // poradi: od vzdalenejsi strany dlazdice ke kamere
+        boolean camNorth = cy > n0 - L / 2, camEast = cx > e0 + L / 2;
+        for (int jj = 0; jj < m; jj++) {
+            int j = camNorth ? m - 1 - jj : jj;
+            for (int ii = 0; ii < m; ii++) {
+                int i = camEast ? ii : m - 1 - ii;
+                int a = j * (m + 1) + i, bb = a + 1, cc = a + m + 1, dd = cc + 1;
+                tri(a, bb, cc); tri(bb, dd, cc);
+            }
+        }
+        if (ni == 0) return;
+        if (gf != null) { gf.commit(b, m); return; }                       // kresli GPU (hloubka uz v zb pro popisky)
+        BitmapShader bs = shaders.get(b);                                   // bez nove alokace kazdy snimek
+        if (bs == null) { bs = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); shaders.put(b, bs); }
+        meshPaint.setShader(bs);
+        c.drawVertices(Canvas.VertexMode.TRIANGLES, nvOut * 2, mv, 0, mt, 0, null, 0, mi, 0, ni, meshPaint);
+    }
+
+    // ---- OSM
+    private final List<OsmLayer.Tile> osmTiles = new ArrayList<OsmLayer.Tile>();
+    private double osmR;
+    private static final int[] ROAD_COL = { 0xF0F2A65A, 0xF0F7D06B, 0xF0F9E79F, 0xF0FFFFFF, 0xF0EDEDED, 0xE0D8D0C0, 0xC0C9A27E };
+
+    private void osmVisible() {
+        osmTiles.clear();
+        if (!roadsOn && !bldOn) return;
+        double agl = Math.max(0, cz - ground(cx, cy));
+        osmR = clamp(400 + agl * 4, 400, 1500) * (detail == 0 ? 0.6 : detail == 2 ? 1.3 : 1);
+        osmTiles.addAll(osm.around(wx(cx), wy(cy), osmR * k20));
+    }
+
+    private double be(double x) { return (x - ox) / k20; }
+    private double bn(double y) { return -(y - oy) / k20; }
+
+    private static final float[] ROAD_DP = { 3.2f, 2.8f, 2.4f, 2.0f, 1.6f, 1.2f, 1.0f };
+    /** Sirka silnice v OpenGL [m] podle druhu (dalnice … cesta). */
+    private static final double[] ROAD_W = { 14, 9, 8, 7, 5.5, 3.5, 2 };
+    /** Barvy v OpenGL: asfalt (hlavni tmavsi), obsluzne svetlejsi, polni a pesi hneda (ne bile cary navigace). */
+    private static final int[] ROAD_GL = { 0xFF4A4E54, 0xFF50555B, 0xFF575C62, 0xFF5E636A, 0xFF686D74, 0xFF8A8173, 0xFFA48F6E };
+    private double[] rgE = new double[256], rgN = new double[256], rgU = new double[256];
+
+    /**
+     * Silnice do GPU: body zhustene po ~8 m a vyska z terenu v kazdem bodu (sleduje kopce, neutika pod teren),
+     * zdvih nad terenem roste se vzdalenosti (hruba sit terenu v dalce), spoje bez mezer; u hlavnich bila stredova cara.
+     */
+    private void glRoad(OsmLayer.Road r, int kind, double hDef) {
+        int n0 = r.sx.length, k = 0;
+        for (int i = 0; i < n0; i++) {
+            double ee = be(r.sx[i]), nn = bn(r.sy[i]);
+            int steps = 1;
+            if (i + 1 < n0) steps = Math.max(1, Math.min(40, (int) (Math.hypot(be(r.sx[i + 1]) - ee, bn(r.sy[i + 1]) - nn) / 8)));
+            for (int s2 = 0; s2 < steps && (i + 1 < n0 || s2 == 0); s2++) {
+                double t = (double) s2 / steps, pe = ee, pn = nn;
+                if (i + 1 < n0) { pe = ee + (be(r.sx[i + 1]) - ee) * t; pn = nn + (bn(r.sy[i + 1]) - nn) * t; }
+                if (k >= rgE.length) { rgE = java.util.Arrays.copyOf(rgE, k * 2); rgN = java.util.Arrays.copyOf(rgN, k * 2); rgU = java.util.Arrays.copyOf(rgU, k * 2); }
+                double g = terrainOn ? ground(pe, pn) : hDef;
+                if (Double.isNaN(g)) g = hDef;
+                if (r.bridge && !Float.isNaN(r.sh[i])) g = Math.max(g, r.sh[i]);          // most: drzi vysku z OSM
+                double dist = Math.hypot(pe - cx, pn - cy);
+                rgE[k] = pe; rgN[k] = pn; rgU[k] = g + 0.25 + dist * 0.004;
+                k++;
+            }
+        }
+        gs.roadStrip(rgE, rgN, rgU, k, ROAD_W[kind], ROAD_GL[kind]);
+        if (kind <= 2) {                                                         // stredova cara
+            for (int i = 0; i < k; i++) rgU[i] += 0.02;
+            gs.roadStrip(rgE, rgN, rgU, k, 0.15, 0xFFE8E8E8);
+        }
+    }
+
+    /** Silnice jako tenka osa polozena na teren (jako v navigaci); vzdalene vedlejsi se vynechaji. */
+    private final double[] rc = new double[3];
+    private final float[] rs2 = new float[2];
+
+    private void drawRoads(Canvas c) {
+        p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+        double hDef = Double.isNaN(h0) ? 0 : h0;
+        labR.clear(); labX.clear(); labY.clear();
+        for (int kind = 6; kind >= 0; kind--) {
+            p.setColor(ROAD_COL[kind] | 0xFF000000); p.setStrokeWidth(ROAD_DP[kind] * d);
+            double reach = kind >= 5 ? Math.min(osmR, 350) : osmR;
+            pth.reset();
+            for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Road r : t.r) {
+                if (r.kind != kind) continue;
+                double ce = clamp(cx, be(r.x0), be(r.x1)), cn = clamp(cy, bn(r.y1), bn(r.y0));
+                if (Math.hypot(ce - cx, cn - cy) > reach) continue;
+                OsmLayer.prep(r, dem);
+                boolean pen = false;
+                boolean lab = kind <= 4 && r.name.length() > 0;
+                int nn2 = r.sx.length;
+                if (lab && lsx.length < nn2) { lsx = new float[nn2]; lsy = new float[nn2]; }
+                double pxc = 0, pyc = 0, pzc = -1;                  // predchozi bod v souradnicich kamery
+                if (gs != null) glRoad(r, kind, hDef);                          // GPU: souvisly pas na terenu
+                for (int i = 0; i < nn2; i++) {
+                    double ee = be(r.sx[i]), nn = bn(r.sy[i]), h = terrainOn && !Float.isNaN(r.sh[i]) ? r.sh[i] : hDef;
+                    toCam(ee, nn, h + 0.3, rc, 0);
+                    double z = rc[2];
+                    if (z < NEAR) {                                                  // za kamerou: dokoncit usek k predni rovine
+                        if (pen && pzc >= NEAR) { double tt = (NEAR - pzc) / (z - pzc); scr(pxc + (rc[0] - pxc) * tt, pyc + (rc[1] - pyc) * tt, NEAR, sp2, 0); pth.lineTo(sp2[0], sp2[1]); }
+                        pen = false; if (lab) lsx[i] = Float.NaN;
+                        pxc = rc[0]; pyc = rc[1]; pzc = z; continue;
+                    }
+                    scr(rc[0], rc[1], z, sp2, 0);
+                    if (hidden(sp2[0], sp2[1], z)) { pen = false; if (lab) lsx[i] = Float.NaN; pxc = rc[0]; pyc = rc[1]; pzc = z; continue; }   // za kopcem
+                    if (!pen && pzc >= 0 && pzc < NEAR) {                           // vynoreni zpoza kamery
+                        double tt = (NEAR - pzc) / (z - pzc); scr(pxc + (rc[0] - pxc) * tt, pyc + (rc[1] - pyc) * tt, NEAR, rs2, 0);
+                        pth.moveTo(rs2[0], rs2[1]); pen = true;
+                    }
+                    if (lab) { lsx[i] = sp2[0]; lsy[i] = sp2[1]; }
+                    if (pen) pth.lineTo(sp2[0], sp2[1]); else pth.moveTo(sp2[0], sp2[1]);
+                    pen = true;
+                    pxc = rc[0]; pyc = rc[1]; pzc = z;
+                }
+                if (lab) { labR.add(r); labX.add(java.util.Arrays.copyOf(lsx, nn2)); labY.add(java.util.Arrays.copyOf(lsy, nn2)); }
+            }
+            if (gs == null) c.drawPath(pth, p);                          // GPU kreslí pasy, platno jen popisky
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        labels.clear();
+        txt.setTextSize(10 * d);
+        for (int i = labR.size() - 1; i >= 0; i--) labels.label(c, txt, labR.get(i).name, labX.get(i), labY.get(i), labX.get(i).length, W, H, 180 * d);
+        txt.setTextSize(12 * d);
+    }
+
+    private final OsmLayer.Labels labels = new OsmLayer.Labels();
+    private float[] lsx = new float[0], lsy = new float[0];
+    private final List<OsmLayer.Road> labR = new ArrayList<OsmLayer.Road>();
+    private final List<float[]> labX = new ArrayList<float[]>(), labY = new ArrayList<float[]>();
+
+    // ---- sceny: budovy + vozidlo serazene podle vzdalenosti
+    private static int shade(int col, double s) {
+        if (!Model3D.BLD_SHADING) return col;
+        s = Math.max(0.25, Math.min(1.2, s));
+        int r = (int) Math.min(255, ((col >> 16) & 255) * s), g = (int) Math.min(255, ((col >> 8) & 255) * s), b = (int) Math.min(255, (col & 255) * s);
+        return (col & 0xFF000000) | (r << 16) | (g << 8) | b;
+    }
+
+    private final List<OsmLayer.Bld> blds = new ArrayList<OsmLayer.Bld>();
+    private float[] bx = new float[0], by = new float[0], tx2 = new float[0], ty2 = new float[0];
+
+    private void drawScene(Canvas c) {
+        blds.clear();
+        boolean anyProp = !propList().isEmpty();
+        if (bldOn) for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Bld b : t.b) if (Math.hypot(be(b.cx) - cx, bn(b.cy) - cy) < osmR && (!anyProp || inProp(be(b.cx), bn(b.cy), 0) == null)) blds.add(b);
+        Collections.sort(blds, new Comparator<OsmLayer.Bld>() {
+            public int compare(OsmLayer.Bld a, OsmLayer.Bld b) {
+                return Double.compare(Math.hypot(be(b.cx) - cx, bn(b.cy) - cy), Math.hypot(be(a.cx) - cx, bn(a.cy) - cy));
+            }
+        });
+        double vd = mode == FREE ? -1 : Math.hypot(e - cx, n - cy);
+        boolean vDone = mode == FREE || camMode(mode) || view == 1 && mode != PLANE && mode != CAR && mode != JET && mode != HELI;
+        // nemovitosti razene od nejvzdalenejsi; vozidlo v dome se kresli az po nem
+        List<Props.Prop> ps = new ArrayList<Props.Prop>();
+        final java.util.HashMap<Props.Prop, Double> pd = new java.util.HashMap<Props.Prop, Double>();
+        Object[] inside = mode == FREE || camMode(mode) ? null : inProp(e, n, u);
+        for (Props.Prop q : propList()) { double[] o = en(q.lat, q.lon); double dd = Math.hypot(o[0] - cx, o[1] - cy); if (dd < 3000) { ps.add(q); pd.put(q, dd); } }
+        Collections.sort(ps, new Comparator<Props.Prop>() { public int compare(Props.Prop a, Props.Prop b) { return Double.compare(pd.get(b), pd.get(a)); } });
+        if (inside != null) vd = Math.min(vd, pd.containsKey(inside[0]) ? pd.get(inside[0]) - 0.01 : vd);
+        int pi = 0;
+        int start = Math.max(0, blds.size() - (detail == 0 ? 300 : detail == 2 ? 1200 : 700));
+        for (int q = start; q < blds.size(); q++) {
+            OsmLayer.Bld b = blds.get(q);
+            double bd = Math.hypot(be(b.cx) - cx, bn(b.cy) - cy);
+            while (pi < ps.size() && pd.get(ps.get(pi)) > bd) {
+                if (!vDone && pd.get(ps.get(pi)) < vd) { drawVehicle(c); vDone = true; }
+                if (drawProp(c, ps.get(pi++))) vDone = true;
+            }
+            if (!vDone && bd < vd) { drawVehicle(c); vDone = true; }
+            drawBld(c, b);
+        }
+        while (pi < ps.size()) {
+            if (!vDone && pd.get(ps.get(pi)) < vd) { drawVehicle(c); vDone = true; }
+            if (drawProp(c, ps.get(pi++))) vDone = true;
+        }
+        if (!vDone) drawVehicle(c);
+        drawShots(c);
+        drawMarkers(c);
+        if (modValid && mode != MODCAM) {                              // skutecny robot (modul) podle jeho GPS a kurzu
+            double[] w = en(modLat, modLon), l = sunVec();
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_ROBOT, w[0], w[1], ground(w[0], w[1]), modYaw, 0, 0, 1.5, l[0], l[1], l[2]);
+            if (proj(w[0], w[1], ground(w[0], w[1]) + 1.2, pt)) { txt.setTextSize(10 * d); c.drawText("Modul", pt[0] - 14 * d, pt[1], txt); txt.setTextSize(12 * d); }
+        }
+    }
+
+    /** Majak nad modulem a operatorem (videt i z dalky) s popisem a vzdalenosti; z letadla i spojnice k cili. */
+    private void drawMarkers(Canvas c) {
+        txt.setTextSize(11 * d);
+        for (int t = 0; t < 2; t++) {
+            if (mode == MODCAM && t == 0 || mode == OPCAM && t == 1) continue;
+            double[] tg = targetPos(t);
+            if (tg == null) continue;
+            double g = ground(tg[0], tg[1]), dist = Math.hypot(Math.hypot(tg[0] - cx, tg[1] - cy), g - cz);
+            double hgt = Math.max(3, dist * 0.04);
+            int col = t == 0 ? 0xFFFF8F00 : 0xFF4FC3F7;
+            float[] a = new float[3], b = new float[3];
+            if (!proj(tg[0], tg[1], g, a) || !proj(tg[0], tg[1], g + hgt, b)) continue;
+            if (hidden(a[0], a[1], a[2]) && hidden(b[0], b[1], b[2])) continue;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f * d); p.setColor(col); c.drawLine(a[0], a[1], b[0], b[1], p);
+            p.setStyle(Paint.Style.FILL); c.drawCircle(b[0], b[1], 5 * d, p);
+            c.drawText((t == 0 ? "Modul" : "Operátor") + String.format(Locale.US, " %.1f km", dist / 1000), b[0] + 8 * d, b[1] + 4 * d, txt);
+            if (mode == AIRVIEW && t == target && !Double.isNaN(rpE) && proj(rpE, rpN, rpU, b)) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor((col & 0x00FFFFFF) | 0x99000000);
+                c.drawLine(b[0], b[1], a[0], a[1], p);
+            }
+        }
+        txt.setTextSize(12 * d);
+    }
+
+    /** Dalsi letadlo (podle vzdalenosti k cili / pozorovateli). */
+    public String nextPlane() {
+        List<String[]> l = planeList();
+        if (l.isEmpty()) return null;
+        int i = 0;
+        for (int k = 0; k < l.size(); k++) if (l.get(k)[0].equals(air.selected)) { i = (k + 1) % l.size(); break; }
+        selectPlane(l.get(i)[0]);
+        return l.get(i)[1];
+    }
+
+    private double[] qe = new double[4], qn = new double[4], qh = new double[4], re = new double[16], rn = new double[16], rh = new double[16];
+
+    /** Budova: steny k kamere a strecha, orez predni rovinou; vynecha se, kdyz je cela schovana za terenem. */
+    private void drawBld(Canvas c, OsmLayer.Bld b) {
+        int n2 = b.x.length;
+        double base = terrainOn ? OsmLayer.base(b, dem) : Double.NaN;
+        if (Double.isNaN(base)) base = Double.isNaN(h0) ? 0 : h0;
+        double top = base + b.h, bot = base + b.minH;
+        // rychle: mimo obrazovku nebo cela za kopcem?
+        double ce = be(b.cx), cn = bn(b.cy), rad = Math.max(be(b.x1) - be(b.x0), bn(b.y0) - bn(b.y1)) * 0.7 + 1;
+        toCam(ce, cn, (top + bot) / 2, rc, 0);
+        if (rc[2] < -rad) return;
+        if (rc[2] > rad) {
+            scr(rc[0], rc[1], rc[2], sp2, 0);
+            float rp = (float) (F * Math.max(rad, b.h) / rc[2]);
+            if (sp2[0] + rp < 0 || sp2[0] - rp > W || sp2[1] + rp < 0 || sp2[1] - rp > H) return;
+            boolean vis = false;
+            for (int i = 0; i < n2 && !vis; i++) {
+                if (proj(be(b.x[i]), bn(b.y[i]), top, pt) && !hidden(pt[0], pt[1], pt[2])) vis = true;
+                else if (proj(be(b.x[i]), bn(b.y[i]), bot, pt) && !hidden(pt[0], pt[1], pt[2])) vis = true;
+            }
+            if (!vis) return;
+        }
+        double sa = LIGHT_AZ * D2R, lx = Math.sin(sa), ly = Math.cos(sa), lit = 1;   // pevne svetlo (jen tvar budov, ne denni doba)
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < n2; i++) {
+            int j = (i + 1) % n2;
+            double e1 = be(b.x[i]), n1 = bn(b.y[i]), e2 = be(b.x[j]), nn2 = bn(b.y[j]);
+            double de = e2 - e1, dn = nn2 - n1, len = Math.hypot(de, dn);
+            if (len < 1e-6) continue;
+            double ne = b.ccw ? dn / len : -dn / len, nN = b.ccw ? -de / len : de / len;
+            if (ne * (cx - (e1 + e2) / 2) + nN * (cy - (n1 + nn2) / 2) <= 0) continue;
+            qe[0] = e1; qn[0] = n1; qh[0] = bot; qe[1] = e2; qn[1] = nn2; qh[1] = bot; qe[2] = e2; qn[2] = nn2; qh[2] = top; qe[3] = e1; qn[3] = n1; qh[3] = top;
+            if (gs != null) { gs.poly(qe, qn, qh, 4, shade(b.color, (0.6 + 0.5 * Math.max(-0.25, ne * lx + nN * ly)) * lit)); continue; }
+            if (!polyPath(qe, qn, qh, 4)) continue;
+            p.setColor(shade(b.color, (0.6 + 0.5 * Math.max(-0.25, ne * lx + nN * ly)) * lit));
+            c.drawPath(pth, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0x30000000); c.drawPath(pth, p);   // hrany sten
+            p.setStyle(Paint.Style.FILL);
+        }
+        if (cz > top) {
+            if (re.length < n2) { re = new double[n2]; rn = new double[n2]; rh = new double[n2]; }
+            for (int i = 0; i < n2; i++) { re[i] = be(b.x[i]); rn[i] = bn(b.y[i]); rh[i] = top; }
+            if (gs != null) { gs.polyConcave(re, rn, rh, n2, shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1 * lit)); return; }
+            if (polyPath(re, rn, rh, n2)) {
+                p.setStyle(Paint.Style.FILL); p.setColor(shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1 * lit)); c.drawPath(pth, p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0x44000000); c.drawPath(pth, p);
+            }
+        }
+    }
+
+    private Model3D.Mesh model() {
+        switch (mode) {
+            case DRONE: return Model3D.M_DRONE;
+            case ROBOT: return Model3D.M_ROBOT;
+            case RC: return Model3D.M_RC;
+            case CAR: return Model3D.M_CAR;
+            case PLANE: return Model3D.M_PLANE;
+            case WALK: return Model3D.walker(animPhase, animAmp);
+            case BIKE: return Model3D.bike(animPhase);
+            case MOTO: return Model3D.M_MOTO;
+            case JET: return Model3D.M_JET;
+            case HELI: return Model3D.M_HELI;
+            default: return null;
+        }
+    }
+
+    private final Model3D.Proj projector = new Model3D.Proj() { public boolean proj(double a, double b, double h, float[] o) { return SimView.this.proj(a, b, h, o); } };
+
+    private static final double LIGHT_AZ = 150, LIGHT_EL = 50;
+
+    /** Pevny smer svetla pro modely (nezavisi na slunci ani noci). */
+    private double[] sunVec() {
+        double sa = LIGHT_AZ * D2R, se = LIGHT_EL * D2R;
+        return new double[] { Math.cos(se) * Math.sin(sa), Math.cos(se) * Math.cos(sa), Math.sin(se) };
+    }
+
+    private void drawVehicle(Canvas c) {
+        Model3D.Mesh m = model();
+        if (m == null) return;
+        if (gs != null) {                                                       // OpenGL: vozidlo v dome do interieroveho pruchodu
+            Object[] vin = mode == FREE || camMode(mode) ? null : inProp(e, n, u), cin = inProp(cx, cy, cz);
+            gs.near = vin != null || cin != null;
+            try { drawVehicle2(c, m); } finally { gs.near = false; }
+            return;
+        }
+        drawVehicle2(c, m);
+    }
+
+    private void drawVehicle2(Canvas c, Model3D.Mesh m) {
+        double[] l = sunVec();
+        Model3D.draw(c, p, pth, projector, cx, cy, cz, m, e, n, u, yaw, pitch, roll, 1, l[0], l[1], l[2], view == 1);
+        if (mode == JET) {                                                    // podvozek nizko, vyzbroj na zavesech
+            if (onGround || u - ground(e, n) < 40) Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_JET_GEAR, e, n, u, yaw, pitch, roll, 1, l[0], l[1], l[2]);
+            for (int i = 0; i < 6; i++) {
+                boolean msl = i < 4;
+                if (!(msl ? mslOn[i] : bombOn[i - 4])) continue;
+                double[] q = msl ? Model3D.JET_MSL[i] : Model3D.JET_BOMB[i - 4];
+                Model3D.toWorld(q[0], q[1], q[2], yaw, pitch, roll, e, n, u, tw3);
+                Model3D.draw(c, p, pth, projector, cx, cy, cz, msl ? Model3D.M_MISSILE : Model3D.M_BOMB, tw3[0], tw3[1], tw3[2], yaw, pitch, roll, 1, l[0], l[1], l[2]);
+            }
+        }
+        if (mode == HELI) {
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.heliRotor(rotorPh), e, n, u, yaw, pitch, roll, 1, l[0], l[1], l[2]);
+            if (view != 1) for (int sd = 0; sd < 2 && rockets > 0; sd++) {                 // nabite rakety v raketnicich (spicky)
+                double[] q = Model3D.HELI_POD[sd];
+                Model3D.toWorld(q[0] + 0.75, q[1], q[2], yaw, pitch, roll, e, n, u, tw3);
+                if (proj(tw3[0], tw3[1], tw3[2], pt)) { p.setStyle(Paint.Style.FILL); p.setColor(0xFFB0BEC5); c.drawCircle(pt[0], pt[1], Math.max(1, 1.5f * d), p); }
+            }
+        }
+        if (view == 1 && (mode == CAR || mode == PLANE))                     // pohled z kokpitu: interier
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, mode == CAR ? Model3D.M_CAR_INT : Model3D.M_PLANE_INT, e, n, u, yaw, pitch, roll, 1, l[0], l[1], l[2]);
+    }
+
+    /** Stin pod vozidlem (na terenu, ve smeru od Slunce). */
+    private void shadow(Canvas c) {
+        if (mode == FREE || camMode(mode)) return;
+        double sz = size(), w = mode == HELI ? 3.5 : mode == PLANE ? 11 : mode == JET ? 13.6 : mode == CAR ? 1.8 : mode == WALK ? 0.5 : twoWheel() ? 0.7 : sz * 0.8, l = mode == WALK ? 0.4 : sz;
+        double g = ground(e, n), hgt = Math.max(0, u - g);
+        double el = 70 * D2R, off = hgt / Math.tan(el), sa = (LIGHT_AZ + 180) * D2R;      // stin skoro pod vozidlem (ne podle slunce)
+        double se = e + off * Math.sin(sa), sn = n + off * Math.cos(sa);
+        double s = Math.sin(yaw * D2R), cc = Math.cos(yaw * D2R);
+        double[][] q = { { l / 2, w / 2 }, { l / 2, -w / 2 }, { -l / 2, -w / 2 }, { -l / 2, w / 2 } };
+        if (gs != null) {
+            double[] qe2 = new double[4], qn2 = new double[4], qu2 = new double[4];
+            for (int i = 0; i < 4; i++) { qe2[i] = se + q[i][0] * s + q[i][1] * cc; qn2[i] = sn + q[i][0] * cc - q[i][1] * s; qu2[i] = ground(qe2[i], qn2[i]) + 0.08; }
+            gs.poly(qe2, qn2, qu2, 4, (int) (0x55 * Math.max(0.2, 1 - hgt / 200)) << 24);
+            return;
+        }
+        pth.reset();
+        for (int i = 0; i < 4; i++) {
+            double ee = se + q[i][0] * s + q[i][1] * cc, nn = sn + q[i][0] * cc - q[i][1] * s;
+            if (!proj(ee, nn, ground(ee, nn) + 0.03, pt)) return;
+            if (i == 0) pth.moveTo(pt[0], pt[1]); else pth.lineTo(pt[0], pt[1]);
+        }
+        pth.close();
+        p.setStyle(Paint.Style.FILL); p.setColor((int) (0x55 * Math.max(0.2, 1 - hgt / 200)) << 24); c.drawPath(pth, p);
+    }
+
+    // ---- verejna doprava IDS JMK: zive vozy a simulovane po kolejich / silnicich z OSM, prednost pro ne
+    private final Transit transit;
+    public boolean transitOn, transitSynth;
+    private int synthN;
+    private double synthE = Double.NaN, synthNn;
+    private int synthVer = -1;
+    private Transit.Veh nearVeh, yieldVeh;
+    private double nearVehD = Double.NaN;
+    private long hitAt;
+
+    private double[] refEN() { return mode == FREE || camMode(mode) ? new double[] { cx, cy } : new double[] { e, n }; }
+
+    private void synthUpdate() {
+        if (!transitSynth) { if (transit.synthCount() > 0 && !Double.isNaN(synthE)) { transit.clearSynth(); synthE = Double.NaN; } return; }
+        double[] r = refEN();
+        int ver = route != null ? route.version : -1;
+        if (!Double.isNaN(synthE) && Math.hypot(r[0] - synthE, r[1] - synthNn) < 1500 && ver == synthVer && transit.synthCount() > 0) return;
+        List<OsmLayer.Tile> ts = osm.around(wx(r[0]), wy(r[1]), 2000 * k20);
+        if (ts.isEmpty()) return;
+        List<Object[]> ways = new ArrayList<Object[]>();
+        for (OsmLayer.Tile t : ts) {
+            for (OsmLayer.Road rd : t.rail) ways.add(way(rd, rd.kind == OsmLayer.TRAM ? Transit.TRAM : Transit.TRAIN));
+            for (OsmLayer.Road rd : t.r) if (rd.kind >= 1 && rd.kind <= 3) ways.add(way(rd, rd.kind == 1 ? Transit.REGBUS : rd.kind == 2 ? Transit.TROLLEY : Transit.BUS));
+        }
+        double[] re = null, rn = null;
+        if (route != null && route.ready()) {
+            re = new double[route.gLat.length]; rn = new double[re.length];
+            for (int i = 0; i < re.length; i++) { double[] q = en(route.gLat[i], route.gLon[i]); re[i] = q[0]; rn[i] = q[1]; }
+        }
+        transit.synth(Transit.chain(ways, 4, 4000), lat0, lon0, re, rn, synthN, 11);
+        synthE = r[0]; synthNn = r[1]; synthVer = ver;
+    }
+
+    private Object[] way(OsmLayer.Road r, int type) {
+        double[] ee = new double[r.x.length], nn = new double[r.x.length];
+        for (int i = 0; i < ee.length; i++) { ee[i] = be(r.x[i]); nn[i] = bn(r.y[i]); }
+        return new Object[] { type, ee, nn };
+    }
+
+    private void drawTransit(Canvas c, double dt) {
+        nearVeh = null; nearVehD = Double.NaN;
+        if (!transitOn && !transitSynth) return;
+        long now = System.currentTimeMillis();
+        double[] r = refEN();
+        transit.cLat = lat(r[1]); transit.cLon = lon(r[0]);
+        synthUpdate();
+        if (dt > 0) transit.step(Math.min(0.5, dt), now);
+        double[] l = sunVec();
+        txt.setTextSize(10 * d);
+        for (Transit.Veh v : transit.vehicles(now)) {
+            double[] q = v.pos(now), w = en(q[0], q[1]);
+            double dd = Math.hypot(w[0] - r[0], w[1] - r[1]);
+            if (dd > 3000) continue;
+            if (Double.isNaN(nearVehD) || dd < nearVehD) { nearVehD = dd; nearVeh = v; }
+            double g = ground(w[0], w[1]);
+            if (!projVis(w[0], w[1], g + 1.5, pt)) continue;
+            float sx = pt[0], sy = pt[1], zc = pt[2];
+            double sc = Math.max(1, 18 * d * zc / (F * Transit.length(v.type)));
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.transit(v.type), w[0], w[1], g, Double.isNaN(q[2]) ? 0 : q[2], 0, 0, sc, l[0], l[1], l[2]);
+            if (dd < 800 && sx > -50 && sy > -50 && sx < W + 50 && sy < H + 50) {
+                txt.setColor(v.crossing || v == yieldVeh ? 0xFFFF8A80 : 0xFFFFFFFF);
+                c.drawText((v.synth ? "sim " : "") + Transit.typeName(v.type) + " " + v.label() + String.format(Locale.US, " · %.0f m", dd), sx + 10 * d, sy - 18 * d, txt);
+                txt.setColor(Color.WHITE);
+            }
+        }
+        txt.setTextSize(12 * d);
+        if (nearVeh != null && nearVehD < Transit.length(nearVeh.type) / 2 + 1.5 && mode != FREE && !camMode(mode) && u - ground(e, n) < 4) {
+            long t = SystemClock.uptimeMillis();
+            if (t - hitAt > 3000) { hitAt = t; msg("SRÁŽKA s vozem: " + Transit.typeName(nearVeh.type) + " " + nearVeh.label()); }
+        }
+    }
+
+    /** Vuz, kteremu je treba dat prednost: predpovezene polohy na 6 s se priblizi pod polovinu jeho delky + 5 m. */
+    private Transit.Veh mustYield(double vE, double vN) {
+        long now = System.currentTimeMillis();
+        for (Transit.Veh v : transit.vehicles(now)) {
+            double[] q = v.pos(now, true), w = en(q[0], q[1]);
+            if (Math.hypot(w[0] - e, w[1] - n) > 120) continue;
+            double ve = v.ve, vn = v.vn;
+            if (v.synth && v.speed > 0) { double[] dr = v.synthDir(); ve = dr[0] * v.speed; vn = dr[1] * v.speed; }
+            double lim = Transit.length(v.type) / 2 + 5;
+            for (double t = 0; t <= 6; t += 0.5) {
+                double de = w[0] + ve * t - (e + vE * t), dn = w[1] + vn * t - (n + vN * t);
+                if (Math.hypot(de, dn) < lim && (Math.hypot(ve, vn) > 0.5 || t == 0 && Math.hypot(de, dn) < lim * 0.7)) return v;
+            }
+        }
+        return null;
+    }
+
+    private String transitHud() {
+        if (!transitOn && !transitSynth) return null;
+        String s = "Doprava: " + (transitOn ? transit.status : "živá vyp.") + (transitSynth ? " · sim " + transit.synthCount() : "");
+        if (nearVeh != null) s += String.format(Locale.US, " · nejblíž %s %s %.0f m", Transit.typeName(nearVeh.type), nearVeh.label(), nearVehD);
+        if (yieldVeh != null) s += " · DÁVÁM PŘEDNOST";
+        return s;
+    }
+
+    // ---- skutecny letecky provoz: filtrovane trajektorie a 3D modely
+    private void drawPlanes(Canvas c) {
+        air.setCenter(lat(cy), lon(cx));
+        long now = System.currentTimeMillis();
+        AirTraffic.Track sel = realPlane();
+        double[] l = sunVec();
+        txt.setTextSize(10 * d);
+        for (AirTraffic.Track t : air.tracks()) {
+            if (now - t.t > 90000 || t.last == null || t.last.ground) continue;
+            double[] st = t.state(now);
+            if (Double.isNaN(st[2])) continue;
+            boolean isSel = t == sel;
+            List<double[]> tr = t.trailCopy();
+            pth.reset();
+            boolean pen = false;
+            for (int i = 0; i <= tr.size(); i++) {
+                double[] q = i < tr.size() ? tr.get(i) : new double[] { now, st[0], st[1], st[2] };
+                if (Double.isNaN(q[3])) continue;
+                double[] w = en(q[1], q[2]);
+                if (!proj(w[0], w[1], q[3], pt)) { pen = false; continue; }
+                if (pen) pth.lineTo(pt[0], pt[1]); else pth.moveTo(pt[0], pt[1]);
+                pen = true;
+            }
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth((isSel ? 2.5f : 1.2f) * d); p.setColor(isSel ? 0xCCFFB300 : 0x7780DEEA);
+            c.drawPath(pth, p);
+            double[] w = en(st[0], st[1]);
+            if (!projVis(w[0], w[1], st[2], pt)) continue;                  // za kamerou nebo za horou
+            float sx = pt[0], sy = pt[1], zc = pt[2];
+            double sc = Math.max(1, 36 * d * zc / (F * 38));
+            double pitchD = Math.toDegrees(Math.atan2(st[5], Math.max(20, st[4]))), rollD = Math.toDegrees(Math.atan(st[4] * Math.toRadians(st[6]) / 9.81));
+            double px = F * 38 * sc / Math.max(1, zc);
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, px < 40 * d ? Model3D.M_AIRLINER_LOW : Model3D.M_AIRLINER, w[0], w[1], st[2], st[3], pitchD, rollD, sc, l[0], l[1], l[2]);
+            if (sx > -50 && sy > -50 && sx < W + 50 && sy < H + 50)
+                c.drawText(t.label() + String.format(Locale.US, " %.0f m · %.0f km/h · %.1f km", st[2], st[4] * 3.6, Math.hypot(w[0] - cx, w[1] - cy) / 1000), sx + 14 * d, sy - 10 * d, txt);
+        }
+        txt.setTextSize(12 * d);
+    }
+
+    /** Seznam letadel pro vyber (nejblizsi prvni): {hex, popis}. */
+    public List<String[]> planeList() {
+        List<String[]> out = new ArrayList<String[]>();
+        long now = System.currentTimeMillis();
+        double[] ref = mode == AIRVIEW ? targetPos(target) : null;
+        if (ref == null) ref = camMode(mode) ? new double[] { spotE, spotN } : mode == FREE ? new double[] { cx, cy } : new double[] { e, n };
+        double la = lat(ref[1]), lo = lon(ref[0]);
+        List<AirTraffic.Track> ts = air.tracks();
+        final double fla = la, flo = lo; final long fn = now;
+        final java.util.HashMap<AirTraffic.Track, Double> dist = new java.util.HashMap<AirTraffic.Track, Double>();   // vzdalenosti zachytit (stav se meni z jineho vlakna)
+        for (AirTraffic.Track t : ts) { double[] q = t.state(fn); dist.put(t, AirTraffic.distM(fla, flo, q[0], q[1])); }
+        Collections.sort(ts, new Comparator<AirTraffic.Track>() {
+            public int compare(AirTraffic.Track a, AirTraffic.Track b) { return Double.compare(dist.get(a), dist.get(b)); }
+        });
+        for (AirTraffic.Track t : ts) {
+            if (t.last == null || t.last.ground || now - t.t > 90000) continue;
+            double[] st = t.state(now);
+            out.add(new String[] { t.hex, String.format(Locale.US, "%s %s · %.1f km · %.0f m · %.0f km/h", t.label(), t.last.type, AirTraffic.distM(la, lo, st[0], st[1]) / 1000, st[2], st[4] * 3.6) });
+        }
+        return out;
+    }
+
+    public void selectPlane(String hex) { air.selected = hex; rpE = Double.NaN; }
+
+    // ---- HUD
+    private List<String> hudLines = new ArrayList<String>();
+    private long hudAt;
+    private float hudW;
+
+    /** Vsechna data v HUD (jinak jen jeden radek: rezim, rychlost, vyska) – prepina tlacitko Data. */
+    public boolean hudFull;
+    private List<String> hudShow = new ArrayList<String>();
+
+    private void hud(Canvas c, long now) {
+        if (now - hudAt >= 250 || hudLines.isEmpty()) {
+            hudAt = now; hudLines = hudText();
+            hudShow = hudFull ? hudLines : compactHud();
+            hudW = 0; for (String s2 : hudShow) hudW = Math.max(hudW, txt.measureText(s2));
+        }
+        float lh = 15 * d, x0 = 8 * d, y0 = 20 * d;
+        hudPart2(c, now, hudShow, lh, x0, y0, hudW);
+        speedo(c);
+    }
+
+    /** Kratky HUD: rezim a jen to nejdulezitejsi (dulezita hlaseni naletu a trasy zustanou). */
+    private List<String> compactHud() {
+        List<String> l = new ArrayList<String>();
+        String m = MODE_NAME[mode] + (gl != null ? " · OpenGL" : glFail != null ? " · OpenGL chyba" : "");
+        if (!(mode == FREE || camMode(mode))) m += String.format(Locale.US, " · %.0f m nad terénem", u - ground(e, n));
+        l.add(m);
+        String rdl = raidLine(); if (rdl != null) l.add(rdl);
+        String rl = routeLine(); if (rl != null) l.add(rl);
+        return l;
+    }
+
+    /** Max. rychlost budiku podle vozidla [km/h]. */
+    private double speedoMax() {
+        switch (mode) {
+            case CAR: return 320; case MOTO: return 300; case BIKE: return 60; case WALK: return 12; case ROBOT: return 10;
+            case RC: return 100; case DRONE: return 100; case PLANE: return 320; case HELI: return 350; case JET: return 2600;
+            default: return 0;
+        }
+    }
+
+    /** Rychlomer: kulaty budik dole uprostred (mezi packami), rucicka + cislo; u letadel a dronu i vyska a stoupani. */
+    private void speedo(Canvas c) {
+        double mx = speedoMax();
+        if (mx <= 0) return;
+        double kmh = (mode == DRONE || mode == HELI ? Math.hypot(Math.hypot(ve_, vn_), vu_) : Math.abs(spd)) * 3.6;
+        float R = 48 * d, js = 162 * d, cxp = W / 2f, cyp = H - R - 14 * d;
+        if (W < 2 * js + 2 * R + 24 * d) cyp = H - js - R - 16 * d;          // uzka obrazovka: nad packy, at je neprekryva
+        p.setStyle(Paint.Style.FILL); p.setColor(0xAA0B1015); c.drawCircle(cxp, cyp, R + 4 * d, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFF90A4AE); c.drawCircle(cxp, cyp, R, p);
+        double a0 = 225, sweep = 270;                                       // od -135° do +135° (0 nahore)
+        int ticks = 10;
+        txt.setTextSize(8.5f * d);
+        for (int i = 0; i <= ticks; i++) {
+            double a = Math.toRadians(a0 - sweep * i / ticks);
+            float x1 = (float) (cxp + Math.cos(a) * R), y1 = (float) (cyp - Math.sin(a) * R);
+            float x2 = (float) (cxp + Math.cos(a) * (R - 7 * d)), y2 = (float) (cyp - Math.sin(a) * (R - 7 * d));
+            p.setStrokeWidth(1.5f * d); p.setColor(i * mx / ticks > mx * 0.8 ? 0xFFE57373 : 0xFFCFD8DC); c.drawLine(x1, y1, x2, y2, p);
+            if (i % 2 == 0) {
+                String tx = String.format(Locale.US, "%.0f", mx * i / ticks);
+                float tw = txt.measureText(tx);
+                c.drawText(tx, (float) (cxp + Math.cos(a) * (R - 16 * d)) - tw / 2, (float) (cyp - Math.sin(a) * (R - 16 * d)) + 3 * d, txt);
+            }
+        }
+        double fr = Math.max(0, Math.min(1.05, kmh / mx)), an = Math.toRadians(a0 - sweep * fr);
+        p.setStrokeWidth(3 * d); p.setColor(0xFFFF7043);
+        c.drawLine(cxp, cyp, (float) (cxp + Math.cos(an) * (R - 9 * d)), (float) (cyp - Math.sin(an) * (R - 9 * d)), p);
+        p.setStyle(Paint.Style.FILL); p.setColor(0xFFFF7043); c.drawCircle(cxp, cyp, 4 * d, p);
+        txt.setTextSize(15 * d); txt.setFakeBoldText(true);
+        String v = String.format(Locale.US, "%.0f", kmh);
+        c.drawText(v, cxp - txt.measureText(v) / 2, cyp + R * 0.55f, txt);
+        txt.setFakeBoldText(false); txt.setTextSize(8.5f * d);
+        c.drawText("km/h", cxp - txt.measureText("km/h") / 2, cyp + R * 0.55f + 10 * d, txt);
+        if (mode == PLANE || mode == JET || mode == HELI || mode == DRONE) {   // vyska a stoupani vedle budiku
+            txt.setTextSize(11 * d);
+            String h1 = String.format(Locale.US, "%.0f m", u - ground(e, n)), h2 = String.format(Locale.US, "%+.1f m/s", vu_);
+            float bx = cxp + R + 10 * d;
+            p.setColor(0xAA0B1015); c.drawRect(bx - 4 * d, cyp - 18 * d, bx + Math.max(txt.measureText(h1), txt.measureText(h2)) + 4 * d, cyp + 14 * d, p);
+            c.drawText(h1, bx, cyp - 4 * d, txt); c.drawText(h2, bx, cyp + 10 * d, txt);
+        }
+        txt.setTextSize(12 * d);
+    }
+
+    /** Texty HUD (sestavuji se jen 4x za sekundu – setri pamet a procesor). */
+    private List<String> hudText() {
+        List<String> l = new ArrayList<String>();
+        double g = mode == FREE ? ground(cx, cy) : ground(e, n), alt = mode == FREE ? cz : u;
+        l.add(MODE_NAME[mode] + (mode == FREE || camMode(mode) ? "" : " · pohled " + VIEW_NAME[view]) + String.format(Locale.US, " · %.0f fps", fps) + (gl != null ? " · OpenGL" : glFail != null ? " · OpenGL chyba: " + glFail : ""));
+        if (mode == FREE || camMode(mode)) l.add(String.format(Locale.US, "Kamera %.0f m n. m. · nad terénem %.0f m · směr %03.0f° · sklon %+.0f°", cz, cz - ground(cx, cy), cyaw, cpitch));
+        else {
+            double v = mode == DRONE ? Math.hypot(Math.hypot(ve_, vn_), vu_) : spd;
+            l.add(String.format(Locale.US, "Rychlost %.1f km/h · výška %.0f m n. m. · nad terénem %.1f m · kurz %03.0f°", v * 3.6, alt, alt - g, yaw));
+            if (airplane()) l.add(String.format(Locale.US, "Plyn %.0f %% · klopení %+.0f° · náklon %+.0f° · stoupání %+.1f m/s%s", thr * 100, pitch, roll, vu_, onGround ? " · na zemi" : ""));
+            if (mode == JET) l.add(String.format(Locale.US, "Mach %.2f · rakety %d/4 · bomby %d/2%s", spd / 340.0, count(mslOn), count(bombOn), onGround && spd < 3 ? " · výzbroj se doplní" : ""));
+            if (twoWheel()) l.add(String.format(Locale.US, "Náklon %+.0f°", roll));
+            if (airplane()) l.add(String.format(Locale.US, "Páka výkonu %.0f %%%s%s", lever * 100, atOn ? String.format(Locale.US, " · A/T %.0f km/h", apSpd * 3.6) : "",
+                    apOn ? String.format(Locale.US, " · AP kurz %03.0f° výška %.0f m", apHdg, apAlt) : " · AP vyp."));
+            if (mode == DRONE) l.add(String.format(Locale.US, "Stoupání %+.1f m/s · klopení %+.0f° · náklon %+.0f°%s", vu_, pitch, roll, onGround ? " · na zemi" : ""));
+            if (mode == HELI) l.add(String.format(Locale.US, "Stoupání %+.1f m/s · rotor %.0f %% · rakety %d/%d · kanón %d%s", vu_, rotorRps / 4.6 * 100, rockets, ROCKETS, ammo, onGround && spd < 1 && (rockets < ROCKETS || ammo < AMMO) ? " · doplní se po zastavení rotoru" : ""));
+            String tl = transitHud();
+            if (tl != null) l.add(tl);
+            String rl = routeLine();
+            if (rl != null) l.add(rl);
+        }
+        String rdl = raidLine();
+        if (rdl != null) l.add(rdl);
+        if (mode == OPCAM && opValid) l.add(String.format(Locale.US, "Kamera operátora %.6f %.6f · směr %03.0f° · sklon %+.0f° · náklon %+.0f°", opLat, opLon, sYaw, sPitch, sRoll));
+        if (mode == MODCAM) l.add(modValid ? String.format(Locale.US, "Kamera modulu %.6f %.6f · směr %03.0f° · sklon %+.0f° · %s · data před %.1f s", modLat, modLon, sYaw, sPitch, modInfo, (System.currentTimeMillis() - modAt) / 1000.0) : "Kamera modulu: " + modInfo);
+        if (mode == AIRVIEW) {
+            double[] tg = targetPos(target);
+            l.add("Cíl: " + (target == 0 ? "modul" : "operátor") + (tg == null ? " – bez polohy" : String.format(Locale.US, " · %.1f km od kamery", Math.hypot(tg[0] - cx, tg[1] - cy) / 1000)));
+        }
+        if (mode == SPOT || mode == CHASE || mode == AIRVIEW) {
+            AirTraffic.Track t = realPlane();
+            if (t != null) { double[] st = t.state(System.currentTimeMillis()); double[] w = en(st[0], st[1]);
+                l.add(String.format(Locale.US, "Sleduji %s %s · %.0f m · %.0f km/h · kurz %03.0f° · %.1f km od kamery", t.label(), t.last != null ? t.last.type : "", st[2], st[4] * 3.6, st[3], Math.hypot(Math.hypot(w[0] - cx, w[1] - cy), st[2] - cz) / 1000)); }
+        }
+        double de = mode == FREE ? cx : e, dn = mode == FREE ? cy : n;
+        l.add(String.format(Locale.US, "Od startu %.0f m · %.6f %.6f", Math.hypot(de, dn), lat0 + dn / 111320.0, lon0 + de / (111320.0 * Math.cos(lat0 * D2R))));
+        l.add(String.format(Locale.US, "Slunce az %03.0f° výška %+.0f°", sunAE[0], sunAE[1]) + (moonAE != null ? String.format(Locale.US, " · Měsíc az %03.0f° výška %+.0f° · %s", moonAE[0], moonAE[1], Sky.phaseName(moonAE[2], moonAE[3] > 0)) : ""));
+        int[] pr = tiles.progress();
+        l.add("Mapa " + (aerial ? "letecká" : "OSM") + (pr[1] > 0 ? " · stahuji " + pr[0] + "/" + pr[1] : "") + (terrainOn ? " · terén" + (dem.pendingCount() > 0 ? " načítám" : "") : "")
+                + ((roadsOn || bldOn) ? " · OSM " + osmTiles.size() + (osm.pendingCount() > 0 ? " (stahuji " + osm.pendingCount() + ")" : "") : "")
+                + (airOn ? " · ADS-B: " + air.status : ""));
+        return l;
+    }
+
+    private void hudPart2(Canvas c, long now, List<String> l, float lh, float x0, float y0, float mw) {
+        c.drawRect(x0 - 4 * d, y0 - lh, x0 + mw + 4 * d, y0 + (l.size() - 1) * lh + 6 * d, bg);
+        for (int i = 0; i < l.size(); i++) c.drawText(l.get(i), x0, y0 + i * lh, txt);
+        if (now < msgUntil) {
+            txt.setTextSize(18 * d);
+            float tw = txt.measureText(msg);
+            c.drawRect(W / 2f - tw / 2 - 10 * d, H * 0.3f - 24 * d, W / 2f + tw / 2 + 10 * d, H * 0.3f + 10 * d, bg);
+            c.drawText(msg, W / 2f - tw / 2, H * 0.3f, txt);
+            txt.setTextSize(12 * d);
+        }
+        if (mode == JET || mode == HELI) {                          // zamerny kruh: kam leti zbran (600 m pred nosem)
+            double cp = Math.cos(pitch * D2R), dd = 600;
+            if (proj(e + dd * cp * Math.sin(yaw * D2R), n + dd * cp * Math.cos(yaw * D2R), u + 1 + dd * Math.sin(pitch * D2R), pt)) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xCC69F0AE);
+                c.drawCircle(pt[0], pt[1], 14 * d, p); c.drawLine(pt[0] - 22 * d, pt[1], pt[0] - 8 * d, pt[1], p); c.drawLine(pt[0] + 8 * d, pt[1], pt[0] + 22 * d, pt[1], p);
+                p.setStyle(Paint.Style.FILL);
+            }
+        }
+        if (airplane() || mode == DRONE) {                         // umely horizont v kokpitu
+            if (view == 1) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xCCFFEB3B);
+                c.drawLine(W / 2f - 40 * d, H / 2f, W / 2f - 12 * d, H / 2f, p); c.drawLine(W / 2f + 12 * d, H / 2f, W / 2f + 40 * d, H / 2f, p);
+                c.drawCircle(W / 2f, H / 2f, 3 * d, p);
+            }
+        }
+    }
+
+    // ============================================================ trasa z mapy: zobrazeni a autopilot
+    // Stejny RouteFollower jako navigace na mape; vystupem jsou "packy" (rychlost, zataceni, vyska) –
+    // stejne rozhrani pujde pozdeji poslat podvozku robota nebo letovemu kontroleru.
+
+    public RoutePlan route;
+    public boolean routeAp;
+    private RouteFollower rf;
+    private RouteFollower.State rs;
+    private long manualAt;
+    private String apState = "";
+    private double[] rtE = new double[0], rtN = new double[0], rtA = new double[0], rtS = new double[0];
+
+    /** Nastavi trasu; s autopilotem postavi vozidlo na start natocene po trase. */
+    public void setRoute(RoutePlan r, boolean ap) {
+        route = r; routeAp = ap; rf = new RouteFollower(r); rs = null;
+        // zhustena geometrie v mistnich souradnicich (po 20 m) pro kresleni
+        java.util.List<double[]> pts = new java.util.ArrayList<double[]>();
+        for (int i = 0; i < r.gLat.length && pts.size() < 20000; i++) {
+            double[] w = en(r.gLat[i], r.gLon[i]);
+            if (i > 0) {
+                double[] q = pts.get(pts.size() - 1);
+                double L = Math.hypot(w[0] - q[0], w[1] - q[1]);
+                int k = (int) Math.min(50, Math.floor(L / 20));
+                double a0 = q[2], a1 = r.gAlt[i];
+                for (int j = 1; j <= k; j++) { double t = j / (k + 1.0); pts.add(new double[] { q[0] + t * (w[0] - q[0]), q[1] + t * (w[1] - q[1]), a0 + t * (a1 - a0), q[3] + t * L }); }
+                pts.add(new double[] { w[0], w[1], a1, q[3] + L });
+            } else pts.add(new double[] { w[0], w[1], r.gAlt[0], 0 });
+        }
+        int np = pts.size();
+        rtE = new double[np]; rtN = new double[np]; rtA = new double[np]; rtS = new double[np];
+        for (int i = 0; i < np; i++) { double[] q = pts.get(i); rtE[i] = q[0]; rtN[i] = q[1]; rtA[i] = q[2]; rtS[i] = q[3]; }
+        if (ap && np >= 2 && !camMode(mode) && mode != FREE) {
+            e = rtE[0]; n = rtN[0];
+            int j = 1; while (j < rtE.length - 1 && Math.hypot(rtE[j] - e, rtN[j] - n) < 3) j++;
+            yaw = (Math.atan2(rtE[j] - e, rtN[j] - n) / D2R + 360) % 360;
+            place(airplane());
+            if (airplane()) {
+                aimPending = false;
+                yaw = (Math.atan2(rtE[j] - e, rtN[j] - n) / D2R + 360) % 360;
+                double alt = Double.isNaN(rtA[0]) ? 150 : Math.max(mode == JET ? 300 : 120, rtA[0]);
+                u = ground(e, n) + alt; apHdg = yaw; apAlt = u; apOn = atOn = true; apSpd = mode == JET ? 220 : 50;
+            }
+        }
+        msg("Trasa " + r.summary() + (ap ? " · autopilot" : ""));
+    }
+
+    /** Autopilot po trase: prepise packy (pilot ho kdykoli prerusi, po 3 s bez packy pokracuje). */
+    /** Posledni limit autopilota auta [km/h] (HUD). */
+    private double apLimit = Double.NaN;
+
+    /**
+     * Rychlostni limit silnice pod vozidlem podle druhu z OSM (nejblizsi usek do 25 m): dalnice/rychlostni 130, silnice I. tridy 90,
+     * II. tridy 80, III. tridy 60, mistni/obytna 50, obsluzna a polni 30, cesta 15. Bez dat 50.
+     */
+    private double roadLimitKmh(double pe, double pn) {
+        double best = 25 * k20, x = wx(pe), y = wy(pn);
+        int kind = -1;
+        for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Road r : t.r) {
+            if (r.kind < 0 || r.kind > 6 || x < r.x0 - best || x > r.x1 + best || y < r.y0 - best || y > r.y1 + best) continue;
+            for (int i = 0; i + 1 < r.x.length; i++) {
+                double ax = r.x[i], ay = r.y[i], bx = r.x[i + 1], by = r.y[i + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+                double tt = l2 < 1e-9 ? 0 : clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0, 1);
+                double dd = Math.hypot(ax + dx * tt - x, ay + dy * tt - y);
+                if (dd < best) { best = dd; kind = r.kind; }
+            }
+        }
+        final double[] LIM = { 130, 90, 80, 60, 50, 30, 15 };
+        return kind < 0 ? 50 : LIM[kind];
+    }
+
+    private void routeAutopilot() {
+        long now = SystemClock.uptimeMillis();
+        yieldVeh = null;
+        if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.08) manualAt = now;
+        if (now - manualAt < 3000) { apState = "ručně (autopilot za 3 s)"; return; }
+        double v = Math.abs(spd), hv = Math.hypot(ve_, vn_);
+        double look = mode == ROBOT || mode == WALK ? Math.max(1.5, v * 2.5) : mode == RC || mode == BIKE ? Math.max(3, v * 1.0) : mode == CAR || mode == MOTO ? Math.max(7, v * 1.3)
+                : mode == DRONE ? Math.max(6, hv * 2) : Math.max(300, v * 8);
+        RouteFollower.State s = rf.update(lat(n), lon(e), mode == DRONE ? hv : v, look, now);
+        rs = s;
+        double[] aim = en(s.aimLat, s.aimLon);
+        double brg = (Math.atan2(aim[0] - e, aim[1] - n) / D2R + 360) % 360;
+        double he = ((brg - yaw + 540) % 360) - 180;
+        lx = ly = rx = ry = 0;
+        if (s.done) {
+            apState = "v cíli";
+            if (mode == ROBOT || mode == RC || mode == CAR || mode == WALK || twoWheel()) ly = (float) clamp(-spd * 0.5, -1, 0);
+            else if (mode == DRONE) { double[] br = { -ve_, -vn_ }; double sn = Math.sin(yaw * D2R), cs = Math.cos(yaw * D2R);
+                ry = (float) clamp((br[0] * sn + br[1] * cs) * 0.25, -1, 1); rx = (float) clamp((br[0] * cs - br[1] * sn) * 0.25, -1, 1); }
+            else if (airplane()) { apHdg = (apHdg + 3 * 0.02 * 50 + 360) % 360; }   // krouzit nad cilem
+            return;
+        }
+        apState = s.off ? "mimo trasu – vracím se" : "autopilot";
+        switch (mode) {
+            case ROBOT: case WALK: {
+                double vT = Math.min(mode == WALK ? 1.4 : 0.9, Math.max(0.15, s.remain * 0.4));
+                yieldVeh = mustYield(vT * Math.sin(yaw * D2R), vT * Math.cos(yaw * D2R));
+                if (yieldVeh != null) { apState = "čekám – projíždí " + Transit.typeName(yieldVeh.type) + " " + yieldVeh.label(); vT = 0; }
+                rx = (float) clamp(he / 45, -1, 1);
+                ly = Math.abs(he) > 50 ? 0 : (float) clamp(vT * Math.cos(he * D2R), 0, 1);
+                break;
+            }
+            case RC: case CAR: case BIKE: case MOTO: {
+                boolean car = mode == CAR || mode == MOTO;
+                double lim = car ? roadLimitKmh(e, n) : 0;                    // rychlost podle druhu silnice z OSM (ne pevnych 50 km/h)
+                double cruise = car ? lim / 3.6 : mode == BIKE ? 5 : 6, wb = mode == CAR ? 2.93 : mode == MOTO ? 1.45 : mode == BIKE ? 1.05 : 0.27, maxSteer = car ? 35 : 30;
+                if (car) { apLimit = lim; if (!s.off) apState = String.format(Locale.US, "autopilot · limit %.0f km/h", lim); }
+                double ahead = car ? 45 : 12;
+                double[] p1 = route.at(s.along + 3), p2 = route.at(s.along + ahead);
+                double b2 = RoutePlan.bearing(p1[0], p1[1], p2[0], p2[1]);
+                double turn = Math.abs(((b2 - s.routeBrg + 540) % 360) - 180);
+                double vT = cruise * (turn > 70 ? 0.3 : turn > 35 ? 0.55 : turn > 15 ? 0.8 : 1);
+                vT = Math.min(vT, Math.sqrt(2 * 2.5 * Math.max(0, s.remain - 2)));
+                yieldVeh = mustYield(Math.max(vT, spd) * Math.sin(yaw * D2R), Math.max(vT, spd) * Math.cos(yaw * D2R));
+                if (yieldVeh != null) { apState = "čekám – projíždí " + Transit.typeName(yieldVeh.type) + " " + yieldVeh.label(); vT = 0; }
+                double ld = Math.max(1, Math.hypot(aim[0] - e, aim[1] - n));
+                double delta = Math.atan2(2 * wb * Math.sin(he * D2R), ld) / D2R;          // pure pursuit
+                double eff = maxSteer / (1 + (car ? v * v / 300 : v * v / 400));
+                rx = (float) clamp(delta / eff, -1, 1);
+                ly = (float) clamp((vT - spd) * (car ? 0.35 : 0.5) + (vT > 0.5 ? 0.12 : 0), -1, 1);
+                break;
+            }
+            case DRONE: {
+                double agl = Double.isNaN(s.aimAlt) ? 30 : s.aimAlt;
+                double altT = Math.max(ground(e, n), ground(aim[0], aim[1])) + agl;
+                ly = (float) clamp((altT - u) * 0.35, -1, 1);
+                lx = (float) clamp(he / 40, -1, 1);
+                boolean climbing = u - ground(e, n) < agl * 0.5;                         // nejdriv vystoupat
+                double vT = climbing ? 0 : Math.min(Math.max(1, route.cruise), Math.sqrt(2 * 1.5 * Math.max(0, s.remain - 1)));
+                double dve = vT * Math.sin(brg * D2R) - ve_, dvn = vT * Math.cos(brg * D2R) - vn_;
+                double sn = Math.sin(yaw * D2R), cs = Math.cos(yaw * D2R);
+                ry = (float) clamp((dve * sn + dvn * cs) * 0.22, -1, 1);
+                rx = (float) clamp((dve * cs - dvn * sn) * 0.22, -1, 1);
+                break;
+            }
+            case PLANE: case JET: {
+                apOn = true; atOn = true; apSpd = mode == JET ? 220 : 50;
+                double agl = Double.isNaN(s.aimAlt) ? 150 : Math.max(mode == JET ? 300 : 120, s.aimAlt);
+                apHdg = brg;
+                apAlt = Math.max(ground(e, n), ground(aim[0], aim[1])) + agl;
+                break;
+            }
+        }
+    }
+
+    /** Trasa ve 3D: po zemi fialove, vzduchem azurove ve vysce se sloupky v bodech; cilovy bod autopilota. */
+    private void drawRoute(Canvas c) {
+        if (route == null || rtE.length < 2) return;
+        boolean air = route.mode == RoutePlan.AIR;
+        p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+        double done = rs != null ? rs.along : -1;
+        for (int pass = 0; pass < 2; pass++) {
+            pth.reset();
+            boolean pen = false;
+            double pxc = 0, pyc = 0, pzc = -1;
+            for (int i = 0; i < rtE.length; i++) {
+                boolean isDone = rtS[i] < done;
+                if ((pass == 0) != isDone && !(pass == 1 && i + 1 < rtE.length && rtS[i + 1] >= done)) { pen = false; pzc = -1; continue; }
+                if (Math.hypot(rtE[i] - cx, rtN[i] - cy) > 2500) { pen = false; pzc = -1; continue; }
+                double h = ground(rtE[i], rtN[i]) + (air && !Double.isNaN(rtA[i]) ? rtA[i] : 0.35);
+                toCam(rtE[i], rtN[i], h, rc, 0);
+                double zc = rc[2];
+                if (zc < NEAR) {
+                    if (pen && pzc >= NEAR) { double tt = (NEAR - pzc) / (zc - pzc); scr(pxc + (rc[0] - pxc) * tt, pyc + (rc[1] - pyc) * tt, NEAR, sp2, 0); pth.lineTo(sp2[0], sp2[1]); }
+                    pen = false; pxc = rc[0]; pyc = rc[1]; pzc = zc; continue;
+                }
+                scr(rc[0], rc[1], zc, sp2, 0);
+                if (!pen && pzc >= 0 && pzc < NEAR) { double tt = (NEAR - pzc) / (zc - pzc); scr(pxc + (rc[0] - pxc) * tt, pyc + (rc[1] - pyc) * tt, NEAR, rs2, 0); pth.moveTo(rs2[0], rs2[1]); pen = true; }
+                if (pen) pth.lineTo(sp2[0], sp2[1]); else pth.moveTo(sp2[0], sp2[1]);
+                pen = true; pxc = rc[0]; pyc = rc[1]; pzc = zc;
+            }
+            p.setColor(0x90000000); p.setStrokeWidth(7 * d); c.drawPath(pth, p);
+            p.setColor(pass == 0 ? 0xFF9E9E9E : air ? 0xFF00E5FF : 0xFF7C4DFF); p.setStrokeWidth(4 * d); c.drawPath(pth, p);
+        }
+        // sloupky v bodech trasy (vzduchem) a cislo bodu
+        float[] a = new float[3], b = new float[3];
+        txt.setTextSize(11 * d);
+        for (int k = 0; k < route.wps.size(); k++) {
+            RoutePlan.Wp w = route.wps.get(k);
+            double[] q = en(w.lat, w.lon);
+            if (Math.hypot(q[0] - cx, q[1] - cy) > 3000) continue;
+            double g = ground(q[0], q[1]), top = g + (air ? w.alt : 2.5);
+            if (!projVis(q[0], q[1], g, a) || !projVis(q[0], q[1], top, b)) continue;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(air ? 0xCC00E5FF : 0xCC7C4DFF); c.drawLine(a[0], a[1], b[0], b[1], p);
+            p.setStyle(Paint.Style.FILL); p.setColor(k == 0 ? 0xFF43A047 : k == route.wps.size() - 1 ? 0xFFE53935 : air ? 0xFF00ACC1 : 0xFF7C4DFF);
+            c.drawCircle(b[0], b[1], 9 * d, p);
+            String s = String.valueOf(k + 1);
+            c.drawText(s, b[0] - txt.measureText(s) / 2, b[1] + 4 * d, txt);
+        }
+        if (routeAp && rs != null && !rs.done) {                                         // cilovy bod autopilota
+            double[] q = en(rs.aimLat, rs.aimLon);
+            double h = ground(q[0], q[1]) + (air && !Double.isNaN(rs.aimAlt) ? rs.aimAlt : 0.5);
+            if (projVis(q[0], q[1], h, a)) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFFFFEB3B);
+                Path dm = new Path(); dm.moveTo(a[0], a[1] - 7 * d); dm.lineTo(a[0] + 7 * d, a[1]); dm.lineTo(a[0], a[1] + 7 * d); dm.lineTo(a[0] - 7 * d, a[1]); dm.close();
+                c.drawPath(dm, p);
+            }
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        txt.setTextSize(12 * d);
+    }
+
+    /** Radek HUD o trase. */
+    private String routeLine() {
+        if (route == null) return null;
+        if (rs == null) return "Trasa: " + route.summary() + (routeAp ? " · autopilot čeká" : "");
+        RoutePlan.Step st = rs.step >= 0 && rs.step < route.steps.size() ? route.steps.get(rs.step) : null;
+        return String.format(Locale.US, "Trasa: %s do cíle · %s%s", RouteFollower.distText(rs.remain), routeAp ? apState : "ručně",
+                st != null && !rs.done ? " · za " + RouteFollower.distText(rs.toStep) + ": " + st.text : "");
+    }
+
+    /** Zapnout / vypnout autopilota po trase (tlacitko). */
+    public void toggleRouteAp() {
+        if (route == null) return;
+        routeAp = !routeAp; manualAt = 0;
+        if (!routeAp && airplane()) { apOn = atOn = false; }
+        msg(routeAp ? "Autopilot po trase" : "Autopilot trasy vypnut");
+    }
+
+    // ------------------------------------------------------------ stihacka: rakety a bomby (efekt, bez skod na mape)
+    private double animPhase, animAmp;
+    private final double[] tw3 = new double[3];
+    private final boolean[] mslOn = new boolean[4], bombOn = new boolean[2];
+    private int nextMsl;
+
+    private static final class Shot {
+        boolean bomb, gun, guided;
+        Threat tgt;                                        // navadena raketa (hra): cil z cvicneho naletu
+        double e, n, u, ve, vn, vu, t, v0;
+        final float[] trail = new float[60];              // posledni polohy (e, n, u) x 20
+        int tn;
+    }
+
+    private static final class Boom { double e, n, u, t, size; }
+
+    private final List<Shot> shots = new ArrayList<Shot>();
+    private final List<Boom> booms = new ArrayList<Boom>();
+
+    private int rockets = 38, ammo = 500, burst, nextPod;
+    private double burstT;
+    private static final int ROCKETS = 38, AMMO = 500;
+
+    private void rearm() { java.util.Arrays.fill(mslOn, true); java.util.Arrays.fill(bombOn, true); nextMsl = 0; rockets = ROCKETS; ammo = AMMO; guided = GUIDED; }
+
+    // ------------------------------------------------------------ hra: navadene rakety proti cilum cvicneho naletu
+    // Zamyka se jen na simulovane cile naletu (threats) - nikdy na letadla, vozidla ani jine objekty mapy.
+    private int guided = 8;
+    private static final int GUIDED = 8;
+    private static final double LOCK_RANGE = 8000, LOCK_COS = 0.70;  // do 8 km, kuzel ~45 st. od nosu
+
+    public int guidedLeft() { return guided; }
+
+    /** Cil v zamerovaci: nejblizsi cil naletu v kuzelu pred nosem. */
+    private Threat lockTarget() {
+        if (threats.isEmpty() || !(mode == HELI || mode == JET)) return null;
+        double cp = Math.cos(pitch * D2R), fx = cp * Math.sin(yaw * D2R), fy = cp * Math.cos(yaw * D2R), fz = Math.sin(pitch * D2R);
+        Threat best = null; double bd = LOCK_RANGE;
+        for (Threat t : threats) {
+            double dx = t.e - e, dy = t.n - n, dz = t.u - u, dd = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (dd < 1 || dd > bd) continue;
+            if ((dx * fx + dy * fy + dz * fz) / dd < LOCK_COS) continue;
+            best = t; bd = dd;
+        }
+        return best;
+    }
+
+    /** Odpal navadenou raketu na zamceny cil (jen kdyz neco je v zamerovaci). */
+    public void fireGuided() {
+        if (!(mode == HELI || mode == JET)) return;
+        if (guided <= 0) { msg("Naváděné rakety došly – přistaň a zastav (doplní se)"); return; }
+        Threat t = lockTarget();
+        if (t == null) { msg(threats.isEmpty() ? "Žádný cíl – zapni cvičný nálet" : "Žádný cíl v zaměřovači – natoč nos k cíli (do 8 km)"); return; }
+        double[] q = mode == HELI ? Model3D.HELI_POD[nextPod] : Model3D.JET_MSL[nextPod * 3];
+        nextPod ^= 1;
+        launch(false, mode == HELI ? new double[] { q[0] + 0.8, q[1], q[2] } : q);
+        Shot s = shots.get(shots.size() - 1);
+        s.guided = true; s.tgt = t;
+        guided--;
+        msg(String.format(Locale.US, "Naváděná raketa na %s %.1f km (zbývá %d)", t.name4(),
+                Math.sqrt((t.e - e) * (t.e - e) + (t.n - n) * (t.n - n) + (t.u - u) * (t.u - u)) / 1000, guided));
+    }
+
+    /** Navedeni: mireni na predpokladane misto setkani, otaceni nejvyse TURN st./s, rychlost ~450 m/s. */
+    private static final double G_SPEED = 450, G_TURN = 35, G_LIFE = 16;
+
+    private void steerGuided(Shot s, double dt) {
+        double v = Math.sqrt(s.ve * s.ve + s.vn * s.vn + s.vu * s.vu);
+        double vt = s.t < 0.3 ? v : Math.min(G_SPEED, Math.max(v, s.v0) + 350 * dt);
+        if (v < 1) return;
+        double ux = s.ve / v, uy = s.vn / v, uz = s.vu / v;
+        Threat t = s.tgt;
+        if (t != null && !threats.contains(t)) t = s.tgt = null;          // cil uz zmizel (sestrelen / dopad): leti rovne
+        if (t != null && s.t > 0.3) {
+            double tv = t.v, th = t.hdg * D2R, tp = t.pitch * D2R;
+            double tve = tv * Math.cos(tp) * Math.sin(th), tvn = tv * Math.cos(tp) * Math.cos(th), tvu = tv * Math.sin(tp);
+            double dx = t.e - s.e, dy = t.n - s.n, dz = t.u - s.u, dd = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            double tgo = dd / Math.max(50, vt);
+            double ax = dx + tve * tgo, ay = dy + tvn * tgo, az = dz + tvu * tgo, al = Math.sqrt(ax * ax + ay * ay + az * az);
+            if (al > 1e-6) {
+                ax /= al; ay /= al; az /= al;
+                double cosA = clamp(ux * ax + uy * ay + uz * az, -1, 1), ang = Math.acos(cosA), mx = G_TURN * D2R * dt;
+                if (ang > 1e-6) {
+                    double k = Math.min(1, mx / ang);                     // otocit cast uhlu smerem k cili
+                    ux += (ax - ux) * k; uy += (ay - uy) * k; uz += (az - uz) * k;
+                    double ul = Math.sqrt(ux * ux + uy * uy + uz * uz); ux /= ul; uy /= ul; uz /= ul;
+                }
+            }
+        }
+        s.ve = ux * vt; s.vn = uy * vt; s.vu = uz * vt;
+    }
+
+    private static int count(boolean[] b) { int k = 0; for (boolean q : b) if (q) k++; return k; }
+
+    public int missiles() { return mode == HELI ? rockets : count(mslOn); }
+    public int bombs() { return mode == HELI ? ammo : count(bombOn); }
+
+    /** Odpal rakety (stridave z leve a prave strany), leti rovne ve smeru letadla. */
+    public void fireMissile() {
+        if (mode == HELI) {                                                  // neridene rakety strídave z raketnic, po dvou
+            if (rockets <= 0) { msg("Rakety došly – přistaň a zastav rotor (doplní se)"); return; }
+            for (int k = 0; k < 2 && rockets > 0; k++) {
+                double[] q = Model3D.HELI_POD[nextPod]; nextPod ^= 1;
+                launch(false, new double[] { q[0] + 0.8, q[1], q[2] });
+                rockets--;
+            }
+            msg(String.format(Locale.US, "Rakety (zbývá %d)", rockets));
+            return;
+        }
+        if (mode != JET) return;
+        for (int k = 0; k < 4; k++) {
+            int i = (nextMsl + k) % 4;
+            if (!mslOn[i]) continue;
+            mslOn[i] = false; nextMsl = i + 1;
+            launch(false, Model3D.JET_MSL[i]);
+            msg(String.format(Locale.US, "Raketa odpálena (zbývá %d)", missiles()));
+            return;
+        }
+        msg("Rakety došly – přistaň a zastav (doplní se)");
+    }
+
+    /** Shoz bomby: pada s rychlosti letadla. */
+    public void dropBomb() {
+        if (mode == HELI) {                                                  // kanon: davka 20 ran (15 ran/s), stopovky
+            if (ammo <= 0) { msg("Munice došla – přistaň a zastav (doplní se)"); return; }
+            burst = Math.min(ammo, burst + 20);
+            return;
+        }
+        if (mode != JET) return;
+        for (int i = 0; i < 2; i++) {
+            if (!bombOn[i]) continue;
+            if (onGround) { msg("Bomby až ve vzduchu"); return; }
+            bombOn[i] = false;
+            launch(true, Model3D.JET_BOMB[i]);
+            msg(String.format(Locale.US, "Bomba shozena (zbývá %d)", bombs()));
+            return;
+        }
+        msg("Bomby došly – přistaň a zastav (doplní se)");
+    }
+
+    private void launch(boolean bomb, double[] q) {
+        Shot s = new Shot();
+        s.bomb = bomb;
+        Model3D.toWorld(q[0], q[1], q[2], yaw, pitch, roll, e, n, u, tw3);
+        s.e = tw3[0]; s.n = tw3[1]; s.u = tw3[2];
+        double cp = Math.cos(pitch * D2R), dx = cp * Math.sin(yaw * D2R), dy = cp * Math.cos(yaw * D2R), dz = Math.sin(pitch * D2R);
+        s.v0 = mode == HELI ? Math.max(spd, 40) : spd;
+        if (mode == HELI) { s.ve = ve_ + dx * 40; s.vn = vn_ + dy * 40; s.vu = vu_ + dz * 40; }
+        else { s.ve = dx * spd; s.vn = dy * spd; s.vu = dz * spd - (bomb ? 1.5 : 0.5); }
+        shots.add(s);
+        if (audio != null && !bomb) audio.bang++;
+    }
+
+    /** Jedna strela kanonu z hlavne pod nosem (1000 m/s + rychlost vrtulniku, maly rozptyl). */
+    private void gunRound() {
+        double[] q = Model3D.HELI_GUN;
+        Model3D.toWorld(q[0] + 1.0, q[1], q[2], yaw, pitch, roll, e, n, u, tw3);
+        double cp = Math.cos(pitch * D2R), dx = cp * Math.sin(yaw * D2R), dy = cp * Math.cos(yaw * D2R), dz = Math.sin(pitch * D2R), v = 1000;
+        Shot s = new Shot();
+        s.gun = true; s.e = tw3[0]; s.n = tw3[1]; s.u = tw3[2];
+        s.ve = ve_ + dx * v + rnd.nextGaussian() * 3; s.vn = vn_ + dy * v + rnd.nextGaussian() * 3; s.vu = vu_ + dz * v + rnd.nextGaussian() * 3;
+        shots.add(s);
+        ammo--;
+    }
+
+    private final java.util.Random rnd = new java.util.Random();
+
+    private void stepShots(double dt) {
+        if (mode == JET && onGround && Math.abs(spd) < 3 && (count(mslOn) < 4 || count(bombOn) < 2)) { rearm(); msg("Výzbroj doplněna"); }
+        if (mode == HELI && onGround && spd < 1 && rotorRps < 3.3 && (rockets < ROCKETS || ammo < AMMO)) { rearm(); msg("Výzbroj doplněna"); }
+        if (mode == HELI && burst > 0) {
+            burstT += dt;
+            while (burstT > 1 / 15.0 && burst > 0 && ammo > 0) { burstT -= 1 / 15.0; burst--; gunRound(); }
+            if (ammo <= 0) burst = 0;
+            if (audio != null && burst % 5 == 0) audio.bang++;
+        } else burstT = 0;
+        stepRaid(dt);
+        for (int i = booms.size() - 1; i >= 0; i--) { Boom b = booms.get(i); b.t += dt; if (b.t > 4) booms.remove(i); }
+        for (int i = shots.size() - 1; i >= 0; i--) {
+            Shot s = shots.get(i);
+            s.t += dt;
+            if (s.guided) {
+                steerGuided(s, dt);
+            } else if (s.gun) {
+                s.vu -= G * dt;
+            } else if (s.bomb) {
+                s.vu -= G * dt;
+                double k = Math.exp(-0.01 * dt); s.ve *= k; s.vn *= k;
+            } else if (s.t > 0.4) {                                              // motor rakety: zrychli na ~750 m/s
+                double v = Math.sqrt(s.ve * s.ve + s.vn * s.vn + s.vu * s.vu), vt = Math.min(750, Math.max(v, s.v0) + 300 * dt);
+                if (v > 1) { s.ve *= vt / v; s.vn *= vt / v; s.vu *= vt / v; }
+                s.vu -= 0.5 * G * dt;
+            } else s.vu -= G * dt;
+            double ne = s.e + s.ve * dt, nn = s.n + s.vn * dt, nu = s.u + s.vu * dt;
+            Threat th = s.bomb ? null : hitThreat(s.e, s.n, s.u, ne, nn, nu, s.gun ? 3.5 : 12);
+            if (th != null) {                                                    // sestrel cile cvicneho naletu
+                killThreat(th, s.gun ? "kanónem" : s.guided ? "naváděnou raketou" : "raketou");
+                shots.remove(i);
+                continue;
+            }
+            if (s.gun && (s.t > 2.5 || nu <= ground(ne, nn) || hitsBuilding(ne, nn, nu - 0.5, nu + 0.5, 0.5))) {
+                if (nu <= ground(ne, nn) + 1 && s.t < 2.5) { Boom b = new Boom(); b.e = ne; b.n = nn; b.u = ground(ne, nn); b.size = 1.5; booms.add(b); }
+                shots.remove(i);
+                continue;
+            }
+            boolean hit = nu <= ground(ne, nn) || hitsBuilding(ne, nn, nu - 1, nu + 1, 1) || !s.bomb && s.t > (s.guided ? G_LIFE : 8);
+            if (s.tn < 20) s.tn++;
+            System.arraycopy(s.trail, 0, s.trail, 3, 57);
+            s.trail[0] = (float) s.e; s.trail[1] = (float) s.n; s.trail[2] = (float) s.u;
+            s.e = ne; s.n = nn; s.u = hit ? Math.max(nu, ground(ne, nn)) : nu;
+            if (hit) {
+                Boom b = new Boom(); b.e = s.e; b.n = s.n; b.u = s.u; b.size = s.bomb ? 28 : mode == HELI ? 7 : 12;
+                booms.add(b); shots.remove(i);
+                if (audio != null) audio.bang++;
+                double dd = Math.hypot(s.e - e, s.n - n);
+                if (mode != HELI) msg((s.bomb ? "Výbuch bomby" : "Výbuch rakety") + String.format(Locale.US, " %.1f km od letadla", dd / 1000));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ cvicny nalet: simulovane utocne drony a strely s plochymi kridly
+    // (jen v simulaci: prilet od vychodu na nahodna mista kolem hrace, sestrel kanonem nebo raketou, dopad = efekt bez skod na mape)
+    private static final class Threat {
+        boolean cruise;                                     // = kind == K_CRUISE
+        int kind;                                           // K_SHAHED, K_CRUISE, K_FPV
+        double e, n, u, hdg, v, pitch, tE, tN, alt;
+        boolean dive;
+        boolean hunt; double life, wpE, wpN, wpAlt, lostT; // FPV: lov hrace, vydrz baterie, bod hledani
+
+        String name() { return kind == K_CRUISE ? "střela" : kind == K_FPV ? "FPV" : "šáhid"; }
+        String name4() { return kind == K_CRUISE ? "střelu" : kind == K_FPV ? "FPV dron" : "šáhid"; }
+        String name7() { return kind == K_CRUISE ? "střelou" : kind == K_FPV ? "FPV dronem" : "šáhidem"; }
+        double radius() { return kind == K_CRUISE ? 2.5 : kind == K_FPV ? 0.7 : 1.5; }
+    }
+
+    static final int K_SHAHED = 0, K_CRUISE = 1, K_FPV = 2;
+    private double pvE, pvN, pvU, ppE = Double.NaN, ppN, ppU;   // odhad rychlosti hrace (pro FPV)
+
+    private final List<Threat> threats = new ArrayList<Threat>();
+    public boolean raid;
+    private double raidNext, raidT, sirenUntil;
+    public int raidDown, raidHit, raidSpawned;
+
+    /** Zapnout / vypnout cvicny nalet (sirena 60 s, prvni cile za ~20 s). */
+    public void setRaid(boolean on) {
+        raid = on;
+        if (on) { raidNext = 4; raidT = 0; sirenUntil = 60; raidDown = raidHit = raidSpawned = 0; threats.clear(); msg("Cvičný nálet: sirény – roje šáhidů a střely od východu, FPV drony hledají kořist v okolí"); }
+        else { threats.clear(); sirenUntil = 0; msg("Cvičný nálet ukončen"); }
+        if (audio != null) audio.siren = on;
+    }
+
+    private double[] raidCenter() { return mode == FREE || camMode(mode) ? new double[] { cx, cy } : new double[] { e, n }; }
+
+    private void spawnThreat() {
+        double k = rnd.nextDouble();
+        if (k < 0.3) { spawnFpv(); return; }
+        if (k < 0.5) { spawnOne(K_CRUISE, 0, 0, 0); return; }
+        int sw = 2 + rnd.nextInt(3);                                       // roj sahidu: 2-4 za sebou, kazdy na jine misto
+        double brg = (50 + rnd.nextDouble() * 80) * D2R;
+        for (int i = 0; i < sw; i++) spawnOne(K_SHAHED, brg, i * (250 + rnd.nextDouble() * 150), (rnd.nextDouble() - 0.5) * 400);
+    }
+
+    /** Sahid nebo strela: prilet z vychodu na nahodne misto kolem hrace. back / side = rozestup v roji [m]. */
+    private void spawnOne(int kind, double brg, double back, double side) {
+        Threat t = new Threat();
+        t.kind = kind; t.cruise = kind == K_CRUISE;
+        double[] c = raidCenter();
+        if (brg == 0) brg = (50 + rnd.nextDouble() * 80) * D2R;
+        double dist = (t.cruise ? 16000 + rnd.nextDouble() * 6000 : 7000 + rnd.nextDouble() * 4000) + back;
+        t.e = c[0] + dist * Math.sin(brg) + side * Math.cos(brg); t.n = c[1] + dist * Math.cos(brg) - side * Math.sin(brg);
+        double tr = 300 + rnd.nextDouble() * 2200, ta = rnd.nextDouble() * 2 * Math.PI;   // nahodne misto kolem hrace
+        t.tE = c[0] + tr * Math.sin(ta); t.tN = c[1] + tr * Math.cos(ta);
+        t.alt = t.cruise ? 50 + rnd.nextDouble() * 40 : 120 + rnd.nextDouble() * 180;
+        t.u = ground(t.e, t.n) + t.alt;
+        t.v = t.cruise ? 220 + rnd.nextDouble() * 30 : 45 + rnd.nextDouble() * 10;
+        t.hdg = Math.atan2(t.tE - t.e, t.tN - t.n) / D2R;
+        threats.add(t);
+        raidSpawned++;
+    }
+
+    /** FPV: prileti nizko z 2-3 km, krouzi a hleda koristi (hrace) v okoli; baterie ~5 min. */
+    private void spawnFpv() {
+        Threat t = new Threat();
+        t.kind = K_FPV;
+        double[] c = raidCenter();
+        double brg = rnd.nextDouble() * 2 * Math.PI, dist = 2000 + rnd.nextDouble() * 1000;
+        t.e = c[0] + dist * Math.sin(brg); t.n = c[1] + dist * Math.cos(brg);
+        t.alt = 25 + rnd.nextDouble() * 35; t.u = ground(t.e, t.n) + t.alt;
+        t.v = 20; t.life = 240 + rnd.nextDouble() * 120;
+        fpvWaypoint(t);
+        t.hdg = Math.atan2(t.wpE - t.e, t.wpN - t.n) / D2R;
+        threats.add(t);
+        raidSpawned++;
+    }
+
+    private void fpvWaypoint(Threat t) {
+        double[] c = raidCenter();
+        double r = 200 + rnd.nextDouble() * 1300, a = rnd.nextDouble() * 2 * Math.PI;
+        t.wpE = c[0] + r * Math.sin(a); t.wpN = c[1] + r * Math.cos(a); t.wpAlt = 20 + rnd.nextDouble() * 40;
+    }
+
+    /** Je hrac kořist (sedi ve vozidle / letadle / jde pesky)? Ve volne kamere ne. */
+    private boolean preyOn() { return !(mode == FREE || camMode(mode)) && !crashed; }
+
+    /** FPV: hledani (bloudi po bodech, rozhlizi se 700 m), pak lov (prima honicka s predstihem), konec baterie = pad. */
+    private boolean stepFpv(Threat t, double dt) {
+        t.life -= dt;
+        double g = ground(t.e, t.n);
+        if (t.life <= 0) {                                                  // baterie dosla: strmy pad
+            t.dive = true; t.hunt = false;
+            t.pitch = -60; double hv = t.v * 0.5;
+            t.e += Math.sin(t.hdg * D2R) * hv * dt; t.n += Math.cos(t.hdg * D2R) * hv * dt; t.u -= t.v * 0.86 * dt;
+            return t.u <= g;
+        }
+        double px = e - t.e, py = n - t.n, pz = u + Math.max(0.5, size() * 0.3) - t.u, pd = Math.sqrt(px * px + py * py + pz * pz);
+        if (preyOn()) {
+            if (!t.hunt && pd < 700) { t.hunt = true; t.lostT = 0; msg(String.format(Locale.US, "FPV dron tě zahlédl – %.0f m!", pd)); if (audio != null) audio.bang++; }
+            if (t.hunt && pd > 1300) { t.lostT += dt; if (t.lostT > 4) { t.hunt = false; fpvWaypoint(t); } } else t.lostT = 0;
+        } else t.hunt = false;
+        double ax, ay, az, vt;
+        if (t.hunt) {
+            vt = 42;
+            double tgo = pd / vt;
+            ax = px + pvE * tgo; ay = py + pvN * tgo; az = pz + pvU * tgo;
+        } else {
+            vt = 20;
+            ax = t.wpE - t.e; ay = t.wpN - t.n; az = g + t.wpAlt - t.u;
+            if (Math.hypot(ax, ay) < 40) fpvWaypoint(t);
+        }
+        t.v += clamp(vt - t.v, -15 * dt, 12 * dt);
+        double want = Math.atan2(ax, ay) / D2R, dh = ((want - t.hdg + 540) % 360) - 180;
+        t.hdg += clamp(dh, -120 * dt, 120 * dt);
+        double hl = Math.max(1, Math.hypot(ax, ay));
+        double vz = clamp(az / Math.max(0.5, hl / t.v), -t.v * 0.8, t.v * 0.6);
+        if (!t.hunt) vz = clamp(az * 0.8, -6, 6);
+        double hv = Math.sqrt(Math.max(0, t.v * t.v - vz * vz));
+        t.pitch = Math.atan2(vz, Math.max(1, hv)) / D2R;
+        t.e += Math.sin(t.hdg * D2R) * hv * dt; t.n += Math.cos(t.hdg * D2R) * hv * dt; t.u += vz * dt;
+        double gg = ground(t.e, t.n);
+        if (!t.hunt && t.u < gg + 8) t.u = gg + 8;                          // pri hledani nad zemi
+        return t.u <= gg || hitsBuilding(t.e, t.n, t.u - 0.3, t.u + 0.3, 0.3);
+    }
+
+    private void stepRaid(double dt) {
+        if (!raid) { if (audio != null) audio.siren = false; return; }
+        raidT += dt;
+        if (audio != null) audio.siren = raidT < sirenUntil;
+        if (raidT > raidNext && threats.size() < 14) { spawnThreat(); raidNext = raidT + 6 + rnd.nextDouble() * 10; }
+        if (!Double.isNaN(ppE) && dt > 1e-4) {                              // rychlost hrace (pro predstih FPV), vyhlazena
+            double k = Math.min(1, dt * 3);
+            pvE += ((e - ppE) / dt - pvE) * k; pvN += ((n - ppN) / dt - pvN) * k; pvU += ((u - ppU) / dt - pvU) * k;
+            if (Math.abs(pvE) > 400 || Math.abs(pvN) > 400 || Math.abs(pvU) > 200) pvE = pvN = pvU = 0;   // skok (teleport, zmena rezimu)
+        }
+        ppE = e; ppN = n; ppU = u;
+        for (int i = threats.size() - 1; i >= 0; i--) {
+            Threat t = threats.get(i);
+            if (t.kind == K_FPV) {
+                if (stepFpv(t, dt)) {
+                    Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = Math.max(t.u, ground(t.e, t.n)); b.size = 5;
+                    booms.add(b); threats.remove(i);
+                    double dme = Math.sqrt((t.e - e) * (t.e - e) + (t.n - n) * (t.n - n) + (t.u - u) * (t.u - u));
+                    if (t.life > 0 && preyOn() && dme < Math.max(2, size() * 0.5) + 4) { raidHit++; crash("Zasažen FPV dronem"); }   // vybuch tesne vedle
+                    else if (t.life > 0) { raidHit++; msg(String.format(Locale.US, "FPV dron narazil %.0f m od tebe", Math.hypot(t.e - e, t.n - n))); }
+                    else msg("FPV dronu došla baterie");
+                    if (audio != null) audio.bang++;
+                    continue;
+                }
+                if (preyOn() && Math.sqrt((t.e - e) * (t.e - e) + (t.n - n) * (t.n - n) + (t.u - u - size() * 0.3) * (t.u - u - size() * 0.3)) < Math.max(2, size() * 0.5) + 1) {
+                    threats.remove(i);
+                    Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = 6; booms.add(b);
+                    raidHit++;
+                    crash("Zasažen FPV dronem");
+                }
+                continue;
+            }
+            double de = t.tE - t.e, dn = t.tN - t.n, hd = Math.hypot(de, dn);
+            double want = Math.atan2(de, dn) / D2R, dh = ((want - t.hdg + 540) % 360) - 180, rate = t.cruise ? 6 : 12;
+            t.hdg += clamp(dh, -rate * dt, rate * dt);
+            if (!t.dive && hd < (t.cruise ? 1200 : 500)) t.dive = true;               // zaverecny strmy sestup
+            double g = ground(t.e, t.n), hv = t.v * Math.cos(t.pitch * D2R);
+            double ahead = ground(t.e + Math.sin(t.hdg * D2R) * t.v * 3, t.n + Math.cos(t.hdg * D2R) * t.v * 3);
+            double tu = t.dive ? g - 5 : Math.max(g, ahead) + t.alt, vz = clamp((tu - t.u) * (t.dive ? 2 : 0.5), -t.v * 0.7, t.v * 0.25);
+            if (t.dive) vz = -Math.max(-vz, t.v * clamp((t.u - g) / Math.max(30, hd), 0.15, 0.9));
+            t.pitch = Math.atan2(vz, Math.max(1, hv)) / D2R;
+            t.e += Math.sin(t.hdg * D2R) * hv * dt; t.n += Math.cos(t.hdg * D2R) * hv * dt; t.u += vz * dt;
+            boolean hitB = hitsBuilding(t.e, t.n, t.u - 1, t.u + 1, 1);
+            if (t.u <= ground(t.e, t.n) || hitB) {
+                Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = Math.max(t.u, ground(t.e, t.n)); b.size = t.cruise ? 30 : 16;
+                booms.add(b); threats.remove(i); raidHit++;
+                if (audio != null) audio.bang++;
+                msg(String.format(Locale.US, "Dopad: %s %.1f km od tebe (dopadů %d)", t.name(), Math.hypot(t.e - raidCenter()[0], t.n - raidCenter()[1]) / 1000, raidHit));
+                continue;
+            }
+            if (!(mode == FREE || camMode(mode)) && Math.sqrt((t.e - e) * (t.e - e) + (t.n - n) * (t.n - n) + (t.u - u) * (t.u - u)) < Math.max(3, size() * 0.5) + 2) {
+                threats.remove(i);
+                Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = 14; booms.add(b);
+                crash("Srážka s " + t.name7());
+            }
+        }
+    }
+
+    /** Prolet strely usekem a -> b kolem nejakeho cile do vzdalenosti r. */
+    private Threat hitThreat(double ae, double an, double au, double be, double bn, double bu, double r) {
+        double dx = be - ae, dy = bn - an, dz = bu - au, l2 = dx * dx + dy * dy + dz * dz;
+        for (Threat t : threats) {
+            double k = l2 < 1e-9 ? 0 : clamp(((t.e - ae) * dx + (t.n - an) * dy + (t.u - au) * dz) / l2, 0, 1);
+            double qe = ae + dx * k - t.e, qn = an + dy * k - t.n, qu = au + dz * k - t.u;
+            if (qe * qe + qn * qn + qu * qu < (r + t.radius()) * (r + t.radius())) return t;
+        }
+        return null;
+    }
+
+    private void killThreat(Threat t, String how) {
+        threats.remove(t);
+        Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = t.cruise ? 18 : t.kind == K_FPV ? 4 : 9; booms.add(b);
+        raidDown++;
+        if (audio != null) audio.bang++;
+        msg(String.format(Locale.US, "Sestřelen%s %s %s (celkem %d)", t.cruise ? "a" : "", t.name(), how, raidDown));
+    }
+
+    /** Cile naletu: model, blizko i znacka se vzdalenosti (vzdy viditelna, i za kopcem polopruhledne). */
+    private void drawRaid(Canvas c) {
+        if (threats.isEmpty()) return;
+        double[] l = sunVec();
+        txt.setTextSize(11 * d);
+        Threat lk = lockTarget();
+        for (Threat t : threats) {
+            double dd = Math.sqrt((t.e - cx) * (t.e - cx) + (t.n - cy) * (t.n - cy) + (t.u - cz) * (t.u - cz));
+            if (dd < (t.kind == K_FPV ? 600 : 2500)) Model3D.draw(c, p, pth, projector, cx, cy, cz, t.cruise ? Model3D.M_CRUISE : t.kind == K_FPV ? Model3D.M_FPV : Model3D.M_ATKDRONE,
+                    t.e, t.n, t.u, t.hdg, t.kind == K_FPV ? -Math.min(35, t.v) : t.pitch, 0, 1, l[0], l[1], l[2]);   // FPV: nakloneny dopredu podle rychlosti
+            if (!proj(t.e, t.n, t.u, pt)) continue;
+            boolean hid = hidden(pt[0], pt[1], pt[2]);
+            float x = pt[0], y = pt[1], rr = 9 * d;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(hid ? 0x88FF5252 : 0xFFFF5252);
+            pth.reset(); pth.moveTo(x, y - rr); pth.lineTo(x + rr, y); pth.lineTo(x, y + rr); pth.lineTo(x - rr, y); pth.close();
+            c.drawPath(pth, p);
+            if (t == lk) {                                                       // zamceno pro navadenou raketu
+                float q = rr * 1.9f;
+                p.setColor(0xFFFFEB3B); p.setStrokeWidth(2.5f * d);
+                c.drawRect(x - q, y - q, x + q, y + q, p);
+                txt.setColor(0xFFFFEB3B); c.drawText("ZAMČENO", x - q, y - q - 4 * d, txt);
+            }
+            p.setStyle(Paint.Style.FILL);
+            txt.setColor(hid ? 0x99FFCDD2 : 0xFFFFCDD2);
+            if (t.kind == K_FPV && t.hunt) txt.setColor(0xFFFF1744);
+            c.drawText(String.format(Locale.US, dd < 1000 ? "%s%s %.0f m" : "%s%s %.1f km", t.name(), t.kind == K_FPV ? (t.hunt ? " LOV" : " hledá") : "", dd < 1000 ? dd : dd / 1000), x + rr + 3 * d, y + 4 * d, txt);
+        }
+        txt.setColor(Color.WHITE);
+        txt.setTextSize(12 * d);
+    }
+
+    /** Radek HUD naletu: pocty a nejblizsi cil (smer vuci pohledu). */
+    private String raidLine() {
+        if (!raid) return null;
+        Threat best = null; double bd = 1e18;
+        for (Threat t : threats) { double dd = Math.hypot(t.e - cx, t.n - cy); if (dd < bd) { bd = dd; best = t; } }
+        String near = "";
+        if (best != null) {
+            double rel = ((Math.atan2(best.e - cx, best.n - cy) / D2R - cyaw + 540) % 360) - 180;
+            near = String.format(Locale.US, " · nejbližší %s %.1f km %s %.0f°", best.name(), bd / 1000, rel < 0 ? "vlevo" : "vpravo", Math.abs(rel));
+        }
+        return String.format(Locale.US, "NÁLET (cvičení): ve vzduchu %d · sestřeleno %d · dopadů %d%s", threats.size(), raidDown, raidHit, near);
+    }
+
+    // ------------------------------------------------------------ RTK zakladna (z modulu): stativ s anténou a popisek
+    private volatile double[] basePos;
+    private volatile String baseLbl = "";
+
+    public void setBase(double[] b, String label) { basePos = b; baseLbl = label == null ? "" : label; }
+
+    /** RTK rovery a dalsi pohyblive prijimace GNSS (Sensor Hub, dron) z uzlu modulu: tyc se znackou, sipka smeru na zemi, popisek. */
+    private volatile java.util.List<Rovers.R> rovers = new java.util.ArrayList<Rovers.R>();
+
+    public void setRovers(java.util.List<Rovers.R> r) { rovers = r == null ? new java.util.ArrayList<Rovers.R>() : r; }
+
+    private void drawRovers(Canvas c) {
+        java.util.List<Rovers.R> rs = rovers;
+        for (Rovers.R r : rs) {
+            double[] w = en(r.lat, r.lon);
+            double g = ground(w[0], w[1]), dist = Math.hypot(w[0] - cx, w[1] - cy);
+            if (dist > 20000) continue;
+            int col = Rovers.color(r.q);
+            float[] bot = new float[3], top = new float[3];
+            if (!proj(w[0], w[1], g + 0.05, bot) || !proj(w[0], w[1], g + 1.2, top)) continue;
+            boolean hid = hidden(top[0], top[1], top[2]);
+            int a = hid ? 0x88FFFFFF : 0xFFFFFFFF;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(1.5f, 2 * d)); p.setColor(0xFFECEFF1 & a); c.drawLine(bot[0], bot[1], top[0], top[1], p);
+            if (!Double.isNaN(r.hdg)) {                                         // sipka 1,6 m na zemi ve smeru IMU / kurzu
+                double h = r.hdg * D2R, se = Math.sin(h), cn = Math.cos(h), L = Math.max(1.6, dist * 0.02), wd = L * 0.5;
+                float[] t = new float[3], l = new float[3], m = new float[3], q = new float[3];
+                if (proj(w[0] + se * L, w[1] + cn * L, g + 0.05, t) && proj(w[0] - se * L * 0.6 + cn * wd, w[1] - cn * L * 0.6 - se * wd, g + 0.05, l)
+                        && proj(w[0] - se * L * 0.3, w[1] - cn * L * 0.3, g + 0.05, m) && proj(w[0] - se * L * 0.6 - cn * wd, w[1] - cn * L * 0.6 + se * wd, g + 0.05, q)) {
+                    Path ar = new Path(); ar.moveTo(t[0], t[1]); ar.lineTo(l[0], l[1]); ar.lineTo(m[0], m[1]); ar.lineTo(q[0], q[1]); ar.close();
+                    p.setStyle(Paint.Style.FILL); p.setColor(col & a); c.drawPath(ar, p);
+                }
+            }
+            p.setStyle(Paint.Style.FILL); p.setColor(col & a); c.drawCircle(top[0], top[1], Math.max(3 * d, 5 * d * (float) Math.min(1, 60 / Math.max(1, dist))), p);
+            txt.setTextSize(11 * d); txt.setColor(hid ? 0x99FFFFFF : Color.WHITE);
+            c.drawText(r.label() + String.format(Locale.US, " · %.0f m", dist), top[0] + 9 * d, top[1] - 4 * d, txt);
+            txt.setColor(Color.WHITE); txt.setTextSize(12 * d);
+        }
+    }
+
+    private void drawBase(Canvas c) {
+        double[] b = basePos;
+        if (b == null) return;
+        double[] w = en(b[0], b[1]);
+        double g = ground(w[0], w[1]);
+        if (Math.hypot(w[0] - cx, w[1] - cy) > 20000) return;
+        float[] top = new float[3];
+        if (!proj(w[0], w[1], g + 1.6, top)) return;
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(1.5f, 2 * d)); p.setColor(0xFFECEFF1);
+        for (int k = 0; k < 3; k++) {                                     // stativ
+            double a = k * 2 * Math.PI / 3;
+            if (proj(w[0] + 0.45 * Math.sin(a), w[1] + 0.45 * Math.cos(a), ground(w[0], w[1]), pt)) c.drawLine(top[0], top[1], pt[0], pt[1], p);
+        }
+        float[] ant = new float[3];
+        if (proj(w[0], w[1], g + 1.75, ant)) {
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFF37474F);
+            float r = Math.max(3 * d, Math.abs(ant[1] - top[1]) * 1.6f);
+            c.drawOval(new android.graphics.RectF(ant[0] - r, ant[1] - r * 0.35f, ant[0] + r, ant[1] + r * 0.35f), p);
+        }
+        boolean hid = hidden(top[0], top[1], top[2]);
+        float lx = top[0], ly = top[1] - 14 * d;
+        Path tri = new Path();
+        tri.moveTo(lx, ly - 9 * d); tri.lineTo(lx + 8 * d, ly + 5 * d); tri.lineTo(lx - 8 * d, ly + 5 * d); tri.close();
+        p.setStyle(Paint.Style.FILL); p.setColor((b[4] == 2 ? 0xFFBA68C8 : 0xFFFFB74D) & (hid ? 0x88FFFFFF : 0xFFFFFFFF)); c.drawPath(tri, p);
+        txt.setTextSize(11 * d); txt.setColor(hid ? 0x99FFFFFF : Color.WHITE);
+        c.drawText((baseLbl.length() > 0 ? baseLbl : "RTK základna") + String.format(Locale.US, " · %.0f m", Math.hypot(w[0] - cx, w[1] - cy)), lx + 11 * d, ly + 4 * d, txt);
+        txt.setColor(Color.WHITE); txt.setTextSize(12 * d);
+    }
+
+    /** Strely, kour a vybuchy (pres scenu). */
+    private void drawShots(Canvas c) {
+        drawRaid(c);
+        drawBase(c);
+        drawRovers(c);
+        if (shots.isEmpty() && booms.isEmpty()) return;
+        double[] l = sunVec();
+        for (Shot s : shots) {
+            if (s.gun) {                                                                // stopovka: kratka zluta cara
+                double v = Math.sqrt(s.ve * s.ve + s.vn * s.vn + s.vu * s.vu), k = 25 / Math.max(1, v);
+                if (proj(s.e, s.n, s.u, pt)) {
+                    float ax = pt[0], ay = pt[1];
+                    if (proj(s.e - s.ve * k, s.n - s.vn * k, s.u - s.vu * k, pt)) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFFFFE082); c.drawLine(ax, ay, pt[0], pt[1], p); p.setStyle(Paint.Style.FILL); }
+                }
+                continue;
+            }
+            if (!s.bomb && s.tn > 1) {                                                 // kourova stopa
+                p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
+                for (int k = 0; k + 1 < s.tn; k++) {
+                    if (!proj(s.trail[k * 3], s.trail[k * 3 + 1], s.trail[k * 3 + 2], pt)) continue;
+                    float ax = pt[0], ay = pt[1];
+                    if (!proj(s.trail[k * 3 + 3], s.trail[k * 3 + 4], s.trail[k * 3 + 5], pt)) continue;
+                    p.setStrokeWidth(Math.max(1, 3 * d - k * 0.1f * d)); p.setColor(((int) (0xB0 * (1 - k / 20.0)) << 24) | 0xDDDDDD);
+                    c.drawLine(ax, ay, pt[0], pt[1], p);
+                }
+                p.setStyle(Paint.Style.FILL);
+            }
+            double hv = Math.hypot(s.ve, s.vn);
+            double yw = Math.atan2(s.ve, s.vn) / D2R, pc = Math.atan2(s.vu, Math.max(0.1, hv)) / D2R;
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, s.bomb ? Model3D.M_BOMB : Model3D.M_MISSILE, s.e, s.n, s.u, yw, pc, 0, 1, l[0], l[1], l[2]);
+            if (!s.bomb && proj(s.e - s.ve / Math.max(1, Math.sqrt(s.ve * s.ve + s.vn * s.vn + s.vu * s.vu)) * 1.7, s.n - s.vn / Math.max(1, Math.sqrt(s.ve * s.ve + s.vn * s.vn + s.vu * s.vu)) * 1.7, s.u, pt)) {
+                p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFD54F); c.drawCircle(pt[0], pt[1], 3 * d, p);    // plamen motoru
+            }
+        }
+        for (Boom b : booms) {
+            double r = b.size * Math.min(1, 0.25 + b.t * 1.5);
+            if (!proj(b.e, b.n, b.u + r * 0.5, pt)) continue;
+            float x0 = pt[0], y0 = pt[1];
+            if (!proj(b.e, b.n, b.u + r * 1.5, pt)) continue;
+            float rp = Math.abs(pt[1] - y0);
+            float fire = (float) Math.max(0, 1 - b.t / 1.2), smoke = (float) Math.max(0, 1 - b.t / 4);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(((int) (0x99 * smoke) << 24) | 0x555555); c.drawCircle(x0, y0 - rp * 0.3f * (float) b.t, rp * (1 + (float) b.t * 0.4f), p);
+            if (fire > 0) {
+                p.setColor(((int) (0xEE * fire) << 24) | 0xFF8F00); c.drawCircle(x0, y0, rp * 0.8f, p);
+                p.setColor(((int) (0xFF * fire) << 24) | 0xFFF176); c.drawCircle(x0, y0, rp * 0.4f, p);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ chodec: chuze jako v dome (plochy domu, schody, dvere)
+    private double chaseYaw = Double.NaN, lookPitch = 8, walkVf, walkVs;
+    private final java.util.HashMap<Props.Prop, Walk> walks = new java.util.HashMap<Props.Prop, Walk>();
+
+    private Walk walkOf(Props.Prop q) {
+        Walk w = walks.get(q);
+        if (w == null && q.model != null) { w = new Walk(q); walks.put(q, w); }
+        return w;
+    }
+
+    /** Dum, v jehoz obdelniku (+ okraj) bod lezi: {prop, {x, y modelu}, base}. */
+    private Object[] propNear(double ee, double nn, double margin) {
+        for (Props.Prop q : propList()) {
+            if (q.model == null) continue;
+            double[] o = en(q.lat, q.lon);
+            double[] m = q.fromEN(ee - o[0], nn - o[1]);
+            PropModel pm = q.model;
+            if (m[0] < pm.minX - margin || m[0] > pm.maxX + margin || m[1] < pm.minY - margin || m[1] > pm.maxY + margin) continue;
+            return new Object[] { q, m, ground(o[0], o[1]) + q.alt - q.zGround() };
+        }
+        return null;
+    }
+
+    /** Vyska nohou chodce po kroku do (x, y) z vysky uu; NaN = nejde (stena, budova, dira). */
+    private double walkerAt(double x, double y, double uu) {
+        Object[] pn = propNear(x, y, 0.6);
+        if (pn != null) {
+            Props.Prop q = (Props.Prop) pn[0];
+            double[] m = (double[]) pn[1];
+            double base = (Double) pn[2];
+            Walk w = walkOf(q);
+            if (w == null) return ground(x, y);
+            double feet = uu - base, g;
+            if (q.inside(m[0], m[1])) {
+                g = w.ground(m[0], m[1], feet);
+                if (Double.isNaN(g)) g = w.ground(m[0], m[1], feet + 0.35);       // prah dveri nad terenem
+                if (Double.isNaN(g)) return Double.NaN;
+            } else {
+                double gm = w.ground(m[0], m[1], feet);                           // terasa, schody u domu
+                double dem = ground(x, y) - base;
+                g = Double.isNaN(gm) || gm < dem ? dem : gm;
+            }
+            if (w.wall(m[0], m[1], g)) return Double.NaN;
+            return base + g;
+        }
+        double g = ground(x, y);
+        if (hitsBuilding(x, y, g + 0.3, g + 1.7, 0.25)) return Double.NaN;
+        return g;
+    }
+
+    /** Chodec: levá packa = vpred / vzad a ukrok, prava packa do stran nebo tah po obrazovce = otaceni. */
+    private void stepWalk(double dt) {
+        yaw = (yaw + rx * 110 * dt + 360) % 360;
+        double fw = Math.abs(ly) < 0.08 ? 0 : ly, st = Math.abs(lx) < 0.12 ? 0 : lx;
+        double vfT = fw * (fw > 0 ? 2.0 : 0.9), vsT = st * 1.0;
+        walkVf += clamp(vfT - walkVf, -4 * dt, 4 * dt);
+        walkVs += clamp(vsT - walkVs, -4 * dt, 4 * dt);
+        double sn = Math.sin(yaw * D2R), cs = Math.cos(yaw * D2R);
+        double dx = (walkVf * sn + walkVs * cs) * dt, dy = (walkVf * cs - walkVs * sn) * dt;
+        int k = Math.max(1, (int) Math.ceil(Math.hypot(dx, dy) / 0.05));
+        double sx = dx / k, sy = dy / k;
+        boolean stuck = Double.isNaN(walkerAt(e, n, u));
+        for (int i = 0; i < k; i++) {
+            double g = walkerAt(e + sx, n + sy, u);
+            if (!Double.isNaN(g)) { e += sx; n += sy; u = g; continue; }
+            if (stuck) { e += sx; n += sy; u = ground(e, n); continue; }        // zaseknuty: ven
+            g = walkerAt(e + sx, n, u);
+            if (!Double.isNaN(g)) { e += sx; u = g; continue; }
+            g = walkerAt(e, n + sy, u);
+            if (!Double.isNaN(g)) { n += sy; u = g; continue; }
+            walkVf *= 0.5; walkVs *= 0.5;
+            break;
+        }
+        double hv = Math.hypot(walkVf, walkVs);
+        spd = walkVf < 0 ? -hv : hv;
+        ve_ = (walkVf * sn + walkVs * cs); vn_ = (walkVf * cs - walkVs * sn); vu_ = 0;
+        onGround = true; pitch = 0; roll = 0; wrate = rx * 110;
+    }
+
+    /** Start chodce / robota mimo budovy a zdi (spirala do 300 m). */
+    private void freeSpot() {
+        if (free(e, n)) return;
+        for (double r = 2; r <= 300; r += 2) {
+            int na = Math.max(8, (int) (r * 1.5));
+            for (int i = 0; i < na; i++) {
+                double a = i * 2 * Math.PI / na, x = e + Math.sin(a) * r, y = n + Math.cos(a) * r;
+                if (free(x, y)) { e = x; n = y; u = ground(x, y); msg("Start mimo budovy (" + Math.round(r) + " m)"); return; }
+            }
+        }
+    }
+
+    private boolean free(double x, double y) {
+        if (propNear(x, y, 1.0) != null) return false;
+        double g = ground(x, y);
+        return !hitsBuilding(x, y, g + 0.05, g + 1.8, 0.6);
+    }
+
+    /** 3. osoba u chodce: kamera se pred zdi priblizi. */
+    private double walkCamDist(double dist, double yw) {
+        double bx = -Math.sin(yw * D2R), by = -Math.cos(yw * D2R);
+        for (double r = 0.4; r < dist; r += 0.2) {
+            double x = e + bx * r, y = n + by * r;
+            Object[] pn = propNear(x, y, 0.3);
+            boolean hit;
+            if (pn != null) {
+                Walk w = walkOf((Props.Prop) pn[0]);
+                double[] m = (double[]) pn[1];
+                hit = w != null && w.wall(m[0], m[1], u - (Double) pn[2]);
+            } else hit = hitsBuilding(x, y, u + 0.5, u + 1.9, 0.15);
+            if (hit) return Math.max(0.5, r - 0.3);
+        }
+        return dist;
+    }
+}

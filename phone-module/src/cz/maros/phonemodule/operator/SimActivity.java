@@ -1,0 +1,691 @@
+package cz.maros.phonemodule.operator;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+
+/**
+ * Samostatny panel simulace: 3D mapa (teren, budovy, silnice, Slunce, Mesic, letadla) a vozidla – volna kamera, dron,
+ * robot na podvozku, RC auto 1:10, auto, letadlo – z pohledu 3. osoby, z kokpitu nebo obihanim.
+ * Vychozi misto: extra "lat"/"lon" (stred mapy operatora), jinak posledni misto mapy, jinak Praha.
+ */
+public class SimActivity extends Activity implements android.hardware.SensorEventListener, android.location.LocationListener {
+    private SimView sim;
+    private JoystickView joyL, joyR;
+    private Button bUp, bDown, bAp, bAt;
+    private ThrottleView lever;
+    private Button bTarget;
+    private View camBox;
+    private String module;                   // http://ip:port vzdaleneho modulu (z Operatora), nebo null
+    private RemoteApi api;
+    private MjpegView pip;
+    private android.hardware.SensorManager sm;
+    private android.location.LocationManager lm;
+    private final float[] rot = new float[9];
+    private float d;
+
+    private static boolean crashHook;
+    /** Trasa z mapy operatora (extra "route"), jinak null. */
+    private cz.maros.phonemodule.RoutePlan route;
+    private android.widget.CheckBox cRoute;
+    private Button bRouteAp;
+    private SharedPreferences mp;
+    private SimAudio audio;
+    private boolean started;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        HeadingCal.init(this);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        d = getResources().getDisplayMetrics().density;
+        mp = getSharedPreferences("operator_map", MODE_PRIVATE);
+        module = getIntent().getStringExtra("module");
+        try {
+            String rj = getIntent().getStringExtra("route");
+            if (rj != null) { route = cz.maros.phonemodule.RoutePlan.fromJson(new org.json.JSONObject(rj)); if (!route.ready()) route = null; }
+        } catch (Throwable t) { route = null; }
+        sm = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
+        lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+        api = new RemoteApi(h);
+        if (module != null) api.setBase(module);
+        // pad simulace se zapise a ukaze v nastaveni pri dalsim spusteni (at se da poslat k oprave)
+        if (!crashHook) { crashHook = true; final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            public void uncaughtException(Thread t, Throwable e) {
+                try {
+                    java.io.StringWriter sw = new java.io.StringWriter(); e.printStackTrace(new java.io.PrintWriter(sw));
+                    String st = sw.toString();
+                    mp.edit().putString("sim.crash", st.length() > 3000 ? st.substring(0, 3000) : st).commit();
+                } catch (Throwable ignored) { }
+                if (prev != null) prev.uncaughtException(t, e);
+            }
+        }); }
+        showSettings();
+    }
+
+    // ------------------------------------------------------------ panel nastaveni pred spustenim
+
+    private android.widget.RadioGroup radios(LinearLayout parent, String title, String[] items, int sel) {
+        android.widget.TextView t = new android.widget.TextView(this);
+        t.setText(title); t.setTextColor(0xFF4FC3F7); t.setTextSize(15); t.setPadding(0, (int) (12 * d), 0, (int) (2 * d));
+        parent.addView(t);
+        android.widget.RadioGroup g = new android.widget.RadioGroup(this);
+        for (int i = 0; i < items.length; i++) {
+            android.widget.RadioButton r = new android.widget.RadioButton(this);
+            r.setText(items[i]); r.setId(1000 + i); r.setTextColor(Color.WHITE);
+            g.addView(r);
+        }
+        g.check(1000 + Math.max(0, Math.min(items.length - 1, sel)));
+        parent.addView(g);
+        return g;
+    }
+
+    private android.widget.CheckBox check(LinearLayout parent, String text, boolean on) {
+        android.widget.CheckBox c = new android.widget.CheckBox(this);
+        c.setText(text); c.setChecked(on); c.setTextColor(Color.WHITE);
+        parent.addView(c);
+        return c;
+    }
+
+    // ---- chytry vyber: co telefon umi a co je k dispozici
+    private boolean hasGps, hasRot, online;
+    private int recDetail;
+    private int selMode;
+    private LinearLayout optCol;
+    private android.widget.RadioGroup gView, gStart, gPlace, gTarget, gDet;
+    private android.widget.CheckBox cA, cR, cB, cT, cJ, cS, cTL, cTS, cGL;
+    private GlTerrain glv;
+    private android.widget.SeekBar vol;
+    private final java.util.List<Button> modeBtns = new java.util.ArrayList<Button>();
+
+    private void detect() {
+        try { hasGps = lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER); } catch (Throwable t) { hasGps = false; }
+        hasRot = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR) != null;
+        try {
+            android.net.NetworkInfo ni = ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getActiveNetworkInfo();
+            online = ni != null && ni.isConnected();
+        } catch (Throwable t) { online = true; }
+        int cores = Runtime.getRuntime().availableProcessors();
+        long memMb = Runtime.getRuntime().maxMemory() / (1024 * 1024);
+        int sdk = android.os.Build.VERSION.SDK_INT;
+        recDetail = cores >= 8 && memMb >= 256 && sdk >= 26 ? 2 : cores >= 4 && memMb >= 128 && sdk >= 19 ? 1 : 0;
+    }
+
+    /** Proc rezim nejde (null = jde). */
+    private String unavailable(int m) {
+        if (m == SimView.MODCAM && module == null) return "spusť simulaci z Operátora (chybí adresa modulu)";
+        if (m == SimView.OPCAM && !hasGps) return "zapni GPS";
+        if (m == SimView.OPCAM && !hasRot) return "telefon nemá senzor orientace";
+        if ((m == SimView.SPOT || m == SimView.CHASE || m == SimView.AIRVIEW) && !online) return "letadla potřebují internet (ADS-B)";
+        return null;
+    }
+
+    private static final String[] MODE_INFO = {
+            "Let nad mapou bez vozidla – prohlídka terénu, budov a okolí.",
+            "Kvadrokoptéra (typ DJI Mavic), ovládání jako dron v režimu 2.",
+            "Robot MAROS 4×4, pomalá jízda, otáčení na místě.",
+            "RC auto 1:10, rychlé (do ~65 km/h), dostane smyk.",
+            "Sportovní liftback (~600 k, 0–100 km/h za ~3,6 s, až ~305 km/h), automat, postaví se na nejbližší silnici.",
+            "Cessna 172 – startuje za letu směrem k nejbližšímu skutečnému letadlu; páka výkonu, autopilot.",
+            "Stojíš 10 m nad zemí a díváš se na skutečné letadlo z radaru.",
+            "Kamera letí za skutečným letadlem podle jeho trajektorie.",
+            "Kamera nad a za skutečným letadlem, pohled přes letadlo na modul nebo operátora.",
+            "Kamera jde s tímto telefonem: GPS + natočení (rozšířená realita).",
+            "Pohled kamery vzdáleného modulu podle jeho GPS a senzorů, se skutečným obrazem v rohu.",
+            "Procházka po mapě – postava jde krokem (až 7 km/h), otáčí se, vejde i do modelu domu; pohled zezadu nebo z očí.",
+            "Jízdní kolo s cyklistou – šlape podle rychlosti (do ~32 km/h), v zatáčkách se naklání.",
+            "Motorka s jezdcem v helmě – do ~200 km/h, naklání se v zatáčkách, zvuk motoru.",
+            "Stíhačka typu F-22 – startuje za letu 600 m (nebo na zemi), až ~1150 km/h; 4 rakety a 2 bomby (jen efekt výbuchu), doplní se po přistání a zastavení.",
+            "Bitevní vrtulník (vlastní model) – kolektiv a pedály vlevo, cyklika vpravo, do ~280 km/h; 38 neřízených raket a kanón 500 ran (jen efekt), doplní se po přistání a zastavení rotoru." };
+
+    private android.widget.TextView label(LinearLayout parent, String text, int color, float size) {
+        android.widget.TextView t = new android.widget.TextView(this);
+        t.setText(text); t.setTextColor(color); t.setTextSize(size); t.setPadding(0, (int) (8 * d), 0, (int) (2 * d));
+        parent.addView(t);
+        return t;
+    }
+
+    private void showSettings() {
+        detect();
+        selMode = Math.max(0, Math.min(SimView.MODE_NAME.length - 1, mp.getInt("sim.mode", SimView.DRONE)));
+        if (route != null) {                                   // trasa z mapy: vozidlo podle druhu trasy
+            selMode = route.mode == cz.maros.phonemodule.RoutePlan.AIR ? (route.cruise > 30 ? SimView.PLANE : SimView.DRONE)
+                    : "car".equals(route.profile) ? SimView.CAR : "bike".equals(route.profile) ? SimView.BIKE : SimView.WALK;
+        }
+        if (unavailable(selMode) != null) selMode = SimView.DRONE;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setBackgroundColor(0xFF0E141A);
+        int pad = (int) (10 * d);
+        // vlevo: rezimy (dlazdice s dostupnosti)
+        android.widget.ScrollView ls = new android.widget.ScrollView(this);
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setPadding(pad, pad, pad / 2, pad);
+        ls.addView(left);
+        label(left, "Simulace 3D", Color.WHITE, 20);
+        String crash = mp.getString("sim.crash", null);
+        if (crash != null) {
+            android.widget.TextView ct = label(left, "Minulé spuštění spadlo – klepnutím zkopíruješ chybu a pošli ji k opravě", 0xFFFFAB91, 12);
+            final String crashText = crash;
+            ct.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                ((android.text.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setText(crashText);
+                android.widget.Toast.makeText(SimActivity.this, "Zkopírováno do schránky", android.widget.Toast.LENGTH_SHORT).show();
+            } });
+        }
+        label(left, (online ? "Online" : "Offline – jen uložené mapy, bez letadel") + (module != null ? " · modul připojen" : " · bez modulu") + (hasGps ? " · GPS" : ""), 0xFF90A4AE, 12);
+        modeBtns.clear();
+        for (int mi = 0; mi < SimView.MENU.length; mi++) {
+            int m = SimView.MENU[mi];
+            if (mi == 0) label(left, "Vozidla", 0xFF4FC3F7, 14);
+            if (m == SimView.SPOT) label(left, "Kamery a skutečný provoz", 0xFF4FC3F7, 14);
+            final int mm = m;
+            String why = unavailable(m);
+            Button b = btn(SimView.MODE_NAME[m] + (why != null ? "\n(" + why + ")" : ""), new Runnable() { public void run() { pick(mm); } });
+            b.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+            b.setTextSize(why != null ? 12 : 14);
+            b.setEnabled(why == null);
+            b.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+            b.setPadding(pad, pad / 2, pad, pad / 2);
+            left.addView(b);
+            modeBtns.add(b);
+        }
+        // vpravo: volby jen pro vybrany rezim + spusteni
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        android.widget.ScrollView rs = new android.widget.ScrollView(this);
+        optCol = new LinearLayout(this);
+        optCol.setOrientation(LinearLayout.VERTICAL);
+        optCol.setPadding(pad / 2, pad, pad, pad);
+        rs.addView(optCol);
+        right.addView(rs, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(pad / 2, 0, pad, pad);
+        Button go = btn("▶ Spustit simulaci", new Runnable() { public void run() { saveSettings(); startSim(); } });
+        go.setBackgroundColor(0xCC2E7D32);
+        row.addView(go, new LinearLayout.LayoutParams(0, (int) (50 * d), 3));
+        row.addView(btn("Zpět", new Runnable() { public void run() { finish(); } }), new LinearLayout.LayoutParams(0, (int) (50 * d), 1));
+        right.addView(row);
+        root.addView(ls, new LinearLayout.LayoutParams(0, -1, 4));
+        root.addView(right, new LinearLayout.LayoutParams(0, -1, 6));
+        setContentView(root);
+        pick(selMode);
+    }
+
+    /** Vybrany rezim: zvyraznit a ukazat jen jeho volby s chytrymi vychozimi hodnotami. */
+    private void pick(int m) {
+        selMode = m;
+        for (int i = 0; i < modeBtns.size(); i++) modeBtns.get(i).setBackgroundColor(SimView.MENU[i] == m ? 0xCC1565C0 : 0x99101820);
+        optCol.removeAllViews();
+        boolean veh = !SimView.camMode(m) && m != SimView.FREE, planes = m == SimView.SPOT || m == SimView.CHASE || m == SimView.AIRVIEW;
+        label(optCol, SimView.MODE_NAME[m], Color.WHITE, 18);
+        label(optCol, MODE_INFO[m], 0xFFB0BEC5, 13);
+        gView = gStart = gPlace = gTarget = null;
+        cRoute = null;
+        if (route != null && veh) {
+            label(optCol, "Trasa z mapy: " + route.summary(), 0xFFB388FF, 14);
+            cRoute = check(optCol, "Autopilot po trase – vozidlo jede / letí samo od startu trasy (páčky ho přeruší, po 3 s pokračuje)", mp.getBoolean("sim.routeAp", true));
+        }
+        if (veh) gView = radios(optCol, "Pohled", SimView.VIEW_NAME, mp.getInt("sim.view", 0));
+        if (m == SimView.PLANE) gStart = radios(optCol, "Start", new String[] { "Za letu 300 m směrem k nejbližšímu letadlu (doporučeno)", "Na zemi – vzlet" }, mp.getInt("sim.start", 0) == 2 ? 1 : 0);
+        if (m == SimView.JET) gStart = radios(optCol, "Start", new String[] { "Za letu 600 m, 800 km/h (doporučeno)", "Na zemi – vzlet (rozjezd ~270 km/h)" }, mp.getInt("sim.start", 0) == 2 ? 1 : 0);
+        if (m == SimView.DRONE) gStart = radios(optCol, "Start", new String[] { "Na zemi", "Ve vzduchu (30 m)" }, mp.getInt("sim.start", 0) == 1 ? 1 : 0);
+        if (m == SimView.CAR || m == SimView.RC) label(optCol, "Postaví se na nejbližší silnici (do 600 m), auto do pravého pruhu.", 0xFF90A4AE, 12);
+        if (veh || m == SimView.FREE || m == SimView.SPOT) {
+            boolean hasMap = !Double.isNaN(getIntent().getDoubleExtra("lat", Double.NaN));
+            java.util.List<String> pl = new java.util.ArrayList<String>();
+            pl.add(hasMap ? "Střed mapy operátora" : "Poslední místo mapy");
+            if (hasGps) pl.add("Moje poloha (GPS telefonu)");
+            gPlace = radios(optCol, "Místo", pl.toArray(new String[0]), Math.min(pl.size() - 1, mp.getInt("sim.place", 0)));
+        }
+        if (m == SimView.AIRVIEW) gTarget = radios(optCol, "Dívat se na", module != null ? new String[] { "Modul", "Operátor (tento telefon)" } : new String[] { "Operátor (tento telefon)" },
+                module != null ? mp.getInt("sim.target", 0) : 0);
+        label(optCol, "Vrstvy", 0xFF4FC3F7, 14);
+        cA = check(optCol, "Letecká mapa (jinak OSM)", mp.getBoolean("sim.aerial", true));
+        cR = check(optCol, "Silnice a názvy ulic", mp.getBoolean("sim.roads", true));
+        cB = check(optCol, "3D budovy" + (veh ? " (i srážky)" : ""), mp.getBoolean("sim.bld", true));
+        cT = check(optCol, "Výškový terén", mp.getBoolean("sim.terrain", true));
+        cJ = check(optCol, planes ? "Skutečný letecký provoz (nutný pro tento režim)" : "Skutečný letecký provoz (ADS-B)", planes || mp.getBoolean("sim.air", m == SimView.PLANE));
+        if (planes) cJ.setEnabled(false);
+        if (!online) { cJ.setChecked(false); cJ.setEnabled(false); }
+        cTL = check(optCol, "Veřejná doprava IDS JMK – živé polohy", online && mp.getBoolean("transit", true));
+        if (!online) cTL.setEnabled(false);
+        cTS = check(optCol, "Simulované tramvaje, vlaky a autobusy (po kolejích a silnicích, přednost na trase)", mp.getBoolean("sim.transitSynth", true));
+        String[] dn = { "Úsporný (20 snímků/s)", "Střední (30 snímků/s)", "Vysoký (60 snímků/s)" };
+        gDet = radios(optCol, "Detail a výkon", new String[] { "Automaticky – pro tento telefon " + dn[recDetail].toLowerCase(java.util.Locale.ROOT), dn[0], dn[1], dn[2] }, mp.getInt("sim.detail", -1) + 1);
+        cGL = check(optCol, "Vykreslování 3D přes OpenGL (beta) – terén, silnice, budovy, domy i vozidla na grafickém čipu; při chybě se samo vrátí", mp.getBoolean("sim.gl", false));
+        if (!GlTerrain.supported(this)) { cGL.setChecked(false); cGL.setEnabled(false); }
+        label(optCol, "Zvuk", 0xFF4FC3F7, 14);
+        cS = check(optCol, "Zvuk vozidel a letadel (podle výkonu, rychlosti a vzdálenosti)", mp.getBoolean("sim.sound", true));
+        vol = new android.widget.SeekBar(this);
+        vol.setMax(100); vol.setProgress(mp.getInt("sim.vol", 80));
+        optCol.addView(vol);
+    }
+
+    private int sel(android.widget.RadioGroup g, int def) { return g == null ? def : Math.max(0, g.getCheckedRadioButtonId() - 1000); }
+
+    private void saveSettings() {
+        int m = selMode;
+        int start = 0;
+        if (m == SimView.PLANE || m == SimView.JET) start = sel(gStart, 0) == 1 ? 2 : 0;
+        if (m == SimView.DRONE) start = sel(gStart, 0) == 1 ? 1 : 0;
+        int target = gTarget == null ? mp.getInt("sim.target", 0) : module != null ? sel(gTarget, 0) : 1;
+        mp.edit().putInt("sim.mode", m).putInt("sim.view", sel(gView, mp.getInt("sim.view", 0))).putInt("sim.start", start)
+                .putInt("sim.place", sel(gPlace, 0)).putInt("sim.target", target).putInt("sim.detail", sel(gDet, 0) - 1)
+                .putBoolean("sim.aerial", cA.isChecked()).putBoolean("sim.roads", cR.isChecked()).putBoolean("sim.bld", cB.isChecked())
+                .putBoolean("sim.terrain", cT.isChecked()).putBoolean("sim.air", cJ.isChecked() || SimView.camMode(m) && m <= SimView.AIRVIEW)
+                .putBoolean("transit", cTL.isChecked()).putBoolean("sim.transitSynth", cTS.isChecked())
+                .putBoolean("sim.sound", cS.isChecked()).putBoolean("sim.gl", cGL.isChecked()).putInt("sim.vol", vol.getProgress()).remove("sim.crash").commit();
+        if (cRoute != null) mp.edit().putBoolean("sim.routeAp", cRoute.isChecked()).commit();
+    }
+
+    // ------------------------------------------------------------ spusteni simulace
+
+    private void startSim() {
+        double lat = getIntent().getDoubleExtra("lat", Double.NaN), lon = getIntent().getDoubleExtra("lon", Double.NaN);
+        if (mp.getInt("sim.place", 0) == 1) {
+            android.location.Location l = null;
+            try { l = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER); } catch (Throwable ignored) { }
+            try { if (l == null) l = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER); } catch (Throwable ignored) { }
+            if (l != null) { lat = l.getLatitude(); lon = l.getLongitude(); }
+            else android.widget.Toast.makeText(this, "Poloha telefonu zatím není – start ve středu mapy", android.widget.Toast.LENGTH_LONG).show();
+        }
+        if (Double.isNaN(lat) && mp.contains("lat")) { lat = mp.getFloat("lat", 0); lon = mp.getFloat("lon", 0); }
+        if (Double.isNaN(lat)) { lat = 50.0755; lon = 14.4378; }
+        boolean veh = !SimView.camMode(selMode) && selMode != SimView.FREE;
+        boolean rAp = route != null && veh && cRoute != null && cRoute.isChecked();
+        if (rAp) { lat = route.gLat[0]; lon = route.gLon[0]; }
+
+        FrameLayout root = new FrameLayout(this);
+        sim = new SimView(this, lat, lon);
+        int det = mp.getInt("sim.detail", -1);
+        sim.detail = det < 0 ? recDetail : det;
+        int stt = mp.getInt("sim.start", 0);
+        if (stt == 2) sim.groundStart = true;
+        if (stt != 0 || sim.mode == SimView.PLANE || sim.mode == SimView.JET) sim.reset(stt == 1);
+        if (route != null) sim.setRoute(route, rAp);
+        audio = new SimAudio();
+        audio.enabled = mp.getBoolean("sim.sound", true);
+        audio.volume = mp.getInt("sim.vol", 80) / 100f;
+        sim.audio = audio;
+        if (mp.getBoolean("sim.gl", false) && GlTerrain.supported(this)) {
+            try { glv = new GlTerrain(this); root.addView(glv, new FrameLayout.LayoutParams(-1, -1)); sim.gl = glv; }
+            catch (Throwable t) { glv = null; }
+        }
+        root.addView(sim, new FrameLayout.LayoutParams(-1, -1));
+
+        int js = (int) (150 * d);
+        joyL = new JoystickView(this); joyR = new JoystickView(this);
+        FrameLayout.LayoutParams l1 = new FrameLayout.LayoutParams(js, js, Gravity.BOTTOM | Gravity.LEFT); l1.setMargins((int) (12 * d), 0, 0, (int) (12 * d));
+        FrameLayout.LayoutParams l2 = new FrameLayout.LayoutParams(js, js, Gravity.BOTTOM | Gravity.RIGHT); l2.setMargins(0, 0, (int) (12 * d), (int) (12 * d));
+        root.addView(joyL, l1); root.addView(joyR, l2);
+        sim.joyL = joyL; sim.joyR = joyR;
+
+        // menu vpravo nahore: sbalene do jednoho tlacitka, at neprekryva pravou packu; po volbe se zase sbali
+        final LinearLayout topBox = new LinearLayout(this);
+        topBox.setOrientation(LinearLayout.VERTICAL);
+        final LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.VERTICAL);
+        top.setVisibility(View.GONE);
+        topBox.addView(btn("☰ Menu", new Runnable() { public void run() { top.setVisibility(top.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); } }));
+        topBox.addView(top);
+        menuBox = top;
+        sim.hudFull = mp.getBoolean("sim.hudFull", false);
+        bData = btn(sim.hudFull ? "Data ✓" : "Data ✗", new Runnable() { public void run() {
+            sim.hudFull = !sim.hudFull; mp.edit().putBoolean("sim.hudFull", sim.hudFull).commit();
+            bData.setText(sim.hudFull ? "Data ✓" : "Data ✗");
+        } });
+        top.addView(bData);
+        top.addView(btn("Režim", new Runnable() { public void run() { modeDialog(); } }));
+        top.addView(btn("Kamera", new Runnable() { public void run() { cameraDialog(); } }));
+        top.addView(btn("Reset", new Runnable() { public void run() { resetDialog(); } }));
+        top.addView(btn("Vrstvy", new Runnable() { public void run() { layers(); } }));
+        bSound = btn(audio.enabled ? "Zvuk ✓" : "Zvuk ✗", new Runnable() { public void run() {
+            audio.enabled = !audio.enabled; mp.edit().putBoolean("sim.sound", audio.enabled).commit();
+            bSound.setText(audio.enabled ? "Zvuk ✓" : "Zvuk ✗");
+        } });
+        top.addView(bSound);
+        bRaid = btn("Nálet", new Runnable() { public void run() {
+            sim.setRaid(!sim.raid);
+            bRaid.setBackgroundColor(sim.raid ? 0xCCC62828 : 0x99101820);
+        } });
+        top.addView(bRaid);
+        if (route != null) {
+            bRouteAp = btn("Trasa AP", new Runnable() { public void run() { sim.toggleRouteAp(); bRouteAp.setBackgroundColor(sim.routeAp ? 0xCC6A1B9A : 0x99101820); } });
+            bRouteAp.setBackgroundColor(rAp ? 0xCC6A1B9A : 0x99101820);
+            top.addView(bRouteAp);
+        }
+        top.addView(btn("Zpět", new Runnable() { public void run() { finish(); } }));
+        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams((int) (96 * d), -2, Gravity.TOP | Gravity.RIGHT);
+        tl.setMargins(0, (int) (8 * d), (int) (8 * d), 0);
+        root.addView(topBox, tl);
+
+        LinearLayout ud = new LinearLayout(this);
+        ud.setOrientation(LinearLayout.VERTICAL);
+        bUp = holdBtn("▲ Nahoru", true); bDown = holdBtn("▼ Dolů", false);
+        ud.addView(bUp); ud.addView(bDown);
+        FrameLayout.LayoutParams ul = new FrameLayout.LayoutParams((int) (96 * d), -2, Gravity.BOTTOM | Gravity.RIGHT);
+        ul.setMargins(0, 0, js + (int) (20 * d), (int) (20 * d));
+        root.addView(ud, ul);
+
+        // letadlo: paka vykonu vlevo nad levou packou, AP a A/T
+        lever = new ThrottleView(this, sim);
+        FrameLayout.LayoutParams ll = new FrameLayout.LayoutParams((int) (56 * d), (int) (170 * d), Gravity.BOTTOM | Gravity.LEFT);
+        ll.setMargins(js + (int) (22 * d), 0, 0, (int) (12 * d));
+        root.addView(lever, ll);
+        LinearLayout ap = new LinearLayout(this);
+        ap.setOrientation(LinearLayout.VERTICAL);
+        bAp = btn("AP", new Runnable() { public void run() { sim.toggleAp(); colors(); } });
+        bAt = btn("A/T", new Runnable() { public void run() { sim.toggleAt(); colors(); } });
+        ap.addView(bAp); ap.addView(bAt);
+        FrameLayout.LayoutParams al = new FrameLayout.LayoutParams((int) (64 * d), -2, Gravity.BOTTOM | Gravity.LEFT);
+        al.setMargins(js + (int) (86 * d), 0, 0, (int) (12 * d));
+        root.addView(ap, al);
+        // stihacka: vyzbroj vpravo nad pravou packou
+        weapons = new LinearLayout(this);
+        weapons.setOrientation(LinearLayout.VERTICAL);
+        bMsl = btn("Raketa", new Runnable() { public void run() { sim.fireMissile(); arms(); } });
+        bBomb = btn("Bomba", new Runnable() { public void run() { sim.dropBomb(); arms(); } });
+        bGuided = btn("Naváděná", new Runnable() { public void run() { sim.fireGuided(); arms(); } });
+        bMsl.setBackgroundColor(0xCCB71C1C); bBomb.setBackgroundColor(0xCC5D4037); bGuided.setBackgroundColor(0xCCF57F17);
+        weapons.addView(bGuided); weapons.addView(bMsl); weapons.addView(bBomb);
+        FrameLayout.LayoutParams wl = new FrameLayout.LayoutParams((int) (104 * d), -2, Gravity.BOTTOM | Gravity.RIGHT);
+        wl.setMargins(0, 0, (int) (14 * d), js + (int) (24 * d));
+        root.addView(weapons, wl);
+        LinearLayout cm = new LinearLayout(this);
+        cm.setOrientation(LinearLayout.VERTICAL);
+        bTarget = btn("Cíl", new Runnable() { public void run() { sim.target = 1 - sim.target; sim.savePrefs(); help(); } });
+        cm.addView(btn("Další letadlo", new Runnable() { public void run() {
+            String s2 = sim.nextPlane();
+            android.widget.Toast.makeText(SimActivity.this, s2 != null ? s2 : "Zatím žádná letadla (ADS-B se načítá)", android.widget.Toast.LENGTH_SHORT).show();
+        } }));
+        cm.addView(btn("Letadlo…", new Runnable() { public void run() { planeDialog(); } }));
+        cm.addView(bTarget);
+        camBox = cm;
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams((int) (120 * d), -2, Gravity.BOTTOM | Gravity.LEFT);
+        cl.setMargins((int) (12 * d), 0, 0, (int) (12 * d));
+        root.addView(cm, cl);
+        // skutecny obraz modulu v rohu (pri pohledu kamery modulu) – pro porovnani se simulaci
+        pip = new MjpegView(this);
+        FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams((int) (200 * d), (int) (150 * d), Gravity.TOP | Gravity.LEFT);
+        pl.setMargins((int) (8 * d), (int) (110 * d), 0, 0);
+        root.addView(pip, pl);
+        pip.setVisibility(View.GONE);
+        setContentView(root);
+        started = true;
+        tick.run();
+        help();
+        audio.start();
+    }
+
+    private Button bSound, bMsl, bBomb, bGuided, bRaid, bData;
+    private LinearLayout menuBox;
+    private LinearLayout weapons;
+
+    /** Popisky tlacitek vyzbroje (pocty). */
+    private void arms() {
+        if (bMsl == null || sim == null) return;
+        boolean heli = sim.mode == SimView.HELI;
+        bMsl.setText((heli ? "Rakety ×" : "Raketa ×") + sim.missiles());
+        bBomb.setText((heli ? "Kanón ×" : "Bomba ×") + sim.bombs());
+        if (bGuided != null) bGuided.setText("Naváděná ×" + sim.guidedLeft());
+    }
+
+    private Button btn(String s, final Runnable r) {
+        Button b = new Button(this);
+        b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(13); b.setBackgroundColor(0x99101820);
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            r.run();
+            if (menuBox != null && v.getParent() == menuBox) menuBox.setVisibility(View.GONE);   // volba v menu: sbalit
+        } });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, (int) (42 * d));
+        lp.setMargins(0, (int) (3 * d), 0, (int) (3 * d));
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private Button holdBtn(String s, final boolean up) {
+        Button b = btn(s, new Runnable() { public void run() { } });
+        b.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent e) {
+                int a = e.getAction() & MotionEvent.ACTION_MASK;
+                boolean on = a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE;
+                if (up) sim.upHeld = on; else sim.downHeld = on;
+                v.setBackgroundColor(on ? 0xCC4FC3F7 : 0x99101820);
+                return true;
+            }
+        });
+        return b;
+    }
+
+    private final android.os.Handler h = new android.os.Handler();
+    private final Runnable tick = new Runnable() { public void run() { if (!started) return; try { colors(); arms(); pollModule(); } catch (Throwable ignored) { } h.postDelayed(this, 500); } };
+    private boolean polling;
+    private int tickN;
+
+    /** Data vzdaleneho modulu z jeho web serveru (/api/status): GPS, IMU (kurz, sklon, naklon), hlava (pan/tilt). */
+    private int baseN;
+
+    private void pollModule() {
+        if (module != null && (++baseN % 2) == 1) {                      // RTK zakladna a rovery do simulace (kazdou ~1 s)
+            api.get("/api/gnss/nodes", new RemoteApi.Result() {
+                public void done(org.json.JSONObject o, String err) {
+                    if (o == null || sim == null) return;
+                    String[] lb = new String[1];
+                    double[] b = BaseStation.find(o, lb);
+                    sim.setBase(b, lb[0]);
+                    sim.setRovers(Rovers.find(o, 10000));
+                }
+            });
+        }
+        boolean want = module != null && (sim.mode == SimView.MODCAM || sim.mode == SimView.AIRVIEW || (++tickN & 3) == 0);       // jinak jen kazde 2 s (robot ve svete)
+        if (!want || polling) { if (module == null) sim.modInfo = "modul není připojen (spusť simulaci z Operátora)"; return; }
+        polling = true;
+        api.get("/api/status", new RemoteApi.Result() {
+            public void done(org.json.JSONObject o, String err) {
+                polling = false;
+                if (o == null) { sim.modInfo = "modul nedostupný: " + err; return; }
+                org.json.JSONObject g = o.optJSONObject("gps"), imu = o.optJSONObject("imu"), ch = o.optJSONObject("chassis"), hd = o.optJSONObject("head");
+                if (g == null || !g.optBoolean("fix")) { sim.modValid = false; sim.modInfo = "modul nemá GPS fix"; return; }
+                double yaw = imu != null && imu.has("heading") ? imu.optDouble("heading") : ch != null && ch.optBoolean("imu") ? HeadingCal.chassisHdg(ch) : 0;
+                double pt = imu != null ? imu.optDouble("pitch", 0) : 0, rl = imu != null ? imu.optDouble("roll", 0) : 0;
+                String info = "kurz z " + (imu != null && imu.has("heading") ? "kompasu modulu" : "podvozku");
+                if (hd != null && hd.optLong("ageMs", -1) >= 0 && hd.optLong("ageMs") < 3000) {
+                    yaw += hd.optDouble("pan", 0); pt += hd.optDouble("tilt", 0);
+                    info += String.format(java.util.Locale.US, " + hlava %.0f°/%.0f°", hd.optDouble("pan", 0), hd.optDouble("tilt", 0));
+                }
+                sim.modLat = g.optDouble("lat"); sim.modLon = g.optDouble("lon");
+                sim.modYaw = (yaw + 360) % 360; sim.modPitch = Double.isNaN(pt) ? 0 : pt; sim.modRoll = Double.isNaN(rl) ? 0 : rl;
+                sim.modAt = System.currentTimeMillis(); sim.modInfo = info; sim.modValid = true;
+            }
+        });
+    }
+
+    private void colors() {
+        bAp.setBackgroundColor(sim.apOn ? 0xCC2E7D32 : 0x99101820);
+        bAt.setBackgroundColor(sim.atOn ? 0xCC2E7D32 : 0x99101820);
+    }
+
+    private void help() {
+        sensors();
+        boolean free = sim.mode == SimView.FREE, plane = sim.mode == SimView.PLANE || sim.mode == SimView.JET, cam = SimView.camMode(sim.mode);
+        if (weapons != null) weapons.setVisibility(sim.mode == SimView.JET || sim.mode == SimView.HELI ? View.VISIBLE : View.GONE);
+        arms();
+        joyL.setVisibility(cam ? View.GONE : View.VISIBLE); joyR.setVisibility(cam ? View.GONE : View.VISIBLE);
+        boolean planeCam = sim.mode == SimView.SPOT || sim.mode == SimView.CHASE || sim.mode == SimView.AIRVIEW;
+        camBox.setVisibility(planeCam ? View.VISIBLE : View.GONE);
+        bTarget.setVisibility(sim.mode == SimView.AIRVIEW ? View.VISIBLE : View.GONE);
+        bTarget.setText(sim.target == 0 ? "Cíl: modul" : "Cíl: operátor");
+        boolean showPip = sim.mode == SimView.MODCAM && module != null;
+        if (showPip && pip.getVisibility() != View.VISIBLE) { pip.setVisibility(View.VISIBLE); pip.start(module + "/stream?fps=10"); }
+        if (!showPip && pip.getVisibility() == View.VISIBLE) { pip.stop(); pip.setVisibility(View.GONE); }
+        lever.setVisibility(plane ? View.VISIBLE : View.GONE);
+        ((View) bAp.getParent()).setVisibility(plane ? View.VISIBLE : View.GONE);
+        bUp.setVisibility(free ? View.VISIBLE : View.GONE); bDown.setVisibility(free ? View.VISIBLE : View.GONE);
+        String h;
+        switch (sim.mode) {
+            case SimView.FREE: h = "Levá páčka: pohyb · pravá: rozhled · ▲▼ výška · tažení prstem: rozhled"; break;
+            case SimView.DRONE: h = "Levá: stoupání / otáčení · pravá: dopředu-dozadu / do stran (režim 2)"; break;
+            case SimView.SPOT: h = "Stojíš 10 m nad zemí v místě vozidla a díváš se na skutečné letadlo · Další letadlo / Letadlo…"; break;
+            case SimView.CHASE: h = "Kamera letí za skutečným letadlem podle jeho filtrované trajektorie"; break;
+            case SimView.AIRVIEW: h = "Kamera nad a za letadlem, pohled přes letadlo na modul nebo operátora · Cíl přepíná, Další letadlo mění letadlo"; break;
+            case SimView.OPCAM: h = "Kamera jde s tímto telefonem: poloha z GPS, směr a sklon z IMU (natoč telefon)"; break;
+            case SimView.MODCAM: h = module == null ? "Spusť simulaci z Operátora (je potřeba adresa modulu)" : "Pohled kamery modulu podle jeho GPS, IMU a hlavy; vlevo nahoře skutečný obraz"; break;
+            case SimView.ROBOT: h = "Levá: jízda (vpřed/vzad) · pravá nebo levá do stran: otáčení na místě"; break;
+            case SimView.PLANE: h = "Páka výkonu vlevo · pravá: výškovka a křidélka (s AP mění cílový kurz a výšku) · levá do stran: směrovka · AP = kurz+výška, A/T = rychlost"; break;
+            case SimView.JET: h = "Páka výkonu vlevo · pravá: výškovka a křidélka · Raketa / Bomba vpravo · po přistání a zastavení se výzbroj doplní"; break;
+            case SimView.HELI: h = "Levá: kolektiv (nahoru/dolů) a pedály (otáčení) · pravá: cyklika (vpřed, do stran) · Rakety / Kanón vpravo · zelený kruh = kam míří zbraně"; break;
+            case SimView.WALK: h = "Levá: chůze vpřed / vzad · do stran: otáčení · pohled zezadu nebo z očí (Pohled)"; break;
+            case SimView.BIKE: h = "Levá: šlapání / brzda · pravá do stran: řízení (kolo se v zatáčce nakloní)"; break;
+            case SimView.MOTO: h = "Levá: plyn / brzda · pravá do stran: řízení (náklon v zatáčce)"; break;
+            default: h = "Levá: plyn / brzda / couvání · pravá do stran: řízení";
+        }
+        android.widget.Toast.makeText(this, SimView.MODE_NAME[sim.mode] + (cam ? "" : " · pohled " + SimView.VIEW_NAME[sim.view]) + "\n" + h + (cam ? "" : "\nTažením po obrazovce obíháš kolem, dva prsty = vzdálenost"), android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void cameraDialog() {
+        if (SimView.camMode(sim.mode)) { planeDialog(); return; }
+        String[] it = new String[SimView.VIEW_NAME.length + 1];
+        for (int i = 0; i < SimView.VIEW_NAME.length; i++) it[i] = (i == sim.view ? "● " : "") + SimView.VIEW_NAME[i];
+        it[SimView.VIEW_NAME.length] = "Vybrat skutečné letadlo (pro kamerové režimy)…";
+        new AlertDialog.Builder(this).setTitle("Pohled").setItems(it, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dl, int w) {
+                if (w == SimView.VIEW_NAME.length) { planeDialog(); return; }
+                sim.view = w; sim.viewChanged(); sim.savePrefs(); help();
+            }
+        }).show();
+    }
+
+    private void planeDialog() {
+        final java.util.List<String[]> l = sim.planeList();
+        if (l.isEmpty()) { android.widget.Toast.makeText(this, "Zatím žádná letadla (data ADS-B se načítají každých 10 s)", android.widget.Toast.LENGTH_LONG).show(); return; }
+        String[] it = new String[l.size()];
+        for (int i = 0; i < it.length; i++) it[i] = l.get(i)[1];
+        new AlertDialog.Builder(this).setTitle("Skutečná letadla (nejbližší nahoře)").setItems(it, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dl, int w) {
+                sim.selectPlane(l.get(w)[0]);
+                if (!SimView.camMode(sim.mode)) { sim.setMode(SimView.CHASE); sim.savePrefs(); }
+                help();
+            }
+        }).show();
+    }
+
+    private void modeDialog() {
+        String[] it = new String[SimView.MENU.length];
+        for (int i = 0; i < it.length; i++) it[i] = SimView.MODE_NAME[SimView.MENU[i]];
+        new AlertDialog.Builder(this).setTitle("Režim simulace").setItems(it, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dl, int w) { sim.setMode(SimView.MENU[w]); sim.savePrefs(); help(); }
+        }).show();
+    }
+
+    private void resetDialog() {
+        new AlertDialog.Builder(this).setTitle("Reset").setItems(new String[] { "Na výchozí místo (letadlo za letu, auto na silnici)", "Ve vzduchu (dron 30 m, letadlo 300 m)", "Letadlo na zemi (vzlet)" },
+                new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { if (w == 2) sim.groundStart = true; sim.reset(w == 1); } }).show();
+    }
+
+    private void layers() {
+        final String[] names = { "Letecká mapa (místo OSM)", "Silnice", "3D budovy (i srážky)", "Výškový terén", "Skutečný letecký provoz (ADS-B)" };
+        final boolean[] on = { sim.aerial, sim.roadsOn, sim.bldOn, sim.terrainOn, sim.airOn };
+        new AlertDialog.Builder(this).setTitle("Vrstvy simulace").setMultiChoiceItems(names, on, new DialogInterface.OnMultiChoiceClickListener() {
+            public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
+        }).setPositiveButton("OK", new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dl, int w) {
+                sim.aerial = on[0]; sim.roadsOn = on[1]; sim.bldOn = on[2]; sim.terrainOn = on[3]; sim.airOn = on[4];
+                sim.savePrefs();
+            }
+        }).setNegativeButton("Zrušit", null).show();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (glv != null) glv.onResume();
+        if (audio != null && started) audio.start();
+        sensors();
+    }
+
+    private boolean resumed, sensOn, locOn;
+
+    /** Senzor natoceni a GPS jen kdyz je rezim potrebuje (setri baterii). */
+    private void sensors() {
+        boolean wantS = resumed && started && sim != null && sim.mode == SimView.OPCAM;
+        boolean wantL = resumed && started && sim != null;   // poloha operatora: znacka ve vsech rezimech, cil, kamera
+        if (wantS && !sensOn) { android.hardware.Sensor rv = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR); if (rv != null) sm.registerListener(this, rv, android.hardware.SensorManager.SENSOR_DELAY_GAME); sensOn = true; }
+        if (!wantS && sensOn) { sm.unregisterListener(this); sensOn = false; }
+        if (wantL && !locOn) { PhoneGps.get(this).acquire(this); locOn = true; }          // spolecna GPS aplikace
+        if (!wantL && locOn) { PhoneGps.get(this).release(this, 120000); locOn = false; }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        if (glv != null) glv.onPause();
+        if (audio != null) audio.stop();
+        sensors();
+        super.onPause();
+    }
+
+    private android.location.Location loc;
+
+    public void onLocationChanged(android.location.Location l) {
+        if (loc != null && android.location.LocationManager.NETWORK_PROVIDER.equals(l.getProvider()) && android.location.LocationManager.GPS_PROVIDER.equals(loc.getProvider())
+                && l.getTime() - loc.getTime() < 10000) return;               // GPS ma prednost
+        loc = l;
+        if (sim == null) return;
+        sim.opLat = l.getLatitude(); sim.opLon = l.getLongitude(); sim.opPos = true;
+    }
+    public void onStatusChanged(String p, int s, Bundle b) { }
+    public void onProviderEnabled(String p) { }
+    public void onProviderDisabled(String p) { }
+
+    /** Natoceni zadni kamery telefonu ve svete: smer = -Z zarizeni, horni okraj obrazovky podle otoceni displeje. */
+    public void onSensorChanged(android.hardware.SensorEvent ev) {
+        if (sim == null) return;
+        try {                                                              // nektere telefony posilaji 5 hodnot a starsi Android to neunese
+            float[] v = ev.values.length > 4 ? java.util.Arrays.copyOf(ev.values, 4) : ev.values;
+            android.hardware.SensorManager.getRotationMatrixFromVector(rot, v);
+        } catch (Throwable t) { return; }
+        double dx = -rot[2], dy = -rot[5], dz = -rot[8];                      // R * (0,0,-1): vychod, sever, nahoru
+        int r = getWindowManager().getDefaultDisplay().getRotation();
+        double ux, uy, uz;                                                    // horni okraj obrazovky ve svete
+        switch (r) {
+            case android.view.Surface.ROTATION_90: ux = rot[0]; uy = rot[3]; uz = rot[6]; break;
+            case android.view.Surface.ROTATION_180: ux = -rot[1]; uy = -rot[4]; uz = -rot[7]; break;
+            case android.view.Surface.ROTATION_270: ux = -rot[0]; uy = -rot[3]; uz = -rot[6]; break;
+            default: ux = rot[1]; uy = rot[4]; uz = rot[7];
+        }
+        double yaw = Math.toDegrees(Math.atan2(dx, dy)), pitch = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, dz))));
+        double sY = Math.sin(Math.toRadians(yaw)), cY = Math.cos(Math.toRadians(yaw)), sP = Math.sin(Math.toRadians(pitch)), cP = Math.cos(Math.toRadians(pitch));
+        double rx = cY, ry = -sY, upx = -sY * sP, upy = -cY * sP, upz = cP;   // osy kamery bez naklonu (jako SimView)
+        double roll = Math.toDegrees(Math.atan2(ux * rx + uy * ry, ux * upx + uy * upy + uz * upz));
+        sim.opYaw = (yaw + 360) % 360; sim.opPitch = pitch; sim.opRoll = roll;
+        sim.opValid = loc != null;
+    }
+
+    public void onAccuracyChanged(android.hardware.Sensor s, int a) { }
+
+    @Override
+    protected void onDestroy() {
+        started = false;
+        h.removeCallbacks(tick);
+        if (audio != null) audio.stop();
+        if (pip != null) pip.stop();
+        api.shutdown();
+        if (sim != null) { sim.savePrefs(); sim.shutdown(); }
+        super.onDestroy();
+    }
+}
