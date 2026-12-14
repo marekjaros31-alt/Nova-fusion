@@ -1255,6 +1255,9 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.75.0
+- IMU panel: kalibrace kompasu LiDAR Bridge – nový návod (otočit robotem ~1,5× dokola na místě, dokončí se sama).
+
 ## 1.74.0 – SLAM mapa vidět: nad plánem, výrazně, i bez plánu na čtvercové síti
 - **Panel Domy**: naučená mapa z lidaru se kreslí **nad** půdorysem (dřív pod ním a byla zakrytá): azurové stěny, zelenošedé volno, průhledné pozadí (`/api/slam/map.png?learned=1`).
 - **Obrázek mapy modulu**: naučené stěny azurově (sytost podle jistoty), plán domu tlumeně šedě – je poznat, co robot namapoval. Paprsky lidaru už u zdí plánu nic nemažou (zdi plánu nemizí).

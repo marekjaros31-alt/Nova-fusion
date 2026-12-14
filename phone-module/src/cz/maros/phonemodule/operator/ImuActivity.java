@@ -334,7 +334,7 @@ public class ImuActivity extends Activity {
             if (v.imuSt < 0) { toast(v.title + ": firmware uzlu je starší – nahraj 24.11.206, pak půjde nulovat a kalibrovat z telefonu"); }
             it.add("Nulovat akcelerometr (vodorovně, 3 s v klidu)"); op.add(1);
             if (v.imuSt >= 0 && (v.imuSt & 2) != 0) { it.add("Ukončit kalibraci kompasu a uložit"); op.add(3); }
-            else { it.add("Spustit kalibraci kompasu (točit do osmičky)"); op.add(2); }
+            else { it.add("Spustit kalibraci kompasu (otočit robotem dokola, dokončí se sama)"); op.add(2); }
             if (v.imuSt < 0) { it.add("Ukončit kalibraci kompasu a uložit"); op.add(3); }
         } else if (v.kind == K_CHASSIS) {
             boolean busy = v.imuF >= 0 && (v.imuF & 0x80) != 0;
@@ -372,7 +372,7 @@ public class ImuActivity extends Activity {
                 new Thread(new Runnable() { public void run() { g.send(o); } }, "imu-cmd").start();
             }
             tip = c == 1 ? "Nech zařízení 3 s v klidu ve vodorovné poloze."
-                    : c == 2 ? "Toč zařízením pomalu do osmičky ve všech osách (asi 30 s), pak „Ukončit kalibraci kompasu a uložit“."
+                    : c == 2 ? "Otoč robotem pomalu na místě asi 1,5× dokola (stačí po zemi, na podvozku). Kalibrace se dokončí a uloží sama, sama pozná i obrácenou montáž kompasu. Samostatný hub můžeš točit i do osmičky."
                     : "Kalibrace se uloží, jen když bylo otáčení dost (rozsah pole ≥ 20 µT ve všech osách).";
         } else if (v.kind == K_CHASSIS && c >= 201) {
             if (v.hold < 0) toast(v.title + ": firmware podvozku je starší – nahraj 24.11.207");
@@ -450,7 +450,7 @@ public class ImuActivity extends Activity {
             else {
                 int s = v.imuSt;
                 b.append((s & 4) != 0 ? "akcelerometr se nuluje…" : (s & 8) != 0 ? "nulování selhalo (pohyb?)" : (s & 1) != 0 ? "akcelerometr vynulován" : "akcelerometr nenulován");
-                b.append((s & 2) != 0 ? " · KOMPAS SE KALIBRUJE – toč do osmičky" : (s & 16) != 0 ? " · kompas ve fúzi" : "");
+                b.append((s & 2) != 0 ? " · KOMPAS SE KALIBRUJE – otoč robotem 1,5× dokola" : (s & 16) != 0 ? " · kompas ve fúzi" : "");
             }
         } else if (v.kind == K_CHASSIS) {
             b.append(v.level ? "akcelerometr vynulován" : "akcelerometr nenulován");
