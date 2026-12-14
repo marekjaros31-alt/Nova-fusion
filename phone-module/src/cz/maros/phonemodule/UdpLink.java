@@ -125,6 +125,19 @@ public class UdpLink implements Runnable {
         for (int i = 0; i < 3; i++) sendControl(j);
     }
 
+    /** Jizda na kurz (podvozek s IMU): natocit na kurz h [deg] a jet vykonem p (-1..1, 0 = jen natocit). Plati 600 ms - opakovat. */
+    public void heading(float h, float p) {
+        lastDrive = SystemClock.uptimeMillis();
+        driveActive = false;                  // kurz vede podvozek, ne joystick (nepřepisovat ho nulovým povelem)
+        sendControl("{\"src\":\"maros-phone\",\"cmd\":\"hdg\",\"h\":" + Math.round(h * 10) / 10.0 + ",\"p\":" + Math.round(clamp(p) * 100) / 100.0 + "}");
+    }
+
+    /** Drzeni smeru z IMU v podvozku zap / vyp (pamatuje si ho podvozek). */
+    public void hold(boolean on) {
+        String j = "{\"src\":\"maros-phone\",\"cmd\":\"hold\",\"on\":" + (on ? 1 : 0) + "}";
+        for (int i = 0; i < 3; i++) sendControl(j);
+    }
+
     public long getSentCommands() { return sentCommands; }
 
     static float clamp(float v) { return v < -1 ? -1 : (v > 1 ? 1 : v); }

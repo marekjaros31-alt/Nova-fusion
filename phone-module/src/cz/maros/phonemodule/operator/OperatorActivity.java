@@ -372,8 +372,41 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     private void startLive() {
         if (currentUrl.length() == 0) return;
-        video.start(currentUrl + "/stream?fps=" + prefs.getInt("op.fps", 15));
+        video.start(videoUrl());
         api.startEvents(this);
+    }
+
+    /** Obraz: kamera modulu (vychozi), nebo vybrana ESP32-CAM (op.src = IP). */
+    private String videoUrl() {
+        String ip = prefs.getString("op.src", "");
+        if (ip.length() > 0) return EspCams.streamUrl(ip);
+        return currentUrl + "/stream?fps=" + prefs.getInt("op.fps", 15);
+    }
+
+    private void videoSource() {
+        final List<String> cams = EspCams.known(this);
+        List<String> it = new ArrayList<String>();
+        String cur = prefs.getString("op.src", "");
+        it.add((cur.length() == 0 ? "● " : "") + "Kamera modulu" + (currentUrl.length() > 0 ? " (" + currentUrl.replace("http://", "") + ")" : ""));
+        for (int i = 0; i < cams.size(); i++) it.add((cams.get(i).equals(cur) ? "● " : "") + EspCams.label(i, cams.get(i)));
+        it.add("Hledat kamery ESP32-CAM v síti…");
+        new AlertDialog.Builder(this).setTitle("Obraz").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dlg, int w) {
+                if (w == 0) prefs.edit().putString("op.src", "").commit();
+                else if (w <= cams.size()) prefs.edit().putString("op.src", cams.get(w - 1)).commit();
+                else {
+                    hud.showToast("Hledám ESP32-CAM (port 8081)…");
+                    EspCams.scan(OperatorActivity.this, new EspCams.Done() { public void found(final List<String> ips) {
+                        h.post(new Runnable() { public void run() {
+                            hud.showToast(ips.isEmpty() ? "Žádná ESP32-CAM nenalezena (stejná Wi-Fi? port 8081)" : "Nalezeno kamer ESP32-CAM: " + ips.size());
+                            if (!ips.isEmpty() && !isFinishing()) videoSource();
+                        } });
+                    } });
+                    return;
+                }
+                if (resumed) { video.stop(); video.start(videoUrl()); }
+            }
+        }).show();
     }
 
     private void stopLive() {
@@ -462,7 +495,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 if (err != null) hud.showToast("Foto selhalo: " + err);
                 else hud.showToast("Uloženo v modulu: " + o.optString("name") + " (" + o.optLong("size") / 1024 + " kB)");
                 // preview restarts after a full photo
-                h.postDelayed(new Runnable() { public void run() { if (resumed) video.start(currentUrl + "/stream?fps=" + prefs.getInt("op.fps", 15)); } }, 800);
+                h.postDelayed(new Runnable() { public void run() { if (resumed) video.start(videoUrl()); } }, 800);
             }
         });
     }
@@ -596,7 +629,8 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 "Mapa modulu (web)", "Smazat trasy na mapě", "Kamera modulu…", "Displej modulu…",
                 "Ostřit kameru", "Uložit snímek do telefonu", "Soubory modulu", "Fotky modulu", "Stav modulu", "Aktualizovat modul na verzi tohoto telefonu", "Vzdálený přístup (ZeroTier)…", "Simulace 3D (dron, robot, RC auto, auto, letadlo)", "GPS a RTK – diagnostika", "Nastavení (doprava IDS JMK, simulace, mapa)…", "Nemovitosti – 3D modely a interiér…", "Data a mapové podklady (úložiště, offline oblasti)…",
                 "IMU – horizonty a kompasy všech zařízení (kalibrace severu)",
-                "INAV dron – telemetrie, konfigurace, mise a autonomie, řízení (Sensor Hub Drone)"
+                "INAV dron – telemetrie, konfigurace, mise a autonomie, řízení (Sensor Hub Drone)",
+                "Obraz – kamera modulu nebo ESP32-CAM 1/2/3…"
         };
         new AlertDialog.Builder(this).setTitle("MAROS Operátor").setItems(items, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
@@ -645,6 +679,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                     case 28: dataPanel(); break;
                     case 29: imuPanel(); break;
                     case 30: inavPanel(); break;
+                    case 31: videoSource(); break;
                     case 16: {
                         final String[] modes = { "auto", "always", "system" };
                         new AlertDialog.Builder(OperatorActivity.this).setTitle("Displej modulu")

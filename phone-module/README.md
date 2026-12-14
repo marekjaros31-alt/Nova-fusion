@@ -1245,3 +1245,8 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Telefon modulu**: nulování náklonu (`POST /api/imu/zero`, `clear=1` zruší; uloží se v telefonu modulu) a návod na kalibraci kompasu Androidu.
 - Kalibrace severu („Kalibrovat sever“) beze změny.
 
+## 1.65.0 – kamery ESP32-CAM, jízda na kurz podvozku
+- **Operátor › Menu › „Obraz – kamera modulu nebo ESP32-CAM 1/2/3…“**: přepnutí obrazu z kamery modulu na jednu ze tří ESP32-CAM (MJPEG :8080). „Hledat kamery…“ projde podsíť telefonu a 10.0.0.x na portu 8081 (JPEG), najde až tři a seřadí je podle IP; seznam se pamatuje. Kamery jsou i ve výběru obrazu panelu INAV.
+- **Panel IMU › podvozek › „Akcel. / kompas“**: držení směru jízdy z IMU zap / vyp a **„Natočit podvozek na kurz…“** (otočí se na místě podle gyra a kompasu; kurz se zadává se severní korekcí z panelu). Na kartě podvozku je stav regulátoru (drží směr 271°, otáčí se, jede na kurz).
+- Modul: `GET /api/drive/hdg?h=kurz&p=výkon` (opakovat po < 600 ms), `POST /api/drive/hold?on=1|0`. Potřebuje firmware podvozku 24.11.207.
+

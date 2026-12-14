@@ -837,6 +837,8 @@ public class InavActivity extends Activity implements InavLink.Listener {
         final List<String> us = new ArrayList<String>();
         List<String> it = new ArrayList<String>();
         for (int i = 0; i < urls.length; i++) { us.add(urls[i] + "/stream?fps=15"); it.add("Kamera modulu " + (i < names.length ? names[i] : urls[i])); }
+        List<String> esp = EspCams.known(this);
+        for (int i = 0; i < esp.size(); i++) { us.add(EspCams.streamUrl(esp.get(i))); it.add(EspCams.label(i, esp.get(i))); }
         it.add("Vlastní adresa MJPEG (ESP32-CAM, IP kamera)…");
         new AlertDialog.Builder(this).setTitle("Obraz").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w < us.size()) { prefs.edit().putString("cam", us.get(w)).commit(); startVideo(); return; }

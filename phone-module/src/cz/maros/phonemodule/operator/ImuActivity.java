@@ -67,6 +67,8 @@ public class ImuActivity extends Activity {
         String url = "", node = "", devName = "";   // url = modul, pres ktery jde prikaz ("" = primo Wi-Fi)
         int imuSt = -1, imuF = -1;   // stav z telemetrie: uzel imuSt (bit0 vynulovano, bit1 kalibrace kompasu, bit2 nuluje, bit3 chyba, bit4 kompas ve fuzi), podvozek F_*
         boolean level;               // podvozek / modul: akcelerometr vynulovan
+        int hold = -1, hmode;        // podvozek: drzeni smeru z IMU (-1 starsi firmware), stav regulatoru (chassis_heading.h Mode)
+        double href = -1;
         String sent = ""; long sentAt;
     }
     static final int K_NODE = 1, K_CHASSIS = 2, K_MODULE = 3;
@@ -146,6 +148,7 @@ public class ImuActivity extends Activity {
     @Override
     protected void onPause() {
         h.removeCallbacks(poll);
+        stopTurn();
         att.stop();
         if (direct != null) direct.stop();
         if (bcast != null && bcast.isHeld()) bcast.release();
@@ -231,6 +234,7 @@ public class ImuActivity extends Activity {
             String cn = ch.optString("name", "");
             v.title = "Podvozek" + (cn.length() > 0 ? " " + cn : ""); v.sub = "přes " + name; v.order = 0; v.calibratable = true;
             v.kind = K_CHASSIS; v.url = url; v.imuF = ch.optInt("imuF", -1); v.level = ch.optBoolean("level", false);
+            v.hold = ch.has("hold") ? (ch.optBoolean("hold") ? 1 : 0) : -1; v.hmode = ch.optInt("hmode", 0); v.href = ch.optDouble("href", -1);
             v.roll = ch.optDouble("roll", Double.NaN); v.pitch = ch.optDouble("pitch", Double.NaN); v.raw = ch.optDouble("hdg", Double.NaN); v.at = now;
         }
     }
@@ -340,6 +344,8 @@ public class ImuActivity extends Activity {
             if (busy) { it.add("Dokončit kalibraci kompasu"); op.add(6); it.add("Přerušit kalibraci kompasu"); op.add(2); }
             else { it.add("Spustit kalibraci kompasu (otáčet dokola na místě)"); op.add(1); }
             if (v.imuF >= 0 && (v.imuF & 0x40) != 0) { it.add("Smazat kalibraci kompasu (zpět na YAML)"); op.add(3); }
+            it.add(v.hold == 1 ? "Držení směru jízdy z IMU: vypnout" : "Držení směru jízdy z IMU: zapnout"); op.add(v.hold == 1 ? 202 : 201);
+            it.add("Natočit podvozek na kurz…"); op.add(203);
         } else if (v.kind == K_MODULE) {
             it.add("Nulovat náklon telefonu modulu (modul na rovině)"); op.add(101);
             if (v.level) { it.add("Zrušit nulování náklonu"); op.add(102); }
@@ -368,6 +374,13 @@ public class ImuActivity extends Activity {
             tip = c == 1 ? "Nech zařízení 3 s v klidu ve vodorovné poloze."
                     : c == 2 ? "Toč zařízením pomalu do osmičky ve všech osách (asi 30 s), pak „Ukončit kalibraci kompasu a uložit“."
                     : "Kalibrace se uloží, jen když bylo otáčení dost (rozsah pole ≥ 20 µT ve všech osách).";
+        } else if (v.kind == K_CHASSIS && c >= 201) {
+            if (v.hold < 0) toast(v.title + ": firmware podvozku je starší – nahraj 24.11.207");
+            if (c == 203) { turnTo(v); return; }
+            Map<String, String> q = new HashMap<String, String>();
+            q.put("on", c == 201 ? "1" : "0");
+            api.postTo(v.url, "/api/drive/hold", q);
+            tip = c == 201 ? "Při jízdě rovně podvozek drží kurz podle gyra a kompasu." : "";
         } else if (v.kind == K_CHASSIS) {
             Map<String, String> q = new HashMap<String, String>();
             q.put("op", String.valueOf(c));
@@ -394,6 +407,37 @@ public class ImuActivity extends Activity {
         view.refresh();
     }
 
+    // natoceni podvozku na kurz: povel se opakuje 3x za s (podvozek ho drzi 600 ms), nejvys 15 s nebo do natoceni
+    private Runnable turnTask;
+
+    private void turnTo(final Dev v) {
+        final EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        e.setHint("0 = sever, 90 = východ, 180 = jih, 270 = západ");
+        new AlertDialog.Builder(this).setTitle("Natočit " + v.title + " na kurz").setView(e)
+                .setMessage("Podvozek se otočí na místě podle IMU a kompasu (kurz bez korekce severu z tohoto telefonu). Kolem robota musí být volno.")
+                .setPositiveButton("Natočit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
+                    final double t;
+                    try { t = HeadingCal.wrap360(Double.parseDouble(e.getText().toString().trim().replace(',', '.'))); } catch (Exception x) { toast("Neplatný kurz"); return; }
+                    // kurz v panelu je s korekci severu z telefonu; podvozek chce svuj surovy kurz
+                    final double raw = HeadingCal.wrap360(t - HeadingCal.offset(v.key));
+                    stopTurn();
+                    final long t0 = SystemClock.uptimeMillis();
+                    turnTask = new Runnable() { public void run() {
+                        long age = SystemClock.uptimeMillis() - t0;
+                        if (age > 15000 || (age > 1500 && v.hmode == 5)) { toast(v.hmode == 5 ? v.title + ": natočeno" : v.title + ": natáčení ukončeno (15 s)"); turnTask = null; return; }
+                        Map<String, String> q = new HashMap<String, String>();
+                        q.put("h", String.format(Locale.US, "%.1f", raw)); q.put("p", "0");
+                        api.postTo(v.url, "/api/drive/hdg", q);
+                        h.postDelayed(this, 300);
+                    } };
+                    h.post(turnTask);
+                    v.sent = String.format(Locale.US, "natočit na %.0f°", t); v.sentAt = SystemClock.uptimeMillis();
+                } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private void stopTurn() { if (turnTask != null) { h.removeCallbacks(turnTask); turnTask = null; } }
+
     /** Stav nulovani a kalibrace pro kartu; null = nic. */
     static String imuState(Dev v, long now) {
         StringBuilder b = new StringBuilder();
@@ -410,6 +454,12 @@ public class ImuActivity extends Activity {
                 if ((v.imuF & 0x80) != 0) b.append(" · KOMPAS SE KALIBRUJE – otáčej dokola");
                 else b.append((v.imuF & 0x40) != 0 ? " · kompas kalibrován" : " · kompas bez kalibrace");
                 if ((v.imuF & 0x10) == 0) b.append(" · gyro se nuluje");
+            }
+            if (v.hold >= 0) {
+                if (v.hmode == 3) b.append(String.format(Locale.US, " · OTÁČÍ SE na %03.0f°", v.href));
+                else if (v.hmode == 4) b.append(String.format(Locale.US, " · jede na kurz %03.0f°", v.href));
+                else if (v.hmode == 2) b.append(String.format(Locale.US, " · drží směr %03.0f°", v.href));
+                else b.append(v.hold == 1 ? " · držení směru zap." : " · držení směru vyp.");
             }
         } else if (v.kind == K_MODULE) b.append(v.level ? "náklon vynulován" : "náklon nenulován");
         else return null;
@@ -551,7 +601,7 @@ public class ImuActivity extends Activity {
             String is = imuState(v, now);
             if (is != null) {
                 ty += 18 * d;
-                boolean run = is.contains("KALIBRUJE") || is.contains("nuluje");
+                boolean run = is.contains("KALIBRUJE") || is.contains("nuluje") || is.contains("OTÁČÍ");
                 t.setTextSize(11.5f * d);
                 String sh = is;
                 while (sh.length() > 8 && t.measureText(sh) > r.width() - 24 * d) sh = sh.substring(0, sh.length() - 2);
