@@ -257,8 +257,9 @@ public class ImuActivity extends Activity {
             String n = node.toLowerCase(Locale.ROOT);
             if (n.contains("lidar")) { v.title = "LiDAR Bridge"; v.order = 1; }
             else if (n.contains("rover")) { v.title = "Sensor Hub rover"; v.order = 3; }
+            else if (n.contains("dron") && (n.contains("sensor") || n.contains("hub"))) { v.title = "Sensor Hub Drone"; v.order = 4; }
             else if (n.contains("sensor") || n.contains("hub")) { v.title = "Sensor Hub"; v.order = 2; }
-            else if (n.contains("dron") || n.contains("drone")) { v.title = "Dron"; v.order = 4; }
+            else if (n.contains("dron")) { v.title = "Dron"; v.order = 4; }
             else { v.title = node; v.order = 5; }
             v.sub = "uzel " + node + (via.get(node).length() > 0 ? " · přes modul" : " · přímo Wi-Fi");
             v.calibratable = true;

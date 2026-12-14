@@ -1226,3 +1226,6 @@ Neověřeno na telefonu ani na robotu.
 - PC simulace (dům 11 × 8 m, 5 místností různé velikosti, nábytek mimo model): robot ve vedlejší místnosti se start u jiné místnosti odmítne ve 4 z 4 případů; hledání ve vybrané místnosti i v celé mapě najde robota s chybou 2 mm a 0° (≈ 0,2 s na PC, na telefonu modulu odhadem několik sekund); ruční poloha posunutá o 0,2 m a 8° se upřesní na 0 mm; klíče uložené a načtené znovu sestaví stejnou mapu.
 Neověřeno na telefonu ani na robotu.
 
+## 1.62.1 – panel IMU: Sensor Hub Drone
+- Uzel `sensor-hub-drone` (nový ESP32-S3 hub na dronu) má v panelu IMU vlastní kartu „Sensor Hub Drone“ (dřív by se ukázal jako „Sensor Hub“); kalibrace severu pro něj platí zvlášť.
+
