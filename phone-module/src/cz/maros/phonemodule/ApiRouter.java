@@ -56,6 +56,8 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/login")) { res.sendJson("{\"ok\":true,\"local\":" + NetInfo.isLocal(req.remote) + "}"); return; }
             if (p.equals("/api/net")) { net(req, res, post); return; }
             if (p.equals("/api/slam") && !post) { res.sendJson(slamJson().toString()); return; }
+            if (p.equals("/api/slam/keys") && !post) { res.sendJson(new JSONObject().put("keys", svc.slam.keysJson()).toString()); return; }
+            if (p.equals("/api/slam/versions") && !post) { res.sendJson(new JSONObject().put("versions", svc.slam.versions()).put("dir", "MAROS/slam").toString()); return; }
             if (p.equals("/api/slam/grid") && !post) {      // naucena mapa jako NavMap (prevzeti do pripravene mapy) + klice
                 NavMap g = svc.slam.grid();
                 JSONObject o = new JSONObject();
@@ -105,6 +107,19 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/operator")) { operator(req, res); return; }
             if (p.equals("/api/cmd")) { if ("stop".equals(req.q("c", ""))) svc.nav.stop("STOP"); svc.udp.command(req.q("c", "")); res.sendJson("{\"ok\":true}"); return; }
             if (p.equals("/api/tile")) { tilePut(req, res); return; }
+            if (p.equals("/api/slam/version")) {  // save=jmeno (telo JSON = extra od operatora) | load=jmeno | delete=jmeno
+                String sv = req.q("save", null), ld = req.q("load", null), dl = req.q("delete", null);
+                JSONObject o = new JSONObject();
+                if (sv != null) {
+                    String body = req.contentLength > 0 ? req.readBodyString(8 * 1024 * 1024) : "";
+                    o.put("saved", svc.slam.saveVersion(sv, body.length() > 1 ? new JSONObject(body) : null));
+                }
+                if (ld != null) { svc.nav.stop("načtena jiná verze mapy"); o.put("loaded", svc.slam.loadVersion(ld)); }
+                if (dl != null) o.put("deleted", svc.slam.deleteVersion(dl));
+                o.put("versions", svc.slam.versions());
+                res.sendJson(o.toString());
+                return;
+            }
             if (p.equals("/api/slam/prior")) {  // telo JSON: {map: NavMap.encode(), mode: loc|map, pose: [x,y,kurz,presnost], home: [x,y], name} | clear=1
                 if (req.qb("clear")) { svc.nav.stop("připravená mapa odebrána"); svc.slam.clearPrior(); res.sendJson(slamJson().toString()); return; }
                 JSONObject b = new JSONObject(req.readBodyString(6 * 1024 * 1024));
@@ -147,13 +162,26 @@ public class ApiRouter implements HttpServer.Handler {
                 if (req.query.containsKey("keyMode")) svc.slam.setKeyMode(req.q("keyMode", "cont"));    // cont | auto | manual
                 if (req.qb("key")) svc.slam.requestKey();
                 if (req.query.containsKey("kfdel")) svc.slam.deleteKey(req.qi("kfdel", -1));
-                String pz = req.q("pose", null);                                                       // x,y[,kurz[,presnost]]
+                String pz = req.q("pose", null);                                                       // x,y[,kurz[,presnost st[,rozsah m]]]
                 if (pz != null) {
                     String[] q = pz.split(",");
                     try {
                         svc.nav.stop("nová poloha");
-                        svc.slam.setPose(Double.parseDouble(q[0]), Double.parseDouble(q[1]), q.length > 2 && q[2].length() > 0 ? Double.parseDouble(q[2]) : Double.NaN, q.length > 3 ? Double.parseDouble(q[3]) : 30);
-                    } catch (Exception e) { res.sendError(400, "pose=x,y[,kurz[,presnost]]"); return; }
+                        svc.slam.setPose(Double.parseDouble(q[0]), Double.parseDouble(q[1]), q.length > 2 && q[2].length() > 0 ? Double.parseDouble(q[2]) : Double.NaN,
+                                q.length > 3 ? Double.parseDouble(q[3]) : 30, q.length > 4 ? Double.parseDouble(q[4]) : 0.6);
+                    } catch (Exception e) { res.sendError(400, "pose=x,y[,kurz[,presnost[,rozsah]]]"); return; }
+                }
+                String fd = req.q("find", null);                                                       // all | x,y;x,y;… (mistnost v m SLAM)
+                if (fd != null) {
+                    double[] poly = null;
+                    if (!"all".equals(fd)) {
+                        String[] pts = fd.split(";");
+                        poly = new double[pts.length * 2];
+                        try { for (int i = 0; i < pts.length; i++) { String[] xy = pts[i].split(","); poly[i * 2] = Double.parseDouble(xy[0]); poly[i * 2 + 1] = Double.parseDouble(xy[1]); } }
+                        catch (Exception e) { res.sendError(400, "find=all | x,y;x,y;…"); return; }
+                    }
+                    svc.nav.stop("hledám robota");
+                    svc.slam.find(poly);
                 }
                 String saved = null;
                 if (req.qb("save")) {

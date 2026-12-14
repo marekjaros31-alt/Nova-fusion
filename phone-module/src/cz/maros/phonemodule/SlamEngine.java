@@ -79,10 +79,18 @@ public class SlamEngine extends Thread {
     }
 
     /** Novy start (napr. robot postaven do jine mistnosti): poloha + hledani kurzu. */
-    public synchronized void setPose(double x, double y, double th, double half) {
+    public synchronized void setPose(double x, double y, double th, double half) { setPose(x, y, th, half, 0.6); }
+
+    /** Rucni synchronizace: robot je priblizne tady (half st kurzu, range m polohy), dopresni se podle mapy. */
+    public synchronized void setPose(double x, double y, double th, double half, double range) {
         if (Double.isNaN(th)) { double c = compass(); th = Double.isNaN(c) ? 0 : c; if (Double.isNaN(c)) half = 180; }
-        core.setPose(x, y, th, core.hasPrior(), half);
+        boolean map = core.hasPrior() || core.bx1 >= core.bx0;
+        core.setPose(x, y, th, map, half, range);
+        run = true;
     }
+
+    /** Najit robota v mistnosti (mnohouhelnik v m SLAM) nebo v cele mape (null). */
+    public synchronized void find(double[] poly) { core.findIn(poly); run = true; }
 
     public synchronized void setMapMode(String m) {
         core.mapMode = "loc".equals(m) && core.hasPrior() ? SlamCore.LOC : core.hasPrior() ? SlamCore.MAP_PRIOR : SlamCore.MAP;
@@ -94,7 +102,7 @@ public class SlamEngine extends Thread {
     public synchronized boolean inFence(double x, double y) { return core.inFence(x, y); }
     public synchronized int fencePoints(double x, double y, double th, double r, float[] of, float[] or, int from, int max) { return core.fencePoints(x, y, th, r, of, or, from, max); }
     public synchronized double[] home() { return new double[] { core.homeX, core.homeY }; }
-    public synchronized boolean localized() { return !core.hasPrior() || !core.initSearch; }
+    public synchronized boolean localized() { return !core.initSearch; }
 
     /** Naucena mapa (bez pripravene) jako NavMap pro operatora: prevzeti do pripravene mapy, vycisteni. */
     public synchronized NavMap grid() {
@@ -113,6 +121,128 @@ public class SlamEngine extends Thread {
         JSONArray a = new JSONArray();
         for (SlamCore.Key k : core.keys) a.put(new JSONArray().put(k.id).put(r2(k.x)).put(r2(k.y)).put(Math.round(k.th)).put(Math.round(k.score * 100) / 100.0));
         return a;
+    }
+
+    // ------------------------------------------------------------ verze mapy (ulozit / nacist / pokracovat / export)
+
+    private volatile String version = "";
+
+    public static File slamDir() { return new File(android.os.Environment.getExternalStorageDirectory(), "MAROS/slam"); }
+
+    static String safe(String n) {
+        String s = n == null ? "" : n.trim().replaceAll("[^A-Za-z0-9 _.\\-áčďéěíňóřšťúůýžÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ]", "_");
+        if (s.length() > 60) s = s.substring(0, 60);
+        return s.length() == 0 ? "mapa_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) : s;
+    }
+
+    /**
+     * Ulozi celou mapu jako verzi do MAROS/slam/<jmeno>/ (SD karta modulu): session.json (klice se skeny, pripravena mapa,
+     * naucena mapa, start, rezimy, extra od operatora = plan + navazani na dum) a export map.png, map.pgm + map.yaml (ROS).
+     */
+    public String saveVersion(String name, JSONObject extra) throws Exception {
+        String nm = safe(name);
+        File dir = new File(slamDir(), nm);
+        dir.mkdirs();
+        JSONObject o = new JSONObject();
+        NavMap g;
+        synchronized (this) {
+            SlamCore c = core;
+            o.put("format", "maros-slam-1").put("name", nm).put("time", System.currentTimeMillis()).put("res", c.res);
+            o.put("home", new JSONArray().put(c.homeX).put(c.homeY));
+            o.put("mapMode", c.mapMode).put("keyMode", c.keyMode);
+            o.put("pose", new JSONArray().put(r2(c.px)).put(r2(c.py)).put(Math.round(c.pth * 10) / 10.0));
+            if (c.prior != null) o.put("prior", priorMap().encode());
+            g = grid();
+            if (g != null) o.put("grid", g.encode());
+            JSONArray ks = new JSONArray();
+            for (SlamCore.Key k : c.keys) ks.put(SlamCore.keyString(k));
+            o.put("keys", ks);
+            if (extra != null) o.put("extra", extra);
+            o.put("priorName", priorName);
+            writeExport(dir, "map");
+        }
+        write(new File(dir, "session.json"), o.toString());
+        JSONObject meta = new JSONObject().put("name", nm).put("time", o.getLong("time")).put("keys", o.getJSONArray("keys").length())
+                .put("prior", o.has("prior")).put("areaM2", json().optDouble("areaM2", 0)).put("priorName", priorName);
+        if (extra != null) meta.put("prop", extra.optString("propName", ""));
+        write(new File(dir, "meta.json"), meta.toString());
+        version = nm;
+        return nm;
+    }
+
+    public JSONArray versions() {
+        JSONArray a = new JSONArray();
+        File[] ds = slamDir().listFiles();
+        if (ds == null) return a;
+        java.util.Arrays.sort(ds, new java.util.Comparator<File>() { public int compare(File x, File y) { long a = x.lastModified(), b = y.lastModified(); return a < b ? 1 : a > b ? -1 : 0; } });
+        for (File d : ds) {
+            File m = new File(d, "meta.json");
+            if (!d.isDirectory() || !new File(d, "session.json").exists()) continue;
+            try { a.put(m.exists() ? new JSONObject(read(m)).put("dir", "MAROS/slam/" + d.getName()).put("path", d.getAbsolutePath()) : new JSONObject().put("name", d.getName()).put("time", d.lastModified()).put("dir", "MAROS/slam/" + d.getName()).put("path", d.getAbsolutePath())); }
+            catch (Exception ignored) { }
+        }
+        return a;
+    }
+
+    /** Nacte verzi a pokracuje: pripravena + naucena mapa, klice; robot se pak musi najit (mistnost / cela mapa). */
+    public JSONObject loadVersion(String name) throws Exception {
+        File dir = new File(slamDir(), safe(name));
+        JSONObject o = new JSONObject(read(new File(dir, "session.json")));
+        NavMap pr = o.has("prior") ? NavMap.decode(o.getString("prior")) : null;
+        NavMap g = o.has("grid") ? NavMap.decode(o.getString("grid")) : null;
+        java.util.List<SlamCore.Key> ks = new java.util.ArrayList<SlamCore.Key>();
+        JSONArray ka = o.optJSONArray("keys");
+        for (int i = 0; ka != null && i < ka.length(); i++) ks.add(SlamCore.parseKey(ka.getString(i)));
+        synchronized (this) {
+            core.reset();
+            core.setPrior(pr);
+            JSONArray hm = o.optJSONArray("home");
+            core.homeX = hm == null ? 0 : hm.optDouble(0, 0); core.homeY = hm == null ? 0 : hm.optDouble(1, 0);
+            core.restore(ks, g);
+            core.mapMode = o.optInt("mapMode", pr != null ? SlamCore.LOC : SlamCore.MAP);
+            core.keyMode = o.optInt("keyMode", SlamCore.KEY_AUTO);
+            JSONArray ps = o.optJSONArray("pose");
+            core.setPose(ps == null ? core.homeX : ps.optDouble(0), ps == null ? core.homeY : ps.optDouble(1), ps == null ? 0 : ps.optDouble(2), true, 180, 0.6);
+            priorName = o.optString("priorName", "");
+            poseYaw = Double.NaN; lastYaw = Double.NaN; histN = 0;
+            run = true;
+            version = o.optString("name", name);
+        }
+        if (pr != null) savePrior(pr, core.mapMode == SlamCore.LOC ? "loc" : "map", core.homeX, core.homeY);
+        JSONObject r = new JSONObject().put("name", version).put("keys", ks.size());
+        if (o.has("extra")) r.put("extra", o.getJSONObject("extra"));
+        return r;
+    }
+
+    public boolean deleteVersion(String name) {
+        File dir = new File(slamDir(), safe(name));
+        File[] fs = dir.listFiles();
+        if (fs != null) for (File f : fs) f.delete();
+        return dir.delete();
+    }
+
+    /** Pripravena mapa zpet jako NavMap (v souradnicich SLAM). */
+    private NavMap priorMap() {
+        SlamCore c = core;
+        int w = c.pbx1 - c.pbx0 + 1, h = c.pby1 - c.pby0 + 1;
+        NavMap m = new NavMap(w, h, c.res, (c.pbx0 - N / 2) * c.res, (c.pby0 - N / 2) * c.res);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int o = (c.pby0 + y) * N + c.pbx0 + x;
+            m.c[y * w + x] = c.fence[o] != 0 ? NavMap.FENCE : c.prior[o];
+        }
+        return m;
+    }
+
+    private static void write(File f, String s) throws Exception {
+        FileOutputStream o = new FileOutputStream(f);
+        try { o.write(s.getBytes("UTF-8")); } finally { o.close(); }
+    }
+
+    private static String read(File f) throws Exception {
+        byte[] b = new byte[(int) f.length()];
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        try { int k = 0; while (k < b.length) { int r = in.read(b, k, b.length - k); if (r < 0) break; k += r; } } finally { in.close(); }
+        return new String(b, "UTF-8");
     }
 
     private void savePrior(NavMap m, String mode, double hx, double hy) {
@@ -325,6 +455,10 @@ public class SlamEngine extends Thread {
                 pr.put("inFence", c.inFence(c.px, c.py));
                 o.put("prior", pr);
             }
+            o.put("localized", !c.initSearch);
+            if (c.initSearch) o.put("search", new JSONObject().put("region", c.regionSearch).put("tries", c.regionSearch ? c.regionTries : c.initTries)
+                    .put("ambiguous", c.initAmbig).put("in", Math.round(c.lastCheck[0] * 100)).put("viol", Math.round(c.lastCheck[1] * 100)));
+            o.put("version", version);
             o.put("params", paramsJson());
             if (!Double.isNaN(c.hdgDelta)) o.put("hdgDelta", Math.round(c.hdgDelta * 10) / 10.0);
             o.put("points", c.lastPts.length / 2);
@@ -406,8 +540,16 @@ public class SlamEngine extends Thread {
         if (c.bx1 < c.bx0) throw new Exception("mapa je prázdná");
         dir.mkdirs();
         String base = "slam_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        return writeExport(dir, base);
+    }
+
+    /** Export mapy: PNG (s pripravenou mapou), PGM + YAML pro ROS map_server (naucena mapa). */
+    private String writeExport(File dir, String base) throws Exception {
+        SlamCore c = core;
+        dir.mkdirs();
         FileOutputStream f = new FileOutputStream(new File(dir, base + ".png"));
         try { f.write(png()); } finally { f.close(); }
+        if (c.bx1 < c.bx0) return base;
         int w = c.bx1 - c.bx0 + 1, h = c.by1 - c.by0 + 1;
         ByteArrayOutputStream pg = new ByteArrayOutputStream(w * h + 32);
         pg.write(("P5\n" + w + " " + h + "\n255\n").getBytes("US-ASCII"));

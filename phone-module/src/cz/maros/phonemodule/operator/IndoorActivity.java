@@ -50,8 +50,9 @@ import java.util.Map;
  */
 public class IndoorActivity extends Activity {
 
-    static final int T_PAN = 0, T_START = 1, T_WALL = 2, T_FREE = 3, T_FENCE = 4, T_ROUTE = 5, T_GOTO = 6;
-    static final String[] TOOL_NAMES = { "Posun", "Start", "Stěna", "Guma / volno", "Zákaz", "Trasa", "Jeď sem" };
+    static final int T_PAN = 0, T_START = 1, T_WALL = 2, T_FREE = 3, T_FENCE = 4, T_ROUTE = 5, T_GOTO = 6, T_FIND = 7, T_POSE = 8, T_KEYS = 9;
+    static final String[] TOOL_NAMES = { "Posun", "Start", "Stěna", "Guma / volno", "Zákaz", "Trasa", "Jeď sem", "Kde je robot", "Poloha robota", "Klíče skenů" };
+    static final int TOOLS_IN_COLUMN = 6;      // Jeď sem, Kde je robot, Poloha, Klíče se zapínají z nabídek / tlačítek níž
 
     private Props.Prop p;
     private IndoorPlan plan;
@@ -77,6 +78,11 @@ public class IndoorActivity extends Activity {
     private int pngSeq = -1;
     private long pngAt;
     private boolean pngBusy, pollBusy;
+    private JoyView joy;
+    private double gx = Double.NaN, gy, gth;            // rucni poloha robota (duch) v m SLAM
+    private JSONArray keys;                             // klice skenu z modulu [id, x, y, kurz, shoda]
+    private long keysAt;
+    private int keysN = -1;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -106,7 +112,7 @@ public class IndoorActivity extends Activity {
         col.addView(btn("Zpět", 0xE0263340, new Runnable() { public void run() { finish(); } }));
         col.addView(btn("Patro…", 0xE0263340, new Runnable() { public void run() { chooseStorey(); } }));
         col.addView(btn("Řez z modelu", 0xE01565C0, new Runnable() { public void run() { sliceDialog(); } }));
-        for (int t = 0; t < TOOL_NAMES.length; t++) {
+        for (int t = 0; t < TOOLS_IN_COLUMN; t++) {
             final int k = t;
             Button bt = btn(TOOL_NAMES[t], 0xE0263340, new Runnable() { public void run() { setTool(k); } });
             toolBtn.put(t, bt);
@@ -116,10 +122,18 @@ public class IndoorActivity extends Activity {
         col.addView(btn("Zpět krok", 0xE0263340, new Runnable() { public void run() { undo(); } }));
         col.addView(btn("Vyčistit", 0xE0263340, new Runnable() { public void run() { cleanMap(); } }));
         col.addView(btn("Do robota", 0xE02E7D32, new Runnable() { public void run() { upload(false); } }));
+        col.addView(btn("Najít robota…", 0xE02E7D32, new Runnable() { public void run() { findMenu(); } }));
+        Button pb = btn("Poloha robota", 0xE0263340, new Runnable() { public void run() { setTool(T_POSE); } });
+        toolBtn.put(T_POSE, pb); col.addView(pb);
+        col.addView(btn("Potvrdit polohu", 0xE0263340, new Runnable() { public void run() { confirmPose(); } }));
         col.addView(btn("Mapovat…", 0xE02E7D32, new Runnable() { public void run() { mappingMenu(); } }));
         col.addView(btn("Klíč skenu", 0xE02E7D32, new Runnable() { public void run() { key(); } }));
+        Button kb = btn("Klíče skenů", 0xE0263340, new Runnable() { public void run() { setTool(T_KEYS); } });
+        toolBtn.put(T_KEYS, kb); col.addView(kb);
+        col.addView(btn("Verze mapy…", 0xE02E7D32, new Runnable() { public void run() { versionsMenu(); } }));
         col.addView(btn("Převzít SLAM", 0xE02E7D32, new Runnable() { public void run() { mergeSlam(); } }));
         col.addView(btn("Jízda…", 0xE0E65100, new Runnable() { public void run() { driveMenu(); } }));
+        col.addView(btn("Ruční řízení", 0xE0E65100, new Runnable() { public void run() { joy.setVisibility(joy.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); } }));
         col.addView(btn("STOP", 0xE0B71C1C, new Runnable() { public void run() { navCmd("stop", "1", "Zastaveno"); } }));
         ScrollView sv = new ScrollView(this);
         sv.addView(col);
@@ -130,6 +144,11 @@ public class IndoorActivity extends Activity {
         FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         sl.leftMargin = (int) (114 * d);
         root.addView(status, sl);
+        joy = new JoyView(this);
+        joy.setVisibility(View.GONE);
+        FrameLayout.LayoutParams jl = new FrameLayout.LayoutParams((int) (170 * d), (int) (170 * d), Gravity.BOTTOM | Gravity.RIGHT);
+        jl.rightMargin = (int) (12 * d); jl.bottomMargin = (int) (26 * d);
+        root.addView(joy, jl);
         setContentView(root);
         setTool(T_PAN);
         if (plan == null) h.postDelayed(new Runnable() { public void run() { sliceDialog(); } }, 300);
@@ -166,6 +185,9 @@ public class IndoorActivity extends Activity {
         else if (t == T_FENCE) toast("Táhni prstem obdélník: zakázaná zóna (geofence) – robot do ní nevjede");
         else if (t == T_ROUTE) toast("Klepej body trasy" + (plan != null && plan.active >= 0 ? " (" + plan.routes.get(plan.active).name + ")" : " – vznikne nová trasa"));
         else if (t == T_GOTO) toast("Klepni, kam má robot dojet");
+        else if (t == T_FIND) toast("Klepni do místnosti, kde robot teď stojí – robot se v ní sám najde (všechny směry)");
+        else if (t == T_POSE) { startGhost(); toast("Táhni robota na jeho skutečné místo, tahem okolo něj ho otoč (červený sken musí sednout na stěny), pak Potvrdit polohu"); }
+        else if (t == T_KEYS) { keysAt = 0; toast("Klíče skenů: klepni na čtvereček – smazání klíče (mapa se ze zbylých sestaví znovu)"); }
         if (view != null) view.invalidate();
     }
 
@@ -448,6 +470,155 @@ public class IndoorActivity extends Activity {
         setTool(T_PAN);
     }
 
+    // ------------------------------------------------------------ nalezeni robota, rucni poloha, klice, verze
+
+    private void findMenu() {
+        if (!needModule()) return;
+        String[] it = { "Robot stojí v místnosti… (klepni do ní)", "Hledat v celé mapě", "Ručně: posunout a otočit robota v mapě", "Robot stojí na startu" };
+        new AlertDialog.Builder(this).setTitle("Kde je robot?").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) setTool(T_FIND);
+            else if (w == 1) withMap(new Runnable() { public void run() { slamCmd("find", "all", "Hledám robota v celé mapě (všechny směry)…"); } });
+            else if (w == 2) withMap(new Runnable() { public void run() { setTool(T_POSE); } });
+            else resetPose();
+        } }).show();
+    }
+
+    /** Pripravena mapa musi byt v robotu (navazani SLAM <-> dum); kdyz neni, nahraje se a pak pokracuje. */
+    private void withMap(Runnable r) {
+        if (!needStart()) return;
+        if (p.slamSet && slam != null && slam.has("prior")) r.run();
+        else upload("loc", r);
+    }
+
+    /** Hledani v mistnosti pod prstem (IFC mistnost, jinak ctverec 5 x 5 m). */
+    private void findAt(final double x, final double y) {
+        withMap(new Runnable() { public void run() {
+            PropModel.Room r = p.roomAt(x, y, p.model.storeys.isEmpty() ? -1 : storey);
+            double[] mx, my;
+            if (r != null && r.x.length >= 3) { mx = r.x; my = r.y; }
+            else { mx = new double[] { x - 2.5, x + 2.5, x + 2.5, x - 2.5 }; my = new double[] { y - 2.5, y - 2.5, y + 2.5, y + 2.5 }; }
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < mx.length; i++) {
+                double[] q = toRobot(mx[i], my[i]);
+                if (b.length() > 0) b.append(';');
+                b.append(String.format(Locale.US, "%.2f,%.2f", q[0], q[1]));
+            }
+            slamCmd("find", b.toString(), "Hledám robota " + (r != null ? "v místnosti " + (r.name.length() > 0 ? r.name : r.number) : "v okolí 5 × 5 m") + "…");
+            setTool(T_PAN);
+        } });
+    }
+
+    /** Duch robota pro rucni polohu: z aktualni polohy (SLAM), jinak ze startu. */
+    private void startGhost() {
+        JSONObject ps = slam == null ? null : slam.optJSONObject("pose");
+        if (ps != null) { gx = ps.optDouble("x"); gy = ps.optDouble("y"); gth = ps.optDouble("th"); }
+        else if (plan != null && plan.hasStart()) { double[] q = toRobot(plan.sx, plan.sy); gx = q[0]; gy = q[1]; gth = Double.isNaN(chassisHdg) ? 0 : chassisHdg; }
+        if (view != null) view.invalidate();
+    }
+
+    private void confirmPose() {
+        if (!needModule()) return;
+        if (Double.isNaN(gx)) { setTool(T_POSE); return; }
+        slamCmd("pose", String.format(Locale.US, "%.2f,%.2f,%.1f,8,0.3", gx, gy, HeadingCal.wrap360(gth)), "Poloha nastavena – robot ji upřesní podle mapy (±30 cm, ±8°)");
+        gx = Double.NaN;
+        setTool(T_PAN);
+    }
+
+    private void keyTap(final int id, double score) {
+        new AlertDialog.Builder(this).setTitle("Klíč skenu #" + id).setMessage(String.format(Locale.US, "Shoda při vložení %.2f. Smazáním se mapa robota znovu sestaví ze zbylých klíčů (připravená mapa zůstane).", score))
+                .setPositiveButton("Smazat klíč", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { keysN = -2; slamCmd("kfdel", String.valueOf(id), "Klíč #" + id + " smazán, mapa znovu sestavena"); } })
+                .setNegativeButton("Nechat", null).show();
+    }
+
+    private void versionsMenu() {
+        if (!needModule()) return;
+        api.get("/api/slam/versions", new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            if (err != null) { toast("Verze map: " + err); return; }
+            final JSONArray v = o.optJSONArray("versions");
+            final int n = v == null ? 0 : v.length();
+            String[] it = new String[n + 1];
+            it[0] = "+ Uložit aktuální mapu jako novou verzi…";
+            java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("d.M. HH:mm", Locale.US);
+            for (int i = 0; i < n; i++) {
+                JSONObject e = v.optJSONObject(i);
+                it[i + 1] = e.optString("name") + " · " + df.format(new java.util.Date(e.optLong("time"))) + " · " + e.optInt("keys") + " klíčů"
+                        + (e.optDouble("areaM2", 0) > 0 ? String.format(Locale.US, " · %.0f m²", e.optDouble("areaM2")) : "") + (e.optString("prop").length() > 0 ? " · " + e.optString("prop") : "");
+            }
+            new AlertDialog.Builder(IndoorActivity.this).setTitle("Verze mapy v robotu (SD karta modulu: MAROS/slam)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+                if (w == 0) saveVersion(); else versionItem(v.optJSONObject(w - 1));
+            } }).show();
+        } });
+    }
+
+    private void saveVersion() {
+        final android.widget.EditText e = new android.widget.EditText(this);
+        e.setText(p.name + " " + storeyName(storey) + " " + new java.text.SimpleDateFormat("d.M. HH.mm", Locale.US).format(new java.util.Date()));
+        new AlertDialog.Builder(this).setTitle("Název verze").setView(e).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            try {
+                savePlan();
+                JSONObject x = new JSONObject().put("propId", p.id).put("propName", p.name).put("storey", storey);
+                if (plan != null) x.put("plan", plan.toJson());
+                if (p.slamSet) x.put("binding", new JSONObject().put("ox", p.slamOx).put("oy", p.slamOy).put("rot", p.slamRot).put("storey", p.slamStorey));
+                api.postJson("/api/slam/version?save=" + java.net.URLEncoder.encode(e.getText().toString(), "UTF-8"), x.toString(), new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                    if (err != null) toast("Uložení verze: " + err); else toast("Uloženo jako „" + o.optString("saved") + "“ (MAROS/slam na SD kartě modulu, i PNG a PGM/YAML pro ROS)");
+                } });
+            } catch (Exception ex) { toast(String.valueOf(ex)); }
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private void versionItem(final JSONObject v) {
+        final String name = v.optString("name");
+        String[] it = { "Načíst a pokračovat", "Stáhnout do tohoto telefonu (Stažené/MAROS/slam)", "Smazat" };
+        new AlertDialog.Builder(this).setTitle(name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) loadVersion(name);
+            else if (w == 1) downloadVersion(v);
+            else Ui.confirm(IndoorActivity.this, "Smazat verzi " + name + "?", "Smaže se ze SD karty modulu.", new Runnable() { public void run() {
+                Map<String, String> q = new LinkedHashMap<String, String>(); q.put("delete", name);
+                api.post("/api/slam/version", q, new RemoteApi.Result() { public void done(JSONObject o, String err) { toast(err != null ? "Smazání: " + err : "Verze smazána"); } });
+            } });
+        } }).show();
+    }
+
+    private void loadVersion(final String name) {
+        Map<String, String> q = new LinkedHashMap<String, String>(); q.put("load", name);
+        api.post("/api/slam/version", q, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            if (err != null) { toast("Načtení verze: " + err); return; }
+            JSONObject ld = o.optJSONObject("loaded"), x = ld == null ? null : ld.optJSONObject("extra");
+            String msg = "Načteno „" + name + "“ (" + (ld == null ? 0 : ld.optInt("keys")) + " klíčů).";
+            if (x != null && p.id.equals(x.optString("propId"))) {
+                try {
+                    JSONObject b = x.optJSONObject("binding");
+                    if (b != null) { p.slamOx = b.optDouble("ox"); p.slamOy = b.optDouble("oy"); p.slamRot = b.optDouble("rot"); p.slamStorey = b.optInt("storey"); p.slamSet = true; PropertyActivity.store(IndoorActivity.this).save(p); }
+                    if (x.has("plan")) {
+                        savePlan();
+                        storey = x.optInt("storey", storey);
+                        plan = IndoorPlan.fromJson(x.getJSONObject("plan"));
+                        dirty = true; savePlan(); undo.clear(); view.mapBmp = null; view.fit = true;
+                        msg += " Připravená mapa a trasy obnoveny.";
+                    }
+                } catch (Exception e) { msg += " Plán se nepodařilo obnovit: " + e.getMessage(); }
+            } else if (x != null) msg += " Verze patří k nemovitosti " + x.optString("propName") + ".";
+            toast(msg + " Teď ukaž, kde robot stojí.");
+            pngSeq = -1; keysN = -2;
+            findMenu();
+        } });
+    }
+
+    private void downloadVersion(JSONObject v) {
+        String path = v.optString("path"), name = v.optString("name");
+        if (path.length() == 0) { toast("Modul neposlal cestu ke složce"); return; }
+        try {
+            android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            for (String f : new String[] { "session.json", "map.png", "map.pgm", "map.yaml" }) {
+                android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(android.net.Uri.parse(url + "/dl?path=" + java.net.URLEncoder.encode(path + "/" + f, "UTF-8")));
+                r.setTitle("MAROS mapa " + name + " " + f);
+                r.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "MAROS/slam/" + name.replace('/', '_') + "/" + f);
+                dm.enqueue(r);
+            }
+            toast("Stahuji do Stažené/MAROS/slam/" + name);
+        } catch (Exception e) { toast("Stažení: " + e.getMessage()); }
+    }
+
     // ------------------------------------------------------------ stav z modulu
 
     private final Runnable poll = new Runnable() { public void run() {
@@ -456,7 +627,7 @@ public class IndoorActivity extends Activity {
         pollBusy = true;
         api.getFrom(url, "/api/slam", 2500, new RemoteApi.Result() { public void done(JSONObject o, String err) {
             pollBusy = false;
-            if (o != null) { slam = o; nav = o.optJSONObject("nav"); slamAt = SystemClock.uptimeMillis(); maybePng(); }
+            if (o != null) { slam = o; nav = o.optJSONObject("nav"); slamAt = SystemClock.uptimeMillis(); maybePng(); maybeKeys(); }
             updateStatus();
             view.invalidate();
         } });
@@ -467,6 +638,13 @@ public class IndoorActivity extends Activity {
             chassisHdg = ch != null && ch.optLong("ageMs", 9999) < 3000 ? HeadingCal.chassisHdg(ch) : Double.NaN;
         } });
     } };
+
+    private void maybeKeys() {
+        int n = slam.optInt("keys", 0);
+        if (n == keysN && SystemClock.uptimeMillis() - keysAt < 15000) return;
+        keysN = n; keysAt = SystemClock.uptimeMillis();
+        api.getFrom(url, "/api/slam/keys", 4000, new RemoteApi.Result() { public void done(JSONObject o, String err) { if (o != null) { keys = o.optJSONArray("keys"); view.invalidate(); } } });
+    }
 
     private void maybePng() {
         if (slam == null || pngBusy) return;
@@ -510,7 +688,10 @@ public class IndoorActivity extends Activity {
                 b.append(" · ").append("auto".equals(km) ? "klíče auto" : "manual".equals(km) ? "klíče ručně" : "průběžně");
                 if (!"cont".equals(km)) b.append(" (").append(slam.optInt("keys")).append(slam.optBoolean("keyPending") ? ", čeká na klíč" : "").append(")");
             }
-            if (pr != null) b.append(pr.optBoolean("localized") ? " · poloha nalezena" : pr.optBoolean("ambiguous") ? " · poloha nejednoznačná – nastav směr startu" : " · hledám polohu…");
+            JSONObject se = slam.optJSONObject("search");
+            if (se != null) b.append(" · ").append(slam.optString("headingSrc").split(" · ")[0]);
+            else if (slam.has("localized")) b.append(" · poloha nalezena");
+            if (slam.optString("version").length() > 0) b.append(" · verze ").append(slam.optString("version"));
             b.append(String.format(Locale.US, " · shoda %.2f", slam.optDouble("score")));
             if (!slam.optBoolean("running", true)) b.append(" · SLAM pozastaven");
             if (nav != null) {
@@ -636,7 +817,9 @@ public class IndoorActivity extends Activity {
                 }
                 tx.setColor(Color.WHITE); tx.setTextSize(11 * d); c.drawText("START", sx + 13 * d, sy - 10 * d, tx);
             }
+            keysDraw(c);
             robot(c);
+            ghost(c);
             // nahled tahu
             if (drag && (tool == T_WALL || tool == T_FENCE || tool == T_START)) {
                 pt.setStyle(Paint.Style.STROKE); pt.setStrokeWidth(2 * d);
@@ -721,12 +904,24 @@ public class IndoorActivity extends Activity {
                 multi = false; drag = false; lx = x; ly = y; dx0 = x; dy0 = y;
                 ax = bx = mx(x); ay = by = my(y);
                 if (tool == T_FREE) { pushUndo(); brush(ax, ay); }
+                if (tool == T_POSE) {
+                    if (Double.isNaN(gx)) startGhost();
+                    if (!Double.isNaN(gx)) {
+                        double[] gm = fromRobot(gx, gy);
+                        ghostMove = Math.hypot(X(gm[0]) - x, Y(gm[1]) - y) < 40 * d;
+                        if (!ghostMove) ghostRot(x, y);
+                    }
+                }
                 return true;
             }
             if (multi) { if (a == MotionEvent.ACTION_UP) multi = false; return true; }
             if (a == MotionEvent.ACTION_MOVE) {
                 if (Math.hypot(x - dx0, y - dy0) > 8 * d) drag = true;
-                if (tool == T_PAN || tool == T_ROUTE || tool == T_GOTO) { ox += x - lx; oy += y - ly; }
+                if (tool == T_PAN || tool == T_ROUTE || tool == T_GOTO || tool == T_FIND || tool == T_KEYS) { ox += x - lx; oy += y - ly; }
+                else if (tool == T_POSE && !Double.isNaN(gx)) {
+                    if (ghostMove) { double[] a0 = toRobot(mx(lx), my(ly)), a1 = toRobot(mx(x), my(y)); gx += a1[0] - a0[0]; gy += a1[1] - a0[1]; }
+                    else ghostRot(x, y);
+                }
                 else if (tool == T_FREE) { plan.map.line(bx, by, mx(x), my(y), 0.30, NavMap.FREE, -1); changed(true); }
                 bx = mx(x); by = my(y); lx = x; ly = y;
                 invalidate();
@@ -760,6 +955,21 @@ public class IndoorActivity extends Activity {
                     case T_GOTO:
                         if (tap) gotoModel(ax, ay);
                         break;
+                    case T_FIND:
+                        if (tap) findAt(ax, ay);
+                        break;
+                    case T_KEYS:
+                        if (tap && keys != null && p.slamSet) {
+                            int bi = -1; double bd = 1e9;
+                            for (int i = 0; i < keys.length(); i++) {
+                                JSONArray k = keys.optJSONArray(i);
+                                double[] m = fromRobot(k.optDouble(1), k.optDouble(2));
+                                double dd = Math.hypot(X(m[0]) - x, Y(m[1]) - y);
+                                if (dd < bd) { bd = dd; bi = i; }
+                            }
+                            if (bi >= 0 && bd < 28 * d) keyTap(keys.optJSONArray(bi).optInt(0), keys.optJSONArray(bi).optDouble(4));
+                        }
+                        break;
                     default: break;
                 }
                 drag = false;
@@ -768,7 +978,101 @@ public class IndoorActivity extends Activity {
             return true;
         }
 
+        boolean ghostMove;
+
+        /** Otoceni ducha tak, aby predek miril k prstu. */
+        void ghostRot(float x, float y) {
+            double[] gm = fromRobot(gx, gy);
+            double az = Math.toDegrees(Math.atan2(mx(x) - gm[0], my(y) - gm[1]));           // azimut v modelu
+            gth = HeadingCal.wrap360(az + robotRot());
+        }
+
+        /** Duch robota + sken prepocitany do jeho polohy (pro rucni srovnani se stenami). */
+        void ghost(Canvas c) {
+            if (tool != T_POSE || Double.isNaN(gx) || !p.slamSet) return;
+            JSONObject ps = slam == null ? null : slam.optJSONObject("pose");
+            JSONArray sn = slam == null ? null : slam.optJSONArray("scan");
+            if (ps != null && sn != null) {
+                double rx = ps.optDouble("x"), ry = ps.optDouble("y"), rt = Math.toRadians(ps.optDouble("th")), nt = Math.toRadians(gth);
+                double s0 = Math.sin(rt), c0 = Math.cos(rt), s1 = Math.sin(nt), c1 = Math.cos(nt);
+                pt.setStyle(Paint.Style.FILL); pt.setColor(0xFFFF1744);
+                for (int i = 0; i < sn.length(); i++) {
+                    JSONArray q = sn.optJSONArray(i);
+                    double dx = q.optDouble(0) - rx, dy = q.optDouble(1) - ry;
+                    double f = dx * s0 + dy * c0, r = dx * c0 - dy * s0;                     // vpred, vpravo
+                    double[] m = fromRobot(gx + f * s1 + r * c1, gy + f * c1 - r * s1);
+                    c.drawCircle(X(m[0]), Y(m[1]), 2.4f * d, pt);
+                }
+            }
+            double[] gm = fromRobot(gx, gy);
+            double az = Math.toRadians(gth - robotRot());
+            float x = X(gm[0]), y = Y(gm[1]), L = 18 * d;
+            pt.setStyle(Paint.Style.STROKE); pt.setStrokeWidth(2 * d); pt.setColor(0xFFE040FB);
+            c.drawCircle(x, y, 40 * d, pt);
+            Path tri = new Path();
+            tri.moveTo(x + (float) Math.sin(az) * L, y - (float) Math.cos(az) * L);
+            tri.lineTo(x + (float) Math.sin(az + 2.5) * L * 0.6f, y - (float) Math.cos(az + 2.5) * L * 0.6f);
+            tri.lineTo(x + (float) Math.sin(az - 2.5) * L * 0.6f, y - (float) Math.cos(az - 2.5) * L * 0.6f);
+            tri.close();
+            pt.setStyle(Paint.Style.FILL); c.drawPath(tri, pt);
+        }
+
+        /** Klice skenu jako ctverecky (barva podle shody). */
+        void keysDraw(Canvas c) {
+            if (keys == null || !p.slamSet || !showSlam()) return;
+            for (int i = 0; i < keys.length(); i++) {
+                JSONArray k = keys.optJSONArray(i);
+                double[] m = fromRobot(k.optDouble(1), k.optDouble(2));
+                double sc2 = k.optDouble(4);
+                pt.setStyle(Paint.Style.FILL); pt.setColor(sc2 > 0.7 ? 0xFF66BB6A : sc2 > 0.5 ? 0xFFFFCA28 : 0xFFFF7043);
+                float r = (tool == T_KEYS ? 6 : 3.5f) * d;
+                c.drawRect(X(m[0]) - r, Y(m[1]) - r, X(m[0]) + r, Y(m[1]) + r, pt);
+                if (tool == T_KEYS) { tx.setColor(Color.WHITE); tx.setTextSize(9 * d); c.drawText("#" + k.optInt(0), X(m[0]) + r + 2 * d, Y(m[1]) + 3 * d, tx); }
+            }
+        }
+
         void brush(double x, double y) { plan.map.disc(x, y, 0.15, NavMap.FREE, -1); changed(true); }
+    }
+
+    /** Rucni rizeni podvozku (joystick): povel 10x za s, po pusteni stop; autonomie se rucnim rizenim ukonci. */
+    final class JoyView extends View {
+        final Paint pj = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float jx, jy;
+        boolean held;
+        final Runnable send = new Runnable() { public void run() {
+            if (!held) return;
+            api.drive(jx * 0.7f, jy * 0.7f);
+            h.postDelayed(this, 100);
+        } };
+
+        JoyView(Context c) { super(c); }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, R = Math.min(cx, cy) - 4 * d;
+            pj.setStyle(Paint.Style.FILL); pj.setColor(0x88263340); c.drawCircle(cx, cy, R, pj);
+            pj.setStyle(Paint.Style.STROKE); pj.setStrokeWidth(2 * d); pj.setColor(0xAAB0BEC5); c.drawCircle(cx, cy, R, pj);
+            pj.setStyle(Paint.Style.FILL); pj.setColor(held ? 0xFFE65100 : 0xCC90A4AE);
+            c.drawCircle(cx + jx * R * 0.8f, cy - jy * R * 0.8f, R * 0.28f, pj);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, R = Math.min(cx, cy) * 0.8f;
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                held = false; jx = jy = 0; h.removeCallbacks(send);
+                api.drive(0, 0); h.postDelayed(new Runnable() { public void run() { api.drive(0, 0); } }, 150);
+                invalidate();
+                return true;
+            }
+            jx = Math.max(-1, Math.min(1, (e.getX() - cx) / R)); jy = Math.max(-1, Math.min(1, (cy - e.getY()) / R));
+            if (Math.abs(jx) < 0.08f) jx = 0;
+            if (Math.abs(jy) < 0.08f) jy = 0;
+            if (!held) { held = true; h.post(send); }
+            invalidate();
+            return true;
+        }
     }
 
     /** Start do stredu mistnosti (IFC), jinak do klepnuteho mista; smer zustava (nebo z kompasu). */

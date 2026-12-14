@@ -57,6 +57,12 @@ public class SlamCore {
     public boolean initAmbig;                             // nalezena mista jsou podobna (soumerna mistnost)
     public int initTries;
     public double initHalf = 180;                         // pul-rozsah hledani kurzu pri startu [st] (znamy smer startu: 30)
+    public double initRange = 0.6;
+    public double initMin = 0.55;                         // start: nejmensi shoda (spatna mistnost casto da 0,4-0,5)                        // pul-rozsah hledani polohy pri startu [m]
+    public boolean regionSearch;                          // hledani robota v mistnosti / cele mape
+    public double[] searchPoly;                           // mnohouhelnik mistnosti v m SLAM, null = cela znama mapa
+    public int regionTries;
+    public double regionScore;
     public static final class Key { public int id; public double x, y, th, score; public float[] fx, fy; }
     public final List<Key> keys = new ArrayList<Key>();
     private int keySeq;
@@ -152,9 +158,24 @@ public class SlamCore {
     /** Zadana poloha (start ve stredu mistnosti). search = najit kurz (360 st) a upresnit polohu podle pripravene mapy. */
     public void setPose(double x, double y, double th, boolean search) { setPose(x, y, th, search, 180); }
 
+    /** Rucni synchronizace polohy: robot je priblizne tady (half st, range m), dopresni se podle mapy. */
+    public void setPose(double x, double y, double th, boolean search, double halfRange, double range) {
+        setPose(x, y, th, search, halfRange);
+        initRange = Math.max(0.1, Math.min(1.5, range));
+        if (search) initSearch = true;                     // i bez pripravene mapy (naucena mapa)
+    }
+
+    /** Najit robota v mistnosti (mnohouhelnik v m SLAM) nebo v cele znamé mape (null): vsechny kurzy, volna mista. */
+    public void findIn(double[] poly) {
+        searchPoly = poly; regionSearch = true; regionTries = 0; initSearch = true; initAmbig = false;
+        first = false; lost = 0; vx = vy = vth = 0;
+    }
+
     /** halfRange: jak presne je zadany kurz (180 = neznamy, 30 = z kompasu podvozku / zadany smer). */
     public void setPose(double x, double y, double th, boolean search, double halfRange) {
-        initHalf = Math.max(10, Math.min(180, halfRange));
+        initHalf = Math.max(3, Math.min(180, halfRange));
+        initRange = 0.6;
+        regionSearch = false;
         initAmbig = false;
         px = x; py = y; pth = wrap(th);
         vx = vy = vth = 0;
@@ -207,6 +228,44 @@ public class SlamCore {
         mapSeq++;
     }
 
+    /** Klic jako text: "id,x,y,th,shoda|fx,fy,fx,fy…" (body v mm v souradnicich robota). */
+    public static String keyString(Key k) {
+        StringBuilder b = new StringBuilder(k.fx.length * 10 + 40);
+        b.append(k.id).append(',').append(Math.round(k.x * 1000) / 1000.0).append(',').append(Math.round(k.y * 1000) / 1000.0).append(',')
+                .append(Math.round(k.th * 100) / 100.0).append(',').append(Math.round(k.score * 1000) / 1000.0).append('|');
+        for (int i = 0; i < k.fx.length; i++) { if (i > 0) b.append(','); b.append(Math.round(k.fx[i] * 1000)).append(',').append(Math.round(k.fy[i] * 1000)); }
+        return b.toString();
+    }
+
+    public static Key parseKey(String s) {
+        int bar = s.indexOf('|');
+        String[] h = s.substring(0, bar).split(",");
+        Key k = new Key();
+        k.id = Integer.parseInt(h[0]); k.x = Double.parseDouble(h[1]); k.y = Double.parseDouble(h[2]); k.th = Double.parseDouble(h[3]); k.score = Double.parseDouble(h[4]);
+        String body = s.substring(bar + 1);
+        String[] v = body.length() == 0 ? new String[0] : body.split(",");
+        int n = v.length / 2;
+        k.fx = new float[n]; k.fy = new float[n];
+        for (int i = 0; i < n; i++) { k.fx[i] = Integer.parseInt(v[i * 2]) / 1000f; k.fy[i] = Integer.parseInt(v[i * 2 + 1]) / 1000f; }
+        return k;
+    }
+
+    /** Obnovi klice (nacteni verze mapy) a mapu z nich; grid = naucena mapa ulozena vedle (prubezne mapovani bez klicu). */
+    public void restore(List<Key> ks, NavMap grid) {
+        keys.clear(); keys.addAll(ks);
+        keySeq = 0; for (Key k : ks) keySeq = Math.max(keySeq, k.id);
+        rebuild();
+        if (grid != null) for (int j = 0; j < grid.h; j++) for (int i = 0; i < grid.w; i++) {
+            byte v = grid.c[j * grid.w + i];
+            if (v != NavMap.WALL && v != NavMap.FREE) continue;
+            int gx = cell(grid.cx(i)), gy = cell(grid.cy(j));
+            if (gx < 1 || gy < 1 || gx >= N - 1 || gy >= N - 1 || lo[gy * N + gx] != 0) continue;
+            lo[gy * N + gx] = (short) (v == NavMap.WALL ? 300 : -150);
+            grow(gx, gy);
+        }
+        mapSeq++;
+    }
+
     private void addKey(int n, double score) {
         Key k = new Key();
         k.id = ++keySeq; k.x = px; k.y = py; k.th = pth; k.score = score;
@@ -223,6 +282,7 @@ public class SlamCore {
         int n = points(mm);
         scans++;
         if (n < 30) { rejected++; lost++; return false; }
+        if (regionSearch) return regionStep(n, compass);
         if (first && prior != null) setPose(homeX, homeY, Double.isNaN(compass) ? 0 : compass, true);
         if (first) {
             pth = Double.isNaN(compass) ? 0 : compass;
@@ -254,7 +314,7 @@ public class SlamCore {
         boolean reloc = lost >= 5;
         double thR, tR, ts, ths;
         if (initSearch) {                                   // start v pripravene mape: kurz neznamy, poloha +-0,6 m
-            ex = px; ey = py; eth = pth; prior = Double.NaN; thR = initHalf; ths = initHalf > 60 ? 3 : 2; tR = 0.6; ts = 0.10; reloc = false;
+            ex = px; ey = py; eth = pth; prior = Double.NaN; thR = initHalf; ths = initHalf > 60 ? 3 : initHalf > 15 ? 2 : 1; tR = initRange; ts = initRange > 0.3 ? 0.10 : 0.05; reloc = false;
         } else if (reloc) { thR = gyroScale != 0 ? 15 : 45; tR = 1.0; ts = 0.10; ths = 3; }
         else { thR = gyroScale != 0 ? Math.max(2, thRange * 0.4) : thRange; tR = tRange; ts = tStep; ths = gyroScale != 0 ? Math.max(0.5, thStep / 2) : thStep; }
         predX = ex; predY = ey; predTh = eth; gyroPrior = gyro && gyroScale != 0 && !reloc;
@@ -264,7 +324,11 @@ public class SlamCore {
         double score = best[3];
         lastScore = score;
         boolean young = accepted < 5 && this.prior == null;          // s pripravenou mapou se nic neprijima "na duveru"
-        boolean ok = score >= acceptMin * (reloc || initSearch ? 1.15 : 1) || young;
+        boolean ok = score >= (initSearch ? Math.max(acceptMin * 1.15, initMin) : acceptMin * (reloc ? 1.15 : 1)) || young;
+        if (initSearch && ok) {                            // kontrola proti mape: spatna mistnost podobneho tvaru
+            lastCheck = check(n, best[0], best[1], best[2]);
+            if (lastCheck[0] < checkIn || lastCheck[1] > checkViol) ok = false;
+        }
         if (initSearch && ok) {                            // nejednoznacnost (soumerne mistnosti): druhe nejlepsi misto jinde
             double alt = altBest(n, ex, ey, eth, thR, ths, tR, ts, best[0], best[1], best[2]);
             initAmbig = alt > score * 0.93;
@@ -273,7 +337,7 @@ public class SlamCore {
         }
         if (initSearch) {
             if (ok) { initSearch = false; vx = vy = vth = 0; px = best[0]; py = best[1]; pth = wrap(best[2]); }
-            else { initTries++; rejected++; lost++; setPts(n); headingInfo = initAmbig ? "poloha nejednoznačná (podobná místa) – zadej směr startu nebo popojeď" : "hledám polohu v připravené mapě (" + initTries + ")"; return false; }
+            else { initTries++; rejected++; lost++; setPts(n); headingInfo = !initAmbig && score >= Math.max(acceptMin * 1.15, initMin) ? String.format(java.util.Locale.US, "u startu robot není (sedí jen %.0f %% bodů, %.0f %% paprsků skrz zeď) – vyber místnost, kde stojí", lastCheck[0] * 100, lastCheck[1] * 100) : initAmbig ? "poloha nejednoznačná (podobná místa) – zadej směr startu nebo popojeď" : "hledám polohu v připravené mapě (" + initTries + ")"; return false; }
         }
         if (ok) {
             double ox = px, oy = py, oth = pth;
@@ -312,15 +376,17 @@ public class SlamCore {
             // --- zapis do mapy: dobra shoda a ne pri rychlem otaceni
             boolean fast = gyro && gyroScale != 0 && Math.abs(rate * gyroScale) > fastTurn;
             boolean good = score >= Math.max(acceptMin, avgScore * goodFactor);       // do mapy jen skeny se shodou blizko prumeru
-            if (mapMode != LOC && !fast && (good || young)) {
+            if ((mapMode != LOC || keyReq) && !fast && (good || young)) {
                 double mv = Math.hypot(px - insX, py - insY), tn = Math.abs(angDiff(pth, insTh));
                 boolean doIns;
-                if (keyMode == KEY_MANUAL) doIns = keyReq || keys.isEmpty() && this.prior == null;
+                if (keyReq) doIns = true;                                  // jednorazovy sken na pokyn (i pri lokalizaci)
+                else if (mapMode == LOC) doIns = false;
+                else if (keyMode == KEY_MANUAL) doIns = keys.isEmpty() && this.prior == null;
                 else if (keyMode == KEY_AUTO) doIns = mv > keyMove || tn > keyTurn || keys.isEmpty();
                 else doIns = mv > insMove || tn > insTurn || accepted % 10 == 0;
                 if (doIns) {
                     insert(n, px, py, pth);
-                    if (keyMode != KEY_CONT) { addKey(n, score); keyReq = false; }
+                    if (keyMode != KEY_CONT || keyReq) { addKey(n, score); keyReq = false; }
                 }
             }
             float[] last = traj.get(traj.size() - 1);
@@ -367,7 +433,143 @@ public class SlamCore {
         lastPts = pts;
     }
 
+    // ------------------------------------------------------------ hledani robota v mistnosti / cele mape
+
+    /**
+     * Globalni hledani: kandidati = volna mista (pripravena mapa nebo naucena) v mistnosti / mape po kroku 0,15-0,3 m,
+     * kurzy po 5-6 st; 10 nejlepsich se dopresni, vyhraje nejlepsi, kdyz neni jine podobne dobre misto (nejednoznacnost).
+     */
+    private boolean regionStep(int n, double compass) {
+        double[] bb;
+        if (searchPoly != null && searchPoly.length >= 6) {
+            bb = new double[] { 1e9, 1e9, -1e9, -1e9 };
+            for (int i = 0; i + 1 < searchPoly.length; i += 2) { bb[0] = Math.min(bb[0], searchPoly[i]); bb[1] = Math.min(bb[1], searchPoly[i + 1]); bb[2] = Math.max(bb[2], searchPoly[i]); bb[3] = Math.max(bb[3], searchPoly[i + 1]); }
+        } else bb = boundsM();
+        regionTries++;
+        rejected++; lost++;
+        if (bb == null) { headingInfo = "není mapa, ve které hledat"; setPts(n); return false; }
+        double maxR = 0;
+        for (int i = 0; i < n; i++) maxR = Math.max(maxR, Math.hypot(fx[i], fy[i]));
+        maxR = Math.min(maxR, 9);
+        buildFieldRect(bb[0] - maxR - 0.3, bb[1] - maxR - 0.3, bb[2] + maxR + 0.3, bb[3] + maxR + 0.3);
+        double area = (bb[2] - bb[0]) * (bb[3] - bb[1]);
+        double step = Math.max(0.15, Math.sqrt(area / 1500)), as = area > 40 ? 6 : 5;
+        int stride = Math.max(1, n / 60);
+        gyroPrior = false;
+        final int K = 10;
+        double[][] top = new double[K][];
+        for (double y = bb[1] + step / 2; y < bb[3]; y += step)
+            for (double x = bb[0] + step / 2; x < bb[2]; x += step) {
+                if (searchPoly != null && searchPoly.length >= 6 && !NavMap.inPoly(searchPoly, x, y)) continue;
+                if (!freeAt(x, y)) continue;
+                for (double th = 0; th < 360; th += as) {
+                    double sc = score(n, x, y, th, stride);
+                    // nejhorsi z top K nahradit (a nedrzet dva temer stejne kandidaty)
+                    int worst = -1, near = -1;
+                    for (int k = 0; k < K; k++) {
+                        if (top[k] == null) { if (worst < 0 || top[worst] != null) worst = k; continue; }
+                        if (Math.hypot(top[k][0] - x, top[k][1] - y) < 0.35 && Math.abs(angDiff(top[k][2], th)) < 15) near = k;
+                        if (worst < 0 || top[worst] != null && top[k][3] < top[worst][3]) worst = k;
+                    }
+                    if (near >= 0) { if (sc > top[near][3]) top[near] = new double[] { x, y, th, sc }; continue; }
+                    if (top[worst] == null || sc > top[worst][3]) top[worst] = new double[] { x, y, th, sc };
+                }
+            }
+        double[] best = null, second = null;
+        for (int k = 0; k < K; k++) {
+            if (top[k] == null) continue;
+            predX = top[k][0]; predY = top[k][1]; predTh = top[k][2];
+            double[] r = refine(n, top[k][0], top[k][1], top[k][2], step / 2, as / 2, Double.NaN);
+            double[] ck = check(n, r[0], r[1], r[2]);
+            r[3] = r[3] * (0.5 + 0.5 * ck[0]) * (1 - ck[1]);          // poradi: shoda x presne body x bez paprsku skrz zed
+            if (ck[0] < regionIn || ck[1] > checkViol) r[3] *= 0.5;
+            if (best == null || r[3] > best[3]) { if (best != null && far(best, r)) second = best; best = r; }
+            else if (far(best, r) && (second == null || r[3] > second[3])) second = r;
+        }
+        if (best == null) { headingInfo = "v zadané oblasti není volné místo"; setPts(n); return false; }
+        regionScore = best[3];
+        lastScore = best[3];
+        boolean amb = second != null && second[3] > best[3] * 0.93;
+        if (amb && !Double.isNaN(compass) && Math.abs(angDiff(compass, best[2])) > 35 && Math.abs(angDiff(compass, second[2])) <= 35) { double[] t = best; best = second; second = t; amb = false; }
+        else if (amb && !Double.isNaN(compass) && Math.abs(angDiff(compass, best[2])) <= 35 && Math.abs(angDiff(compass, second[2])) > 35) amb = false;
+        initAmbig = amb;
+        lastCheck = check(n, best[0], best[1], best[2]);
+        if (best[3] < acceptMin * 1.15 || amb || lastCheck[0] < regionIn || lastCheck[1] > checkViol) {
+            headingInfo = amb ? String.format(java.util.Locale.US, "robot nalezen na 2 podobných místech (shoda %.2f / %.2f) – otoč ho nebo zadej polohu ručně", best[3], second[3])
+                    : String.format(java.util.Locale.US, "robota jsem v oblasti nenašel (nejlepší shoda %.2f) – zkus jinou místnost nebo ruční polohu", best[3]);
+            setPts(n);
+            return false;
+        }
+        px = best[0]; py = best[1]; pth = wrap(best[2]);
+        regionSearch = false; initSearch = false; lost = 0; vx = vy = vth = 0; insX = 1e9;
+        rejected--; lost = 0; accepted++;
+        traj.add(new float[] { (float) px, (float) py });
+        headingInfo = String.format(java.util.Locale.US, "robot nalezen (shoda %.2f)", best[3]);
+        setPts(n);
+        return true;
+    }
+
+    private boolean wallCell(int gx, int gy) {
+        if (gx < 0 || gy < 0 || gx >= N || gy >= N) return false;
+        int o = gy * N + gx;
+        return lo[o] > 60 || prior != null && prior[o] == NavMap.WALL;
+    }
+
+    /**
+     * Kontrola nalezene polohy proti mape: {podil bodu do 0,12 m od steny, podil paprsku, ktere by prosly stenou}.
+     * Spatna mistnost podobneho tvaru ma malo presnych bodu nebo paprsky "skrz zdi".
+     */
+    public double[] check(int n, double x, double y, double th) {
+        double t = Math.toRadians(th), s = Math.sin(t), c = Math.cos(t);
+        int in = 0, viol = 0, m = 0, r = (int) Math.ceil(0.12 / res);
+        int step = Math.max(1, n / 90);
+        for (int i = 0; i < n; i += step) {
+            double wx = x + fx[i] * s + fy[i] * c, wy = y + fx[i] * c - fy[i] * s;
+            int ex = cell(wx), ey = cell(wy);
+            m++;
+            boolean near = false;
+            for (int dy = -r; dy <= r && !near; dy++) for (int dx = -r; dx <= r; dx++) if (wallCell(ex + dx, ey + dy)) { near = true; break; }
+            if (near) in++;
+            double L = Math.hypot(wx - x, wy - y);
+            int k = (int) (L / res) - 4;                                  // paprsek bez poslednich 20 cm
+            boolean hit = false;
+            for (int q = 2; q < k; q++) {
+                double f = q * res / L;
+                int gx = cell(x + (wx - x) * f), gy = cell(y + (wy - y) * f);
+                if (wallCell(gx, gy) && (prior == null || prior[gy * N + gx] == NavMap.WALL)) { hit = true; break; }
+            }
+            if (hit) viol++;
+        }
+        return m == 0 ? new double[] { 0, 1 } : new double[] { in / (double) m, viol / (double) m };
+    }
+
+    public double checkIn = 0.75, checkViol = 0.12;          // start u zadaneho bodu: aspon 75 % bodu na stene, nejvys 12 % paprsku skrz zed
+    public double regionIn = 0.60;                           // mistnost vybrana uzivatelem: staci 60 % (nabytek mimo model)
+    public double[] lastCheck = { 0, 0 };
+
+    private static boolean far(double[] a, double[] b) { return Math.hypot(a[0] - b[0], a[1] - b[1]) > 0.5 || Math.abs(angDiff(a[2], b[2])) > 25; }
+
+    /** Muze tu robot stat? (volno v pripravene nebo naucene mape, ne stena / zakaz) */
+    private boolean freeAt(double x, double y) {
+        int cx = cell(x), cy = cell(y);
+        if (cx < 1 || cy < 1 || cx >= N - 1 || cy >= N - 1) return false;
+        int o = cy * N + cx;
+        if (lo[o] > 60) return false;
+        if (prior != null) { if (prior[o] == NavMap.WALL || fence[o] != 0) return false; if (prior[o] == NavMap.FREE) return true; }
+        return lo[o] < -20;
+    }
+
     // ------------------------------------------------------------ pole pravdepodobnosti
+
+    /** Pole pravdepodobnosti pro obdelnik v m (globalni hledani). */
+    private void buildFieldRect(double x0m, double y0m, double x1m, double y1m) {
+        double cxm = (x0m + x1m) / 2, cym = (y0m + y1m) / 2;
+        fieldRect = new double[] { x0m, y0m, x1m, y1m };
+        buildField(0, cxm, cym, 0);
+        fieldRect = null;
+    }
+
+    private double[] fieldRect;
 
     private void buildField(int n, double ex, double ey, double tR) {
         double maxR = 0;
@@ -375,6 +577,7 @@ public class SlamCore {
         double half = Math.min(maxR + tR + 0.4, 14);
         int x0 = Math.max(1, cell(ex - half)), y0 = Math.max(1, cell(ey - half));
         int x1 = Math.min(N - 2, cell(ex + half)), y1 = Math.min(N - 2, cell(ey + half));
+        if (fieldRect != null) { x0 = Math.max(1, cell(fieldRect[0])); y0 = Math.max(1, cell(fieldRect[1])); x1 = Math.min(N - 2, cell(fieldRect[2])); y1 = Math.min(N - 2, cell(fieldRect[3])); }
         fx0 = x0; fy0 = y0; fw = Math.max(1, x1 - x0 + 1); fh = Math.max(1, y1 - y0 + 1);
         int m = fw * fh;
         if (field.length < m) field = new float[m];
