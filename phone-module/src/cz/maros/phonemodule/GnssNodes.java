@@ -108,10 +108,28 @@ public final class GnssNodes implements Runnable {
 
     // ------------------------------------------------------------ telemetrie
 
+    private final java.util.Map<String, JSONObject> nav = new java.util.LinkedHashMap<String, JSONObject>();
+    private long navPackets;
+
+    /** Posledni paket "nav" (strop, sektory lidaru, MTF-01P) kazdeho uzlu; "age" = ms od prijeti. */
+    public synchronized JSONArray navJson(long now) {
+        JSONArray a = new JSONArray();
+        for (JSONObject o : nav.values()) {
+            try { JSONObject c = new JSONObject(o.toString()); c.put("age", now - o.optLong("rxAt", now)); a.put(c); } catch (Exception ignored) { }
+        }
+        return a;
+    }
+
     /** Zpracuj JSON uzlu (z UDP 4216). */
     public synchronized boolean ingest(String s, String ip, long now) {
         JSONObject o;
         try { o = new JSONObject(s); } catch (Exception e) { badPackets++; return false; }
+        if ("nav".equals(o.optString("maros", ""))) {                    // rychle navigacni senzory dronu (strop, lidar, MTF) 10x za s
+            String node = o.optString("node", "?");
+            try { o.put("ip", ip != null ? ip : ""); o.put("rxAt", now); } catch (Exception ignored) { }
+            nav.put(node, o); navPackets++;
+            return true;
+        }
         if (!"gnss".equals(o.optString("maros", ""))) { badPackets++; return false; }
         String node = o.optString("node", "?"), dev = o.optString("dev", "?"), key = node + "/" + dev;
         Rx r = rx.get(key);
@@ -209,6 +227,10 @@ public final class GnssNodes implements Runnable {
             delayedAt = now + 1500;
             d = st; code = GnssAid.OP_TTFF; what = "studený start + A-GNSS (" + src[0] + ")";
             r.lastAid = now; r.aidN++;
+        } else if ("cfg".equals(op)) {          // panel Lidary a ToF: "klic=hodnota" (lidar_yaw, ceil_warn, lds_motor ...)
+            if (arg == null || !arg.matches("[a-z0-9_]{1,19}=-?[0-9]+(\\.[0-9]+)?")) return null;
+            note(r, "nastavení " + arg, now);
+            return new Out(r.ip, GnssAid.packet(GnssAid.OP_CFG, r.dev, GnssAid.ascii(arg)), "cfg");
         } else if ("imu".equals(op)) {          // panel IMU: 1 nulovani akcelerometru, 2 start / 3 konec kalibrace kompasu
             int c;
             try { c = Integer.parseInt(arg == null ? "" : arg.trim()); } catch (NumberFormatException x) { return null; }

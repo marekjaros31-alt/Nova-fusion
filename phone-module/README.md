@@ -1250,3 +1250,8 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel IMU › podvozek › „Akcel. / kompas“**: držení směru jízdy z IMU zap / vyp a **„Natočit podvozek na kurz…“** (otočí se na místě podle gyra a kompasu; kurz se zadává se severní korekcí z panelu). Na kartě podvozku je stav regulátoru (drží směr 271°, otáčí se, jede na kurz).
 - Modul: `GET /api/drive/hdg?h=kurz&p=výkon` (opakovat po < 600 ms), `POST /api/drive/hold?on=1|0`. Potřebuje firmware podvozku 24.11.207.
 
+## 1.66.0 – Lidary a ToF, ochrana dronu, zdroj lidaru pro SLAM
+- **Nový panel „Lidary“** (tlačítko vlevo i Menu): nastavení a diagnostika lidaru STL-27L a ToF na strop (Sensor Hub Drone), MTF-01P (přes řadič), lidaru LDS (LiDAR Bridge, motor, korekce dosahu), ToF podvozku a hlavy; radar sektorů a posledního skenu; výběr zdroje lidaru pro SLAM v modulu (automaticky / bridge / dron).
+- **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
+- Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
+

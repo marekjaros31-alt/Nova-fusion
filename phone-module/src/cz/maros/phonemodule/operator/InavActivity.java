@@ -75,6 +75,10 @@ public class InavActivity extends Activity implements InavLink.Listener {
     // ---- MSP RC override: rucni rizeni / autonomie
     private boolean manual;                         // paky z panelu Rizeni
     private String navMode = "";                    // pozadovany rezim autonomie ("" = zadny od telefonu)
+    private final NavGuard guard = new NavGuard();   // strop a prekazky z Sensor Hub Drone (paket "nav" 10x za s)
+    private cz.maros.phonemodule.GnssNodes navRx;
+    private android.net.wifi.WifiManager.MulticastLock navLock;
+    private boolean navBusy, presetPending;
     private int thrPwm = 1500;
     private static final String[] NAV_BOXES = { "NAV ALTHOLD", "NAV POSHOLD", "NAV RTH", "NAV WP", "GCS NAV" };
 
@@ -133,15 +137,60 @@ public class InavActivity extends Activity implements InavLink.Listener {
         showTab(prefs.getInt("tab", 0));
         String host = prefs.getString("host", "");
         if (host.length() > 0) link.start(host); else findHub(true);
+        if ("msp-sensors".equals(getIntent().getStringExtra("preset"))) { showTab(1); presetPending = true; }
     }
 
     @Override
-    protected void onResume() { super.onResume(); h.post(tick); if (tab == 3) startVideo(); }
+    protected void onResume() {
+        super.onResume(); h.post(tick); if (tab == 3) startVideo();
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            navLock = wm.createMulticastLock("maros:inav-nav"); navLock.setReferenceCounted(false); navLock.acquire();
+        } catch (Throwable ignored) { }
+        navRx = new cz.maros.phonemodule.GnssNodes(new cz.maros.phonemodule.GnssNodes.Pos() {
+            public double[] module() { return null; }
+            public double[] operator() { return null; }
+        }, null);
+        try { JSONObject off = new JSONObject(); off.put("mode", "off"); navRx.settings(off); } catch (Exception ignored) { }
+        navRx.start();
+    }
+
+    /** Paket "nav" huba: primo z Wi-Fi (UDP 4216), jinak pres modul (/api/navsens). Hub = IP spojeni MSP nebo uzel s "dron" ve jmene. */
+    private void pollNav() {
+        long now = SystemClock.uptimeMillis();
+        String host = link.host() == null ? "" : link.host();
+        JSONArray a = navRx != null ? navRx.navJson(navRx.now()) : null;
+        if (pick(a, host, now)) return;
+        if (urls.length == 0 || navBusy || now - guard.at < 300) return;
+        navBusy = true;
+        api.getFrom(urls[0], "/api/navsens", 800, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            navBusy = false;
+            if (o != null) pick(o.optJSONArray("nav"), link.host() == null ? "" : link.host(), SystemClock.uptimeMillis());
+        } });
+    }
+
+    private boolean pick(JSONArray a, String host, long now) {
+        JSONObject best = null; long bestAge = Long.MAX_VALUE;
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            boolean mine = (host.length() > 0 && host.equals(o.optString("ip"))) || o.optString("node").toLowerCase(Locale.ROOT).contains("dron");
+            long age = o.optLong("age", 99999);
+            if (mine && age < bestAge) { best = o; bestAge = age; }
+        }
+        if (best == null || bestAge > 1000) return false;
+        guard.update(best, now - bestAge);
+        return true;
+    }
+
+    private boolean guardOn() { return prefs.getBoolean("guard", true); }
 
     @Override
     protected void onPause() {
         h.removeCallbacks(tick);
         manual = false; navMode = ""; link.rc = null;       // pri odchodu z panelu nic neprepisovat (INAV vrati rizeni vysilaci)
+        if (navRx != null) navRx.stop();
+        if (navLock != null && navLock.isHeld()) navLock.release();
         if (video != null) video.stop();
         super.onPause();
     }
@@ -242,6 +291,8 @@ public class InavActivity extends Activity implements InavLink.Listener {
 
     private final Runnable tick = new Runnable() { public void run() {
         h.postDelayed(this, 100);
+        pollNav();
+        if (presetPending && link.up && settings.containsKey("gps_provider")) { presetPending = false; presetSensors(); }
         updateRc();
         updateStatus();
         if (tab == 0) telView.invalidate();
@@ -274,10 +325,17 @@ public class InavActivity extends Activity implements InavLink.Listener {
         int[] mp = st.rxMap;
         double rate = prefs.getInt("rate", 50) / 100.0;
         float rx = manual ? stickR.x : 0, ry = manual ? stickR.y : 0, yx = manual ? stickL.x : 0;
+        int thr = manual ? thrPwm : 1500;                       // autonomie: plyn na stredu = drzet vysku
+        if (guardOn()) {                                        // ochrana: strop (ToF) a prekazky (lidar) ze Sensor Hub Drone
+            boolean alt = navMode.length() > 0 || InavProto.modeActive(st, "NAV ALTHOLD");
+            float[] sv = { rx, ry };
+            thr = guard.limit(SystemClock.uptimeMillis(), sv, thr, alt, hoverPwm());
+            rx = sv[0]; ry = sv[1];
+        }
         ch[mp[0]] = (int) Math.round(1500 + rx * 500 * rate);
         ch[mp[1]] = (int) Math.round(1500 + ry * 500 * rate);
         ch[mp[2]] = (int) Math.round(1500 + yx * 500 * rate);
-        ch[mp[3]] = manual ? thrPwm : 1500;                    // autonomie: plyn na stredu = drzet vysku
+        ch[mp[3]] = thr;
         List<String> want = new ArrayList<String>();
         if (navMode.equals("ALTHOLD")) want.add("NAV ALTHOLD");
         else if (navMode.equals("POSHOLD")) { want.add("NAV POSHOLD"); want.add("NAV ALTHOLD"); }
@@ -299,6 +357,13 @@ public class InavActivity extends Activity implements InavLink.Listener {
 
     private void updateRc() { link.rc = link.up ? buildRc() : null; }
 
+    /** Plyn pro vznaseni bez ALTHOLD: nav_mc_hover_thr z rizeni (kdyz je nactene), jinak 1450. */
+    private int hoverPwm() {
+        InavProto.Setting s = settings.get("nav_mc_hover_thr");
+        int v = s != null ? (int) s.num() : 0;
+        return v >= 1100 && v <= 1900 ? v : 1450;
+    }
+
     private void updateStatus() {
         StringBuilder b = new StringBuilder();
         String host = link.host() == null ? "" : link.host();
@@ -309,6 +374,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
             b.append(overrideOn() ? " · MSP RC OVERRIDE zapnuto" : " · override vypnuto (spínač pilota)");
             if (manual) b.append(" · ŘÍDÍ TELEFON");
             if (navMode.length() > 0) b.append(" · autonomie: ").append(navMode);
+            if (guardOn() && guard.why.length() > 0 && (manual || navMode.length() > 0)) b.append(" · ").append(guard.why);
         }
         status.setText(b.toString());
         status.setTextColor(manual || navMode.length() > 0 ? 0xFFFFB74D : 0xFFCFD8DC);
@@ -403,6 +469,15 @@ public class InavActivity extends Activity implements InavLink.Listener {
                 tx(c, String.valueOf(st.rc[i]), 56 * d + bw, ry + 9 * d, 10, 0xFFCFD8DC, false);
                 ry += 15 * d;
             }
+            y += 24 * d;
+            long nw = SystemClock.uptimeMillis();
+            if (guard.fresh(nw)) {
+                int near = -1; for (int v : guard.sec) if (v > 0 && (near < 0 || v < near)) near = v;
+                tx(c, String.format(Locale.US, "SENZORY HUBU: strop %s · výška MTF %s · tok %s · lidar nejblíž %s · ochrana %s",
+                        guard.ceil > 0 ? String.format(Locale.US, "%.2f m", guard.ceil / 1000.0) : "–", guard.rf > 0 ? String.format(Locale.US, "%.2f m", guard.rf / 100.0) : "–",
+                        guard.fq >= 0 ? guard.fq + "/255" : "–", near > 0 ? String.format(Locale.US, "%.2f m", near / 1000.0) : (guard.lidar ? "volno" : "–"), guardOn() ? "zap." : "VYP."),
+                        x, y, 12, (guard.ceil > 0 && guard.ceil < guard.ceilWarn) || (near > 0 && near < guard.obstWarn) ? 0xFFFF7043 : 0xFFCFD8DC, false);
+            } else tx(c, "SENZORY HUBU: bez dat (strop, lidar, MTF – firmware 24.11.208)", x, y, 12, 0xFF607D8B, false);
             tx(c, String.format(Locale.US, "cyklus %d µs · CPU %d %% · MSP %d rámců, %d bez odpovědi", st.cycleUs, st.cpuLoad, link.txFrames, link.timeouts), x, H - 10 * d, 10, 0xFF607D8B, false);
         }
     }
@@ -420,6 +495,15 @@ public class InavActivity extends Activity implements InavLink.Listener {
         addB(r1, "Načíst", 0xFF263340, new Runnable() { public void run() { readSettings(); } });
         addB(r1, "Uložit do EEPROM", 0xFF2E7D32, new Runnable() { public void run() { if (needDisarmed("EEPROM")) link.send(InavProto.MSP_EEPROM_WRITE, null, "eeprom"); } });
         addB(r1, "GPS ze Sensor Hub Drone", 0xFF1565C0, new Runnable() { public void run() { presetGps(); } });
+        addB(r2, "Senzory MSP (GPS, MTF-01P)", 0xFF1565C0, new Runnable() { public void run() { presetSensors(); } });
+        final Button[] gb = new Button[1];
+        gb[0] = btn(guardOn() ? "Ochrana stropu/překážek: zap." : "Ochrana stropu/překážek: VYP.", 0xFF37474F, new Runnable() { public void run() {
+            boolean on = !guardOn();
+            prefs.edit().putBoolean("guard", on).commit();
+            gb[0].setText(on ? "Ochrana stropu/překážek: zap." : "Ochrana stropu/překážek: VYP.");
+            toast(on ? "Při řízení z telefonu: pod stropem nestoupá, k překážce nejede (Sensor Hub Drone)" : "Ochrana vypnutá – řídíš bez hlídání stropu a překážek");
+        } });
+        { LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1); lp.rightMargin = (int) (4 * d); r2.addView(gb[0], lp); }
         addB(r1, "Připravit MSP RC override", 0xFF1565C0, new Runnable() { public void run() { presetOverride(); } });
         addB(r2, "Kalibrace akcelerometru", 0xFF263340, new Runnable() { public void run() { if (needDisarmed("Kalibrace")) confirm("Kalibrace akcelerometru", "Dron musí stát vodorovně a v klidu.", new Runnable() { public void run() { link.send(InavProto.MSP_ACC_CALIBRATION, null, "acc"); } }); } });
         addB(r2, "Kalibrace kompasu", 0xFF263340, new Runnable() { public void run() { if (needDisarmed("Kalibrace")) confirm("Kalibrace kompasu", "Po potvrzení dronem 30 s otáčej ve všech osách, daleko od železa.", new Runnable() { public void run() { link.send(InavProto.MSP_MAG_CALIBRATION, null, "mag"); } }); } });
@@ -506,8 +590,26 @@ public class InavActivity extends Activity implements InavLink.Listener {
 
     private void presetGps() {
         if (!needDisarmed("GPS")) return;
-        confirm("GPS ze Sensor Hub Drone", "Nastaví gps_provider = UBLOX, gps_auto_baud = OFF, gps_auto_config = ON. Port GPS v záložce Ports nastav v INAV Configuratoru (115200). Pak Uložit do EEPROM a restart.", new Runnable() { public void run() {
-            setByName("gps_provider", "UBLOX"); setByName("gps_auto_baud", "OFF"); setByName("gps_auto_config", "ON");
+        new AlertDialog.Builder(this).setTitle("GPS ze Sensor Hub Drone").setItems(new String[] {
+                "Hub s lidarem STL-27L: GPS po MSP lince (gps_provider = MSP)",
+                "Hub bez lidaru: GPS port jako u-blox M10 (gps_provider = UBLOX)" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) { setByName("gps_provider", "MSP"); toast("GPS po MSP: hub ji posílá po své MSP lince (uart3_role = lidar). Ulož do EEPROM a restartuj řadič."); }
+            else confirm("GPS jako u-blox M10", "Nastaví gps_provider = UBLOX, gps_auto_baud = OFF, gps_auto_config = ON. Port GPS v záložce Ports nastav v INAV Configuratoru (115200), v hubu uart3_role = ubx. Pak Uložit do EEPROM a restart.", new Runnable() { public void run() {
+                setByName("gps_provider", "UBLOX"); setByName("gps_auto_baud", "OFF"); setByName("gps_auto_config", "ON");
+            } });
+        } }).show();
+    }
+
+    /** Sensor Hub Drone s lidarem: GPS po MSP, MTF-01P (opticky tok + dalkomer) na vlastnim UARTu s MSP. */
+    private void presetSensors() {
+        if (!needDisarmed("Senzory")) return;
+        if (!settings.containsKey("gps_provider")) { toast("Načítám nastavení řadiče…"); presetPending = true; readSettings(); return; }
+        confirm("Senzory přes MSP", "Nastaví gps_provider = MSP (GPS z RTK hubu po MSP lince), rangefinder_hardware = MSP a opflow_hardware = MSP (MTF-01P).\n\n"
+                + "V INAV Configuratoru → Ports musí mít MSP zapnuté UART k hubu i UART s MTF-01P (115200). MTF-01P nastav v MicoAssistant na protokol MSP (INAV). "
+                + "Pak Uložit do EEPROM a restart řadiče.", new Runnable() { public void run() {
+            setByName("gps_provider", "MSP");
+            if (settings.containsKey("rangefinder_hardware")) setByName("rangefinder_hardware", "MSP");
+            if (settings.containsKey("opflow_hardware")) setByName("opflow_hardware", "MSP");
         } });
     }
 
@@ -925,6 +1027,14 @@ public class InavActivity extends Activity implements InavLink.Listener {
             String ov = !link.up ? "BEZ SPOJENÍ S ŘADIČEM" : manual ? (overrideOn() ? "ŘÍDÍ TELEFON" : "PILOT: ZAPNI MSP RC OVERRIDE") : navMode.length() > 0 ? "AUTONOMIE " + navMode + (overrideOn() ? "" : " (čeká na spínač pilota)") : "ŘÍDÍ PILOT";
             tx(c, ov, cx - t.measureText(ov) / 2, H - 176 * d, 16, manual || navMode.length() > 0 ? 0xFFFFB74D : 0xFFA5D6A7);
             if (st.armed) tx(c, "ARMED", cx - 28 * d, 64 * d, 16, 0xFFEF5350);
+            long nw = SystemClock.uptimeMillis();
+            if (guard.fresh(nw)) {
+                String g = (guard.ceil > 0 ? String.format(Locale.US, "STROP %.2f m", guard.ceil / 1000.0) : "STROP –") + (guard.rf > 0 ? String.format(Locale.US, "  ZEM %.2f m", guard.rf / 100.0) : "");
+                tx(c, g, 12 * d, y + 22 * d, 14, guard.ceil > 0 && guard.ceil < guard.ceilWarn ? 0xFFEF5350 : Color.WHITE);
+                int near = -1; for (int v : guard.sec) if (v > 0 && (near < 0 || v < near)) near = v;
+                if (near > 0) tx(c, String.format(Locale.US, "PŘEKÁŽKA %.2f m", near / 1000.0), W - 150 * d, y + 22 * d, 14, near < guard.obstWarn ? 0xFFEF5350 : Color.WHITE);
+                if (guardOn() && guard.why.length() > 0 && (manual || navMode.length() > 0)) tx(c, guard.why, cx - t.measureText(guard.why) / 2, 92 * d, 15, 0xFFFF7043);
+            }
             if (video != null && video.fps == 0) { String s = "bez obrazu (Kamera…)"; tx(c, s, cx - t.measureText(s) / 2, cy - 40 * d, 13, 0xFF90A4AE); }
             stickL.invalidate(); stickR.invalidate();
         }

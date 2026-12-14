@@ -16,7 +16,7 @@ import java.util.TimeZone;
 public final class GnssAid {
     private GnssAid() { }
 
-    public static final int OP_WRITE = 1, OP_AID = 2, OP_TTFF = 3, OP_IMU = 4;   // OP_IMU: data[0] = prikaz IMU uzlu (sh_proto.h)
+    public static final int OP_WRITE = 1, OP_AID = 2, OP_TTFF = 3, OP_IMU = 4, OP_CFG = 5;   // OP_IMU: data[0] = prikaz IMU uzlu (sh_proto.h)
 
     /** Rodina cipu z textu typu (M10, M8N, LC29H-EA ...). */
     public static boolean ublox(String chip) { String c = chip == null ? "" : chip.toUpperCase(Locale.ROOT); return c.startsWith("M8") || c.startsWith("M9") || c.startsWith("M10") || c.contains("UBLOX") || c.contains("NEO") || c.contains("ZED"); }
@@ -154,7 +154,7 @@ public final class GnssAid {
         return b.toByteArray();
     }
 
-    private static byte[] ascii(String s) { try { return s.getBytes("US-ASCII"); } catch (Exception e) { return new byte[0]; } }
+    static byte[] ascii(String s) { try { return s.getBytes("US-ASCII"); } catch (Exception e) { return new byte[0]; } }
 
     /** Cas + poloha pro dany cip (poloha muze chybet – NaN – pak jen cas). */
     public static byte[] timePos(String chip, long utcMs, double lat, double lon, double alt, double acc) {

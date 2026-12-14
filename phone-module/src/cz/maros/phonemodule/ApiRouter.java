@@ -69,6 +69,7 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/nav") && !post) { res.sendJson(svc.nav.json().toString()); return; }
             if (p.equals("/api/route")) { route(req, res, post); return; }
             if (p.equals("/api/gnss/nodes")) { res.sendJson(svc.gnodes.json(svc.gnodes.now()).toString()); return; }
+            if (p.equals("/api/navsens")) { res.sendJson("{\"nav\":" + svc.gnodes.navJson(svc.gnodes.now()).toString() + "}"); return; }   // strop, lidar, MTF-01P dronu (10x za s)
             if (p.equals("/api/gnss/agnss")) { agnss(req, res, post); return; }
             if (p.equals("/api/gnss/eph")) { ephApi(req, res, post); return; }
             if (p.equals("/api/gnss/cmd")) { if (!post) { res.sendError(405, "use POST"); return; } gnssCmd(req, res); return; }
@@ -101,6 +102,13 @@ public class ApiRouter implements HttpServer.Handler {
                 svc.nav.manual();                    // rucni rizeni ma vzdy prednost pred autonomii
                 svc.udp.drive(req.qf("x", 0), req.qf("y", 0));
                 res.sendJson("{\"ok\":true}");
+                return;
+            }
+            if (p.equals("/api/lidar/source")) {    // src=auto|bridge|drone: ze ktereho lidaru bere SLAM a navigace skeny
+                String v = req.q("src", "auto");
+                svc.lidar.setPreferred("bridge".equals(v) ? 0 : "drone".equals(v) ? 1 : -1);
+                JSONObject li = svc.lidar.info();
+                res.sendJson(li != null ? li.toString() : "{\"prefer\":" + svc.lidar.preferred() + "}");
                 return;
             }
             if (p.equals("/api/drive/hdg")) {       // h=kurz [deg], p=vykon -1..1 (0 = jen natocit); opakovat po < 600 ms

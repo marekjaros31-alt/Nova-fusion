@@ -14,7 +14,9 @@ import java.net.SocketTimeoutException;
 /**
  * Prijem skenu z LiDAR Bridge (lidarbridge.yaml + lidar_wifi.h) po Wi-Fi.
  * Bridge zjisti modul z jeho beaconu (UDP 4210) a posila mu hotove otacky na UDP 4213:
- * "MLD1", seq, RPM/2, duty %, 0, pocet binu 360 (u16 LE), 360 x mm (u16 LE, 0 = bez navratu, uhel 0 = vpred, po smeru hodin).
+ * "MLD1", seq, RPM/2, duty %, zdroj, pocet binu 360 (u16 LE), 360 x mm (u16 LE, 0 = bez navratu, uhel 0 = vpred, po smeru hodin).
+ * Zdroj: 0 = LiDAR Bridge (LDS na robotu), 1 = Sensor Hub Drone (STL-27L). SLAM a navigace berou jen jeden: automaticky ten, ktery
+ * prave posila (drzi se ho, dokud 2 s neposle nic), nebo pevne zvoleny (/api/lidar/source).
  */
 public class LidarLink implements Runnable {
 
@@ -34,6 +36,17 @@ public class LidarLink implements Runnable {
     private String from = "";
     private long frames, bad;
     private float hzSmooth;
+    public static final int SRC_N = 2;
+    public static final String[] SRC_NAME = { "LiDAR Bridge (LDS)", "Sensor Hub Drone (STL-27L)" };
+    private volatile int prefer = -1;            // -1 automaticky, 0 bridge, 1 dron
+    private int active = -1;
+    private final long[] srcAt = new long[SRC_N], srcFrames = new long[SRC_N];
+    private final int[] srcRpm = new int[SRC_N];
+    private final String[] srcFrom = { "", "" };
+
+    /** -1 automaticky, 0 LiDAR Bridge, 1 Sensor Hub Drone. */
+    public void setPreferred(int src) { prefer = src < -1 || src >= SRC_N ? -1 : src; }
+    public int preferred() { return prefer; }
 
     public synchronized void start() {
         if (running) return;
@@ -55,6 +68,7 @@ public class LidarLink implements Runnable {
         meta[0] = d[4] & 0xff;            // seq
         meta[1] = (d[5] & 0xff) * 2;      // rpm
         meta[2] = d[6] & 0xff;            // duty %
+        if (meta.length > 3) meta[3] = d[7] & 0xff;   // zdroj
         for (int i = 0; i < BINS; i++) out[i] = (d[10 + i * 2] & 0xff) | ((d[11 + i * 2] & 0xff) << 8);
         return true;
     }
@@ -62,7 +76,7 @@ public class LidarLink implements Runnable {
     public void run() {
         byte[] buf = new byte[1500];
         int[] tmp = new int[BINS];
-        int[] meta = new int[3];
+        int[] meta = new int[4];
         while (running) {
             try {
                 DatagramSocket s = new DatagramSocket(null);
@@ -76,7 +90,11 @@ public class LidarLink implements Runnable {
                         s.receive(p);
                         if (!decode(p.getData(), p.getLength(), tmp, meta)) { bad++; continue; }
                         long now = SystemClock.uptimeMillis();
+                        int src = meta[3] < SRC_N ? meta[3] : 0;
                         synchronized (lock) {
+                            srcAt[src] = now; srcFrames[src]++; srcRpm[src] = meta[1];
+                            srcFrom[src] = p.getAddress() != null ? p.getAddress().getHostAddress() : "";
+                            if (!accept(src, now)) continue;
                             System.arraycopy(tmp, 0, mm, 0, BINS);
                             if (at > 0) {
                                 float hz = 1000f / Math.max(1, now - at);
@@ -93,6 +111,19 @@ public class LidarLink implements Runnable {
                 try { Thread.sleep(2000); } catch (InterruptedException ignored) { }
             }
         }
+    }
+
+    /** Bere se sken z tohoto zdroje? (pod zamkem) */
+    private boolean accept(int src, long now) {
+        int p = prefer;
+        if (p >= 0) { active = p; return src == p; }
+        if (active < 0 || active == src || now - srcAt[active] > 2000) { active = src; return true; }
+        return false;
+    }
+
+    static boolean acceptTest(int prefer, int active, int src, long activeAge) {   // pro test na PC: stejne pravidlo jako accept()
+        if (prefer >= 0) return src == prefer;
+        return active < 0 || active == src || activeAge > 2000;
     }
 
     public long counter() { synchronized (lock) { return counter; } }
@@ -113,6 +144,19 @@ public class LidarLink implements Runnable {
             o.put("hz", Math.round(hzSmooth * 10) / 10.0);
             o.put("frames", frames);
             o.put("bad", bad);
+            o.put("src", active);
+            o.put("srcName", active >= 0 ? SRC_NAME[active] : "");
+            o.put("prefer", prefer);
+            JSONArray ss = new JSONArray();
+            long now = SystemClock.uptimeMillis();
+            for (int i = 0; i < SRC_N; i++) {
+                if (srcFrames[i] == 0) continue;
+                JSONObject q = new JSONObject();
+                q.put("src", i); q.put("name", SRC_NAME[i]); q.put("from", srcFrom[i]); q.put("frames", srcFrames[i]);
+                q.put("rpm", srcRpm[i]); q.put("ageMs", now - srcAt[i]);
+                ss.put(q);
+            }
+            o.put("sources", ss);
             int valid = 0, front = 0, min = 0;
             for (int i = 0; i < BINS; i++) {
                 int v = mm[i];

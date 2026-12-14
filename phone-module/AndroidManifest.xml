@@ -108,6 +108,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
+            android:name=".operator.SensorsActivity"
+            android:label="MAROS Lidary a ToF"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
+        <activity
             android:name=".operator.PropertyActivity"
             android:label="MAROS Nemovitosti"
             android:exported="false"

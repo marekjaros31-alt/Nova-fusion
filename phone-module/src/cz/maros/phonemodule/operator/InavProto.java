@@ -305,7 +305,7 @@ public final class InavProto {
 
     /** Nastaveni, ktera panel Konfigurace ukazuje (jmena INAV 9; ktera FC nezna, se vynechaji). */
     public static final String[][] SETTINGS = {
-            { "gps_provider", "GPS: protokol (Sensor Hub Drone = UBLOX)" }, { "gps_auto_config", "GPS: automatická konfigurace" },
+            { "gps_provider", "GPS: protokol (hub s lidarem = MSP, bez lidaru = UBLOX)" }, { "gps_auto_config", "GPS: automatická konfigurace" },
             { "gps_auto_baud", "GPS: automatická rychlost (hub: OFF)" }, { "gps_sbas_mode", "GPS: SBAS" },
             { "gps_ublox_use_galileo", "GPS: Galileo" }, { "gps_min_sats", "GPS: min. družic pro navigaci" },
             { "msp_override_channels", "MSP RC override: kanály (maska)" },
@@ -316,7 +316,8 @@ public final class InavProto {
             { "max_angle_inclination_rll", "Max. náklon roll [0,1°]" }, { "max_angle_inclination_pit", "Max. náklon pitch [0,1°]" },
             { "failsafe_procedure", "Failsafe: postup" }, { "failsafe_delay", "Failsafe: zpoždění [0,1 s]" },
             { "small_angle", "Armování: max. náklon [°]" }, { "align_mag", "Kompas: natočení" }, { "mag_hardware", "Kompas: typ" },
-            { "baro_hardware", "Barometr: typ" }, { "rangefinder_hardware", "Dálkoměr: typ" },
+            { "baro_hardware", "Barometr: typ" }, { "rangefinder_hardware", "Dálkoměr: typ (MTF-01P = MSP)" },
+            { "opflow_hardware", "Optický tok: typ (MTF-01P = MSP)" }, { "opflow_scale", "Optický tok: měřítko" }, { "align_opflow", "Optický tok: natočení" },
             { "geozone_detection_distance", "Geozóny: vzdálenost detekce [cm]" }, { "nav_fw_launch_detect_time", "Launch (letadlo): detekce [ms]" },
     };
 
