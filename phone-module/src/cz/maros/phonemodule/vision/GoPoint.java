@@ -19,6 +19,7 @@ public final class GoPoint {
     public double te, tn;                 // cil ve svetovych souradnicich odometrie
     public double dist = Double.NaN, err = Double.NaN;     // vzdalenost [m] a odchylka smeru [st] (+ = cil vpravo)
     public int fixes;                     // kolikrat sledovac cil zpresnil
+    public double hdgErr, pow;            // pro podvozek s IMU: zmena kurzu [st, + vpravo] a vykon 0..1 (0 = natocit na miste)
     private double se, sn;                // start
     private long t0;
     private int lost;
@@ -71,13 +72,14 @@ public final class GoPoint {
         err = Math.toDegrees(Math.atan2(-L, F));
         if (dist < arriveM) { reached = true; stop(String.format(java.util.Locale.US, "cíl dosažen (%.2f m)", dist)); return new float[] { 0, 0 }; }
         float x, y;
+        hdgErr = err;
         if (Math.abs(err) > turnInPlaceDeg) {                     // natocit na miste
-            x = (float) (Math.signum(err) * turnPow); y = 0;
+            x = (float) (Math.signum(err) * turnPow); y = 0; pow = 0;
             state = String.format(java.util.Locale.US, "natáčím (%+.0f°), cíl %.1f m", err, dist);
         } else {
             double v = minSpeed + (maxSpeed - minSpeed) * Math.min(1, dist / 1.5);
             v *= 1 - Math.abs(err) / (turnInPlaceDeg * 2);
-            y = (float) v;
+            y = (float) v; pow = v;
             x = (float) clamp(err * steerPerDeg, -0.6, 0.6);
             state = String.format(java.util.Locale.US, "jedu: %.1f m, odchylka %+.0f°%s", dist, err, meas != null ? " · cíl vidím" : "");
         }

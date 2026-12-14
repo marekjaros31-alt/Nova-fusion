@@ -112,6 +112,9 @@ public class SlamCore {
 
     static double angDiff(double a, double b) { return ((a - b + 540) % 360) - 180; }
 
+    /** Jiny zdroj otaceni (gyro telefonu <-> IMU LiDAR Bridge): meritko a posun gyra se nauci znovu. */
+    public void resetGyroCal() { gyroScale = 0; gyroBias = 0; gS1 = gS2 = 0; gN = 0; }
+
     public void reset() {
         java.util.Arrays.fill(lo, (short) 0);
         keys.clear(); keyReq = false;

@@ -24,7 +24,9 @@ public class SlamEngine extends Thread {
     final SlamCore core = new SlamCore();
     private final int[] scan = new int[LidarLink.BINS];
     private volatile boolean alive = true, run = true, resetReq;
-    private volatile String headingMode = "auto";     // kompas: auto | chassis | module | none
+    private volatile String headingMode = "auto";     // kompas: auto | bridge | chassis | module | none
+    private double lastBridgeYaw = Double.NaN;
+    private boolean gyroFromBridge;
     private volatile boolean useGyro = true;
     private volatile double maxRate = 0;
     private long lastCounter = -1, lastProc, lastScanT;
@@ -310,7 +312,7 @@ public class SlamEngine extends Thread {
         SlamCore c = core;
         boolean ch = false;
         try {
-            if (q.containsKey("heading")) { String h = q.get("heading"); if ("auto".equals(h) || "chassis".equals(h) || "module".equals(h) || "none".equals(h)) { headingMode = h; ch = true; } }
+            if (q.containsKey("heading")) { String h = q.get("heading"); if ("auto".equals(h) || "bridge".equals(h) || "chassis".equals(h) || "module".equals(h) || "none".equals(h)) { headingMode = h; ch = true; } }
             if (q.containsKey("sharp")) { c.snap = "1".equals(q.get("sharp")) || "true".equals(q.get("sharp")); ch = true; }      // ostre steny pri opakovanych prujezdech
             if (q.containsKey("lock")) { c.priorLock = "1".equals(q.get("lock")) || "true".equals(q.get("lock")); ch = true; }     // pevne zdi z planu domu
             if (q.containsKey("fuse")) { c.fuse = "1".equals(q.get("fuse")) || "true".equals(q.get("fuse")); ch = true; }      // fuze s vizualni odometrii
@@ -390,17 +392,28 @@ public class SlamEngine extends Thread {
                 svc.lidar.copy(scan);
                 svc.sensors.touch();                        // IMU musi bezet
                 long now = android.os.SystemClock.uptimeMillis();
+                long scanAt = svc.lidar.lastAt();
                 double dt = lastScanT == 0 ? 0 : (now - lastScanT) / 1000.0;
                 lastScanT = now;
                 double yaw = useGyro ? svc.sensors.yawSum() : Double.NaN;
                 double gd = Double.isNaN(yaw) || Double.isNaN(lastYaw) ? Double.NaN : yaw - lastYaw;
                 lastYaw = yaw;
-                double comp = compass();
+                // IMU LiDAR Bridge (pevne na podvozku, kurz presne v okamziku skenu): otoceni mezi skeny a kompas maji prednost
+                double[] bi = "module".equals(headingMode) || "chassis".equals(headingMode) || "none".equals(headingMode) ? null : svc.lidar.imu();
+                boolean bridgeGyro = bi != null && useGyro;
+                if (bridgeGyro) {
+                    gd = Double.isNaN(lastBridgeYaw) ? Double.NaN : bi[1] - lastBridgeYaw;
+                    lastBridgeYaw = bi[1];
+                } else lastBridgeYaw = Double.NaN;
+                if (bridgeGyro != gyroFromBridge) { gyroFromBridge = bridgeGyro; synchronized (this) { core.resetGyroCal(); } }
+                double comp = bi != null && ((int) bi[2] & 2) != 0 ? bi[0] : compass();
+                if (bi != null) compassSrc = ((int) bi[2] & 2) != 0 ? "IMU + kompas LiDAR Bridge" : "gyro LiDAR Bridge · " + compassSrc;
                 long t0 = System.nanoTime();
                 synchronized (this) {
                     boolean wasFirst = core.first;
                     core.process(scan, comp, gd, dt, takeVo(now));
-                    poseYaw = yaw; poseT = now;
+                    poseYaw = gyroFromBridge ? Double.NaN : yaw; poseT = now;     // dopocet kurzu gyrem telefonu jen kdyz se jeho meritko ucilo
+                    poseCh = svc.udp.chassisHeadingAt(scanAt);                    // kurz podvozku v okamziku skenu (rizeni bez zpozdeni)
                     if (wasFirst && !core.first) anchor();
                     scoreHist[histN % scoreHist.length] = (float) core.lastScore;
                     double ms = (System.nanoTime() - t0) / 1e6;
@@ -443,7 +456,8 @@ public class SlamEngine extends Thread {
     private double poseYaw = Double.NaN;
     private long poseT;
     /** {x, y, kurz, shoda, prah, prijato, ztraceno, gyro v okamziku skenu, meritko gyra, posun gyra, cas skenu (uptime ms)} */
-    public synchronized double[] pose() { return new double[] { core.px, core.py, core.pth, core.lastScore, core.acceptMin, core.accepted, core.lost, poseYaw, core.gyroScale, core.gyroBias, poseT }; }
+    public synchronized double[] pose() { return new double[] { core.px, core.py, core.pth, core.lastScore, core.acceptMin, core.accepted, core.lost, poseYaw, core.gyroScale, core.gyroBias, poseT, poseCh }; }
+    private double poseCh = Double.NaN;
     public synchronized double[] boundsM() { return core.boundsM(); }
     public synchronized byte[] sample(double x0, double y0, double cs, int w, int h) { return core.sample(x0, y0, cs, w, h); }
     public int mapSeq() { return core.mapSeq; }

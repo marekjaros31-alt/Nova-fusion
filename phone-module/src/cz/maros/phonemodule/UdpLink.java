@@ -72,7 +72,7 @@ public class UdpLink implements Runnable {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         s.receive(p);
                         String m = new String(p.getData(), 0, p.getLength(), "UTF-8");
-                        if (m.indexOf("\"chassis\"") >= 0) { chassisJson = m; chassisAt = SystemClock.uptimeMillis(); }
+                        if (m.indexOf("\"chassis\"") >= 0) { chassisJson = m; chassisAt = SystemClock.uptimeMillis(); recordHdg(m, chassisAt); }
                     } catch (java.net.SocketTimeoutException ignored) { }
                 }
                 s.close();
@@ -126,10 +126,51 @@ public class UdpLink implements Runnable {
     }
 
     /** Jizda na kurz (podvozek s IMU): natocit na kurz h [deg] a jet vykonem p (-1..1, 0 = jen natocit). Plati 600 ms - opakovat. */
-    public void heading(float h, float p) {
+    public void heading(float h, float p) { heading(h, p, false); }
+
+    /** rel = kurz v souradnicich podvozku (jeho aktualni kurz + zmena): podvozek ho vede svym IMU i bez kompasu. */
+    public void heading(float h, float p, boolean rel) {
         lastDrive = SystemClock.uptimeMillis();
         driveActive = false;                  // kurz vede podvozek, ne joystick (nepřepisovat ho nulovým povelem)
-        sendControl("{\"src\":\"maros-phone\",\"cmd\":\"hdg\",\"h\":" + Math.round(h * 10) / 10.0 + ",\"p\":" + Math.round(clamp(p) * 100) / 100.0 + "}");
+        sendControl("{\"src\":\"maros-phone\",\"cmd\":\"hdg\",\"h\":" + Math.round(h * 10) / 10.0 + ",\"p\":" + Math.round(clamp(p) * 100) / 100.0 + (rel ? ",\"rel\":1" : "") + "}");
+    }
+
+    // ---- historie kurzu podvozku (2 s): kurz v okamziku skenu / snimku kamery -> zadne zpozdeni v rizeni smeru
+    private final long[] hT = new long[64]; private final float[] hH = new float[64]; private int hN;
+
+    private void recordHdg(String m, long now) {
+        if (m.indexOf("\"imu\":true") < 0) return;
+        int i = m.indexOf("\"hdg\":"); if (i < 0) return;
+        int e = i + 6; while (e < m.length() && "-+.0123456789".indexOf(m.charAt(e)) >= 0) e++;
+        try { float h = Float.parseFloat(m.substring(i + 6, e)); synchronized (hT) { hT[hN % 64] = now; hH[hN % 64] = h; hN++; } } catch (Exception ignored) { }
+    }
+
+    /** Kurz podvozku v case t (uptime ms; interpolace v historii 2 s), nebo NaN. */
+    public double chassisHeadingAt(long t) {
+        synchronized (hT) {
+            if (hN == 0 || SystemClock.uptimeMillis() - hT[(hN - 1) % 64] > 500) return Double.NaN;
+            int n = Math.min(hN, 64);
+            for (int k = 0; k < n; k++) {
+                int i = (hN - 1 - k) % 64;
+                if (hT[i] <= t) {
+                    if (k == 0) return hH[i];
+                    int j = (hN - k) % 64;                       // novejsi
+                    double f = hT[j] == hT[i] ? 0 : (t - hT[i]) / (double) (hT[j] - hT[i]);
+                    double d = ((hH[j] - hH[i] + 540) % 360) - 180;
+                    return ((hH[i] + d * f) % 360 + 360) % 360;
+                }
+            }
+            return hH[(hN - n) % 64];                            // starsi nez historie: nejstarsi znamy
+        }
+    }
+
+    /** Kurz podvozku z jeho IMU [deg], nebo NaN (podvozek neposila / IMU neplatne / starsi nez 500 ms). */
+    public double chassisHeading() {
+        try {
+            org.json.JSONObject ch = chassis();
+            if (ch == null || ch.optLong("ageMs", 9999) > 500 || !ch.optBoolean("imu", false) || !ch.has("hdg")) return Double.NaN;
+            return ch.optDouble("hdg", Double.NaN);
+        } catch (Exception e) { return Double.NaN; }
     }
 
     /** Drzeni smeru z IMU v podvozku zap / vyp (pamatuje si ho podvozek). */

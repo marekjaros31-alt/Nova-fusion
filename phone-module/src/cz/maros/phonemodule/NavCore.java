@@ -32,6 +32,9 @@ public class NavCore {
     public double followStep = 0.15, rejoinTol = 0.35, offRouteM = 0.9;
 
     // ---- parametry
+    // ---- vystup pro podvozek s vlastnim drzenim smeru (IMU): chteny kurz (souradnice SLAM) a rychlost [m/s]
+    public double hdgDes = Double.NaN, spdDes;
+    private double thStep; private boolean hdgSet;
     public double sideTol = 0.005, narrowTol = 0.07, narrowSpeed = 0.07;   // bocni rezerva [m]; uzke misto = vule < narrowTol; rychlost v nem [m/s]
     public double radius = 0.18, margin = 0.12, maxFwd = 0.35, maxTurn = 0.45, look = 0.40, stopDist = 0.35, goalTol = 0.20, unknownCost = 3;
     public boolean allowUnknown = true;
@@ -254,8 +257,9 @@ public class NavCore {
      * nObs = pocet. Vraci {x (zataceni), y (plyn)} pro podvozek (-1..1).
      */
     public float[] step(long now, MapSource map, double[] pose, boolean poseOk, float[] obsF, float[] obsR, int nObs) {
-        if (mode == IDLE) return out(0, 0);
+        if (mode == IDLE) { hdgDes = Double.NaN; return out(0, 0); }
         double px = pose[0], py = pose[1], th = pose[2];
+        thStep = th; hdgSet = false;
         calibrateFrom(now, px, py, th);
         // --- zakladni odstup (pro zobrazeni a hlidani)
         minClear = 9;
@@ -394,12 +398,18 @@ public class NavCore {
             if (best[2] < 0.15) state += " – úzký průjezd, pomalu";
         }
         cmdV = best[0]; cmdW = best[1];
+        // chteny kurz pro podvozek: primo na bod trasy, kdyz to DWA dovoli (stejny smer otaceni), jinak smer volby DWA
+        double turnDWA = best[1] * 0.8;
+        hdgDes = ((thB + (Math.signum(tBear) == Math.signum(turnDWA) || Math.abs(tBear) < 3 ? (Math.abs(tBear) <= Math.abs(turnDWA) + 6 ? tBear : turnDWA) : turnDWA)) % 360 + 360) % 360;
+        hdgSet = true;
         return out(best[1] / wCal, best[0] / vCal);
     }
 
     /** Chtene otaceni (x, podil wCal) a plyn (y, podil vCal); skutecny povel spocita control(). */
     private float[] out(double x, double y) {
         hMode = false;
+        if (!hdgSet) hdgDes = ((thStep + cl(x * wCal * 0.8, -60, 60)) % 360 + 360) % 360;    // kurz ~0,8 s dopredu z chteneho otaceni
+        spdDes = cl(y, -1, 1) * vCal; hdgSet = false;
         wDes = cl(x, -1, 1) * wCal; vDes = cl(y, -1, 1) * vCal;
         if (x == 0 && y == 0) { cmdX = cmdY = 0; rI = 0; uPrev = 0; }
         return new float[] { cmdX, cmdY };
@@ -410,6 +420,7 @@ public class NavCore {
         double t = ((heading % 360) + 360) % 360;
         if (!hMode || Math.abs(angDiff(t, hTgt)) > 2) { hSign = Math.signum(angDiff(t, th)); overshoot = 0; thF = th; hRev = 0; hLastWd = 0; hStart = 0; }
         hMode = true; hTgt = t; vDes = 0; wDes = 0;
+        hdgDes = t; spdDes = 0;
         return new float[] { cmdX, cmdY };
     }
 
@@ -687,6 +698,7 @@ public class NavCore {
         double wd = cl(angDiff(aim, th) * 3.0, -20, 20);
         state = String.format(Locale.US, "úzké místo: projíždím středem (vůle %s)", Double.isNaN(nGap) ? "?" : String.format(Locale.US, "%.0f mm", Math.max(0, (nGap - 2 * radius) * 1000)));
         cmdV = vv; cmdW = wd;
+        hdgDes = ((aim % 360) + 360) % 360; hdgSet = true;
         return out(wd / wCal, vv / vCal);
     }
 
@@ -800,6 +812,7 @@ public class NavCore {
         x0 -= 2; y0 -= 2; x1 += 2; y1 += 2;
         double cs = 0.05;                                              // 5 cm: prujezd sirky podvozku (350 mm) musi byt v mrizce videt
         while ((x1 - x0) / cs * (y1 - y0) / cs > 400000) cs *= 1.5;
+        x0 = Math.floor(x0 / cs) * cs; y0 = Math.floor(y0 / cs) * cs;      // spolecny rastr: plan pokryti i kontrola blokace vidi stejne bunky
         int w = (int) Math.ceil((x1 - x0) / cs), h = (int) Math.ceil((y1 - y0) / cs);
         byte[] g = map.sample(x0, y0, cs, w, h);
         // cerstve prekazky z LiDARu (jeste nemusi byt v mape)

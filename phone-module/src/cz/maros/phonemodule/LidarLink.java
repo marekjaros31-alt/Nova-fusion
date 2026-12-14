@@ -23,6 +23,7 @@ public class LidarLink implements Runnable {
     public static final int PORT = 4213;
     public static final int BINS = 360;
     static final int PKT_LEN = 10 + BINS * 2;
+    static final int PKT_IMU_LEN = PKT_LEN + 10;       // novy LiDAR Bridge: + IMU (kurz, spojity kurz, priznaky)
 
     private volatile boolean running;
     private Thread thread;
@@ -63,20 +64,38 @@ public class LidarLink implements Runnable {
 
     /** Rozbor paketu (staticky kvuli testu na PC). Vraci false u cizich / poskozenych dat. */
     static boolean decode(byte[] d, int n, int[] out, int[] meta) {
-        if (n != PKT_LEN || d[0] != 'M' || d[1] != 'L' || d[2] != 'D' || d[3] != '1') return false;
+        if ((n != PKT_LEN && n != PKT_IMU_LEN) || d[0] != 'M' || d[1] != 'L' || d[2] != 'D' || d[3] != '1') return false;
         if (((d[8] & 0xff) | ((d[9] & 0xff) << 8)) != BINS) return false;
         meta[0] = d[4] & 0xff;            // seq
         meta[1] = (d[5] & 0xff) * 2;      // rpm
         meta[2] = d[6] & 0xff;            // duty %
         if (meta.length > 3) meta[3] = d[7] & 0xff;   // zdroj
         for (int i = 0; i < BINS; i++) out[i] = (d[10 + i * 2] & 0xff) | ((d[11 + i * 2] & 0xff) << 8);
+        if (meta.length > 6) {                                   // IMU bridge: kurz*100, spojity kurz*100, priznaky (0 = neni)
+            if (n == PKT_IMU_LEN && d[730] == 'I' && d[731] == 'M') {
+                meta[4] = (d[732] & 0xff) | ((d[733] & 0xff) << 8);
+                meta[5] = (d[734] & 0xff) | ((d[735] & 0xff) << 8) | ((d[736] & 0xff) << 16) | ((d[737] & 0xff) << 24);
+                meta[6] = d[738] & 0xff;
+            } else meta[6] = 0;
+        }
         return true;
+    }
+
+    // IMU bridge u posledniho prijateho skenu: {kurz st, spojity kurz st, priznaky (1 platne, 2 z kompasu), cas uptime ms}
+    private double imuHdg = Double.NaN, imuYaw = Double.NaN; private int imuFlags; private long imuAt;
+
+    /** IMU LiDAR Bridge pro posledni sken (lidar je pevne na podvozku): {kurz, spojity kurz, priznaky} nebo null. */
+    public double[] imu() {
+        synchronized (lock) {
+            if (imuFlags == 0 || SystemClock.uptimeMillis() - imuAt > 1500) return null;
+            return new double[] { imuHdg, imuYaw, imuFlags };
+        }
     }
 
     public void run() {
         byte[] buf = new byte[1500];
         int[] tmp = new int[BINS];
-        int[] meta = new int[4];
+        int[] meta = new int[7];
         while (running) {
             try {
                 DatagramSocket s = new DatagramSocket(null);
@@ -101,6 +120,7 @@ public class LidarLink implements Runnable {
                                 hzSmooth = hzSmooth == 0 ? hz : hzSmooth * 0.8f + hz * 0.2f;
                             }
                             seq = meta[0]; rpm = meta[1]; duty = meta[2];
+                            imuFlags = meta[6]; if (imuFlags != 0) { imuHdg = meta[4] / 100.0; imuYaw = meta[5] / 100.0; imuAt = now; }
                             at = now; counter++; frames++;
                             from = p.getAddress() != null ? p.getAddress().getHostAddress() : "";
                         }
@@ -127,6 +147,8 @@ public class LidarLink implements Runnable {
     }
 
     public long counter() { synchronized (lock) { return counter; } }
+    /** Cas prijeti posledniho skenu (uptime ms). */
+    public long lastAt() { synchronized (lock) { return at; } }
 
     /** Kopie posledni otacky (mm) do out; vraci pocitadlo otacek. */
     public long copy(int[] out) { synchronized (lock) { System.arraycopy(mm, 0, out, 0, BINS); return counter; } }

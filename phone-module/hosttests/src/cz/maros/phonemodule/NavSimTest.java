@@ -101,6 +101,8 @@ public class NavSimTest {
     static final class Run { double x, y, th, minClr = 9, time; boolean[] covered; }
 
     /** Jizda: 40 ms krok, planovani kazdy 3. krok (jako Navigator), podvozek 0,5 m/s a 120 st/s pri povelu 1, zpozdeni 0,1 s. */
+    static boolean CHASSIS;          // smer drzi podvozek (kurz + vykon, regulator jako chassis_heading.h), ne telefon
+
     static Run drive(NavCore c, double x, double y, double th, double maxS, double tool) {
         Run R = new Run(); R.x = x; R.y = y; R.th = th;
         if (tool > 0) R.covered = new boolean[W * H];
@@ -112,6 +114,11 @@ public class NavSimTest {
             if (k % 3 == 0) { n = scan(R.x, R.y, R.th, f, r); c.step(now, MAP, new double[] { R.x, R.y, R.th }, true, f, r, n); }
             float[] cmd = c.control(now, R.th, w);
             double vt = cmd[1] * 0.5, wt = cmd[0] * 120;
+            if (CHASSIS && !Double.isNaN(c.hdgDes) && c.mode != NavCore.IDLE) {            // podvozek: P + tlumeni z gyra, otaceni na miste nad 20 st
+                double e = ((c.hdgDes - R.th + 540) % 360) - 180, pw = c.spdDes / 0.5;
+                if (Math.abs(e) > 20 || pw == 0) { vt = 0; wt = Math.abs(e) < 3 ? 0 : Math.signum(e) * Math.min(100, Math.max(35, Math.abs(e) * 3)); }
+                else { vt = pw * 0.5; wt = Math.max(-60, Math.min(60, e * 4 - w * 0.1)); }
+            }
             v += (vt - v) * 0.4; w += (wt - w) * 0.4;                             // setrvacnost podvozku
             R.th = (R.th + w * 0.04 + 360) % 360;
             double a = Math.toRadians(R.th);
@@ -163,6 +170,16 @@ public class NavSimTest {
         check(c.xteAvg() < 0.08, String.format("drzi caru trasy: prumerna bocni odchylka %.3f m", c.xteAvg()));
         check(R.minClr > 0.15, String.format("bez kolize (nejmensi odstup %.2f m)", R.minClr));
 
+        // 1b) stejna trasa, smer drzi podvozek (kurz + vykon)
+        build();
+        CHASSIS = true;
+        NavCore cc = new NavCore(); cc.radius = 0.20; cc.margin = 0.10; cc.calibrate = false; cc.usePid = false;
+        cc.follow(rt, false);
+        R = drive(cc, 0.8, 2.6, 90, 180, 0);
+        System.out.println("  trasa (smer drzi podvozek): " + cc.state + String.format(" · %.1f s, odstup min %.2f m, odchylka prumer %.3f max %.3f m", R.time, R.minClr, cc.xteAvg(), cc.xteMax));
+        check(cc.state.equals("trasa dokončena") && cc.xteAvg() < 0.08 && R.minClr > 0.15, "trasa s rizenim kurzu podvozkem");
+        CHASSIS = false;
+
         // 2) vysavani obou mistnosti (cela mapa), nastroj 0,25 m, pasy po 0,21 m
         NavCore v = new NavCore(); v.radius = 0.17; v.margin = 0.05; v.calibrate = false; v.usePid = false; v.maxFwd = 0.5;
         Coverage cov = new Coverage(); cov.spacing = 0.21;
@@ -180,25 +197,26 @@ public class NavSimTest {
 
         // 3) sekani: zona v prave mistnosti (mnohouhelnik), pevny smer pasu 0 st, nastroj 0,30 m
         NavCore m = new NavCore(); m.radius = 0.20; m.margin = 0.05; m.calibrate = false; m.usePid = false; m.maxFwd = 0.5;
-        Coverage mc = new Coverage(); mc.spacing = 0.27; mc.angleDeg = 0; mc.zone = new double[] { 5.4, 0.3, 8.6, 0.3, 8.6, 5.0, 5.4, 5.0 };
+        Coverage mc = new Coverage(); mc.spacing = 0.24; mc.angleDeg = 0; mc.zone = new double[] { 5.4, 0.3, 8.6, 0.3, 8.6, 5.0, 5.4, 5.0 };
         cp = mc.plan(planner(m.radius), m.radius, 6.0, 3.0);
         check(cp != null, "plan sekani zony");
         m.follow(cp, false);
         R = drive(m, 6.0, 3.0, 0, 3000, 0.30);
         pc = coverage(R, m.radius, mc.zone);
         if (DBG) for (int j = (int) (5.2 / RES); j >= (int) (0.1 / RES); j -= 8) { StringBuilder b = new StringBuilder("    "); for (int i = (int) (5.2 / RES); i < (int) (8.8 / RES); i += 4) { double x = (i + 0.5) * RES, y = (j + 0.5) * RES; b.append(occ(world, x, y) ? '#' : !NavMap.inPoly(mc.zone, x, y) ? ' ' : R.covered[j * W + i] ? '.' : 'o'); } System.out.println(b); }
-        System.out.println("  sekani: " + m.state + String.format(" · %d pasu, %.0f s, pokryti zony %.1f %%, odchylka %.3f m", mc.lanes, R.time, pc * 100, m.xteAvg()));
+        System.out.println("  sekani: " + m.state + String.format(" · %d pasu, %.0f s, pokryti zony %.1f %%, odchylka %.3f m, objizdky %d, uzka %d, zotaveni %d", mc.lanes, R.time, pc * 100, m.xteAvg(), m.detours, m.narrowPassed, m.recoveries));
         check(m.state.equals("trasa dokončena") && pc > 0.90, String.format("sekani zony: pokryti %.1f %%", pc * 100));
         // 4) prujezd mezerou sirky podvozku: robot 350 mm (polomer 0,175), mezery 400 / 370 / 360 / 350 mm, start sikmo a mimo osu
         double[] gaps = { 0.40, 0.37, 0.36, 0.35 };
         for (double gap : gaps) {
             buildGap(gap);
             NavCore g = new NavCore(); g.radius = 0.175; g.margin = 0.10; g.calibrate = false; g.usePid = false;
+            CHASSIS = gap == 0.35;                                                           // nejuzsi mezeru i s rizenim kurzu podvozkem
             g.goTo(4.8, 3.0); GDBG = System.getProperty("gdbg") != null && Math.abs(gap * 1000 - Integer.parseInt(System.getProperty("gdbg"))) < 1;
             R = drive(g, 1.0, 0.9, 40, 240, 0);
             double touch = 0.175 - R.minClr;
             System.out.println(String.format("  mezera %.0f mm: %s / %s · %.0f s, nejmensi odstup od steny %.1f mm, uzkych mist projeto %d", gap * 1000, g.state, g.msg, R.time, (R.minClr - 0.175) * 1000, g.narrowPassed));
-            boolean through = R.x > 3.3;
+            boolean through = R.x > 3.3; CHASSIS = false;
             if (gap >= 0.36) check(through && "v cíli".equals(g.state) && R.minClr > 0.175 - 0.002, String.format("mezera %.0f mm projeta bez dotyku", gap * 1000));
             else check(through && R.minClr > 0.175 - 0.006, String.format("mezera %.0f mm (= průměr podvozku): projeto, dotyk nejvýš 5 mm (%.1f mm)", gap * 1000, Math.max(0, touch * 1000)));
         }

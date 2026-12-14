@@ -18,7 +18,7 @@ public final class Vision {
     public Detect.ColorModel colorModel;
     public Detect.Template tpl;
     final Detect.Tracker tracker = new Detect.Tracker();
-    int[] prevBlur; double lastE, lastN, lastH;
+    int[] prevBlur; double lastE, lastN, lastH, trackLastH = Double.NaN;
     List<Features.Kp> prevKps;
 
     boolean imageStill(List<Features.Kp> k) {
@@ -58,7 +58,12 @@ public final class Vision {
         if (motion && still) det.addAll(Detect.motion(im, prevBlur, blur, 28, Math.max(30, im.w * im.h / 500)));
         prevBlur = blur;
         lastE = vs.e; lastN = vs.n; lastH = vs.hdg;
-        if (track && tpl != null) { tpl.update(im, Math.max(16, im.w / 12)); det.add(tpl.obj()); }
+        if (track && tpl != null) {                                       // otoceni robota z odometrie posune objekt v obraze
+            float shift = 0;
+            if (odo && !Double.isNaN(trackLastH)) shift = (float) (-vs.cam.fx() * Math.tan(Math.toRadians(VSlam.wrap180(vs.hdg - trackLastH))));
+            tpl.update(im, Math.max(16, im.w / 12), shift); det.add(tpl.obj());
+        }
+        trackLastH = odo ? vs.hdg : Double.NaN;
         if (extra != null) det.addAll(extra);
         objs = tracker.update(det, vs.cam, vs.e, vs.n, vs.hdg);
         procMs = (System.nanoTime() - t0) / 1000000;

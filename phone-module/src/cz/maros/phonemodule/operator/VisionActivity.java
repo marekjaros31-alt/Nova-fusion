@@ -96,7 +96,9 @@ public class VisionActivity extends Activity {
     private volatile HttpURLConnection conn;             // proud MJPEG (stop() ho zavre, at vlakno neceka na timeout)
     // rizeni robota z obrazu
     private final GoPoint go = new GoPoint();             // vlastni jizda na bod (bez lidaroveho SLAM modulu)
-    private volatile float[] goCmd = { 0, 0 }; private volatile long goCmdAt;
+    private volatile float[] goCmd = { 0, 0 }; private volatile long goCmdAt, goFrameAt;
+    private volatile double goErr, goPow; private boolean hdgBusy, hdgUnavailable;
+    private int camLatencyMs = 250;                       // zpozdeni kamery (snimek -> telefon) pro kurz podvozku v okamziku snimku
     private boolean goWas, manualWas, armed, maxMode;
     private volatile boolean modLocalized; private volatile String navState = ""; private volatile boolean modNavGoing;
     private LinearLayout bar, ovl; private FrameLayout vFrame; private JoystickView joy;
@@ -171,6 +173,7 @@ public class VisionActivity extends Activity {
         root.addView(status);
         setContentView(root);
         if (urls.length > 0) api.setBase(urls[0]);
+        camLatencyMs = prefs.getInt("camLat", 250);
     }
 
     /** Obraz na celou obrazovku s rizenim robota (joystick, STOP, klepnuti = jet sem). */
@@ -192,6 +195,7 @@ public class VisionActivity extends Activity {
     // ------------------------------------------------------------ rizeni robota
 
     /** 10x za s: joystick ma vzdy prednost; jinak prikazy vlastni jizdy na bod (jen ze sveho snimku, jinak 0 = robot stoji). */
+    private int tick;
     private final Runnable driveTick = new Runnable() { public void run() {
         h.postDelayed(this, 100);
         if (urls.length == 0) return;
@@ -202,8 +206,22 @@ public class VisionActivity extends Activity {
         }
         if (manualWas) { manualWas = false; api.drive(0, 0); return; }
         if (go.active) {
-            float[] c = goCmd; boolean fresh = SystemClock.uptimeMillis() - goCmdAt < 450;       // bez cerstveho snimku nejet
-            api.drive(fresh ? c[0] : 0, fresh ? c[1] : 0); goWas = true;
+            float[] c = goCmd; long nowT = SystemClock.uptimeMillis(); boolean fresh = nowT - goCmdAt < 450;       // bez cerstveho snimku nejet
+            goWas = true;
+            if (!hdgUnavailable && fresh) {                    // smer drzi podvozek svym IMU: kurz podvozku v okamziku snimku + odchylka ze snimku
+                if (!hdgBusy && (tick++ % 2 == 0)) {
+                    hdgBusy = true;
+                    Map<String, String> q = new HashMap<String, String>();
+                    q.put("rel", String.format(Locale.US, "%.1f", goErr)); q.put("p", String.format(Locale.US, "%.2f", goPow));
+                    q.put("age", String.valueOf(Math.max(0, nowT - goFrameAt + camLatencyMs)));
+                    api.postFast("/api/drive/hdg", q, 1200, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                        hdgBusy = false;
+                        if (err != null && (err.contains("409") || err.contains("IMU"))) { hdgUnavailable = true; }   // podvozek bez IMU: zataceni jako drive
+                    } });
+                }
+                return;
+            }
+            api.drive(fresh ? c[0] : 0, fresh ? c[1] : 0);
         } else if (goWas) { goWas = false; api.drive(0, 0); toast(go.state); }
     } };
 
@@ -261,6 +279,14 @@ public class VisionActivity extends Activity {
 
     private String sourceUrl() {
         String s = prefs.getString("src", "");
+        if (s.startsWith("@module")) {                     // kamera aktualniho modulu (po prepnuti modulu se nepripojuje ke staremu)
+            int i = 0; try { i = Integer.parseInt(s.substring(s.indexOf(':') + 1)); } catch (Exception ignored) { }
+            if (urls.length > 0) return urls[Math.min(i, urls.length - 1)] + "/stream?fps=15";
+            s = "";
+        } else if (s.endsWith("/stream?fps=15") && urls.length > 0) {   // stara pevna adresa kamery modulu: prevest na "aktualni modul"
+            boolean known = false; for (String u : urls) if (s.startsWith(u)) known = true;
+            if (!known) { prefs.edit().putString("src", "@module:0").commit(); return urls[0] + "/stream?fps=15"; }
+        }
         if (s.length() > 0) return s;
         if (urls.length > 0) return urls[0] + "/stream?fps=15";
         List<String> esp = EspCams.known(this);
@@ -276,7 +302,7 @@ public class VisionActivity extends Activity {
         it.add("Hledat ESP32-CAM v síti…");
         it.add("Vlastní MJPEG adresa…");
         new AlertDialog.Builder(this).setTitle("Zdroj obrazu").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
-            if (w < us.size()) { prefs.edit().putString("src", us.get(w)).commit(); restart(); return; }
+            if (w < us.size()) { prefs.edit().putString("src", w < urls.length ? "@module:" + w : us.get(w)).commit(); restart(); return; }
             if (w == us.size()) {
                 toast("Hledám ESP32-CAM…");
                 EspCams.scan(VisionActivity.this, new EspCams.Done() { public void found(final List<String> ips) { h.post(new Runnable() { public void run() { toast("Nalezeno ESP32-CAM: " + ips.size()); if (!isFinishing()) sourceDialog(); } }); } });
@@ -391,6 +417,7 @@ public class VisionActivity extends Activity {
 
     private void start() {
         final String url = sourceUrl();
+        if (urls.length > 0) api.setBase(urls[0]);
         if (url.length() == 0) { srcErr = "Není zdroj obrazu – vyber Zdroj…"; return; }
         running = true;
         reader = new Thread(new Runnable() { public void run() { readLoop(url); } }, "vision-mjpeg");
@@ -471,7 +498,7 @@ public class VisionActivity extends Activity {
                     if (vision.track && tp != null && !tp.lost) meas = vision.vs.cam.ground(tp.x, tp.y, 15);
                     boolean pok = vision.odo && vision.vs.frames > 2 && vision.vs.lostFrames <= 2;
                     goCmd = go.update(at, pok, vision.vs.e, vision.vs.n, vision.vs.hdg, meas);
-                    goCmdAt = SystemClock.uptimeMillis();
+                    goCmdAt = SystemClock.uptimeMillis(); goFrameAt = at; goErr = go.hdgErr; goPow = go.pow;
                 }
                 if (fuseSend && urls.length > 0 && vision.odo) voStep();
                 final Bitmap old = shown;

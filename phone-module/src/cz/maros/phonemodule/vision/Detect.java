@@ -284,35 +284,58 @@ public final class Detect {
     }
 
     // ================================================================ sledovani vybraneho objektu (NCC)
+    /**
+     * Sledovac sablony (NCC): predpoved polohy (pohyb objektu v obraze + otoceni robota z odometrie), meritko 0,92-1,08
+     * (priblizovani k cili), pomala adaptace vzhledu, po ztrate hledani v cim dal vetsi oblasti az po cely obraz.
+     */
     public static final class Template {
         int[] t; int tw, th; public float x, y; public float score; public boolean lost;
+        public float scale = 1f; public int lostFrames;
+        float vx, vy;                                          // pohyb objektu v obraze [px / snimek]
         public Template(Img im, int cx, int cy, int size) {
             tw = th = size; t = new int[size * size]; x = cx; y = cy;
             for (int j = 0; j < size; j++) for (int i = 0; i < size; i++) t[j * size + i] = px(im, cx - size / 2 + i, cy - size / 2 + j);
         }
         static int px(Img im, int x, int y) { x = Math.max(0, Math.min(im.w - 1, x)); y = Math.max(0, Math.min(im.h - 1, y)); return im.gray[y * im.w + x]; }
-        double ncc(Img im, int cx, int cy) {
-            double st = 0, si = 0, stt = 0, sii = 0, sti = 0; int n = tw * th;
-            for (int j = 0; j < th; j += 2) for (int i = 0; i < tw; i += 2) {
-                int a = t[j * tw + i], b = px(im, cx - tw / 2 + i, cy - th / 2 + j);
-                st += a; si += b; stt += a * a; sii += b * b; sti += a * b;
+        double ncc(Img im, int cx, int cy) { return ncc(im, cx, cy, scale, 2); }
+        double ncc(Img im, int cx, int cy, float sc, int st) {
+            double s1 = 0, si = 0, stt = 0, sii = 0, sti = 0; int n = 0;
+            for (int j = 0; j < th; j += st) for (int i = 0; i < tw; i += st) {
+                int a = t[j * tw + i], b = px(im, cx + Math.round((i - tw / 2) * sc), cy + Math.round((j - th / 2) * sc));
+                s1 += a; si += b; stt += a * a; sii += b * b; sti += a * b; n++;
             }
-            n = ((th + 1) / 2) * ((tw + 1) / 2);
-            double cov = sti - st * si / n, va = stt - st * st / n, vb = sii - si * si / n;
+            double cov = sti - s1 * si / n, va = stt - s1 * s1 / n, vb = sii - si * si / n;
             return va < 1 || vb < 1 ? 0 : cov / Math.sqrt(va * vb);
         }
-        public void update(Img im, int radius) {
-            int bx = (int) x, by = (int) y; double best = -1;
-            for (int dy = -radius; dy <= radius; dy += 2) for (int dx = -radius; dx <= radius; dx += 2) { double s = ncc(im, (int) x + dx, (int) y + dy); if (s > best) { best = s; bx = (int) x + dx; by = (int) y + dy; } }
+        public void update(Img im, int radius) { update(im, radius, 0); }
+
+        /** shiftX = posun obrazu otocenim robota od minuleho snimku [px] (otoceni doprava -> objekty doleva). */
+        public void update(Img im, int radius, float shiftX) {
+            float px0 = x + vx + shiftX, py0 = y + vy;                                // predpoved
+            int r = lostFrames == 0 ? radius : lostFrames < 4 ? radius * 2 : Math.max(im.w, im.h);
+            int step = r > radius * 2 ? 4 : 2;
+            int bx = (int) px0, by = (int) py0; double best = -1; float bs = scale;
+            for (int dy = -r; dy <= r; dy += step) for (int dx = -r; dx <= r; dx += step) {
+                int cx = (int) px0 + dx, cy = (int) py0 + dy;
+                if (cx < 0 || cy < 0 || cx >= im.w || cy >= im.h) continue;
+                double s2 = ncc(im, cx, cy, scale, step > 2 ? 3 : 2); if (s2 > best) { best = s2; bx = cx; by = cy; }
+            }
             int fx = bx, fy = by;
-            for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) { double s = ncc(im, bx + dx, by + dy); if (s > best) { best = s; fx = bx + dx; fy = by + dy; } }
+            float[] scs = { scale * 0.92f, scale, scale * 1.08f };
+            for (float sc : scs) {
+                if (sc < 0.4f || sc > 3f) continue;
+                for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) { double s2 = ncc(im, bx + dx, by + dy, sc, 2); if (s2 > best + 1e-4) { best = s2; fx = bx + dx; fy = by + dy; bs = sc; } }
+            }
             score = (float) best; lost = best < 0.55;
             if (!lost) {
-                x = fx; y = fy;
-                if (best > 0.8) for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++) t[j * tw + i] = (t[j * tw + i] * 9 + px(im, fx - tw / 2 + i, fy - th / 2 + j)) / 10;   // pomala adaptace
-            }
+                vx = 0.6f * vx + 0.4f * (fx - x - shiftX); vy = 0.6f * vy + 0.4f * (fy - y);
+                vx = Math.max(-20, Math.min(20, vx)); vy = Math.max(-20, Math.min(20, vy));
+                x = fx; y = fy; scale = bs; lostFrames = 0;
+                if (best > 0.8) for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++)          // pomala adaptace vzhledu (v aktualnim meritku)
+                    t[j * tw + i] = (t[j * tw + i] * 9 + px(im, fx + Math.round((i - tw / 2) * scale), fy + Math.round((j - th / 2) * scale))) / 10;
+            } else { lostFrames++; vx *= 0.5f; vy *= 0.5f; x = Math.max(0, Math.min(im.w - 1, px0)); y = Math.max(0, Math.min(im.h - 1, py0)); }
         }
-        public Obj obj() { Obj o = new Obj(); o.kind = "track"; o.label = lost ? "Sledovaný (ztracen)" : "Sledovaný"; o.color = lost ? 0xFFEF5350 : 0xFFFFEE58; o.x0 = x - tw / 2f; o.x1 = x + tw / 2f; o.y0 = y - th / 2f; o.y1 = y + th / 2f; o.score = score; return o; }
+        public Obj obj() { Obj o = new Obj(); o.kind = "track"; o.label = lost ? "Sledovaný (ztracen)" : "Sledovaný"; o.color = lost ? 0xFFEF5350 : 0xFFFFEE58; o.x0 = x - tw * scale / 2f; o.x1 = x + tw * scale / 2f; o.y0 = y - th * scale / 2f; o.y1 = y + th * scale / 2f; o.score = score; return o; }
     }
 
     // ================================================================ ID mezi snimky a poloha ve svete

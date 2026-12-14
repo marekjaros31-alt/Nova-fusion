@@ -58,6 +58,19 @@ public class RemoteApi {
         });
     }
 
+    /** Rychly povel rizeni (vlastni vlakno jako drive, kratky timeout): zaseknuta sit nezdrzi dalsi povely. */
+    public void postFast(final String path, final Map<String, String> params, final int timeoutMs, final Result cb) {
+        final String b = base;
+        if (b.length() == 0) return;
+        driveEx.execute(new Runnable() {
+            public void run() {
+                JSONObject o = null; String err = null;
+                try { o = request(b + path + query(params), "POST", timeoutMs); } catch (Exception e) { err = e.getMessage(); }
+                deliver(cb, o, err);
+            }
+        });
+    }
+
     public void get(final String path, final Result cb) {
         final String b = base;
         if (b.length() == 0) return;

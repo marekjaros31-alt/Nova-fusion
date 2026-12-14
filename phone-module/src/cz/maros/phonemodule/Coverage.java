@@ -28,7 +28,7 @@ public final class Coverage {
     private boolean free(double x, double y) {
         int cx = p.cx(x), cy = p.cy(y);
         if (!p.in(cx, cy) || p.cat(cx, cy) != 1) return false;
-        if (p.clearance(x, y) < rr) return false;
+        if (p.clearance(x, y) - p.cs * 0.5 < rr) return false;      // vzdalenost od stredu bunky prekazky -> od jejiho okraje (skutecna stena)
         return zone == null || zone.length < 6 || NavMap.inPoly(zone, x, y);
     }
 

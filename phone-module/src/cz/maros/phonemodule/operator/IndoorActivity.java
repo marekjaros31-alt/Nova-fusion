@@ -106,9 +106,25 @@ public class IndoorActivity extends Activity {
         root.setBackgroundColor(0xFF0B1015);
         view = new MapView(this);
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        // jednoduchy rezim (vychozi): par velkych kroku; upravy planu jsou v rezimu Upravy
+        simple = new LinearLayout(this);
+        simple.setOrientation(LinearLayout.VERTICAL);
+        simple.setPadding((int) (4 * d), (int) (4 * d), (int) (4 * d), (int) (4 * d));
+        simple.addView(btn("Zpět", 0xE0263340, new Runnable() { public void run() { finish(); } }));
+        prepBtn = btn("▶ Připravit", 0xE02E7D32, new Runnable() { public void run() { prepare(); } });
+        simple.addView(prepBtn);
+        simple.addView(btn("Kde je robot", 0xE01565C0, new Runnable() { public void run() { setTool(T_FIND); toast("Klepni do místnosti, kde robot teď stojí"); } }));
+        simple.addView(btn("Úlohy…", 0xE0E65100, new Runnable() { public void run() { tasksMenu(); } }));
+        simple.addView(btn("Domů", 0xE0E65100, new Runnable() { public void run() { navCmd("home", "1", "Jedu domů na start"); } }));
+        simple.addView(btn("Ruční", 0xE0263340, new Runnable() { public void run() { joy.setVisibility(joy.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); } }));
+        Button stopB = btn("STOP", 0xE0B71C1C, new Runnable() { public void run() { navCmd("stop", "1", "Zastaveno"); } });
+        stopB.setMinHeight((int) (64 * d));
+        simple.addView(stopB);
+        simple.addView(btn("⚙ Úpravy plánu", 0xE0263340, new Runnable() { public void run() { setAdvanced(true); } }));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding((int) (4 * d), (int) (4 * d), (int) (4 * d), (int) (4 * d));
+        col.addView(btn("← Jednoduše", 0xE02E7D32, new Runnable() { public void run() { setAdvanced(false); } }));
         col.addView(btn("Zpět", 0xE0263340, new Runnable() { public void run() { finish(); } }));
         col.addView(btn("Patro…", 0xE0263340, new Runnable() { public void run() { chooseStorey(); } }));
         col.addView(btn("Řez z modelu", 0xE01565C0, new Runnable() { public void run() { sliceDialog(); } }));
@@ -137,7 +153,12 @@ public class IndoorActivity extends Activity {
         col.addView(btn("STOP", 0xE0B71C1C, new Runnable() { public void run() { navCmd("stop", "1", "Zastaveno"); } }));
         ScrollView sv = new ScrollView(this);
         sv.addView(col);
+        advCol = sv;
         root.addView(sv, new FrameLayout.LayoutParams((int) (112 * d), -1, Gravity.LEFT));
+        ScrollView ss = new ScrollView(this);
+        ss.addView(simple);
+        simpleCol = ss;
+        root.addView(ss, new FrameLayout.LayoutParams((int) (112 * d), -1, Gravity.LEFT));
         status = new TextView(this);
         status.setTextColor(0xFFE0E6EA); status.setTextSize(12); status.setBackgroundColor(0xCC0B1015);
         status.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
@@ -151,7 +172,165 @@ public class IndoorActivity extends Activity {
         root.addView(joy, jl);
         setContentView(root);
         setTool(T_PAN);
-        if (plan == null) h.postDelayed(new Runnable() { public void run() { sliceDialog(); } }, 300);
+        setAdvanced(getSharedPreferences("indoor", MODE_PRIVATE).getBoolean("adv", false));
+        if (plan == null && advanced) h.postDelayed(new Runnable() { public void run() { sliceDialog(); } }, 300);
+    }
+
+    // ------------------------------------------------------------ jednoduchy rezim
+
+    /** Stav po krocich v obycejne reci. */
+    private void simpleStatus() {
+        StringBuilder b = new StringBuilder();
+        b.append(p.name).append(" · ").append(storeyName(storey)).append('\n');
+        boolean conn = url.length() > 0 && slam != null && SystemClock.uptimeMillis() - slamAt < 5000;
+        String btnTxt = "▶ Připravit";
+        if (url.length() == 0) b.append("① Robot (modul) není připojen.");
+        else if (!conn) b.append("① Čekám na spojení s robotem…");
+        else if (plan == null || !plan.hasStart()) b.append("② Klepni „Připravit“ – pak klepni do místnosti, kde robot stojí.");
+        else if (!slam.has("prior")) b.append("② Klepni „Připravit“ – plán se nahraje do robota.");
+        else if (!localized()) { b.append("③ Robot hledá svou polohu v plánu… Když ji nenajde, klepni do místnosti, kde stojí."); btnTxt = "↻ Znovu nahrát"; }
+        else {
+            computeFit();
+            btnTxt = "✓ Připraveno";
+            b.append("✓ Robot zná polohu");
+            if (!Double.isNaN(fitPct)) b.append(String.format(Locale.US, " · lidar sedí na plán %.0f %%%s", fitPct, fitPct < 45 ? " ⚠ nesedí – klepni „Kde je robot“" : ""));
+            b.append(" · klepni = jeď sem · podrž prst = místnost");
+            if (nav != null) {
+                String st = nav.optString("state"), task = nav.optString("task");
+                if (!"idle".equals(nav.optString("mode")) || task.length() > 0) b.append("\nJízda: ").append(task.length() > 0 ? task + " – " : "").append(st);
+                JSONObject ms = nav.optJSONObject("mission"), fo = nav.optJSONObject("follow");
+                if (ms != null && ms.optBoolean("active")) b.append(String.format(Locale.US, " · úloha %d/%d", ms.optInt("step"), ms.optInt("n")));
+                if (fo != null && "follow".equals(nav.optString("mode"))) b.append(String.format(Locale.US, " · %.0f %% trasy", fo.optDouble("progress")));
+                if (nav.optString("msg").length() > 0 && "idle".equals(nav.optString("mode"))) b.append(" (").append(nav.optString("msg")).append(")");
+            }
+        }
+        if (prepBtn != null) prepBtn.setText(btnTxt);
+        status.setText(b.toString());
+    }
+
+    private LinearLayout simple; private View simpleCol, advCol; private Button prepBtn;
+    private boolean advanced, pendingPrep, goArmed;
+    private double fitPct = Double.NaN;
+
+    private void setAdvanced(boolean on) {
+        advanced = on;
+        simpleCol.setVisibility(on ? View.GONE : View.VISIBLE);
+        advCol.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (!on) setTool(T_PAN);
+        getSharedPreferences("indoor", MODE_PRIVATE).edit().putBoolean("adv", on).commit();
+        updateStatus();
+    }
+
+    private boolean localized() { return slam != null && slam.has("prior") && slam.optBoolean("localized", false) && slam.optBoolean("running", true) && SystemClock.uptimeMillis() - slamAt < 5000; }
+
+    /** Jedno tlacitko: plan z modelu (rez 20 cm), start = mistnost s robotem, nahrat do robota, mapovat nad planem (zdi pevne). */
+    private void prepare() {
+        if (!needModule()) return;
+        if (plan == null) slice(0.20);
+        if (!plan.hasStart()) { pendingPrep = true; setTool(T_START); toast("Klepni do místnosti, kde robot teď stojí (to bude start)"); return; }
+        status.setText("Nahrávám plán do robota…");
+        upload("map", new Runnable() { public void run() {
+            Map<String, String> q = new LinkedHashMap<String, String>();
+            q.put("run", "1"); q.put("mapMode", "map"); q.put("keyMode", "cont"); q.put("lock", "1"); q.put("sharp", "1");
+            api.post("/api/slam", q, new RemoteApi.Result() { public void done(JSONObject r, String err) {
+                if (err != null) { toast("SLAM: " + err); return; }
+                slam = r;
+                toast("Plán je v robotu. Robot hledá polohu – když ji do pár sekund nenajde, klepni „Kde je robot“.");
+            } });
+        } });
+    }
+
+    /** Klepnuti v jednoduchem rezimu: robot zna polohu -> jet sem, jinak -> robot je v teto mistnosti. */
+    private void simpleTap(final double x, final double y) {
+        if (!needModule()) return;
+        if (!localized()) { findAt(x, y); return; }
+        if (goArmed) { gotoModel(x, y); return; }
+        Ui.confirm(this, "Jeď sem?", "Robot pojede sám podle mapy a objede překážky. Zastaví ho STOP nebo ruční řízení. Další klepnutí už se nepotvrzují.",
+                new Runnable() { public void run() { goArmed = true; gotoModel(x, y); } });
+    }
+
+    /** Podrzeni prstu na mistnosti: nabidka pro mistnost. */
+    private void roomMenu(final double x, final double y) {
+        final PropModel.Room r = p.roomAt(x, y, p.model.storeys.isEmpty() ? -1 : storey);
+        final String rn = r != null ? (r.name.length() > 0 ? r.name : r.number) : "okolí 4 × 4 m";
+        String[] it = { "Jeď sem", "Vysát " + (r != null ? "místnost " + rn : rn), "Robot stojí tady (najít polohu)", "Odsud bude start (domů)" };
+        new AlertDialog.Builder(this).setTitle(r != null ? "Místnost " + rn : "Místo v plánu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) simpleTap(x, y);
+            else if (w == 1) coverRoom(r, x, y);
+            else if (w == 2) findAt(x, y);
+            else { setStart(x, y); toast("Start změněn – klepni „Připravit“, ať ho robot převezme"); }
+        } }).show();
+    }
+
+    /** Vysat mistnost (mnohouhelnik IFC) nebo ctverec 4 x 4 m: mise pokryti zony, pak domu. */
+    private void coverRoom(PropModel.Room r, double x, double y) {
+        if (!needModule() || !needStart()) return;
+        if (!localized()) { toast("Robot zatím nezná polohu v plánu – nejdřív „Připravit“ / „Kde je robot“"); return; }
+        double[] mx, my;
+        if (r != null && r.x.length >= 3) { mx = r.x; my = r.y; }
+        else { mx = new double[] { x - 2, x + 2, x + 2, x - 2 }; my = new double[] { y - 2, y - 2, y + 2, y + 2 }; }
+        try {
+            JSONArray z = new JSONArray();
+            for (int i = 0; i < mx.length; i++) { double[] q = toRobot(mx[i], my[i]); z.put(new JSONArray().put(Math.round(q[0] * 100) / 100.0).put(Math.round(q[1] * 100) / 100.0)); }
+            JSONArray steps = new JSONArray();
+            steps.put(new JSONObject().put("do", "cover").put("kind", "vacuum").put("zone", z));
+            steps.put(new JSONObject().put("do", "home"));
+            Map<String, String> q = new LinkedHashMap<String, String>();
+            q.put("mission", steps.toString()); q.put("name", "vysávání " + (r != null ? (r.name.length() > 0 ? r.name : r.number) : "okolí"));
+            api.post("/api/nav", q, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                if (err != null) toast("Úloha: " + err);
+                else if (o.has("error")) toast("Úloha nejde spustit: " + o.optString("error"));
+                else { slam = o; nav = o.optJSONObject("nav"); toast("Vysávám místnost (vysavač zapni ručně)"); }
+            } });
+        } catch (Exception e) { toast(String.valueOf(e)); }
+    }
+
+    private void tasksMenu() {
+        if (!needModule()) return;
+        final List<String> it = new ArrayList<String>();
+        final List<Runnable> act = new ArrayList<Runnable>();
+        it.add("Vysát místnost… (podrž prst na místnosti)"); act.add(new Runnable() { public void run() { toast("Podrž prst na místnosti v plánu"); } });
+        it.add("Vysát celé patro"); act.add(new Runnable() { public void run() { mission("vacuum", "Vysávám celé patro (vysavač zapni ručně)"); } });
+        it.add("Automaticky domapovat patro (prozkoumat, uložit, domů)"); act.add(new Runnable() { public void run() { mission("automap", "Mapuji patro"); } });
+        it.add("Sekat trávu (celá mapa)"); act.add(new Runnable() { public void run() { mission("mow", "Sekám (žací motor zapni ručně)"); } });
+        if (plan != null) for (final IndoorPlan.Route r : plan.routes) {
+            if (r.pts.isEmpty()) continue;
+            it.add("Trasa „" + r.name + "“"); act.add(new Runnable() { public void run() { route(r, false); } });
+            it.add("Hlídka „" + r.name + "“ dokola"); act.add(new Runnable() { public void run() { route(r, true); } });
+        }
+        it.add("Domů na start"); act.add(new Runnable() { public void run() { navCmd("home", "1", "Jedu domů na start"); } });
+        new AlertDialog.Builder(this).setTitle("Úlohy").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w > 0 && !localized()) { toast("Robot zatím nezná polohu v plánu – nejdřív „Připravit“ / „Kde je robot“"); return; }
+            act.get(w).run();
+        } }).show();
+    }
+
+    private void mission(String name, final String ok) {
+        Map<String, String> q = new LinkedHashMap<String, String>();
+        q.put("mission", name);
+        api.post("/api/nav", q, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            if (err != null) toast("Úloha: " + err);
+            else if (o.has("error")) toast("Úloha nejde spustit: " + o.optString("error"));
+            else { slam = o; nav = o.optJSONObject("nav"); toast(ok); }
+        } });
+    }
+
+    /** Jak lidar sedi na plan: podil bodu skenu do 15 cm od steny planu. */
+    private void computeFit() {
+        fitPct = Double.NaN;
+        if (slam == null || plan == null || !p.slamSet) return;
+        JSONArray sn = slam.optJSONArray("scan");
+        if (sn == null || sn.length() < 20) return;
+        int n = 0, ok = 0;
+        for (int i = 0; i < sn.length(); i += 2) {
+            JSONArray q = sn.optJSONArray(i); if (q == null) continue;
+            double[] m = fromRobot(q.optDouble(0), q.optDouble(1));
+            n++;
+            boolean near = false;
+            for (double dy = -0.15; dy <= 0.15 && !near; dy += 0.05) for (double dx = -0.15; dx <= 0.15; dx += 0.05) if (plan.map.at(m[0] + dx, m[1] + dy) == NavMap.WALL) { near = true; break; }
+            if (near) ok++;
+        }
+        if (n > 10) fitPct = 100.0 * ok / n;
     }
 
     @Override
@@ -673,6 +852,7 @@ public class IndoorActivity extends Activity {
     }
 
     private void updateStatus() {
+        if (!advanced) { simpleStatus(); return; }
         StringBuilder b = new StringBuilder();
         b.append(p.name).append(" · ").append(storeyName(storey));
         if (plan != null) b.append(plan.hasStart() ? " · start: " + (plan.startName.length() > 0 ? plan.startName : "nastaven") : " · bez startu");
@@ -715,6 +895,7 @@ public class IndoorActivity extends Activity {
         final ScaleGestureDetector sg;
         float lx, ly, dx0, dy0;
         boolean multi, drag;
+        long downT;
         double ax, ay, bx, by;                   // tah v m modelu
 
         MapView(Context c) {
@@ -901,7 +1082,7 @@ public class IndoorActivity extends Activity {
             }
             float x = e.getX(), y = e.getY();
             if (a == MotionEvent.ACTION_DOWN) {
-                multi = false; drag = false; lx = x; ly = y; dx0 = x; dy0 = y;
+                multi = false; drag = false; lx = x; ly = y; dx0 = x; dy0 = y; downT = SystemClock.uptimeMillis();
                 ax = bx = mx(x); ay = by = my(y);
                 if (tool == T_FREE) { pushUndo(); brush(ax, ay); }
                 if (tool == T_POSE) {
@@ -930,6 +1111,10 @@ public class IndoorActivity extends Activity {
             if (a == MotionEvent.ACTION_UP) {
                 bx = mx(x); by = my(y);
                 boolean tap = !drag;
+                if (!advanced && tool == T_PAN && tap) {                 // jednoduchy rezim: klepnuti = jed sem / robot je tady, podrzeni = mistnost
+                    if (SystemClock.uptimeMillis() - downT > 550) roomMenu(ax, ay); else simpleTap(ax, ay);
+                    drag = false; invalidate(); return true;
+                }
                 switch (tool) {
                     case T_START:
                         if (tap) setStart(ax, ay);
@@ -1082,6 +1267,7 @@ public class IndoorActivity extends Activity {
         else { plan.sx = x; plan.sy = y; plan.startName = ""; }
         if (plan.map.at(plan.sx, plan.sy) == NavMap.WALL) toast("Start je ve stěně – posuň ho");
         changed(false);
+        if (pendingPrep) { pendingPrep = false; setTool(T_PAN); h.post(new Runnable() { public void run() { prepare(); } }); }
         toast("Start: " + (plan.startName.length() > 0 ? "střed místnosti " + plan.startName : String.format(Locale.US, "%.1f, %.1f m", plan.sx, plan.sy))
                 + (Double.isNaN(plan.shdg) ? " · směr robota se vezme z kompasu podvozku (nebo táhni ze startu)" : ""));
     }

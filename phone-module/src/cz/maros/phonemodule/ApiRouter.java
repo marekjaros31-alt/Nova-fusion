@@ -112,7 +112,17 @@ public class ApiRouter implements HttpServer.Handler {
                 res.sendJson("{\"ok\":true}");
                 return;
             }
-            if (p.equals("/api/drive/hdg")) {       // h=kurz [deg], p=vykon -1..1 (0 = jen natocit); opakovat po < 600 ms
+            if (p.equals("/api/drive/hdg")) {       // h=kurz [deg] | rel=zmena kurzu vuci soucasnemu [deg]; p=vykon -1..1 (0 = jen natocit); opakovat po < 600 ms
+                if (req.query.containsKey("rel")) {   // vizualni jizda / navigace: podvozek vede smer svym IMU (i bez kompasu)
+                    double ch = svc.udp.chassisHeading();
+                    if (Double.isNaN(ch)) { res.sendError(409, "podvozek nehlásí kurz z IMU"); return; }
+                    int age = req.qi("age", 0);                // odchylka zmerena ze snimku starého age ms: pricist ke kurzu podvozku v tom okamziku
+                    if (age > 0 && age < 2000) { double c0 = svc.udp.chassisHeadingAt(android.os.SystemClock.uptimeMillis() - age); if (!Double.isNaN(c0)) ch = c0; }
+                    svc.nav.manual();
+                    svc.udp.heading((float) (ch + req.qf("rel", 0)), req.qf("p", 0), true);
+                    res.sendJson("{\"ok\":true,\"hdg\":" + Math.round(ch * 10) / 10.0 + "}");
+                    return;
+                }
                 if (!req.query.containsKey("h")) { res.sendError(400, "h"); return; }
                 svc.nav.manual();
                 svc.udp.heading(req.qf("h", 0), req.qf("p", 0));
