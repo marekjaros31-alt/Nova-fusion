@@ -45,7 +45,7 @@ public class SlamView extends View {
     /** Prikaz pro modul (POST /api/slam?k=v): run=0/1, reset=1, save=1. */
     public interface Cmd { void send(String k, String v); }
     public Cmd onCmd;
-    private final RectF bRun = new RectF(), bReset = new RectF(), bSave = new RectF(), bExpl = new RectF(), bGoal = new RectF(), bNavStop = new RectF();
+    private final RectF bRun = new RectF(), bReset = new RectF(), bSave = new RectF(), bSharp = new RectF(), bExpl = new RectF(), bGoal = new RectF(), bNavStop = new RectF();
     private boolean goalMode;
     private float zoom = 60;          // px na metr (v plnem okne; mini = polovina)
     private float offX, offY;         // posun od robota [px]
@@ -159,6 +159,7 @@ public class SlamView extends View {
                 else if (!mini && onCmd != null && bRun.contains(x, y)) { onCmd.send("run", o != null && o.optBoolean("running") ? "0" : "1"); }
                 else if (!mini && onCmd != null && bReset.contains(x, y)) { onCmd.send("reset", "1"); }
                 else if (!mini && onCmd != null && bSave.contains(x, y)) { onCmd.send("save", "1"); }
+                else if (!mini && onCmd != null && bSharp.contains(x, y)) { onCmd.send("sharpen", "1"); }
                 else if (!mini && x > getWidth() - 60 * d && y < 60 * d) { offX = offY = 0; invalidate(); }   // roh: zpet na robota
                 else if (onTap != null) onTap.run();
             }
@@ -297,6 +298,8 @@ public class SlamView extends View {
             btn(c, bRun, o.optBoolean("running") ? "⏸ STOP" : "▶ START");
             btn(c, bReset, "NOVÁ");
             btn(c, bSave, "ULOŽIT");
+            bSharp.set(bx + 3 * bw + 24 * d, by, bx + 4 * bw + 24 * d, by + bh);
+            btn(c, bSharp, "ZOSTŘIT");
             // autonomni jizda: druha rada
             float by2 = by - bh - 8 * d;
             bExpl.set(bx, by2, bx + bw, by2 + bh);

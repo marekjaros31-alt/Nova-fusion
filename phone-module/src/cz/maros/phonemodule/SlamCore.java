@@ -38,6 +38,12 @@ public class SlamCore {
     public double sigma = 0.20;               // sirka pole pravdepodobnosti [m] (siroka = odolne vuci sumu LiDARu)
     public boolean autoSigma = false, useWeights = false;   // simulace: pevna sirsi sigma vychazi robustneji
     public double gyroPriorW = 0, jumpW = 0, goodFactor = 0;
+    // ---- ostrost mapy pri opakovanych prujezdech
+    public boolean snap = true;               // zasah do 10 cm od overene steny posili tu stenu (nevznikne druha vedle)
+    public int snapStrong = 250;              // overena stena: log-odds >= 250 (asi 3 zasahy)
+    public boolean priorLock = true;          // s planem domu: zdi z planu jsou pevne, lidar je neprepisuje ani nezdvojuje
+    public double priorLockM = 0.15;          // zasahy blize nez 15 cm od zdi planu patri te zdi
+    private byte[] priorNear;                 // N*N: 1 = do priorLockM od zdi planu
     public int minMm = 150, maxMm = 8000;
     public double insMove = 0.05, insTurn = 2;
     public int occ = 85, free = 40;
@@ -130,7 +136,7 @@ public class SlamCore {
 
     /** Nahraje pripravenou mapu (v souradnicich SLAM: x vychod, y sever, m). Steny a zony se prevzorkuji do mrizky N x N. */
     public void setPrior(NavMap m) {
-        if (m == null) { prior = null; fence = null; pbx0 = pby0 = N; pbx1 = pby1 = -1; mapSeq++; return; }
+        if (m == null) { prior = null; fence = null; priorNear = null; pbx0 = pby0 = N; pbx1 = pby1 = -1; mapSeq++; return; }
         byte[] p = new byte[N * N], f = new byte[N * N];
         int x0 = Math.max(0, cell(m.x0)), y0 = Math.max(0, cell(m.y0));
         int x1 = Math.min(N - 1, cell(m.x0 + m.w * m.res)), y1 = Math.min(N - 1, cell(m.y0 + m.h * m.res));
@@ -151,8 +157,27 @@ public class SlamCore {
             }
         }
         prior = p; fence = f;
+        priorNear = near(p, (int) Math.ceil(priorLockM / res));
         pbx0 = bx0; pby0 = by0; pbx1 = bx1; pby1 = by1;
         mapSeq++;
+    }
+
+    /** Maska bunek do r bunek od zdi planu (ctvercove okoli, staci pro zamek). */
+    private static byte[] near(byte[] p, int r) {
+        byte[] row = new byte[N * N], out = new byte[N * N];
+        for (int y = 0; y < N; y++) {
+            int last = -100000;
+            for (int x = 0; x < N; x++) { if (p[y * N + x] == NavMap.WALL) last = x; if (x - last <= r) row[y * N + x] = 1; }
+            last = 100000;
+            for (int x = N - 1; x >= 0; x--) { if (p[y * N + x] == NavMap.WALL) last = x; if (last - x <= r) row[y * N + x] = 1; }
+        }
+        for (int x = 0; x < N; x++) {
+            int last = -100000;
+            for (int y = 0; y < N; y++) { if (row[y * N + x] != 0) last = y; if (y - last <= r) out[y * N + x] = 1; }
+            last = 100000;
+            for (int y = N - 1; y >= 0; y--) { if (row[y * N + x] != 0) last = y; if (last - y <= r) out[y * N + x] = 1; }
+        }
+        return out;
     }
 
     /** Zadana poloha (start ve stredu mistnosti). search = najit kurz (360 st) a upresnit polohu podle pripravene mapy. */
@@ -226,6 +251,60 @@ public class SlamCore {
         bx0 = by0 = N; bx1 = by1 = -1;
         for (Key k : keys) insertPts(k.fx, k.fy, k.fx.length, k.x, k.y, k.th);
         mapSeq++;
+    }
+
+    /**
+     * Zostreni uz rozmazane mapy (jednorazove): slaba stena vedle silnejsi (dvojita / tlusta stena z driv) zmizi,
+     * osamele slabe body (chodici lide, odlesky) taky, zasahy u zdi planu (zamek) se smazou. Vraci pocet odstranenych bunek.
+     */
+    public int sharpen() {
+        int removed = 0;
+        if (bx1 < bx0) return 0;
+        boolean lock = priorLock && priorNear != null;
+        short[] src = lo.clone();
+        int R = 3;
+        for (int y = Math.max(R + 1, by0); y <= Math.min(N - R - 2, by1); y++) for (int x = Math.max(R + 1, bx0); x <= Math.min(N - R - 2, bx1); x++) {
+            int o = y * N + x, v = src[o];
+            if (v <= 60) continue;
+            if (lock && priorNear[o] != 0) { lo[o] = 0; removed++; continue; }
+            // smer steny z okoli 7x7 (hlavni osa bunek steny); u rohu a samostatnych bodu se nic nemaze
+            double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0; int n = 0;
+            for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) {
+                if (src[(y + dy) * N + x + dx] <= 60) continue;
+                n++; sx += dx; sy += dy; sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+            }
+            if (n <= 1) { lo[o] = 0; removed++; continue; }        // osamely bod (clovek, odlesk)
+            if (n < 6) continue;
+            double mx = sx / n, my = sy / n, a = sxx / n - mx * mx, b = syy / n - my * my, c = sxy / n - mx * my;
+            double tr = a + b, det = a * b - c * c, disc = Math.sqrt(Math.max(0, tr * tr / 4 - det));
+            double l1 = tr / 2 + disc, l2 = tr / 2 - disc;
+            if (l1 < 3 * Math.max(l2, 0.05)) continue;              // roh / krizeni: nesahat
+            double tx = Math.abs(c) > 1e-9 ? l1 - b : 1, ty = Math.abs(c) > 1e-9 ? c : 0;   // vlastni vektor hlavni osy
+            if (Math.abs(c) <= 1e-9 && b > a) { tx = 0; ty = 1; }
+            double tl = Math.hypot(tx, ty); tx /= tl; ty /= tl;
+            double nx = -ty, ny = tx;                               // normala = napric stenou
+            // profil napric: sila bunky = soucet s sousedy podel steny; nechat jen nejsilnejsi
+            double mine = strength(src, x, y, tx, ty), best = mine;
+            for (int k = -R; k <= R; k++) {
+                if (k == 0) continue;
+                int xx = x + (int) Math.round(nx * k), yy = y + (int) Math.round(ny * k);
+                if (src[yy * N + xx] <= 60) continue;
+                best = Math.max(best, strength(src, xx, yy, tx, ty));
+            }
+            if (mine < best * 0.999) { lo[o] = 0; removed++; }
+        }
+        if (removed > 0) mapSeq++;
+        return removed;
+    }
+
+    private static double strength(short[] src, int x, int y, double tx, double ty) {
+        double s = 0;
+        for (int k = -1; k <= 1; k++) {
+            int xx = x + (int) Math.round(tx * k), yy = y + (int) Math.round(ty * k);
+            int v = src[yy * N + xx];
+            if (v > 0) s += v;
+        }
+        return s + 0.001 * (x * 7 + y * 13 % 5);                    // drobny rozdil: ze dvou stejne silnych zustane jedna
     }
 
     /** Klic jako text: "id,x,y,th,shoda|fx,fy,fx,fy…" (body v mm v souradnicich robota). */
@@ -710,23 +789,42 @@ public class SlamCore {
     private void insertPts(float[] fx, float[] fy, int n, double x, double y, double th) {
         double t = Math.toRadians(th), s = Math.sin(t), c = Math.cos(t);
         int x0 = cell(x), y0 = cell(y);
+        boolean lock = priorLock && priorNear != null;
         for (int i = 0; i < n; i++) {
             int x1 = cell(x + fx[i] * s + fy[i] * c), y1 = cell(y + fx[i] * c - fy[i] * s);
             if (x1 < 1 || y1 < 1 || x1 >= N - 1 || y1 >= N - 1) continue;
+            int len = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)), q = 0;
             int ddx = Math.abs(x1 - x0), ddy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = ddx + ddy;
             int cx = x0, cy = y0;
             while (cx != x1 || cy != y1) {
                 if (cx > 0 && cy > 0 && cx < N - 1 && cy < N - 1) {
                     int o = cy * N + cx;
-                    int v = lo[o] - free;
-                    lo[o] = (short) (v < LMIN ? LMIN : v);
-                    grow(cx, cy);
+                    // konec paprsku: overenou stenu tesne pred zasahem nemazat (zasah o bunku za ni je sum, ne posun steny)
+                    if (!(snap && len - q <= 2 && lo[o] >= snapStrong) && !(lock && priorNear[o] != 0 && lo[o] > 0)) {
+                        int v = lo[o] - free;
+                        lo[o] = (short) (v < LMIN ? LMIN : v);
+                        grow(cx, cy);
+                    }
                 }
+                q++;
                 int e2 = 2 * err;
                 if (e2 >= ddy) { err += ddy; cx += sx; }
                 if (e2 <= ddx) { err += ddx; cy += sy; }
             }
             int o = y1 * N + x1;
+            if (lock && priorNear[o] != 0) continue;                 // patri zdi z planu: ta je pevna
+            if (snap && lo[o] < snapStrong && len > 0) {             // overena stena do 2 bunek ve smeru paprsku: posilit ji (ne zdvojit)
+                int bo = -1, bv = snapStrong - 1;
+                double ux = (x1 - x0) / (double) len, uy = (y1 - y0) / (double) len;
+                for (int k = -2; k <= 2; k++) {                      // jen podel paprsku: podel steny se body neslucuji
+                    if (k == 0) continue;
+                    int xx = x1 + (int) Math.round(ux * k), yy = y1 + (int) Math.round(uy * k);
+                    if (xx < 1 || yy < 1 || xx >= N - 1 || yy >= N - 1) continue;
+                    int oo = yy * N + xx;
+                    if (lo[oo] > bv) { bv = lo[oo]; bo = oo; }
+                }
+                if (bo >= 0) o = bo;
+            }
             int v = lo[o] + occ;
             lo[o] = (short) (v > LMAX ? LMAX : v);
             grow(x1, y1);

@@ -1255,6 +1255,21 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.69.0 – ostrá SLAM mapa při opakovaných průjezdech, pevné zdi z plánu domu
+- **Ostré stěny** (`sharp`, výchozí zap.): zásah lidaru do 10 cm od ověřené stěny (≥ 3 zásahy) ve směru paprsku tu stěnu posílí, místo aby vedle ní vznikla druhá. Konec paprsku ověřenou stěnu nemaže. Stěny zůstávají 1–2 buňky tenké i po mnoha průjezdech.
+- **Pevné zdi z plánu domu** (`lock`, výchozí zap.): s připravenou mapou z panelu Domy (režim „mapovat nad plánem“) patří zásahy do 15 cm od zdi plánu té zdi – lidar je nezapisuje ani nezdvojuje. Do mapy přibývá jen nábytek a překážky; tvar domu daný plánem se nemění.
+- **ZOSTŘIT** (panel SLAM v aplikaci, web modulu „Zostřit mapu“, `POST /api/slam?sharpen=1`): jednorázově ztenčí už rozmazanou mapu – v každém místě stěny najde její směr a napříč nechá jen nejsilnější řádek, smaže osamělé body a zásahy u zdí plánu.
+- Simulace domu (3 místnosti, nábytek, chodící člověk, gyro s chybou měřítka, rušený kompas; `hosttests` `SlamTest`), 6 kol stejnou trasou:
+
+  | | dřív | teď |
+  |---|---|---|
+  | bez plánu: stěny mimo skutečnou zeď > 10 cm | 2,7 % → 13,3 % | 0,2 % → 0,9 % |
+  | bez plánu: průměrná tloušťka / max. chyba polohy | 5,2 cm / 0,24 m | 2,2 cm / 0,07 m |
+  | s plánem domu: stěny mimo zeď | 1,4 % → 8,6 % | 0,0 % → 1,2 % |
+  | stará rozmazaná mapa po ZOSTŘIT | 13,3 % | 6,8 % |
+
+  Pokrytí stěn a nábytku zůstalo stejné (nic se neztratilo). **Ověřeno v simulaci, ne na robotu.**
+
 ## 1.68.0 – kontrola vazeb, opravy a optimalizace
 - Panel Lidary: přepnutí zdroje lidaru (most / dron / auto) konečně funguje (`/api/lidar/source` přijímá GET).
 - Vize: bez pádu při výměně snímku, mrtvé pásmo proti ujíždění při stání, zarovnání celé mapy se SLAM modulu (bez skoku stopy), smyčky podle vzhledu (rychlejší na dlouhé trase), rozmazání a značky bez zbytečných alokací, pohyb pozná otáčení kamery, u kamery dronu měřítko z výšky MTF-01P, proud se při zavření hned odpojí.

@@ -134,7 +134,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                     return;
                 }
                 api.post("/api/slam", p(k, v), new RemoteApi.Result() {
-                    public void done(JSONObject o, String err) { hud.showToast(err != null ? "SLAM: " + err : o.has("saved") ? "Uloženo v modulu: " + o.optString("saved") : "SLAM: " + (o.optBoolean("running") ? "běží" : "pozastaveno")); }
+                    public void done(JSONObject o, String err) { hud.showToast(err != null ? "SLAM: " + err : o.has("removed") ? "Mapa zostřena: odstraněno " + o.optInt("removed") + " bodů rozmazaných stěn" : o.has("saved") ? "Uloženo v modulu: " + o.optString("saved") : "SLAM: " + (o.optBoolean("running") ? "běží" : "pozastaveno")); }
                 });
             }
         };

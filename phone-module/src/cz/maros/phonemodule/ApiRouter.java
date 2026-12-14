@@ -196,6 +196,7 @@ public class ApiRouter implements HttpServer.Handler {
                 if (req.query.containsKey("mapMode")) svc.slam.setMapMode(req.q("mapMode", "map"));     // loc | map
                 if (req.query.containsKey("keyMode")) svc.slam.setKeyMode(req.q("keyMode", "cont"));    // cont | auto | manual
                 if (req.qb("key")) svc.slam.requestKey();
+                if (req.qb("sharpen")) { res.sendJson(new JSONObject().put("removed", svc.slam.sharpen()).toString()); return; }   // zostrit rozmazanou mapu
                 if (req.query.containsKey("kfdel")) svc.slam.deleteKey(req.qi("kfdel", -1));
                 String pz = req.q("pose", null);                                                       // x,y[,kurz[,presnost st[,rozsah m]]]
                 if (pz != null) {

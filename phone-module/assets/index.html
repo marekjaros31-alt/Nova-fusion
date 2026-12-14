@@ -302,6 +302,7 @@ body.slamwin main{padding:0}body.slamwin .slamgrid{display:block}body.slamwin #s
     <button class="btn on" id="sRun">⏸ Pozastavit</button>
     <button class="btn" id="sReset">⟲ Nová mapa</button>
     <button class="btn" id="sSave">💾 Uložit (PNG + ROS)</button>
+    <button class="btn" id="sSharp" title="Jednorázově ztenčí zdvojené a tlusté stěny ve stávající mapě">✨ Zostřit mapu</button>
     <button class="btn" id="sFit">⤢ Celá mapa</button>
     <button class="btn on" id="sFollow">◎ Sledovat robota</button>
     <button class="btn" id="sWin">⧉ Nové okno</button>
@@ -333,6 +334,8 @@ body.slamwin main{padding:0}body.slamwin .slamgrid{display:block}body.slamwin #s
         <tr><td>Váha volna (log-odds)</td><td><input type="range" data-k="free" min="1" max="200" step="1"><output></output></td></tr>
         <tr><td>Gyroskop modulu</td><td><select data-k="gyro"><option value="true">používat (doporučeno)</option><option value="false">nepoužívat</option></select></td></tr>
         <tr><td>Šum skenu σ [m] (0 = auto)</td><td><input type="range" data-k="sigma" min="0" max="0.3" step="0.01"><output></output></td></tr>
+        <tr><td>Ostré stěny při opakovaných průjezdech</td><td><select data-k="sharp"><option value="true">ano (doporučeno)</option><option value="false">ne (starý způsob)</option></select></td></tr>
+        <tr><td>Zdi z plánu domu pevné</td><td><select data-k="lock"><option value="true">ano – lidar je nepřepisuje (doporučeno)</option><option value="false">ne</option></select></td></tr>
         <tr><td>Nevkládat při otáčení nad [°/s]</td><td><input type="range" data-k="fastTurn" min="10" max="360" step="10"><output></output></td></tr>
         <tr><td>Nejvýš skenů/s</td><td><input type="range" data-k="rate" min="0" max="10" step="0.5"><output></output></td></tr>
         <tr><td colspan="2" style="color:var(--fg);padding-top:8px"><b>Autonomní jízda</b></td></tr>
@@ -1019,6 +1022,7 @@ function drawSlam(){const c=$('slamC'),d=SL.d;if(!c)return;const dpr=window.devi
   const sm=[0.5,1,2,5,10,20].find(v=>v*k>60*dpr)||50;g.fillRect(12*dpr,H-16*dpr,sm*k,3*dpr);g.fillText(sm+' m',12*dpr,H-22*dpr);g.fillText('S ▲',W-34*dpr,40*dpr)}
 $('sRun').onclick=async()=>{try{SL.d=await post('/api/slam',{run:SL.d&&SL.d.running?0:1});slamInfo();drawSlam()}catch(e){toast(e.message,true)}};
 $('sReset').onclick=async()=>{if(!confirm('Začít novou SLAM mapu? Stávající se zahodí (ulož ji dřív).'))return;try{SL.d=await post('/api/slam',{reset:1});SL.seq=-1;slamPoll()}catch(e){toast(e.message,true)}};
+$('sSharp').onclick=async()=>{try{const d=await post('/api/slam',{sharpen:1});toast('Zostřeno: odstraněno '+d.removed+' bodů')}catch(e){toast(e.message,true)}};
 $('sSave').onclick=async()=>{try{const d=await post('/api/slam',{save:1});toast('Uloženo: '+d.saved)}catch(e){toast(e.message,true)}};
 $('sFit').onclick=()=>{const d=SL.d;if(!d||!d.bounds)return;const c=$('slamC'),bw=d.bounds.x1-d.bounds.x0,bh=d.bounds.y1-d.bounds.y0;
   SL.z=Math.max(2,Math.min(400,0.9*Math.min(c.clientWidth/bw,c.clientHeight/bh)));SL.c=[(d.bounds.x0+d.bounds.x1)/2,(d.bounds.y0+d.bounds.y1)/2];SL.follow=false;$('sFollow').classList.remove('on');drawSlam()};

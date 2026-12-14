@@ -99,6 +99,7 @@ public class SlamEngine extends Thread {
     public synchronized void setKeyMode(String m) { core.keyMode = "auto".equals(m) ? SlamCore.KEY_AUTO : "manual".equals(m) ? SlamCore.KEY_MANUAL : SlamCore.KEY_CONT; }
     public void requestKey() { core.requestKey(); }
     public synchronized boolean deleteKey(int id) { return core.deleteKey(id); }
+    public synchronized int sharpen() { return core.sharpen(); }
     public synchronized boolean inFence(double x, double y) { return core.inFence(x, y); }
     public synchronized int fencePoints(double x, double y, double th, double r, float[] of, float[] or, int from, int max) { return core.fencePoints(x, y, th, r, of, or, from, max); }
     public synchronized double[] home() { return new double[] { core.homeX, core.homeY }; }
@@ -278,7 +279,7 @@ public class SlamEngine extends Thread {
         SlamCore c = core;
         headingMode = "auto"; useGyro = true; c.compassW = 0.004; c.thRange = 8; c.tRange = 0.30; c.thStep = 2; c.tStep = 0.05;
         c.acceptMin = 0.30; c.minMm = 150; c.maxMm = 8000; c.insMove = 0.05; c.insTurn = 2; c.occ = 85; c.free = 40; maxRate = 0;
-        c.autoSigma = false; c.sigma = 0.20; c.fastTurn = 60;
+        c.autoSigma = false; c.sigma = 0.20; c.fastTurn = 60; c.snap = true; c.priorLock = true;
         if (Math.abs(c.res - 0.05f) > 1e-4) { c.res = 0.05f; resetReq = true; }
         saveParams();
     }
@@ -290,6 +291,8 @@ public class SlamEngine extends Thread {
         boolean ch = false;
         try {
             if (q.containsKey("heading")) { String h = q.get("heading"); if ("auto".equals(h) || "chassis".equals(h) || "module".equals(h) || "none".equals(h)) { headingMode = h; ch = true; } }
+            if (q.containsKey("sharp")) { c.snap = "1".equals(q.get("sharp")) || "true".equals(q.get("sharp")); ch = true; }      // ostre steny pri opakovanych prujezdech
+            if (q.containsKey("lock")) { c.priorLock = "1".equals(q.get("lock")) || "true".equals(q.get("lock")); ch = true; }     // pevne zdi z planu domu
             if (q.containsKey("gyro")) { useGyro = "1".equals(q.get("gyro")) || "true".equals(q.get("gyro")); ch = true; }
             if (q.containsKey("compassW")) { c.compassW = cl(Double.parseDouble(q.get("compassW")), 0, 0.05); ch = true; }
             if (q.containsKey("thRange")) { c.thRange = cl(Double.parseDouble(q.get("thRange")), 1, 30); ch = true; }
@@ -324,7 +327,8 @@ public class SlamEngine extends Thread {
                 .putFloat("thRange", (float) c.thRange).putFloat("tRange", (float) c.tRange).putFloat("thStep", (float) c.thStep).putFloat("tStep", (float) c.tStep)
                 .putFloat("accept", (float) c.acceptMin).putInt("minMm", c.minMm).putInt("maxMm", c.maxMm)
                 .putFloat("insMove", (float) c.insMove).putFloat("insTurn", (float) c.insTurn).putInt("occ", c.occ).putInt("free", c.free)
-                .putFloat("rate", (float) maxRate).putFloat("sigma", c.autoSigma ? 0 : (float) c.sigma).putFloat("fastTurn", (float) c.fastTurn).commit();
+                .putFloat("rate", (float) maxRate).putFloat("sigma", c.autoSigma ? 0 : (float) c.sigma).putFloat("fastTurn", (float) c.fastTurn)
+                .putBoolean("sharp", c.snap).putBoolean("lock", c.priorLock).commit();
     }
 
     private void loadParams() {
@@ -338,6 +342,7 @@ public class SlamEngine extends Thread {
         c.occ = p.getInt("occ", 85); c.free = p.getInt("free", 40); maxRate = p.getFloat("rate", 0);
         float sg = p.getFloat("sigma", 0.2f); c.autoSigma = sg <= 0; if (sg > 0) c.sigma = sg;
         c.fastTurn = p.getFloat("fastTurn", 60);
+        c.snap = p.getBoolean("sharp", true); c.priorLock = p.getBoolean("lock", true);
     }
 
     private JSONObject paramsJson() throws Exception {
@@ -345,7 +350,7 @@ public class SlamEngine extends Thread {
         return new JSONObject().put("res", c.res).put("heading", headingMode).put("gyro", useGyro).put("compassW", c.compassW).put("thRange", c.thRange).put("tRange", c.tRange)
                 .put("thStep", c.thStep).put("tStep", c.tStep).put("accept", c.acceptMin).put("minMm", c.minMm).put("maxMm", c.maxMm)
                 .put("insMove", c.insMove).put("insTurn", c.insTurn).put("occ", c.occ).put("free", c.free).put("rate", maxRate)
-                .put("sigma", c.autoSigma ? 0 : c.sigma).put("fastTurn", c.fastTurn);
+                .put("sigma", c.autoSigma ? 0 : c.sigma).put("fastTurn", c.fastTurn).put("sharp", c.snap).put("lock", c.priorLock);
     }
 
     // ------------------------------------------------------------ smycka
