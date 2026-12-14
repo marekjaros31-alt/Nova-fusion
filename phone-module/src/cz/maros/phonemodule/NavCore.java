@@ -36,6 +36,10 @@ public class NavCore {
     public double hdgDes = Double.NaN, spdDes;
     private double thStep; private boolean hdgSet;
     public double sideTol = 0.005, narrowTol = 0.07, narrowSpeed = 0.07;   // bocni rezerva [m]; uzke misto = vule < narrowTol; rychlost v nem [m/s]
+    /** Pod dohledem (obsluha u robota): mensi rezerva od prekazek, vic pokusu o zotaveni, delsi cekani na plan - nekonci hned. */
+    public boolean supervised = true;
+    private long failMs() { return supervised ? 30000 : 10000; }
+    private int maxRec() { return supervised ? 15 : 6; }
     public double radius = 0.18, margin = 0.12, maxFwd = 0.35, maxTurn = 0.45, look = 0.40, stopDist = 0.35, goalTol = 0.20, unknownCost = 3;
     public boolean allowUnknown = true;
     public double vCal = 0.5, wCal = 120;      // m/s a st/s pri povelu 1.0 (kalibruje se za jizdy)
@@ -208,7 +212,7 @@ public class NavCore {
                 }
                 if (rj < 0) {
                     if (planFailSince == 0) planFailSince = now;
-                    if (now - planFailSince > 10000) { stop("zbytek trasy je za překážkou – neprůjezdné"); return false; }
+                    if (now - planFailSince > failMs()) { stop("zbytek trasy je za překážkou – neprůjezdné"); return false; }
                     state = "trasa zablokovaná, čekám"; path = window(); return true;
                 }
                 rejoin = rj; detours++;
@@ -219,7 +223,7 @@ public class NavCore {
         List<double[]> np = p.plan(px, py, rj[0], rj[1]);
         if (np == null) {
             if (planFailSince == 0) planFailSince = now;
-            if (now - planFailSince > 10000) { stop("objížďka nejde naplánovat: " + p.reason); return false; }
+            if (now - planFailSince > failMs()) { stop("objížďka nejde naplánovat: " + p.reason); return false; }
             state = "objížďku nelze naplánovat, zkouším znovu"; msg = p.reason; path.clear(); return true;
         }
         planFailSince = 0;
@@ -301,7 +305,7 @@ public class NavCore {
                 List<double[]> np = p.plan(px, py, gx, gy);
                 if (np == null) {
                     if (planFailSince == 0) planFailSince = now;
-                    if (now - planFailSince > 10000) { stop(p.reason); return out(0, 0); }
+                    if (now - planFailSince > failMs()) { stop(p.reason); return out(0, 0); }
                     state = "nelze naplánovat, zkouším znovu"; msg = p.reason; path.clear(); return out(0, 0);
                 }
                 planFailSince = 0;
@@ -782,12 +786,12 @@ public class NavCore {
     private float[] recover(long now, String why, float[] f, float[] r, int n) {
         recoveries++;
         replanNow = true;
-        if (recoveries > 6 && mode == FOLLOW && route.size() > 2 && ++skips <= 5) {      // trasa: zaseknute misto preskocit (0,6 m dal), ne koncit celou ulohu
+        if (recoveries > maxRec() && mode == FOLLOW && route.size() > 2 && ++skips <= 5) {      // trasa: zaseknute misto preskocit (0,6 m dal), ne koncit celou ulohu
             recoveries = 0; int n0 = route.size(), sk = (int) Math.ceil(0.6 / followStep);
             rejoin = routeLoop ? (Math.max(rIdx, rejoin) + sk) % n0 : Math.min(n0 - 1, Math.max(rIdx, rejoin) + sk);
             detour = true; detours++; narrow = 0;
         }
-        if (recoveries > 6) {
+        if (recoveries > maxRec()) {
             if (mode == EXPLORE) { blacklist.add(new double[] { gx, gy }); hasGoal = false; path.clear(); recoveries = 0; state = "hranice nedosažitelná, zkouším jinou"; return out(0, 0); }
             stop("cesta neprůjezdná (" + why + ")");
             return out(0, 0);
@@ -823,7 +827,7 @@ public class NavCore {
             if (ix >= 0 && iy >= 0 && ix < w && iy < h) g[iy * w + ix] = 2;
         }
         NavPlanner p = new NavPlanner(g, x0, y0, cs, w, h);
-        p.radius = radius; p.margin = margin; p.unknownCost = unknownCost; p.allowUnknown = allowUnknown;
+        p.radius = radius; p.margin = supervised ? Math.min(margin, 0.08) : margin; p.unknownCost = unknownCost; p.allowUnknown = allowUnknown;
         return p;
     }
 

@@ -173,6 +173,12 @@ public class UdpLink implements Runnable {
         } catch (Exception e) { return Double.NaN; }
     }
 
+    /** Kalibrace otaceni podvozku (autotune PID): 1 start, 0 prerusit, 2 smazat. 3x kvuli UDP. */
+    public void tune(int op) {
+        String j = "{\"src\":\"maros-phone\",\"cmd\":\"tune\",\"op\":" + op + "}";
+        for (int i = 0; i < 3; i++) sendControl(j);
+    }
+
     /** Drzeni smeru z IMU v podvozku zap / vyp (pamatuje si ho podvozek). */
     public void hold(boolean on) {
         String j = "{\"src\":\"maros-phone\",\"cmd\":\"hold\",\"on\":" + (on ? 1 : 0) + "}";

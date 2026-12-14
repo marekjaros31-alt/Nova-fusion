@@ -491,9 +491,11 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         api.get("/api/nav", new RemoteApi.Result() { public void done(JSONObject o, String err) {
             JSONObject pr = o != null ? o.optJSONObject("params") : null;
             if (pr == null) { hud.showToast("Modul neodpovídá"); return; }
-            final String[] keys = { "radius", "vacW", "mowW", "overlap", "vacSpeed", "mowSpeed", "narrowSpeed" };
-            final String[] lab = { "Poloměr podvozku [m] (350 mm → 0,175)", "Šířka vysávání [m]", "Šířka sekání [m]", "Překrytí pásů (0–0,5)", "Rychlost vysávání [m/s]", "Rychlost sekání [m/s]", "Rychlost v úzkém místě [m/s]" };
+            final String[] keys = { "speed", "radius", "vacW", "mowW", "overlap", "vacSpeed", "mowSpeed", "narrowSpeed" };
+            final String[] lab = { "Nejvyšší rychlost (podíl výkonu 0,1–1)", "Poloměr podvozku [m] (350 mm → 0,175)", "Šířka vysávání [m]", "Šířka sekání [m]", "Překrytí pásů (0–0,5)", "Rychlost vysávání [m/s]", "Rychlost sekání [m/s]", "Rychlost v úzkém místě [m/s]" };
             final LinearLayout l = new LinearLayout(OperatorActivity.this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding(dp(16), 0, dp(16), 0);
+            final android.widget.CheckBox sup = new android.widget.CheckBox(OperatorActivity.this);
+            sup.setText("Pod dohledem – menší odstup od překážek, robot to hned nevzdá"); sup.setChecked(pr.optBoolean("sup", true)); l.addView(sup);
             final EditText[] ed = new EditText[keys.length];
             for (int i = 0; i < keys.length; i++) {
                 TextView t = new TextView(OperatorActivity.this); t.setText(lab[i]); l.addView(t);
@@ -504,6 +506,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             new AlertDialog.Builder(OperatorActivity.this).setTitle("Nastavení úloh").setView(sv).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                 Map<String, String> q = new HashMap<String, String>();
                 for (int i = 0; i < keys.length; i++) q.put(keys[i], ed[i].getText().toString().trim().replace(',', '.'));
+                q.put("sup", sup.isChecked() ? "1" : "0");
                 api.post("/api/nav", q, toastResult("Nastavení úloh uloženo"));
             } }).setNegativeButton("Zrušit", null).show();
         } });

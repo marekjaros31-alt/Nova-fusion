@@ -213,6 +213,7 @@ public class Navigator extends Thread {
             if (q.containsKey("autoLag")) core.autoLag = "1".equals(q.get("autoLag")) || "true".equals(q.get("autoLag"));
             if (q.containsKey("hTol")) core.hTol = cl(Double.parseDouble(q.get("hTol")), 0.5, 15);
             if (q.containsKey("chassisHdg")) chassisMode = "1".equals(q.get("chassisHdg")) || "true".equals(q.get("chassisHdg"));
+            if (q.containsKey("sup")) core.supervised = "1".equals(q.get("sup")) || "true".equals(q.get("sup"));
             if (q.containsKey("sideTol")) core.sideTol = cl(Double.parseDouble(q.get("sideTol")), 0, 0.05);
             if (q.containsKey("narrowTol")) core.narrowTol = cl(Double.parseDouble(q.get("narrowTol")), 0.02, 0.3);
             if (q.containsKey("narrowSpeed")) core.narrowSpeed = cl(Double.parseDouble(q.get("narrowSpeed")), 0.03, 0.2);
@@ -236,7 +237,7 @@ public class Navigator extends Thread {
                 .putBoolean("pid", core.usePid).putFloat("hKp", (float) core.hKp).putFloat("hAcc", (float) core.hAcc).putFloat("rKp", (float) core.rKp)
                 .putFloat("rKi", (float) core.rKi).putFloat("rKd", (float) core.rKd).putFloat("minTurn", (float) core.minTurn).putFloat("hTol", (float) core.hTol)
                 .putFloat("lag", (float) core.lag).putBoolean("autoLag", core.autoLag)
-                .putFloat("sideTol", (float) core.sideTol).putFloat("narrowTol", (float) core.narrowTol).putFloat("narrowSpeed", (float) core.narrowSpeed)
+                .putBoolean("sup", core.supervised).putFloat("sideTol", (float) core.sideTol).putFloat("narrowTol", (float) core.narrowTol).putFloat("narrowSpeed", (float) core.narrowSpeed)
                 .putFloat("vacW", (float) vacW).putFloat("mowW", (float) mowW).putFloat("overlap", (float) overlap).putFloat("vacSpeed", (float) vacSpeed).putFloat("mowSpeed", (float) mowSpeed)
                 .putBoolean("r350", true).putBoolean("chassisHdg", chassisMode).commit();
     }
@@ -246,6 +247,7 @@ public class Navigator extends Thread {
         if (!p.contains("radius")) return;
         core.radius = p.getFloat("radius", 0.18f); core.margin = p.getFloat("margin", 0.12f);
         if (!p.getBoolean("r350", false) && Math.abs(core.radius - 0.25) < 1e-3) { core.radius = 0.18; core.margin = 0.12; }   // podvozek 350 mm: stary vychozi polomer 0,25 m nepustil uzkymi misty
+        core.supervised = p.getBoolean("sup", true);
         core.sideTol = p.getFloat("sideTol", (float) core.sideTol); core.narrowTol = p.getFloat("narrowTol", (float) core.narrowTol); core.narrowSpeed = p.getFloat("narrowSpeed", (float) core.narrowSpeed);
         chassisMode = p.getBoolean("chassisHdg", true);
         vacW = p.getFloat("vacW", (float) vacW); mowW = p.getFloat("mowW", (float) mowW); overlap = p.getFloat("overlap", (float) overlap); vacSpeed = p.getFloat("vacSpeed", (float) vacSpeed); mowSpeed = p.getFloat("mowSpeed", (float) mowSpeed); core.maxFwd = p.getFloat("speed", 0.35f);
@@ -418,7 +420,7 @@ public class Navigator extends Thread {
                     .put("unknown", core.allowUnknown).put("vCal", r2(core.vCal)).put("wCal", Math.round(core.wCal)).put("calib", core.calibrate)
                     .put("pid", core.usePid).put("hKp", core.hKp).put("hAcc", core.hAcc).put("rKp", core.rKp).put("rKi", core.rKi).put("rKd", core.rKd)
                     .put("minTurn", r2(core.minTurn)).put("hTol", core.hTol).put("lag", r2(core.lag)).put("autoLag", core.autoLag)
-                    .put("sideTol", core.sideTol).put("narrowTol", core.narrowTol).put("narrowSpeed", core.narrowSpeed)
+                    .put("sup", core.supervised).put("sideTol", core.sideTol).put("narrowTol", core.narrowTol).put("narrowSpeed", core.narrowSpeed)
                     .put("chassisHdg", chassisMode).put("vacW", vacW).put("mowW", mowW).put("overlap", overlap).put("vacSpeed", vacSpeed).put("mowSpeed", mowSpeed));
             o.put("pidOn", core.usePid && !Double.isNaN(core.wMeas));
             o.put("steer", chassisUsed ? "chassis" : "phone");                 // kdo drzi smer: IMU podvozku / telefon (PID s gyrem)

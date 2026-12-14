@@ -135,10 +135,19 @@ public class ApiRouter implements HttpServer.Handler {
                 res.sendJson("{\"ok\":true}");
                 return;
             }
+            if (p.equals("/api/chassis/tune")) {    // op=1 start kalibrace otaceni podvozku, 0 prerusit, 2 smazat (zpet na YAML)
+                if (!post) { res.sendError(405, "use POST"); return; }
+                int op = req.qi("op", -1);
+                if (op < 0 || op > 2) { res.sendError(400, "op=0..2"); return; }
+                if (op == 1) svc.nav.stop("kalibrace otáčení podvozku");
+                svc.udp.tune(op);
+                res.sendJson("{\"ok\":true}");
+                return;
+            }
             if (p.equals("/api/chassis/imu")) {     // op=1..10 (chassis_imu.h): kalibrace kompasu, nula gyra, orientace (panel IMU)
                 if (!post) { res.sendError(405, "use POST"); return; }
                 int op = req.qi("op", 0);
-                if (op < 1 || op > 10) { res.sendError(400, "op=1..10"); return; }
+                if (op < 1 || op > 12) { res.sendError(400, "op=1..12"); return; }
                 svc.udp.imu(op);
                 res.sendJson("{\"ok\":true}");
                 return;

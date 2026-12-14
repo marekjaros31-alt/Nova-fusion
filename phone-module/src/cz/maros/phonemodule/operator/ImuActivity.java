@@ -68,6 +68,7 @@ public class ImuActivity extends Activity {
         int imuSt = -1, imuF = -1;   // stav z telemetrie: uzel imuSt (bit0 vynulovano, bit1 kalibrace kompasu, bit2 nuluje, bit3 chyba, bit4 kompas ve fuzi), podvozek F_*
         boolean level;               // podvozek / modul: akcelerometr vynulovan
         int hold = -1, hmode;        // podvozek: drzeni smeru z IMU (-1 starsi firmware), stav regulatoru (chassis_heading.h Mode)
+        int[] tune;                  // podvozek: kalibrace otaceni [stav, chyba, faze, ulozeno, rozjezd, udrzeni, zesileni*1000, dobeh, zpozdeni ms], null = starsi FW
         double href = -1;
         String sent = ""; long sentAt;
     }
@@ -234,6 +235,8 @@ public class ImuActivity extends Activity {
             String cn = ch.optString("name", "");
             v.title = "Podvozek" + (cn.length() > 0 ? " " + cn : ""); v.sub = "přes " + name; v.order = 0; v.calibratable = true;
             v.kind = K_CHASSIS; v.url = url; v.imuF = ch.optInt("imuF", -1); v.level = ch.optBoolean("level", false);
+            org.json.JSONArray ta = ch.optJSONArray("tune");
+            if (ta != null && ta.length() >= 9) { v.tune = new int[9]; for (int i = 0; i < 9; i++) v.tune[i] = ta.optInt(i); } else v.tune = null;
             v.hold = ch.has("hold") ? (ch.optBoolean("hold") ? 1 : 0) : -1; v.hmode = ch.optInt("hmode", 0); v.href = ch.optDouble("href", -1);
             v.roll = ch.optDouble("roll", Double.NaN); v.pitch = ch.optDouble("pitch", Double.NaN); v.raw = ch.optDouble("hdg", Double.NaN); v.at = now;
         }
@@ -346,6 +349,9 @@ public class ImuActivity extends Activity {
             if (v.imuF >= 0 && (v.imuF & 0x40) != 0) { it.add("Smazat kalibraci kompasu (zpět na YAML)"); op.add(3); }
             it.add(v.hold == 1 ? "Držení směru jízdy z IMU: vypnout" : "Držení směru jízdy z IMU: zapnout"); op.add(v.hold == 1 ? 202 : 201);
             it.add("Natočit podvozek na kurz…"); op.add(203);
+            if (v.tune != null && v.tune[0] == 1) { it.add("Přerušit kalibraci otáčení"); op.add(205); }
+            else { it.add("Kalibrace otáčení podvozku (PID)…"); op.add(204); }
+            if (v.tune != null && v.tune[3] == 1) { it.add("Smazat kalibraci otáčení (zpět na YAML)"); op.add(206); }
         } else if (v.kind == K_MODULE) {
             it.add("Nulovat náklon telefonu modulu (modul na rovině)"); op.add(101);
             if (v.level) { it.add("Zrušit nulování náklonu"); op.add(102); }
@@ -377,6 +383,7 @@ public class ImuActivity extends Activity {
         } else if (v.kind == K_CHASSIS && c >= 201) {
             if (v.hold < 0) toast(v.title + ": firmware podvozku je starší – nahraj 24.11.207");
             if (c == 203) { turnTo(v); return; }
+            if (c >= 204) { tune(v, c); return; }
             Map<String, String> q = new HashMap<String, String>();
             q.put("on", c == 201 ? "1" : "0");
             api.postTo(v.url, "/api/drive/hold", q);
@@ -440,6 +447,36 @@ public class ImuActivity extends Activity {
                 } }).setNegativeButton("Zrušit", null).show();
     }
 
+    /** Kalibrace otaceni podvozku (chassis_heading.h Tuner): 204 start (s potvrzenim), 205 prerusit, 206 smazat. */
+    private void tune(final Dev v, final int c) {
+        if (v.tune == null) { toast(v.title + ": firmware podvozku je starší – nahraj 24.11.213-TURNPID"); return; }
+        if (c == 204) {
+            new AlertDialog.Builder(this).setTitle("Kalibrace otáčení – " + v.title)
+                    .setMessage("Podvozek se sám otočí asi 2× na místě (doprava, pak doleva), postupně přidá výkon, změří, kdy se rozjede, "
+                            + "jak rychle se točí a jak dlouho dobíhá. Z toho nastaví regulátor otáčení a držení směru (PID) a uloží ho.\n\n"
+                            + "• kolem robota aspoň 1 m volno, rovná podlaha, ne koberec s jiným třením než kde budeš jezdit\n"
+                            + "• trvá asi 15 s\n• přerušíš ji pohybem joysticku, STOPem nebo tady v menu\n\nKalibruj pod dohledem.")
+                    .setPositiveButton("Spustit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { sendTune(v, 1, "kalibrace otáčení"); } })
+                    .setNegativeButton("Zrušit", null).show();
+        } else sendTune(v, c == 205 ? 0 : 2, c == 205 ? "přerušit kalibraci otáčení" : "smazat kalibraci otáčení");
+    }
+
+    private void sendTune(Dev v, int op, String label) {
+        stopTurn();
+        Map<String, String> q = new HashMap<String, String>();
+        q.put("op", String.valueOf(op));
+        api.postTo(v.url, "/api/chassis/tune", q);
+        v.sent = label; v.sentAt = SystemClock.uptimeMillis();
+    }
+
+    static String tuneState(int[] t) {
+        if (t == null) return "";
+        if (t[0] == 1) return " · KALIBRACE OTÁČENÍ: " + new String[] { "rozjezd", "měřím rychlost", "měřím rychlost", "dobíhání", "pauza" }[Math.max(0, Math.min(4, t[2]))] + " – nech volno";
+        String r = t[3] == 1 ? String.format(Locale.US, " · otáčení kalibrováno (rozjezd %d ‰, dobíhá %d °/s², zpoždění %d ms)", t[4], t[7], t[8]) : " · otáčení nekalibrováno";
+        if (t[0] == 3) r += " · kalibrace selhala: " + (t[1] == 1 ? "nerozjel se ani na 95 % výkonu (zablokovaný? baterie?)" : t[1] == 2 ? "vypadlo IMU" : t[1] == 3 ? "přerušeno" : "nesmyslná data (smeká? překážka?)");
+        return r;
+    }
+
     private void stopTurn() { if (turnTask != null) { h.removeCallbacks(turnTask); turnTask = null; } }
 
     /** Stav nulovani a kalibrace pro kartu; null = nic. */
@@ -465,6 +502,7 @@ public class ImuActivity extends Activity {
                 else if (v.hmode == 2) b.append(String.format(Locale.US, " · drží směr %03.0f°", v.href));
                 else b.append(v.hold == 1 ? " · držení směru zap." : " · držení směru vyp.");
             }
+            b.append(tuneState(v.tune));
         } else if (v.kind == K_MODULE) b.append(v.level ? "náklon vynulován" : "náklon nenulován");
         else return null;
         if (v.sent.length() > 0 && now - v.sentAt < 6000) b.append(" · odesláno: ").append(v.sent);
