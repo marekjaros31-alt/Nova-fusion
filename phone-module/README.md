@@ -1255,6 +1255,11 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.74.0 – SLAM mapa vidět: nad plánem, výrazně, i bez plánu na čtvercové síti
+- **Panel Domy**: naučená mapa z lidaru se kreslí **nad** půdorysem (dřív pod ním a byla zakrytá): azurové stěny, zelenošedé volno, průhledné pozadí (`/api/slam/map.png?learned=1`).
+- **Obrázek mapy modulu**: naučené stěny azurově (sytost podle jistoty), plán domu tlumeně šedě – je poznat, co robot namapoval. Paprsky lidaru už u zdí plánu nic nemažou (zdi plánu nemizí).
+- **Panel SLAM**: původní zobrazení – **jen mapa z lidaru na čtvercové síti** (1 m, každých 5 m silněji) je výchozí; **PLÁN ✓/✗** přepne zobrazení s plánem domu; **BEZ PLÁNU** = robot přestane používat plán a mapuje volně jen z lidaru (plán v panelu Domy zůstane).
+
 ## 1.73.0 – SLAM znovu kreslí mapu, panel Domy opraven, Vize sleduje barvu s vyhýbáním a hledáním ztraceného cíle
 - **SLAM**: příčina „mapa se netvoří“ – panel Domy nahrával plán do robota jako „jen lokalizace“ a to se pamatovalo i po restartu; když robot nestál na startu, polohu nenašel a mapa se nekreslila. Teď: plán se nahrává vždy jako mapování nad plánem; když robot u startu není (12 neúspěšných skenů), SLAM ho hledá v celém plánu (v testu nalezen po 13 skenech v jiné místnosti); po restartu modulu hledá rovnou v celém plánu. Kompas LiDAR Bridge jen na výslovnou volbu (automaticky jen jeho gyro), kompas podvozku jen když je opravdu z kompasu. Panel SLAM ukazuje, když robot hledá polohu v plánu; ÚLOHY → „Mapovat bez plánu domu“.
 - **Panel Domy**: tlačítko Start…, klepnutí bez známé polohy se nejdřív zeptá („Robot stojí tady?“) a nic se nenahrává omylem; „Do robota“ = mapování nad plánem.

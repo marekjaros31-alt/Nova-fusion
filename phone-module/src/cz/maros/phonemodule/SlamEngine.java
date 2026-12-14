@@ -548,9 +548,16 @@ public class SlamEngine extends Thread {
     }
 
     /** Mapa jako PNG (vyrez zapsane oblasti, sever nahore, 1 px = 1 bunka). */
-    public synchronized byte[] png() {
+    public synchronized byte[] png() { return png(false); }
+
+    /**
+     * Obrazek mapy. Naucena mapa (LiDAR) vyrazne: steny azurove (sytost podle jistoty), volno zelenosede; pripravena mapa
+     * (plan domu) tlumene pod ni. learnedOnly = jen naucena mapa na pruhlednem pozadi (prekryv pres plan v panelu Domy).
+     */
+    public synchronized byte[] png(boolean learnedOnly) {
         SlamCore c = core;
-        if (png != null && pngSeq == c.mapSeq) return png;
+        if (learnedOnly) { if (pngL != null && pngLSeq == c.mapSeq) return pngL; }
+        else if (png != null && pngSeq == c.mapSeq) return png;
         int ux0 = Math.min(c.bx0, c.pbx0), uy0 = Math.min(c.by0, c.pby0), ux1 = Math.max(c.bx1, c.pbx1), uy1 = Math.max(c.by1, c.pby1);
         boolean empty = ux1 < ux0;
         int w = empty ? 1 : ux1 - ux0 + 1, h = empty ? 1 : uy1 - uy0 + 1;
@@ -559,21 +566,27 @@ public class SlamEngine extends Thread {
             int gy = uy1 - y;
             for (int x = 0; x < w; x++) {
                 int v = empty ? 0 : c.lo[gy * N + ux0 + x];
-                if (v == 0 && c.prior != null && !empty) {
+                if (v > 60) {                                                // naucena stena: azurova, sytejsi s jistotou
+                    int a = Math.min(255, 150 + v / 4);
+                    px[y * w + x] = (a << 24) | 0x0000E5FF; continue;
+                }
+                if (!learnedOnly && c.prior != null && !empty && c.prior[gy * N + ux0 + x] == NavMap.WALL) { px[y * w + x] = 0xFF4A535B; continue; }   // zed planu (pevna)
+                if (v < -20) { px[y * w + x] = learnedOnly ? 0x5539704A : 0xFF27352F; continue; }    // naucene volno
+                if (learnedOnly) { px[y * w + x] = v > 0 ? 0x6600E5FF : 0x00000000; continue; }
+                if (c.prior != null && !empty) {
                     int o = gy * N + ux0 + x;
                     if (c.fence[o] != 0) { px[y * w + x] = 0xFF5A2027; continue; }
-                    if (c.prior[o] == NavMap.WALL) { px[y * w + x] = 0xFF7E8C99; continue; }
-                    if (c.prior[o] == NavMap.FREE) { px[y * w + x] = 0xFF30373D; continue; }
+                    if (c.prior[o] == NavMap.WALL) { px[y * w + x] = 0xFF4A535B; continue; }   // plan domu tlumene
+                    if (c.prior[o] == NavMap.FREE) { px[y * w + x] = 0xFF22272B; continue; }
                 }
-                if (v == 0) { px[y * w + x] = 0xFF1A1E22; continue; }
-                int g = v < 0 ? 200 + Math.min(40, -v / 6) : Math.max(0, 140 - v / 3);
-                px[y * w + x] = v > 0 ? (0xFF000000 | (g << 16) | (g << 8) | Math.min(255, g + 30)) : (0xFF000000 | (g << 16) | (g << 8) | g);
+                px[y * w + x] = v > 0 ? 0xFF2E6A78 : v < 0 ? 0xFF222A26 : 0xFF15181B;
             }
         }
         Bitmap b = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
         b.compress(Bitmap.CompressFormat.PNG, 100, bo);
         b.recycle();
+        if (learnedOnly) { pngL = bo.toByteArray(); pngLSeq = c.mapSeq; return pngL; }
         png = bo.toByteArray();
         pngSeq = c.mapSeq;
         return png;

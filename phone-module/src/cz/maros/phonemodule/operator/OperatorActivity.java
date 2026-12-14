@@ -117,6 +117,12 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                     return;
                 }
                 if ("tasks".equals(k)) { tasksDialog(); return; }
+                if ("freeMap".equals(k)) {                  // volne mapovani lidarem bez pripravene mapy (plan domu zustane v panelu Domy)
+                    new AlertDialog.Builder(OperatorActivity.this).setTitle("Mapovat bez plánu domu?").setMessage("Robot přestane používat plán domu a SLAM bude volně mapovat jen z lidaru (čtvercová síť). Plán v panelu Domy zůstane.")
+                            .setPositiveButton("Mapovat bez plánu", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/slam/prior", p("clear", "1"), toastResult("SLAM mapuje bez plánu domu")); } })
+                            .setNegativeButton("Zrušit", null).show();
+                    return;
+                }
                 if (k.startsWith("nav.")) {                     // autonomni jizda (POST /api/nav)
                     final String nk = k.substring(4);
                     if (("goto".equals(nk) || "explore".equals(nk)) && !navArmed) {

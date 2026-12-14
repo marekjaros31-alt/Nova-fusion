@@ -827,7 +827,7 @@ public class SlamCore {
                 if (cx > 0 && cy > 0 && cx < N - 1 && cy < N - 1) {
                     int o = cy * N + cx;
                     // konec paprsku: overenou stenu tesne pred zasahem nemazat (zasah o bunku za ni je sum, ne posun steny)
-                    if (!(snap && len - q <= 2 && lo[o] >= snapStrong) && !(lock && priorNear[o] != 0 && lo[o] > 0)) {
+                    if (!(snap && len - q <= 2 && lo[o] >= snapStrong) && !(lock && priorNear[o] != 0)) {          // u zdi planu nic nemenit (zed je pevna)
                         int v = lo[o] - free;
                         lo[o] = (short) (v < LMIN ? LMIN : v);
                         grow(cx, cy);

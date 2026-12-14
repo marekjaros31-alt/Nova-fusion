@@ -35,7 +35,8 @@ public class SlamView extends View {
     private volatile JSONObject data;
     private volatile Bitmap map;
     private volatile String err = "";
-    private int seq = -1;
+    private volatile int seq = -1;
+    private volatile boolean showPlan;                 // false = jen mapa z lidaru na ctvercove siti (puvodni SLAM), true = s planem domu
     private Thread poller;
     private volatile boolean polling;
 
@@ -45,7 +46,7 @@ public class SlamView extends View {
     /** Prikaz pro modul (POST /api/slam?k=v): run=0/1, reset=1, save=1. */
     public interface Cmd { void send(String k, String v); }
     public Cmd onCmd;
-    private final RectF bRun = new RectF(), bReset = new RectF(), bSave = new RectF(), bSharp = new RectF(), bTasks = new RectF(), bExpl = new RectF(), bGoal = new RectF(), bNavStop = new RectF();
+    private final RectF bRun = new RectF(), bReset = new RectF(), bSave = new RectF(), bSharp = new RectF(), bTasks = new RectF(), bPlan = new RectF(), bFree = new RectF(), bExpl = new RectF(), bGoal = new RectF(), bNavStop = new RectF();
     private boolean goalMode;
     private float zoom = 60;          // px na metr (v plnem okne; mini = polovina)
     private float offX, offY;         // posun od robota [px]
@@ -55,6 +56,7 @@ public class SlamView extends View {
     public SlamView(Context c) {
         super(c);
         d = c.getResources().getDisplayMetrics().density;
+        showPlan = c.getSharedPreferences("slamview", 0).getBoolean("plan", false);
         txt.setColor(Color.WHITE);
         txt.setTextSize(12 * d);
         txt.setTypeface(Typeface.MONOSPACE);
@@ -93,7 +95,7 @@ public class SlamView extends View {
                     err = "";
                     int s = o.optInt("mapSeq", -1);
                     if (s != seq) {
-                        byte[] png = get(b + "/api/slam/map.png?s=" + s);
+                        byte[] png = get(b + "/api/slam/map.png?s=" + s + (showPlan ? "" : "&learned=1"));   // bez planu: jen mapa z lidaru (pruhledne pozadi, mrizka)
                         Bitmap bm = BitmapFactory.decodeByteArray(png, 0, png.length);
                         if (bm != null) { map = bm; seq = s; }
                     }
@@ -161,6 +163,8 @@ public class SlamView extends View {
                 else if (!mini && onCmd != null && bSave.contains(x, y)) { onCmd.send("save", "1"); }
                 else if (!mini && onCmd != null && bSharp.contains(x, y)) { onCmd.send("sharpen", "1"); }
                 else if (!mini && onCmd != null && bTasks.contains(x, y)) { onCmd.send("tasks", "1"); }
+                else if (!mini && bPlan.contains(x, y)) { showPlan = !showPlan; seq = -2; getContext().getSharedPreferences("slamview", 0).edit().putBoolean("plan", showPlan).commit(); invalidate(); }
+                else if (!mini && onCmd != null && bFree.contains(x, y)) { onCmd.send("freeMap", "1"); }
                 else if (!mini && x > getWidth() - 60 * d && y < 60 * d) { offX = offY = 0; invalidate(); }   // roh: zpet na robota
                 else if (onTap != null) onTap.run();
             }
@@ -183,7 +187,8 @@ public class SlamView extends View {
         double px = pose != null ? pose.optDouble("x") : 0, py = pose != null ? pose.optDouble("y") : 0, th = pose != null ? pose.optDouble("th") : 0;
         float k = zoom * d * (mini ? 0.2f : 0.5f);     // px na metr (zoom 60 = 30 dp/m na cele obrazovce)
         float cx = W / 2f + (mini ? 0 : offX), cy = H / 2f + (mini ? 0 : offY);
-        // mapa
+        // mapa (bez planu: tmave pozadi + jen lidarova mapa)
+        if (!showPlan) c.drawColor(0xFF101418);
         JSONObject b = o.optJSONObject("bounds");
         Bitmap m = map;
         if (b != null && m != null) {
@@ -191,6 +196,21 @@ public class SlamView extends View {
                     cx + (float) ((b.optDouble("x1") - px) * k), cy - (float) ((b.optDouble("y0") - py) * k));
             bmpPaint.setFilterBitmap(k < 20 * d);
             c.drawBitmap(m, null, r, bmpPaint);
+        }
+        // ctvercova sit: 1 m (a kazdych 5 m silneji) v souradnicich SLAM
+        if (!mini && k > 3 * d) {
+            p.setStyle(Paint.Style.STROKE);
+            double x0 = px - cx / k, x1 = px + (W - cx) / k, y0 = py - (H - cy) / k, y1 = py + cy / k;
+            for (long gx = (long) Math.floor(x0); gx <= (long) Math.ceil(x1); gx++) {
+                float sx = cx + (float) ((gx - px) * k);
+                p.setStrokeWidth(gx % 5 == 0 ? 1.6f : 1f); p.setColor(gx % 5 == 0 ? 0x553A6A80 : 0x33405060);
+                c.drawLine(sx, 0, sx, H, p);
+            }
+            for (long gy = (long) Math.floor(y0); gy <= (long) Math.ceil(y1); gy++) {
+                float sy = cy - (float) ((gy - py) * k);
+                p.setStrokeWidth(gy % 5 == 0 ? 1.6f : 1f); p.setColor(gy % 5 == 0 ? 0x553A6A80 : 0x33405060);
+                c.drawLine(0, sy, W, sy, p);
+            }
         }
         // trajektorie
         JSONArray t = o.optJSONArray("traj");
@@ -315,6 +335,10 @@ public class SlamView extends View {
             btn(c, bExpl, expl ? "MAPUJI…" : "AUTO MAP");
             btn(c, bGoal, goalMode ? "KLIKNI" : "CÍL");
             btn(c, bNavStop, "STOP JÍZDY");
+            bPlan.set(bx + 3 * bw + 24 * d, by2, bx + 4 * bw + 24 * d, by2 + bh);
+            btn(c, bPlan, showPlan ? "PLÁN ✓" : "PLÁN ✗");
+            if (o.has("prior")) { bFree.set(bx + 4 * bw + 32 * d, by2, bx + 5 * bw + 32 * d, by2 + bh); btn(c, bFree, "BEZ PLÁNU"); }
+            else bFree.setEmpty();
             if (goalMode) {
                 p.setStyle(Paint.Style.FILL); p.setColor(0xD9EF5350);
                 c.drawRect(0, 0, W, 22 * d, p);

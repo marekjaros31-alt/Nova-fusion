@@ -85,7 +85,7 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/slam/map.png")) {
                 Map<String, String> hh = new HashMap<String, String>();
                 hh.put("Cache-Control", "no-store");
-                res.send(200, "image/png", svc.slam.png(), hh);
+                res.send(200, "image/png", svc.slam.png(req.qb("learned")), hh);     // learned=1: jen naucena mapa na pruhlednem pozadi
                 return;
             }
             if (p.equals("/api/status")) { svc.sensors.touch(); res.sendJson(status().toString()); return; }

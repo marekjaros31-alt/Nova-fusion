@@ -845,7 +845,7 @@ public class IndoorActivity extends Activity {
         new Thread("indoor-png") { public void run() {
             Bitmap bm = null;
             try {
-                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(u + "/api/slam/map.png").openConnection();
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(u + "/api/slam/map.png?learned=1").openConnection();
                 c.setConnectTimeout(3000); c.setReadTimeout(8000);
                 try { bm = BitmapFactory.decodeStream(c.getInputStream()); } finally { c.disconnect(); }
             } catch (Throwable ignored) { }
@@ -954,19 +954,19 @@ public class IndoorActivity extends Activity {
             }
             if (fit) doFit();
             NavMap m = plan.map;
-            // SLAM mapa robota pod pripravenou mapou (poloprusvitne)
+            // pudorys (plan) dole, naucena SLAM mapa robota navrch (azurove steny, pruhledne pozadi) - je videt, co robot namapoval
+            RectF dst = new RectF(X(m.x0), Y(m.y0 + m.h * m.res), X(m.x0 + m.w * m.res), Y(m.y0));
+            pt.setFilterBitmap(false);
+            pt.setAlpha(slamPng != null && showSlam() ? 170 : 255);
+            c.drawBitmap(bmp(), null, dst, pt);
+            pt.setAlpha(255);
             if (slamPng != null && slamPngB != null && p.slamSet && showSlam()) {
                 double[] a = fromRobot(slamPngB[0], slamPngB[3]), b = fromRobot(slamPngB[2], slamPngB[3]), e = fromRobot(slamPngB[0], slamPngB[1]);
                 Matrix mt = new Matrix();
                 mt.setPolyToPoly(new float[] { 0, 0, slamPng.getWidth(), 0, 0, slamPng.getHeight() }, 0,
                         new float[] { X(a[0]), Y(a[1]), X(b[0]), Y(b[1]), X(e[0]), Y(e[1]) }, 0, 3);
-                pt.setAlpha(150); c.drawBitmap(slamPng, mt, pt); pt.setAlpha(255);
+                c.drawBitmap(slamPng, mt, pt);
             }
-            RectF dst = new RectF(X(m.x0), Y(m.y0 + m.h * m.res), X(m.x0 + m.w * m.res), Y(m.y0));
-            pt.setFilterBitmap(false);
-            pt.setAlpha(slamPng != null && showSlam() ? 190 : 255);
-            c.drawBitmap(bmp(), null, dst, pt);
-            pt.setAlpha(255);
             // mistnosti
             tx.setTextSize(11 * d); tx.setColor(0xFF90CAF9);
             for (PropModel.Room r : p.model.rooms) {
