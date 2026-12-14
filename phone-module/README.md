@@ -1229,3 +1229,12 @@ Neověřeno na telefonu ani na robotu.
 ## 1.62.1 – panel IMU: Sensor Hub Drone
 - Uzel `sensor-hub-drone` (nový ESP32-S3 hub na dronu) má v panelu IMU vlastní kartu „Sensor Hub Drone“ (dřív by se ukázal jako „Sensor Hub“); kalibrace severu pro něj platí zvlášť.
 
+## 1.63.0 – panel INAV (dron se Sensor Hub Drone)
+Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se připojí k řadiči přes Sensor Hub Drone (MSP po Wi-Fi, TCP 5761); hub dronu najde sám v telemetrii uzlů GNSS, jinak tlačítko **Hub…** (IP).
+- **Telemetrie**: umělý horizont, výška a stoupání, rychlost a kurz, GPS řadiče (poloha z RTK hubu jako u-blox M10: fix, družice, HDOP), vzdálenost a směr domů, baterie, aktivní režimy INAV (z BOXNAMES), stav navigace, důvody blokace armování, RC kanály.
+- **Konfigurace**: vybraná nastavení INAV podle jména (GPS, RTH, mise, autonomie, náklony, failsafe, senzory…) – čtení, změna (výběr ze seznamu / číslo s rozsahem), **Uložit do EEPROM**; předvolby „GPS ze Sensor Hub Drone“ (UBLOX, auto baud OFF, auto config ON) a „Připravit MSP RC override“ (maska kanálů: páky + spínače režimů navigace, nikdy ARM); kalibrace akcelerometru a kompasu, restart řadiče. Zápis jen u odarmovaného dronu.
+- **Mise a autonomie**: mapa (offline dlaždice), body klepnutím, úprava bodu (výška, rychlost, akce čekat / domů a přistát / přistát, smazat), skripty (kruh, čtverec, pás, tam a zpět, na základnu – stejné body jako PC a kokpit), nahrát / načíst / uložit misi v řadiči; **Spustit misi**, **Leť sem** (POSHOLD + GCS NAV, cíl klepnutím), **Drž polohu**, **Drž výšku**, **Domů (RTH)**, **Konec autonomie** – přes spínače režimů v MSP RC override (páky na středu, plyn 50 %).
+- **Řízení**: obraz kamery (kamera modulu nebo vlastní MJPEG, např. ESP32-CAM) s HUD (horizont, výška, rychlost, baterie, GPS, domov, režimy, kdo řídí) a dvěma pákami: levá plyn (drží polohu) + yaw, pravá roll/pitch (pruží na střed); Převzít řízení / Pustit, Drž výšku, Drž polohu, Domů.
+- **Bezpečnost**: telefon NIKDY nearmuje (kanál ARM se nepřepisuje). Přepis kanálů INAV přijme jen při režimu MSP RC OVERRIDE zapnutém spínačem pilota – vypnutím se řízení okamžitě vrátí vysílači. Plyn při převzetí začíná na hodnotě vysílače. Odchodem z panelu se přepis zastaví.
+- Ověřeno na PC: MSP rámce shodné s firmwarem (inav_proto.h) a PC aplikací, skripty bod po bodu shodné s Pythonem/C++, spojení proti simulovanému INAV (telemetrie ~40 dotazů/s, RC override ~16–20 Hz, odpovědi příkazů, chyby). **Neověřeno na skutečném INAV** (čísla zpráv a bity armingFlags jsou z paměti).
+

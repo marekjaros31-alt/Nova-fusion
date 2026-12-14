@@ -93,6 +93,14 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
+            android:name=".operator.InavActivity"
+            android:label="MAROS INAV"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
+        <activity
             android:name=".operator.ImuActivity"
             android:label="MAROS IMU"
             android:exported="false"

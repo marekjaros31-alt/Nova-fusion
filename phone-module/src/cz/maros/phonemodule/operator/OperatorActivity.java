@@ -182,6 +182,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         col.addView(btn("Simulace", new Runnable() { public void run() { simulate(false); } }));
         col.addView(btn("GPS/RTK", new Runnable() { public void run() { gnssDiag(); } }));
         col.addView(btn("IMU", new Runnable() { public void run() { imuPanel(); } }));
+        col.addView(btn("INAV", new Runnable() { public void run() { inavPanel(); } }));
         col.addView(btn("Domy", new Runnable() { public void run() { properties(); } }));
         col.addView(btn("Data", new Runnable() { public void run() { dataPanel(); } }));
         col.addView(btn("Nastavení", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SettingsActivity.class)); } }));
@@ -594,7 +595,8 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 "Hlava: na střed", hud.headScan() ? "Hlava: zastavit scan" : "Hlava: scan",
                 "Mapa modulu (web)", "Smazat trasy na mapě", "Kamera modulu…", "Displej modulu…",
                 "Ostřit kameru", "Uložit snímek do telefonu", "Soubory modulu", "Fotky modulu", "Stav modulu", "Aktualizovat modul na verzi tohoto telefonu", "Vzdálený přístup (ZeroTier)…", "Simulace 3D (dron, robot, RC auto, auto, letadlo)", "GPS a RTK – diagnostika", "Nastavení (doprava IDS JMK, simulace, mapa)…", "Nemovitosti – 3D modely a interiér…", "Data a mapové podklady (úložiště, offline oblasti)…",
-                "IMU – horizonty a kompasy všech zařízení (kalibrace severu)"
+                "IMU – horizonty a kompasy všech zařízení (kalibrace severu)",
+                "INAV dron – telemetrie, konfigurace, mise a autonomie, řízení (Sensor Hub Drone)"
         };
         new AlertDialog.Builder(this).setTitle("MAROS Operátor").setItems(items, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
@@ -642,6 +644,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                     case 27: properties(); break;
                     case 28: dataPanel(); break;
                     case 29: imuPanel(); break;
+                    case 30: inavPanel(); break;
                     case 16: {
                         final String[] modes = { "auto", "always", "system" };
                         new AlertDialog.Builder(OperatorActivity.this).setTitle("Displej modulu")
@@ -1118,6 +1121,14 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         gi.putExtra("urls", u.toArray(new String[0]));
         gi.putExtra("names", n.toArray(new String[0]));
         startActivity(gi);
+    }
+
+    /** Panel INAV: dron pres Sensor Hub Drone (MSP po Wi-Fi). */
+    private void inavPanel() {
+        String[][] dn = deviceLists();
+        Intent ii = new Intent(OperatorActivity.this, InavActivity.class);
+        ii.putExtra("urls", dn[0]); ii.putExtra("names", dn[1]);
+        startActivity(ii);
     }
 
     /** Panel IMU: horizonty a kompasy vsech zarizeni, kalibrace severu. */
