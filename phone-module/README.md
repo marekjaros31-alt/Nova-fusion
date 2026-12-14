@@ -1255,6 +1255,13 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.68.0 – kontrola vazeb, opravy a optimalizace
+- Panel Lidary: přepnutí zdroje lidaru (most / dron / auto) konečně funguje (`/api/lidar/source` přijímá GET).
+- Vize: bez pádu při výměně snímku, mrtvé pásmo proti ujíždění při stání, zarovnání celé mapy se SLAM modulu (bez skoku stopy), smyčky podle vzhledu (rychlejší na dlouhé trase), rozmazání a značky bez zbytečných alokací, pohyb pozná otáčení kamery, u kamery dronu měřítko z výšky MTF-01P, proud se při zavření hned odpojí.
+- INAV: „OCHRANA BEZ DAT“, když hub přestane posílat data o stropu a překážkách.
+- IMU: natočení podvozku na kurz upozorní, když kurz není z kompasu.
+- Test `tests/test_bindings.py` (vazby firmware ↔ modul ↔ aplikace), slabá místa a návrhy v `AUDIT-CZ.md`.
+
 ## 1.67.0 – panel Vize (zpracování obrazu z kamer)
 - **Operátor › Vize** (tlačítko vlevo i Menu): obraz z kamery modulu, ESP32-CAM 1/2/3 nebo vlastní MJPEG adresy se zpracovává v telefonu operátora (vlastní algoritmy v čisté Javě, bez knihoven):
   - **Optická odometrie**: body obrazu (FAST + ORB) pod horizontem se promítnou na zem, výška kamery dává měřítko v metrech; RANSAC najde posun a otočení robota. Volitelně se otočení spojí s kurzem IMU robota. Funguje i pro dron s kamerou dolů (sklon 90°).

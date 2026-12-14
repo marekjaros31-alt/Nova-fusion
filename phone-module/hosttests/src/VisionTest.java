@@ -79,6 +79,18 @@ public class VisionTest {
         for (int i = 0; i < 12; i++) step(vs, mt[0], mt[1], mt[2], tm += 100, null);
         check(vs.relocs + vs.loops > fixes0 && Math.hypot(vs.e - (mt[0] + 0.8), vs.n - (mt[1] + 0.8)) < 0.2, "znovunalezeni po prenesu: reloc " + vs.relocs + ", smycky " + vs.loops + ", chyba " + String.format(Locale.US, "%.2f", Math.hypot(vs.e - (mt[0] + 0.8), vs.n - (mt[1] + 0.8))));
 
+        // stani na miste 150 snimku: poloha se nesmi posunout (mrtve pasmo proti driftu)
+        { VSlam st = new VSlam(); st.cam.hfovDeg = 70; st.cam.heightM = 0.35; st.cam.pitchDeg = 30; st.cam.update(); st.imuFuse = false;
+          Img still = render(st.cam, 0.3, -0.4, 25);
+          for (int k = 0; k < 150; k++) st.process(still, k * 100L, null);
+          System.out.printf(Locale.US, "  stani 150 snimku: posun %.4f m, kurz %.3f deg, klidnych snimku %d%n", Math.hypot(st.e, st.n), VSlam.wrap180(st.hdg), st.still);
+          check(Math.hypot(st.e, st.n) < 0.002 && Math.abs(VSlam.wrap180(st.hdg)) < 0.1, "stani: bez driftu polohy"); }
+        // zarovnani mapy do souradnic SLAM modulu: trasa neskoci, tvar zustane
+        { VSlam al = new VSlam(); al.path.clear();
+          double[][] tr = { { 0, 0, 0 }, { 0, 1, 0 }, { 1, 1, 90 } };
+          for (double[] q : tr) { al.setPose(q[0], q[1], q[2]); }
+          al.align(10, 20, 180);
+          check(Math.abs(al.e - 10) < 1e-9 && Math.abs(al.n - 20) < 1e-9 && Math.abs(al.hdg - 180) < 1e-9, "zarovnani: aktualni poloha = poloha modulu"); }
         // dron: kamera dolu (sklon 90 deg) ve vysce 1,5 m, 2 m rovne, otocka 90 deg, 1 m
         { VSlam dr = new VSlam(); dr.cam.hfovDeg = 60; dr.cam.heightM = 1.5; dr.cam.pitchDeg = 90; dr.cam.update(); dr.imuFuse = false; dr.doSlam = false; dr.do3d = false;
           double de = -1, dn = -1, dh = 0; long tt = 0;

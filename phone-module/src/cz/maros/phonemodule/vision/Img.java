@@ -32,6 +32,10 @@ public final class Img {
 
     public int at(int x, int y) { return gray[y * w + x]; }
 
+    private int[] blur2;
+    /** Rozmazani 5x5 (deskriptory ORB, pohyb) - spocte se jednou na snimek. */
+    public int[] blur2() { if (blur2 == null) blur2 = boxBlur(gray, w, h, 2); return blur2; }
+
     /** Prumer v okne (2r+1)^2 pres integralni obraz; okraje se zkraceji. */
     public static int[] boxBlur(int[] src, int w, int h, int r) {
         long[] ii = integral(src, w, h);

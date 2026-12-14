@@ -55,7 +55,7 @@ public final class VSlam {
     public List<Features.Kp> cur = new ArrayList<Features.Kp>(), prev;
     public int[] matchPrev = new int[0];                    // index paru v prev pro kazdy bod cur (-1)
     public boolean[] inlier = new boolean[0];
-    public int lastInliers, lostFrames, loops, relocs, frames;
+    public int lastInliers, lostFrames, loops, relocs, frames, still;
     public double lastRms, dist;
     public String state = "start";
     private Double lastImu;
@@ -70,8 +70,22 @@ public final class VSlam {
         lastInliers = lostFrames = loops = relocs = frames = 0; dist = 0; lastImu = null; tracks.clear(); lastKf = null; state = "start";
     }
 
-    /** Nastav pocatecni polohu (napr. z lidaroveho SLAM modulu). */
+    /** Nastav polohu (napr. po relokalizaci); dosavadni mapa zustane, kde je. */
     public void setPose(double e, double n, double hdg) { this.e = e; this.n = n; this.hdg = hdg; }
+
+    /**
+     * Prevede celou mapu (trajektorie, klicove snimky, 3D body) do jinych souradnic tak, aby aktualni poloha byla (e2, n2, hdg2) -
+     * napr. do souradnic lidaroveho SLAM modulu. Na rozdil od setPose trasa neskoci.
+     */
+    public void align(double e2, double n2, double hdg2) {
+        double dh = wrap180(hdg2 - hdg), r = Math.toRadians(-dh), c = Math.cos(r), s = Math.sin(r);   // azimut + = po smeru hodin = otoceni -dh v (E,N)
+        double e0 = e, n0 = n;
+        for (Pose p : path) { double x = p.e - e0, y = p.n - n0; p.e = e2 + c * x - s * y; p.n = n2 + s * x + c * y; p.hdg = (p.hdg + dh + 360) % 360; }
+        for (Kf k : kfs) { double x = k.e - e0, y = k.n - n0; k.e = e2 + c * x - s * y; k.n = n2 + s * x + c * y; k.hdg = (k.hdg + dh + 360) % 360; }
+        for (P3 q : pts) { double x = q.e - e0, y = q.n - n0; q.e = (float) (e2 + c * x - s * y); q.n = (float) (n2 + s * x + c * y); }
+        voxels.clear(); for (P3 q : pts) voxel(q.e, q.n, q.u);
+        e = e2; n = n2; hdg = (hdg2 + 360) % 360;
+    }
 
     static double[] toWorld(double e, double n, double hdg, double f, double l) {
         double h = Math.toRadians(hdg), s = Math.sin(h), c = Math.cos(h);
@@ -106,6 +120,9 @@ public final class VSlam {
         for (int i = 0; i < kps.size(); i++) if (m[i] >= 0) { Features.Kp p = prev.get(m[i]); kps.get(i).track = p.track; }
         if (r != null && Math.hypot(r.tx, r.ty) < 1.0 && Math.abs(r.phi) < Math.toRadians(45)) {
             for (int k = 0; k < idx.size(); k++) inlier[idx.get(k)] = r.mask[k];
+            // mrtve pasmo: pohyb pod sumem mereni (robot stoji) se nescita - jinak by poloha pomalu ujizdela
+            double noise = Math.max(0.0015, r.rms / Math.sqrt(Math.max(1, r.inliers)) * 2);
+            if (Math.hypot(r.tx, r.ty) < noise && Math.abs(r.phi) < Math.toRadians(0.15)) { r.tx = 0; r.ty = 0; r.phi = 0; still++; } else still = 0;
             double dYawAz = -Math.toDegrees(r.phi);
             if (imuFuse && imuHdg != null && lastImu != null) dYawAz = (1 - imuWeight) * dYawAz + imuWeight * wrap180(imuHdg - lastImu);
             double h = Math.toRadians(hdg), s = Math.sin(h), c = Math.cos(h);
@@ -208,6 +225,13 @@ public final class VSlam {
         return Rigid2.ransac(ax, ay, bx, by, 0.08, 200, minIn, rnd);
     }
 
+    /** Rychle predbezne skore podobnosti dvou kf: pocet z az 24 vzorovych deskriptoru a, ktere maji v b souseda do 48 bitu. */
+    static int quickScore(Kf a, Kf b) {
+        int n = a.size(), step = Math.max(1, n / 24), c = 0;
+        for (int i = 0; i < n; i += step) { for (int j = 0; j < b.size(); j++) if (Features.hamming(a.d[i], b.d[j]) <= 48) { c++; break; } }
+        return c;
+    }
+
     /** Kde je robot podle stareho kf: pozice cur v ramci kf (vpred tx, vlevo ty, otoceni phi). */
     static double[] poseFrom(Kf old, Rigid2 r) {
         double[] p = toWorld(old.e, old.n, old.hdg, r.tx, r.ty);
@@ -215,11 +239,16 @@ public final class VSlam {
     }
 
     void closeLoop(Kf k) {
+        // kandidati podle vzhledu (ne podle odhadu polohy - ten muze byt po driftu nebo prenesu robota spatne):
+        // rychle skore = kolik ze 24 vzorovych deskriptoru ma v kf blizkeho souseda; plna shoda RANSAC jen u 6 nejlepsich
+        List<double[]> sc = new ArrayList<double[]>();
+        for (int i = 0; i < kfs.size() - 10; i++) sc.add(new double[] { quickScore(k, kfs.get(i)), i });
+        java.util.Collections.sort(sc, new java.util.Comparator<double[]>() { public int compare(double[] a, double[] b) { return Double.compare(b[0], a[0]); } });
         Kf best = null; Rigid2 br = null;
-        for (int i = 0; i < kfs.size() - 10; i++) {
-            Kf c = kfs.get(i);
-            if (Math.hypot(c.e - k.e, c.n - k.n) > loopRadius) continue;
-            Rigid2 r = relate(k, c, 15);
+        for (int j = 0; j < sc.size() && j < 6 && sc.get(j)[0] >= 5; j++) {
+            Kf c = kfs.get((int) sc.get(j)[1]);
+            boolean far = Math.hypot(c.e - k.e, c.n - k.n) > loopRadius;
+            Rigid2 r = relate(k, c, far ? 22 : 15);                            // daleko od odhadu: prisnejsi (vic shodnych bodu)
             if (r != null && (br == null || r.inliers > br.inliers)) { best = c; br = r; }
         }
         if (best == null) return;

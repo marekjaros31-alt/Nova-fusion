@@ -375,6 +375,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
             if (manual) b.append(" · ŘÍDÍ TELEFON");
             if (navMode.length() > 0) b.append(" · autonomie: ").append(navMode);
             if (guardOn() && guard.why.length() > 0 && (manual || navMode.length() > 0)) b.append(" · ").append(guard.why);
+            if (guardOn() && (manual || navMode.length() > 0) && guard.at > 0 && !guard.fresh(SystemClock.uptimeMillis())) b.append(" · OCHRANA BEZ DAT (strop/lidar)");
         }
         status.setText(b.toString());
         status.setTextColor(manual || navMode.length() > 0 ? 0xFFFFB74D : 0xFFCFD8DC);
@@ -1034,6 +1035,9 @@ public class InavActivity extends Activity implements InavLink.Listener {
                 int near = -1; for (int v : guard.sec) if (v > 0 && (near < 0 || v < near)) near = v;
                 if (near > 0) tx(c, String.format(Locale.US, "PŘEKÁŽKA %.2f m", near / 1000.0), W - 150 * d, y + 22 * d, 14, near < guard.obstWarn ? 0xFFEF5350 : Color.WHITE);
                 if (guardOn() && guard.why.length() > 0 && (manual || navMode.length() > 0)) tx(c, guard.why, cx - t.measureText(guard.why) / 2, 92 * d, 15, 0xFFFF7043);
+            } else if (guardOn() && guard.at > 0 && (manual || navMode.length() > 0)) {
+                String g = "OCHRANA BEZ DAT – strop a překážky se nehlídají";       // hub prestal posilat (Wi-Fi, restart): pilot o tom musi vedet
+                tx(c, g, cx - t.measureText(g) / 2, 92 * d, 15, 0xFFFFB74D);
             }
             if (video != null && video.fps == 0) { String s = "bez obrazu (Kamera…)"; tx(c, s, cx - t.measureText(s) / 2, cy - 40 * d, 13, 0xFF90A4AE); }
             stickL.invalidate(); stickR.invalidate();

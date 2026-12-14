@@ -87,7 +87,9 @@ public class VisionActivity extends Activity {
     private volatile List<double[]> modRoute = new ArrayList<double[]>(), modPath = new ArrayList<double[]>();
     private volatile double[] modGoal;
     private volatile Double imuHdg;
-    private boolean modBusy, aligned;
+    private boolean modBusy, slamBusy, navBusy, aligned;
+    private volatile double liveHeight = -1;             // vyska nad terenem z MTF-01P dronu [m] (paket nav), -1 = neni
+    private volatile HttpURLConnection conn;             // proud MJPEG (stop() ho zavre, at vlakno neceka na timeout)
 
     static final String[] SRC_HINT = { "Kamera modulu", "ESP32-CAM", "Vlastní MJPEG adresa" };
 
@@ -272,6 +274,8 @@ public class VisionActivity extends Activity {
         running = false;
         if (reader != null) reader.interrupt();
         if (worker != null) { synchronized (frameLock) { frameLock.notifyAll(); } }
+        final HttpURLConnection c = conn; conn = null;
+        if (c != null) new Thread(new Runnable() { public void run() { try { c.disconnect(); } catch (Exception ignored) { } } }).start();
         reader = null; worker = null;
     }
 
@@ -283,6 +287,7 @@ public class VisionActivity extends Activity {
             try {
                 c = (HttpURLConnection) new URL(url).openConnection();
                 c.setConnectTimeout(4000); c.setReadTimeout(6000);
+                conn = c;
                 InputStream in = new java.io.BufferedInputStream(c.getInputStream(), 32768);
                 srcErr = "";
                 while (running) {
@@ -303,6 +308,8 @@ public class VisionActivity extends Activity {
         }
     }
 
+    private int[] pxBuf = new int[0];
+
     private void workLoop() {
         int n = 0;
         while (running) {
@@ -320,16 +327,21 @@ public class VisionActivity extends Activity {
                 Bitmap bm = BitmapFactory.decodeByteArray(j, 0, j.length, o);
                 if (bm == null) continue;
                 int bw = bm.getWidth(), bh = bm.getHeight();
-                int[] px = new int[bw * bh];
+                if (pxBuf.length < bw * bh) pxBuf = new int[bw * bh];
+                int[] px = pxBuf;
                 bm.getPixels(px, 0, bw, 0, 0, bw, bh);
                 Img im = Img.fromArgb(px, bw, bh, vision.procWidth);
                 List<Detect.Obj> extra = null;
                 if (faces && (n++ % 3) == 0) extra = faces(bm, im.w / (float) bw);
+                double lh = liveHeight;
+                if (lh > 0.05 && vision.vs.cam.pitchDeg >= 60) synchronized (vision) {          // vyska dronu se meni: meritko odometrie z MTF-01P
+                    CamModel cm = vision.vs.cam; cm.heightM = cm.heightM * 0.7 + lh * 0.3; cm.update();
+                }
                 vision.process(im, at, vision.vs.imuFuse ? imuHdg : null, extra);
-                Bitmap old = shown;
+                final Bitmap old = shown;
                 shown = bm; shownW = im.w; shownH = im.h;
-                if (old != null && old != bm) old.recycle();
                 h.post(redraw);
+                if (old != null && old != bm) h.post(new Runnable() { public void run() { if (shown != old) old.recycle(); } });   // uvolnit az na vlakne UI (onDraw ho uz nekresli)
             } catch (Throwable t) {
                 srcErr = "Chyba zpracování: " + t.getClass().getSimpleName();
             }
@@ -374,7 +386,23 @@ public class VisionActivity extends Activity {
             if (ch != null && ch.has("hdg") && ch.optLong("ageMs", 9999) < 2000) imuHdg = ch.optDouble("hdg");
             else if (im != null && im.has("heading")) imuHdg = im.optDouble("heading");
         } });
+        if (!navBusy && vision.vs.cam.pitchDeg >= 60) {                 // kamera dolu (dron): meritko z dalkomeru MTF-01P, ne z rucne zadane vysky
+            navBusy = true;
+            api.getFrom(url, "/api/navsens", 1000, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                navBusy = false;
+                double hgt = -1;
+                JSONArray a = o == null ? null : o.optJSONArray("nav");
+                for (int i = 0; a != null && i < a.length(); i++) {
+                    JSONObject q = a.optJSONObject(i);
+                    if (q != null && q.optLong("age", 99999) < 1000 && q.optInt("rf", -1) > 5) hgt = q.optInt("rf") / 100.0;
+                }
+                liveHeight = hgt;
+            } });
+        }
+        if (slamBusy) return;
+        slamBusy = true;
         api.getFrom(url, "/api/slam", 1500, new RemoteApi.Result() { public void done(JSONObject o, String err) {     // lidarovy SLAM modulu: poloha + navigace
+            slamBusy = false;
             if (o == null) return;
             JSONObject pose = o.optJSONObject("pose");
             modPose = pose != null && o.optBoolean("running", false) ? new double[] { pose.optDouble("x"), pose.optDouble("y"), pose.optDouble("th") } : null;
@@ -401,9 +429,14 @@ public class VisionActivity extends Activity {
         String s = srcErr.length() > 0 ? srcErr + " · " : "";
         s += vision.status();
         if (modPose != null) s += String.format(Locale.US, " · SLAM modulu %.2f, %.2f m, %03.0f°", modPose[0], modPose[1], modPose[2]);
+        if (liveHeight > 0 && vision.vs.cam.pitchDeg >= 60) s += String.format(Locale.US, " · výška z MTF-01P %.2f m", liveHeight);
         status.setText(s);
-        // zarovnat vizualni odometrii se SLAM modulu pri startu (spolecne souradnice pro trasy a mapu)
-        if (!aligned && modPose != null && vision.vs.frames < 3) { synchronized (vision) { vision.vs.setPose(modPose[0], modPose[1], modPose[2]); } aligned = true; }
+        // zarovnat vizualni mapu se SLAM modulu, jakmile modul hlasi polohu (spolecne souradnice pro trasy, cile a mapu; trasa neskoci)
+        if (!aligned && modPose != null) {
+            double[] mp = modPose;
+            synchronized (vision) { vision.vs.align(mp[0], mp[1], mp[2]); }
+            aligned = true;
+        }
     }
 
     // ------------------------------------------------------------ export

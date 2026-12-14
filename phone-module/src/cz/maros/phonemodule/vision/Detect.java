@@ -73,18 +73,15 @@ public final class Detect {
         int[] mean = Img.boxBlur(im.gray, w, h, 7);
         boolean[] dark = new boolean[w * h];
         for (int i = 0; i < w * h; i++) dark[i] = im.gray[i] < mean[i] - 7;
-        int[] lab = new int[w * h]; int[] stack = new int[w * h];
+        int[] lab = new int[w * h]; int[] stack = new int[w * h], comp = new int[w * h];
         int next = 1;
         for (int s0 = 0; s0 < w * h; s0++) {
             if (!dark[s0] || lab[s0] != 0) continue;
             int sp = 0, cnt = 0; stack[sp++] = s0; lab[s0] = next;
             int minx = w, maxx = 0, miny = h, maxy = 0; long sx = 0, sy = 0;
-            List<int[]> pix = new ArrayList<int[]>();
-            while (sp > 0) {
-                int p = stack[--sp], x = p % w, y = p / w; cnt++; sx += x; sy += y;
+            while (sp > 0) {                                              // 1. pruchod: jen pocet, obdelnik a pixely do sdileneho pole
+                int p = stack[--sp], x = p % w, y = p / w; comp[cnt++] = p; sx += x; sy += y;
                 if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y;
-                if (x == 0 || y == 0 || x == w - 1 || y == h - 1) { pix.add(new int[] { x, y }); }
-                else if (!dark[p - 1] || !dark[p + 1] || !dark[p - w] || !dark[p + w]) pix.add(new int[] { x, y });   // jen okrajove body
                 if (x > 0 && dark[p - 1] && lab[p - 1] == 0) { lab[p - 1] = next; stack[sp++] = p - 1; }
                 if (x < w - 1 && dark[p + 1] && lab[p + 1] == 0) { lab[p + 1] = next; stack[sp++] = p + 1; }
                 if (y > 0 && dark[p - w] && lab[p - w] == 0) { lab[p - w] = next; stack[sp++] = p - w; }
@@ -92,8 +89,10 @@ public final class Detect {
             }
             next++;
             int bw = maxx - minx + 1, bh = maxy - miny + 1;
-            if (bw < 14 || bh < 14 || bw > w * 0.9 || bh > h * 0.9 || cnt < 60) continue;
+            if (bw < 14 || bh < 14 || bw > w * 0.9 || bh > h * 0.9 || cnt < 60) continue;          // sum a velke plochy: bez dalsi prace
             if (bw > 4 * bh || bh > 4 * bw || minx == 0 || miny == 0 || maxx == w - 1 || maxy == h - 1) continue;
+            List<int[]> pix = new ArrayList<int[]>();                    // 2. jen u kandidatu: okrajove body
+            for (int i = 0; i < cnt; i++) { int p = comp[i]; if (!dark[p - 1] || !dark[p + 1] || !dark[p - w] || !dark[p + w]) pix.add(new int[] { p % w, p / w }); }
             float[] q = quad(pix, (float) sx / cnt, (float) sy / cnt);
             if (q == null) continue;
             Obj o = decode(im, q);

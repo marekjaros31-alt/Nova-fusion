@@ -19,6 +19,17 @@ public final class Vision {
     public Detect.Template tpl;
     final Detect.Tracker tracker = new Detect.Tracker();
     int[] prevBlur; double lastE, lastN, lastH;
+    List<Features.Kp> prevKps;
+
+    boolean imageStill(List<Features.Kp> k) {
+        if (prevKps == null || prevKps.isEmpty() || k.isEmpty()) return false;
+        int[] m = Features.match(k, prevKps, 64, 0.85f, null, 30);
+        List<Float> d = new ArrayList<Float>();
+        for (int i = 0; i < m.length; i++) if (m[i] >= 0) d.add((float) Math.hypot(k.get(i).x - prevKps.get(m[i]).x, k.get(i).y - prevKps.get(m[i]).y));
+        if (d.size() < 8) return false;
+        java.util.Collections.sort(d);
+        return d.get(d.size() / 2) < 1.0f;
+    }
 
     // ---- vysledek posledniho snimku
     public Img img;
@@ -34,13 +45,16 @@ public final class Vision {
         img = im; frames++;
         vs.doSlam = slam; vs.do3d = scan3d;
         if (odo) { vs.process(im, tMs, imuHdg); kps = vs.cur; }
-        else if (showFeatures) { if (vs.cam.w != im.w || vs.cam.h != im.h) vs.cam.set(im.w, im.h); kps = Features.detect(im, vs.fastT, 32, 8); }
+        else if (showFeatures || motion) { if (vs.cam.w != im.w || vs.cam.h != im.h) vs.cam.set(im.w, im.h); kps = Features.detect(im, vs.fastT, 32, 8); }
         else kps = new ArrayList<Features.Kp>();
         List<Detect.Obj> det = new ArrayList<Detect.Obj>();
         if (markers) det.addAll(Detect.markers(im, vs.cam, markerSizeM));
         if (color && colorModel != null) det.addAll(Detect.colorBlobs(im, colorModel, Math.max(20, im.w * im.h / 800)));
-        boolean still = Math.hypot(vs.e - lastE, vs.n - lastN) < 0.004 && Math.abs(VSlam.wrap180(vs.hdg - lastH)) < 0.3;
-        int[] blur = motion ? Img.boxBlur(im.gray, im.w, im.h, 2) : null;
+        boolean still;
+        if (odo) still = Math.hypot(vs.e - lastE, vs.n - lastN) < 0.004 && Math.abs(VSlam.wrap180(vs.hdg - lastH)) < 0.3;
+        else still = !motion || imageStill(kps);                           // bez odometrie: stoji, kdyz se body obrazu nehnuly (medián < 1 px)
+        prevKps = kps;
+        int[] blur = motion ? im.blur2() : null;
         if (motion && still) det.addAll(Detect.motion(im, prevBlur, blur, 28, Math.max(30, im.w * im.h / 500)));
         prevBlur = blur;
         lastE = vs.e; lastN = vs.n; lastH = vs.hdg;

@@ -411,6 +411,10 @@ public class ImuActivity extends Activity {
     private Runnable turnTask;
 
     private void turnTo(final Dev v) {
+        if (v.imuF >= 0 && (v.imuF & 0x08) == 0) {                   // F_HDG: kurz neni absolutni (kompas bez dat / nekalibrovany / vynulovany kurz)
+            toast(v.title + ": kurz není z kompasu (jen gyro) – natočení na zadaný kurz podvozek odmítne. Zkalibruj kompas nebo zruš nulování kurzu.");
+            return;
+        }
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         e.setHint("0 = sever, 90 = východ, 180 = jih, 270 = západ");

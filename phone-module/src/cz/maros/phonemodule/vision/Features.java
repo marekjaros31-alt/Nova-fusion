@@ -91,7 +91,7 @@ public final class Features {
     /** Orientace (teziste jasu) a deskriptor 256 bitu na obraze rozmazanem 5x5. */
     public static void describe(Img im, List<Kp> kps) {
         int w = im.w;
-        int[] s = Img.boxBlur(im.gray, im.w, im.h, 2);
+        int[] s = im.blur2();
         for (Kp k : kps) {
             int cx = (int) k.x, cy = (int) k.y;
             long m01 = 0, m10 = 0;
