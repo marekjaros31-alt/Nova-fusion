@@ -1255,3 +1255,13 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.67.0 – panel Vize (zpracování obrazu z kamer)
+- **Operátor › Vize** (tlačítko vlevo i Menu): obraz z kamery modulu, ESP32-CAM 1/2/3 nebo vlastní MJPEG adresy se zpracovává v telefonu operátora (vlastní algoritmy v čisté Javě, bez knihoven):
+  - **Optická odometrie**: body obrazu (FAST + ORB) pod horizontem se promítnou na zem, výška kamery dává měřítko v metrech; RANSAC najde posun a otočení robota. Volitelně se otočení spojí s kurzem IMU robota. Funguje i pro dron s kamerou dolů (sklon 90°).
+  - **Vizuální SLAM**: klíčové snímky po 25 cm / 12°, uzavírání smyček (chyba se rozloží po trajektorii), znovunalezení po ztrátě.
+  - **3D skenování** z pohybu kamery (triangulace stop bodů) a **mapa prostoru** shora (trajektorie, klíčové snímky, body na zemi, 3D body barevně podle výšky, objekty).
+  - **Objekty**: značky MAROS (32 čísel, vzdálenost a poloha; „Značky“ uloží PNG k tisku), barevný objekt naučený klepnutím, pohyb v obraze, sledování vybraného objektu (podržet prst), obličeje (Android). Každý objekt má ID a polohu na mapě.
+  - **Trasy v obraze (AR)**: trasa a plánovaná cesta navigace modulu, cíl a vlastní ujetá trasa vykreslené na zemi v obraze. **Jet sem**: klepnutí na zem pošle cíl navigaci modulu.
+  - **Uložit**: `MAROS/vision/<čas>/` – `sken.ply` (mračno bodů), `trajektorie.csv`, `objekty.csv`, `souhrn.json`.
+- Testy na PC: `hosttests/run.sh` (syntetická scéna: odometrie 2 % na 12,7 m, chyba po 2 kolech 3 cm, smyčky, 3D body na stěnách, značky do 3 % vzdálenosti, dron s kamerou dolů).
+
