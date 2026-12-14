@@ -1195,3 +1195,23 @@ Neověřeno na telefonu.
 - Karta ukazuje kurz s korekcí, surový kurz, velikost korekce a kdy/jak byla nastavena; nekalibrovaný kompas je oranžově.
 Neověřeno na telefonu. Korekce je jen v aplikaci operátora; firmware zařízení a kokpity ji zatím nedostávají.
 
+## 1.61.0 – mapování a navigace interiéru (Domy): připravená mapa patra, SLAM lokalizace, trasy, geofencing
+**Operátor › Domy › „Mapování a navigace robota“** (u nemovitosti, nebo klepnutím v interiéru):
+- **Řez z modelu**: vodorovný řez vybraným podlažím ve výšce LiDARu (10–50 cm, doporučeno 20 cm), dveře (IFC `IfcDoor`) se vynechají = otevřené průchody. Volno = podlahy patra a místnosti (IFC), stěny = svislé plochy v pásu ±8 cm. Automatické vyčištění drobností. Mapa 5 cm/buňka v m modelu, ukládá se v `props/<id>/indoor_<patro>.json` (automaticky po každé změně).
+- **Úpravy**: Stěna (tah), Guma / volno (tah), Zákaz = zakázaná zóna / geofence (obdélník tahem), Trasy (klepání bodů, více tras, hlídka dokola), Zpět krok (15), Vyčistit.
+- **Start**: klepnutí do místnosti = její střed; tah ze startu = směr robota. Bez směru se vezme kalibrovaný kompas podvozku (panel IMU), jinak robot hledá směr v celém kruhu.
+- **Do robota**: mapa se převzorkuje do souřadnic SLAM (x východ, y sever podle natočení domu, počátek = start) a pošle se modulu (`POST /api/slam/prior`); navázání SLAM ↔ model se uloží do nemovitosti (interiér pak ukazuje robota správně).
+- **Mapovat…**: nad připravenou mapou s klíči skenů automaticky (posun 30 cm / otočení 15°) nebo ručně (tlačítko „Klíč skenu“), průběžně (původní SLAM), jen lokalizace, automatický průzkum neznámého, smazání naučené mapy.
+- **Převzít SLAM**: naučená mapa z robota se promítne do připravené (stěny viděné LiDARem přibudou, volno viděné LiDARem přepíše stěny z modelu – např. dveře zavřené v modelu), zakázané zóny zůstanou, pak vyčištění.
+- **Jízda…**: jeď na místo (klepnutí), trasa jednou, hlídka dokola, domů na start, průzkum, nové hledání polohy na startu; **STOP**.
+- Na mapě: připravená mapa, naučená mapa robota (poloprůhledně), místnosti, start, trasy, robot (modrý = poloha nalezena, oranžový = hledá), sken LiDARu, trajektorie, plánovaná cesta. Stavový řádek: režim SLAM, klíče, nalezení polohy, shoda, stav jízdy a bod trasy.
+
+**Modul (SLAM a navigace)**:
+- `SlamCore`: připravená mapa (`NavMap`: neznámo / volno / stěna / zákaz) je od prvního skenu součástí pole pravděpodobnosti; režimy MAP, LOC (mapa se nemění), MAP_PRIOR. Start: zadaná poloha + globální hledání kurzu (360°, nebo ±25–35° se známým směrem) a polohy ±0,6 m; test nejednoznačnosti (souměrná místnost → čeká na směr nebo kompas). S připravenou mapou se nic nepřijímá „na důvěru“.
+- Klíče skenů (auto / ruční) si pamatují body skenu; smazání klíče (`/api/slam?kfdel=id`) mapu znovu sestaví ze zbylých.
+- Geofence: zakázané zóny jsou v plánovací mřížce překážka a kolem robota (1,2 m) i virtuální body pro DWA; robot v zóně zastaví.
+- `Navigator`: trasy (`/api/nav?route=x,y;x,y&loop=1&name=`), hlídka dokola s počítáním kol, domů (`home=1`); jízda čeká, dokud SLAM nenajde polohu v připravené mapě.
+- API: `POST /api/slam/prior` (tělo JSON: map, mode loc|map, pose [x,y,kurz,přesnost], home, name; `?clear=1`), `GET /api/slam/grid` (naučená mapa + klíče), `/api/slam?mapMode=loc|map&keyMode=cont|auto|manual&key=1&kfdel=&pose=x,y,kurz,přesnost`. Připravená mapa se uloží v modulu a po restartu se načte (hledání polohy kolem startu).
+- PC simulace (dům 10 × 8 m, 3 místnosti, nábytek mimo model, šum 15 mm): poloha nalezena z 1. skenu při neznámém kurzu 137°, průjezd 2 dveřmi, průměrná chyba 3 mm / max 8 mm; souměrná prázdná místnost správně hlášena jako nejednoznačná, s kompasem nebo směrem startu nalezena; plán do zakázané zóny odmítnut.
+Neověřeno na telefonu ani na robotu.
+

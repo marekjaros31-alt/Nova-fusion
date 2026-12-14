@@ -16,6 +16,12 @@ import java.util.List;
  *   hrube prohledani + jemne dopresneni s interpolaci (pod velikost bunky).
  * - Ztrata polohy: po 5 spatnych skenech siroke hledani (relokalizace); mezitim poloha z gyroskopu a posledniho pohybu.
  * - Mapa: mrizka obsazenosti (log-odds) N x N; zapis jen pri dobre shode, ne pri rychlem otaceni.
+ * - Pripravena mapa (prior, z rezu modelu domu nebo vycistena drivejsi mapa): steny jsou soucasti pole pravdepodobnosti
+ *   od prvniho skenu, volno/steny/zakazane zony (geofence) jdou do planovaci mrizky. Rezimy: MAP (klasicky SLAM),
+ *   LOC (jen lokalizace v pripravene mape, mapa se nemeni), MAP_PRIOR (mapovani nad pripravenou mapou).
+ * - Start: zadana poloha (stred mistnosti) + globalni hledani kurzu 360 st a polohy +-0,6 m v pripravene mape.
+ * - Klicovani skenu: prubezne (puvodni), automaticke klice (posun / otoceni) nebo rucni (klic na pokyn);
+ *   klice si pamatuji body skenu, takze se mapa da z vybranych klicu znovu sestavit (smazani spatneho klice).
  */
 public class SlamCore {
 
@@ -36,6 +42,25 @@ public class SlamCore {
     public double insMove = 0.05, insTurn = 2;
     public int occ = 85, free = 40;
     public double fastTurn = 60;              // st/s: pri rychlejsim otaceni se do mapy nezapisuje
+
+    // ---- pripravena mapa, rezimy, klice
+    public static final int MAP = 0, LOC = 1, MAP_PRIOR = 2;
+    public static final int KEY_CONT = 0, KEY_AUTO = 1, KEY_MANUAL = 2;
+    public int mapMode = MAP, keyMode = KEY_CONT;
+    public double keyMove = 0.30, keyTurn = 15;           // automaticky klic: posun [m] nebo otoceni [st]
+    public volatile boolean keyReq;                       // rucni klic: vlozit pri pristim dobrem skenu
+    public byte[] prior;                                  // N*N: NavMap.UNKNOWN / FREE / WALL; null = bez pripravene mapy
+    public byte[] fence;                                  // N*N: 1 = zakazana zona
+    public int pbx0 = N, pby0 = N, pbx1 = -1, pby1 = -1;  // rozsah pripravene mapy (bunky)
+    public double homeX, homeY;                           // startovni bod (Domu)
+    public boolean initSearch;                            // ceka se na globalni nalezeni polohy v pripravene mape
+    public boolean initAmbig;                             // nalezena mista jsou podobna (soumerna mistnost)
+    public int initTries;
+    public double initHalf = 180;                         // pul-rozsah hledani kurzu pri startu [st] (znamy smer startu: 30)
+    public static final class Key { public int id; public double x, y, th, score; public float[] fx, fy; }
+    public final List<Key> keys = new ArrayList<Key>();
+    private int keySeq;
+    public int maxKeys = 1500;
 
     // ---- stav
     public double px, py, pth;                // poloha [m], azimut [st]
@@ -77,6 +102,7 @@ public class SlamCore {
 
     public void reset() {
         java.util.Arrays.fill(lo, (short) 0);
+        keys.clear(); keyReq = false;
         px = py = pth = vx = vy = vth = 0;
         insX = 1e9;
         first = true;
@@ -89,6 +115,105 @@ public class SlamCore {
         compOff = Double.NaN;
         lastPts = new float[0];
         mapSeq++;
+        if (prior != null) setPose(homeX, homeY, 0, true);          // s pripravenou mapou: znovu najit polohu kolem startu
+    }
+
+    // ------------------------------------------------------------ pripravena mapa a start
+
+    public boolean hasPrior() { return prior != null; }
+
+    /** Nahraje pripravenou mapu (v souradnicich SLAM: x vychod, y sever, m). Steny a zony se prevzorkuji do mrizky N x N. */
+    public void setPrior(NavMap m) {
+        if (m == null) { prior = null; fence = null; pbx0 = pby0 = N; pbx1 = pby1 = -1; mapSeq++; return; }
+        byte[] p = new byte[N * N], f = new byte[N * N];
+        int x0 = Math.max(0, cell(m.x0)), y0 = Math.max(0, cell(m.y0));
+        int x1 = Math.min(N - 1, cell(m.x0 + m.w * m.res)), y1 = Math.min(N - 1, cell(m.y0 + m.h * m.res));
+        int bx0 = N, by0 = N, bx1 = -1, by1 = -1;
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+            double wx = (x - N / 2 + 0.5) * res, wy = (y - N / 2 + 0.5) * res;
+            byte v = m.at(wx, wy);
+            if (v == NavMap.UNKNOWN) continue;
+            if (v == NavMap.FENCE) { f[y * N + x] = 1; p[y * N + x] = NavMap.FREE; }
+            else p[y * N + x] = v;
+            if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+        }
+        // tenke steny z jineho rozliseni: stena v NavMap se nesmi mezi bunkami ztratit
+        if (m.res > res * 1.01) {
+            for (int j = 0; j < m.h; j++) for (int i = 0; i < m.w; i++) if (m.c[j * m.w + i] == NavMap.WALL) {
+                int gx = cell(m.cx(i)), gy = cell(m.cy(j));
+                if (gx > 0 && gy > 0 && gx < N && gy < N) p[gy * N + gx] = NavMap.WALL;
+            }
+        }
+        prior = p; fence = f;
+        pbx0 = bx0; pby0 = by0; pbx1 = bx1; pby1 = by1;
+        mapSeq++;
+    }
+
+    /** Zadana poloha (start ve stredu mistnosti). search = najit kurz (360 st) a upresnit polohu podle pripravene mapy. */
+    public void setPose(double x, double y, double th, boolean search) { setPose(x, y, th, search, 180); }
+
+    /** halfRange: jak presne je zadany kurz (180 = neznamy, 30 = z kompasu podvozku / zadany smer). */
+    public void setPose(double x, double y, double th, boolean search, double halfRange) {
+        initHalf = Math.max(10, Math.min(180, halfRange));
+        initAmbig = false;
+        px = x; py = y; pth = wrap(th);
+        vx = vy = vth = 0;
+        insX = 1e9;
+        first = false;
+        lost = 0;
+        initSearch = search && prior != null;
+        initTries = 0;
+        traj.clear();
+        traj.add(new float[] { (float) x, (float) y });
+    }
+
+    /** Je bod v zakazane zone (geofence)? */
+    public boolean inFence(double x, double y) {
+        if (fence == null) return false;
+        int cx = cell(x), cy = cell(y);
+        return cx >= 0 && cy >= 0 && cx < N && cy < N && fence[cy * N + cx] != 0;
+    }
+
+    /** Bunky zakazanych zon do vzdalenosti r [m] kolem robota jako body prekazek v souradnicich robota (vpred, vpravo). */
+    public int fencePoints(double x, double y, double th, double r, float[] of, float[] or, int from, int max) {
+        if (fence == null) return from;
+        int n = from, k = Math.max(1, (int) Math.round(0.10 / res));
+        int cx0 = cell(x - r), cx1 = cell(x + r), cy0 = cell(y - r), cy1 = cell(y + r);
+        double t = Math.toRadians(th), s = Math.sin(t), c = Math.cos(t);
+        for (int gy = Math.max(0, cy0); gy <= Math.min(N - 1, cy1); gy += k)
+            for (int gx = Math.max(0, cx0); gx <= Math.min(N - 1, cx1); gx += k) {
+                if (fence[gy * N + gx] == 0 || n >= max) continue;
+                double wx = (gx - N / 2 + 0.5) * res - x, wy = (gy - N / 2 + 0.5) * res - y;
+                if (wx * wx + wy * wy > r * r) continue;
+                of[n] = (float) (wx * s + wy * c); or[n] = (float) (wx * c - wy * s); n++;
+            }
+        return n;
+    }
+
+    /** Rucni klic: pri pristim dobrem skenu vlozit do mapy. */
+    public void requestKey() { keyReq = true; }
+
+    /** Smaze klic a mapu znovu sestavi ze zbylych klicu. */
+    public boolean deleteKey(int id) {
+        for (int i = 0; i < keys.size(); i++) if (keys.get(i).id == id) { keys.remove(i); rebuild(); return true; }
+        return false;
+    }
+
+    /** Mapa znovu ze vsech ulozenych klicu (po smazani spatnych). */
+    public void rebuild() {
+        java.util.Arrays.fill(lo, (short) 0);
+        bx0 = by0 = N; bx1 = by1 = -1;
+        for (Key k : keys) insertPts(k.fx, k.fy, k.fx.length, k.x, k.y, k.th);
+        mapSeq++;
+    }
+
+    private void addKey(int n, double score) {
+        Key k = new Key();
+        k.id = ++keySeq; k.x = px; k.y = py; k.th = pth; k.score = score;
+        k.fx = new float[n]; k.fy = new float[n];
+        System.arraycopy(fx, 0, k.fx, 0, n); System.arraycopy(fy, 0, k.fy, 0, n);
+        keys.add(k);
+        if (keys.size() > maxKeys) keys.remove(0);
     }
 
     // ------------------------------------------------------------ zpracovani skenu
@@ -98,6 +223,7 @@ public class SlamCore {
         int n = points(mm);
         scans++;
         if (n < 30) { rejected++; lost++; return false; }
+        if (first && prior != null) setPose(homeX, homeY, Double.isNaN(compass) ? 0 : compass, true);
         if (first) {
             pth = Double.isNaN(compass) ? 0 : compass;
             if (!Double.isNaN(compass)) compOff = 0;
@@ -127,7 +253,9 @@ public class SlamCore {
         // --- okno hledani
         boolean reloc = lost >= 5;
         double thR, tR, ts, ths;
-        if (reloc) { thR = gyroScale != 0 ? 15 : 45; tR = 1.0; ts = 0.10; ths = 3; }
+        if (initSearch) {                                   // start v pripravene mape: kurz neznamy, poloha +-0,6 m
+            ex = px; ey = py; eth = pth; prior = Double.NaN; thR = initHalf; ths = initHalf > 60 ? 3 : 2; tR = 0.6; ts = 0.10; reloc = false;
+        } else if (reloc) { thR = gyroScale != 0 ? 15 : 45; tR = 1.0; ts = 0.10; ths = 3; }
         else { thR = gyroScale != 0 ? Math.max(2, thRange * 0.4) : thRange; tR = tRange; ts = tStep; ths = gyroScale != 0 ? Math.max(0.5, thStep / 2) : thStep; }
         predX = ex; predY = ey; predTh = eth; gyroPrior = gyro && gyroScale != 0 && !reloc;
         buildField(n, ex, ey, tR);
@@ -135,8 +263,18 @@ public class SlamCore {
         best = refine(n, best[0], best[1], best[2], ts / 2, ths / 2, prior);
         double score = best[3];
         lastScore = score;
-        boolean young = accepted < 5;
-        boolean ok = score >= acceptMin * (reloc ? 1.15 : 1) || young;
+        boolean young = accepted < 5 && this.prior == null;          // s pripravenou mapou se nic neprijima "na duveru"
+        boolean ok = score >= acceptMin * (reloc || initSearch ? 1.15 : 1) || young;
+        if (initSearch && ok) {                            // nejednoznacnost (soumerne mistnosti): druhe nejlepsi misto jinde
+            double alt = altBest(n, ex, ey, eth, thR, ths, tR, ts, best[0], best[1], best[2]);
+            initAmbig = alt > score * 0.93;
+            if (initAmbig && !Double.isNaN(compass) && initHalf > 40) { pth = compass; initHalf = 35; }   // kompas rozhodne: dal hledat jen kolem nej
+            if (initAmbig) ok = false;
+        }
+        if (initSearch) {
+            if (ok) { initSearch = false; vx = vy = vth = 0; px = best[0]; py = best[1]; pth = wrap(best[2]); }
+            else { initTries++; rejected++; lost++; setPts(n); headingInfo = initAmbig ? "poloha nejednoznačná (podobná místa) – zadej směr startu nebo popojeď" : "hledám polohu v připravené mapě (" + initTries + ")"; return false; }
+        }
         if (ok) {
             double ox = px, oy = py, oth = pth;
             px = best[0]; py = best[1]; pth = wrap(best[2]);
@@ -174,8 +312,17 @@ public class SlamCore {
             // --- zapis do mapy: dobra shoda a ne pri rychlem otaceni
             boolean fast = gyro && gyroScale != 0 && Math.abs(rate * gyroScale) > fastTurn;
             boolean good = score >= Math.max(acceptMin, avgScore * goodFactor);       // do mapy jen skeny se shodou blizko prumeru
-            if (!fast && (good || young)
-                    && (Math.hypot(px - insX, py - insY) > insMove || Math.abs(angDiff(pth, insTh)) > insTurn || accepted % 10 == 0)) insert(n, px, py, pth);
+            if (mapMode != LOC && !fast && (good || young)) {
+                double mv = Math.hypot(px - insX, py - insY), tn = Math.abs(angDiff(pth, insTh));
+                boolean doIns;
+                if (keyMode == KEY_MANUAL) doIns = keyReq || keys.isEmpty() && this.prior == null;
+                else if (keyMode == KEY_AUTO) doIns = mv > keyMove || tn > keyTurn || keys.isEmpty();
+                else doIns = mv > insMove || tn > insTurn || accepted % 10 == 0;
+                if (doIns) {
+                    insert(n, px, py, pth);
+                    if (keyMode != KEY_CONT) { addKey(n, score); keyReq = false; }
+                }
+            }
             float[] last = traj.get(traj.size() - 1);
             if (Math.hypot(px - last[0], py - last[1]) > 0.1) { traj.add(new float[] { (float) px, (float) py }); if (traj.size() > 5000) traj.remove(0); }
         } else {
@@ -234,7 +381,8 @@ public class SlamCore {
         float big = 1e6f;
         for (int y = 0; y < fh; y++) {
             int o = (y0 + y) * N + x0, f = y * fw;
-            for (int x = 0; x < fw; x++) field[f + x] = lo[o + x] > 60 ? 0 : big;
+            if (prior != null) for (int x = 0; x < fw; x++) field[f + x] = lo[o + x] > 60 || prior[o + x] == NavMap.WALL ? 0 : big;
+            else for (int x = 0; x < fw; x++) field[f + x] = lo[o + x] > 60 ? 0 : big;
         }
         float a = 1f, b = 1.41421f;
         for (int y = 0; y < fh; y++) for (int x = 0; x < fw; x++) {
@@ -320,6 +468,23 @@ public class SlamCore {
         return new double[] { bx, by, bth, best };
     }
 
+    /** Nejlepsi shoda mimo okoli nalezeneho mista (> 0,5 m nebo > 25 st) – test nejednoznacnosti pri startu. */
+    private double altBest(int n, double ex, double ey, double eth, double thR, double ths, double tR, double ts, double bx, double by, double bth) {
+        double best = -1;
+        int steps = (int) Math.round(tR / ts), stride = n > 180 ? 2 : 1;
+        for (double d = -thR; d <= thR + 1e-9; d += ths) {
+            double th = wrap(eth + d);
+            boolean farTh = Math.abs(angDiff(th, bth)) > 25;
+            for (int ix = -steps; ix <= steps; ix++) for (int iy = -steps; iy <= steps; iy++) {
+                double x = ex + ix * ts, y = ey + iy * ts;
+                if (!farTh && Math.hypot(x - bx, y - by) < 0.5) continue;
+                double sc = score(n, x, y, th, stride);
+                if (sc > best) best = sc;
+            }
+        }
+        return best;
+    }
+
     /** Dopresneni: krok po bodech v x, y, kurzu, s pulenim kroku (az 5 mm / 0,1 st). */
     private double[] refine(int n, double x, double y, double th, double ts, double ths, double prior) {
         double best = score(n, x, y, th, 1) - penalty(th, prior) - jump(x, y);
@@ -337,7 +502,9 @@ public class SlamCore {
 
     // ------------------------------------------------------------ mapa
 
-    private void insert(int n, double x, double y, double th) {
+    private void insert(int n, double x, double y, double th) { insertPts(fx, fy, n, x, y, th); }
+
+    private void insertPts(float[] fx, float[] fy, int n, double x, double y, double th) {
         double t = Math.toRadians(th), s = Math.sin(t), c = Math.cos(t);
         int x0 = cell(x), y0 = cell(y);
         for (int i = 0; i < n; i++) {
@@ -376,8 +543,9 @@ public class SlamCore {
     // ------------------------------------------------------------ pro navigaci
 
     public double[] boundsM() {
-        if (bx1 < bx0) return null;
-        return new double[] { (bx0 - N / 2) * res, (by0 - N / 2) * res, (bx1 + 1 - N / 2) * res, (by1 + 1 - N / 2) * res };
+        int a0 = Math.min(bx0, pbx0), b0 = Math.min(by0, pby0), a1 = Math.max(bx1, pbx1), b1 = Math.max(by1, pby1);
+        if (a1 < a0) return null;
+        return new double[] { (a0 - N / 2) * res, (b0 - N / 2) * res, (a1 + 1 - N / 2) * res, (b1 + 1 - N / 2) * res };
     }
 
     /** Planovaci mrizka: 0 = neznamo, 1 = volno, 2 = prekazka. */
@@ -394,8 +562,12 @@ public class SlamCore {
                     for (int a = 0; a < k; a++) {
                         int xx = sx + a;
                         if (xx < 0 || xx >= N) continue;
-                        int l = lo[yy * N + xx];
+                        int o = yy * N + xx, l = lo[o];
                         if (l > 100) { v = 2; break; }
+                        if (prior != null) {
+                            if (prior[o] == NavMap.WALL || fence[o] != 0) { v = 2; break; }
+                            if (prior[o] == NavMap.FREE && l <= 100) v = 1;
+                        }
                         if (l < -20) v = 1;
                     }
                 }

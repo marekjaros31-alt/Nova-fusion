@@ -770,6 +770,70 @@ public final class PropModel {
         return g;
     }
 
+    /**
+     * Vodorovny rez patrem pro SLAM / navigaci (pripravena mapa): steny = strme plochy, ktere protinaji pas
+     * floor + cut +- 0,08 m (vyska LiDARu nad podlahou), dvere se vynechaji (otevrene pruchody); volno = podlahy patra
+     * (vodorovne plochy s normalou nahoru do 0,15 m od urovne patra) a mistnosti patra (IFC). Vysledek v m modelu.
+     */
+    public cz.maros.phonemodule.NavMap slice(double floor, double cut, double res, int storeyIdx) {
+        double x0 = minX - 0.5, y0 = minY - 0.5;
+        int w = (int) Math.ceil((maxX - minX + 1) / res), h = (int) Math.ceil((maxY - minY + 1) / res);
+        cz.maros.phonemodule.NavMap m = new cz.maros.phonemodule.NavMap(w, h, res, x0, y0);
+        double z0 = floor + cut - 0.08, z1 = floor + cut + 0.08;
+        // 1) volno: podlahy
+        for (int i = 0; i < tris(); i++) {
+            int o = i * 9;
+            double ux = v[o + 3] - v[o], uy = v[o + 4] - v[o + 1], uz = v[o + 5] - v[o + 2], wx = v[o + 6] - v[o], wy = v[o + 7] - v[o + 1], wz = v[o + 8] - v[o + 2];
+            double nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, a = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (a < 1e-9 || nz / a < 0.95) continue;
+            double tz = (v[o + 2] + v[o + 5] + v[o + 8]) / 3;
+            if (tz < floor - 0.10 || tz > floor + 0.15) continue;
+            rasterTri(m, o, cz.maros.phonemodule.NavMap.FREE, false);
+        }
+        for (Room r : rooms) {
+            if (storeyIdx >= 0 && r.storey != storeyIdx || r.x.length < 3) continue;
+            double[] p = new double[r.x.length * 2];
+            for (int k = 0; k < r.x.length; k++) { p[k * 2] = r.x[k]; p[k * 2 + 1] = r.y[k]; }
+            int i0 = Math.max(0, m.ix(min(r.x))), i1 = Math.min(w - 1, m.ix(max(r.x))), j0 = Math.max(0, m.iy(min(r.y))), j1 = Math.min(h - 1, m.iy(max(r.y)));
+            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) if (cz.maros.phonemodule.NavMap.inPoly(p, m.cx(i), m.cy(j))) m.c[j * w + i] = cz.maros.phonemodule.NavMap.FREE;
+        }
+        // 2) steny v pasu rezu (bez dveri)
+        for (int i = 0; i < tris(); i++) {
+            if (kind.length > i && kind[i] == K_DOOR) continue;
+            int o = i * 9;
+            double tz0 = Math.min(v[o + 2], Math.min(v[o + 5], v[o + 8])), tz1 = Math.max(v[o + 2], Math.max(v[o + 5], v[o + 8]));
+            if (tz1 < z0 || tz0 > z1) continue;
+            double ux = v[o + 3] - v[o], uy = v[o + 4] - v[o + 1], uz = v[o + 5] - v[o + 2], wx = v[o + 6] - v[o], wy = v[o + 7] - v[o + 1], wz = v[o + 8] - v[o + 2];
+            double nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, a = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (a < 1e-9 || Math.abs(nz) / a > 0.8) continue;                      // vodorovne plochy nejsou stena
+            rasterTri(m, o, cz.maros.phonemodule.NavMap.WALL, true);
+        }
+        return m;
+    }
+
+    private static double min(double[] a) { double r = 1e18; for (double q : a) r = Math.min(r, q); return r; }
+    private static double max(double[] a) { double r = -1e18; for (double q : a) r = Math.max(r, q); return r; }
+
+    private void rasterTri(cz.maros.phonemodule.NavMap m, int o, byte val, boolean thin) {
+        double res = m.res;
+        double bx0 = Math.min(v[o], Math.min(v[o + 3], v[o + 6])), bx1 = Math.max(v[o], Math.max(v[o + 3], v[o + 6]));
+        double by0 = Math.min(v[o + 1], Math.min(v[o + 4], v[o + 7])), by1 = Math.max(v[o + 1], Math.max(v[o + 4], v[o + 7]));
+        int ix0 = m.ix(bx0), ix1 = m.ix(bx1), iy0 = m.iy(by0), iy1 = m.iy(by1);
+        for (int iy = Math.max(0, iy0); iy <= Math.min(m.h - 1, iy1); iy++)
+            for (int ix = Math.max(0, ix0); ix <= Math.min(m.w - 1, ix1); ix++) {
+                if (thin && (ix1 - ix0 <= 1 || iy1 - iy0 <= 1)) { m.c[iy * m.w + ix] = val; continue; }
+                double px = m.cx(ix), py = m.cy(iy);
+                if (thin ? inTri(px, py, v[o], v[o + 1], v[o + 3], v[o + 4], v[o + 6], v[o + 7], res) : inTriStrict(px, py, v[o], v[o + 1], v[o + 3], v[o + 4], v[o + 6], v[o + 7]))
+                    m.c[iy * m.w + ix] = val;
+            }
+    }
+
+    private static boolean inTriStrict(double px, double py, double ax, double ay, double bx, double by, double cx, double cy) {
+        double d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by), d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy), d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+        boolean neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+        return !(neg && pos);
+    }
+
     private static boolean inTri(double px, double py, double ax, double ay, double bx, double by, double cx, double cy, double tol) {
         double d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by), d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy), d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
         boolean neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;

@@ -49,6 +49,99 @@ public class SlamEngine extends Thread {
     public boolean isRunning() { return run; }
     public void reset() { resetReq = true; }
 
+    // ------------------------------------------------------------ pripravena mapa (interier), start, klice
+
+    private String priorName = "";
+    private long priorAt;
+
+    /**
+     * Pripravena mapa patra z operatora (rez modelem domu / vycistena mapa) v souradnicich SLAM (x vychod, y sever, start = 0,0).
+     * mode: "loc" = jen lokalizace, "map" = mapovani nad ni. pose = {x, y, kurz, presnost kurzu}; null = start (0,0), kurz z kompasu.
+     */
+    public synchronized void setPrior(NavMap m, String mode, double[] pose, double homeX, double homeY, String name) {
+        core.reset();
+        core.setPrior(m);
+        core.homeX = homeX; core.homeY = homeY;
+        core.mapMode = "map".equals(mode) ? SlamCore.MAP_PRIOR : SlamCore.LOC;
+        double c = compass();
+        double th = pose != null && !Double.isNaN(pose[2]) ? pose[2] : Double.isNaN(c) ? 0 : c;
+        double half = pose != null && pose.length > 3 && !Double.isNaN(pose[2]) ? pose[3] : Double.isNaN(c) ? 180 : 60;
+        core.setPose(pose != null ? pose[0] : homeX, pose != null ? pose[1] : homeY, th, true, half);
+        poseYaw = Double.NaN; lastYaw = Double.NaN; histN = 0;
+        priorName = name == null ? "" : name; priorAt = System.currentTimeMillis();
+        run = true;
+        savePrior(m, mode, homeX, homeY);
+    }
+
+    public synchronized void clearPrior() {
+        core.setPrior(null); core.mapMode = SlamCore.MAP; core.initSearch = false; priorName = "";
+        try { new File(svc.getFilesDir(), "nav_prior.txt").delete(); } catch (Throwable ignored) { }
+    }
+
+    /** Novy start (napr. robot postaven do jine mistnosti): poloha + hledani kurzu. */
+    public synchronized void setPose(double x, double y, double th, double half) {
+        if (Double.isNaN(th)) { double c = compass(); th = Double.isNaN(c) ? 0 : c; if (Double.isNaN(c)) half = 180; }
+        core.setPose(x, y, th, core.hasPrior(), half);
+    }
+
+    public synchronized void setMapMode(String m) {
+        core.mapMode = "loc".equals(m) && core.hasPrior() ? SlamCore.LOC : core.hasPrior() ? SlamCore.MAP_PRIOR : SlamCore.MAP;
+    }
+
+    public synchronized void setKeyMode(String m) { core.keyMode = "auto".equals(m) ? SlamCore.KEY_AUTO : "manual".equals(m) ? SlamCore.KEY_MANUAL : SlamCore.KEY_CONT; }
+    public void requestKey() { core.requestKey(); }
+    public synchronized boolean deleteKey(int id) { return core.deleteKey(id); }
+    public synchronized boolean inFence(double x, double y) { return core.inFence(x, y); }
+    public synchronized int fencePoints(double x, double y, double th, double r, float[] of, float[] or, int from, int max) { return core.fencePoints(x, y, th, r, of, or, from, max); }
+    public synchronized double[] home() { return new double[] { core.homeX, core.homeY }; }
+    public synchronized boolean localized() { return !core.hasPrior() || !core.initSearch; }
+
+    /** Naucena mapa (bez pripravene) jako NavMap pro operatora: prevzeti do pripravene mapy, vycisteni. */
+    public synchronized NavMap grid() {
+        SlamCore c = core;
+        if (c.bx1 < c.bx0) return null;
+        int w = c.bx1 - c.bx0 + 1, h = c.by1 - c.by0 + 1;
+        NavMap m = new NavMap(w, h, c.res, (c.bx0 - N / 2) * c.res, (c.by0 - N / 2) * c.res);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int v = c.lo[(c.by0 + y) * N + c.bx0 + x];
+            m.c[y * w + x] = v > 100 ? NavMap.WALL : v < -20 ? NavMap.FREE : NavMap.UNKNOWN;
+        }
+        return m;
+    }
+
+    public synchronized JSONArray keysJson() throws Exception {
+        JSONArray a = new JSONArray();
+        for (SlamCore.Key k : core.keys) a.put(new JSONArray().put(k.id).put(r2(k.x)).put(r2(k.y)).put(Math.round(k.th)).put(Math.round(k.score * 100) / 100.0));
+        return a;
+    }
+
+    private void savePrior(NavMap m, String mode, double hx, double hy) {
+        try {
+            JSONObject o = new JSONObject().put("map", m.encode()).put("mode", mode).put("hx", hx).put("hy", hy).put("name", priorName);
+            FileOutputStream f = new FileOutputStream(new File(svc.getFilesDir(), "nav_prior.txt"));
+            try { f.write(o.toString().getBytes("UTF-8")); } finally { f.close(); }
+        } catch (Throwable ignored) { }
+    }
+
+    /** Po restartu modulu: posledni pripravena mapa, start kolem domova (robot obvykle stoji v doku). */
+    private void loadPrior() {
+        try {
+            File fl = new File(svc.getFilesDir(), "nav_prior.txt");
+            if (!fl.exists()) return;
+            byte[] b = new byte[(int) fl.length()];
+            java.io.FileInputStream in = new java.io.FileInputStream(fl);
+            try { int k = 0; while (k < b.length) { int r = in.read(b, k, b.length - k); if (r < 0) break; k += r; } } finally { in.close(); }
+            JSONObject o = new JSONObject(new String(b, "UTF-8"));
+            NavMap m = NavMap.decode(o.getString("map"));
+            synchronized (this) {
+                core.setPrior(m); core.homeX = o.optDouble("hx", 0); core.homeY = o.optDouble("hy", 0);
+                core.mapMode = "map".equals(o.optString("mode")) ? SlamCore.MAP_PRIOR : SlamCore.LOC;
+                core.setPose(core.homeX, core.homeY, 0, true, 180);
+                priorName = o.optString("name", "");
+            }
+        } catch (Throwable ignored) { }
+    }
+
     // ------------------------------------------------------------ parametry
 
     public void defaults() {
@@ -129,6 +222,7 @@ public class SlamEngine extends Thread {
 
     public void run() {
         try { loadParams(); } catch (Throwable ignored) { }
+        loadPrior();
         while (alive) {
             try {
                 if (resetReq) { synchronized (this) { resetReq = false; core.reset(); poseYaw = Double.NaN; anchorLat = Double.NaN; anchorAlt = Double.NaN; histN = 0; lastYaw = Double.NaN; } }
@@ -219,13 +313,25 @@ public class SlamEngine extends Thread {
             o.put("lost", c.lost); o.put("relocs", c.relocs);
             if (!Double.isNaN(c.compOff)) o.put("compOff", Math.round(c.compOff * 10) / 10.0);
             o.put("res", c.res);
+            o.put("mapMode", c.mapMode == SlamCore.LOC ? "loc" : c.mapMode == SlamCore.MAP_PRIOR ? "map+prior" : "map");
+            o.put("keyMode", c.keyMode == SlamCore.KEY_AUTO ? "auto" : c.keyMode == SlamCore.KEY_MANUAL ? "manual" : "cont");
+            o.put("keys", c.keys.size());
+            if (c.keyReq) o.put("keyPending", true);
+            if (c.hasPrior()) {
+                JSONObject pr = new JSONObject().put("name", priorName).put("localized", !c.initSearch).put("ambiguous", c.initAmbig)
+                        .put("tries", c.initTries).put("home", new JSONArray().put(r2(c.homeX)).put(r2(c.homeY)));
+                if (c.pbx1 >= c.pbx0) pr.put("bounds", new JSONObject().put("x0", (c.pbx0 - N / 2) * c.res).put("y0", (c.pby0 - N / 2) * c.res)
+                        .put("x1", (c.pbx1 + 1 - N / 2) * c.res).put("y1", (c.pby1 + 1 - N / 2) * c.res));
+                pr.put("inFence", c.inFence(c.px, c.py));
+                o.put("prior", pr);
+            }
             o.put("params", paramsJson());
             if (!Double.isNaN(c.hdgDelta)) o.put("hdgDelta", Math.round(c.hdgDelta * 10) / 10.0);
             o.put("points", c.lastPts.length / 2);
             o.put("mapSeq", c.mapSeq);
             o.put("pose", new JSONObject().put("x", r2(c.px)).put("y", r2(c.py)).put("th", Math.round(c.pth * 10) / 10.0));
             int known = 0, occ = 0;
-            if (c.bx1 >= c.bx0) {
+            if (c.bx1 >= c.bx0 || c.pbx1 >= c.pbx0) {
                 for (int y = c.by0; y <= c.by1; y++) for (int x = c.bx0, o2 = y * N + c.bx0; x <= c.bx1; x++, o2++) {
                     short v = c.lo[o2];
                     if (v != 0) known++;
@@ -267,13 +373,20 @@ public class SlamEngine extends Thread {
     public synchronized byte[] png() {
         SlamCore c = core;
         if (png != null && pngSeq == c.mapSeq) return png;
-        boolean empty = c.bx1 < c.bx0;
-        int w = empty ? 1 : c.bx1 - c.bx0 + 1, h = empty ? 1 : c.by1 - c.by0 + 1;
+        int ux0 = Math.min(c.bx0, c.pbx0), uy0 = Math.min(c.by0, c.pby0), ux1 = Math.max(c.bx1, c.pbx1), uy1 = Math.max(c.by1, c.pby1);
+        boolean empty = ux1 < ux0;
+        int w = empty ? 1 : ux1 - ux0 + 1, h = empty ? 1 : uy1 - uy0 + 1;
         int[] px = new int[w * h];
         for (int y = 0; y < h; y++) {
-            int gy = c.by1 - y;
+            int gy = uy1 - y;
             for (int x = 0; x < w; x++) {
-                int v = empty ? 0 : c.lo[gy * N + c.bx0 + x];
+                int v = empty ? 0 : c.lo[gy * N + ux0 + x];
+                if (v == 0 && c.prior != null && !empty) {
+                    int o = gy * N + ux0 + x;
+                    if (c.fence[o] != 0) { px[y * w + x] = 0xFF5A2027; continue; }
+                    if (c.prior[o] == NavMap.WALL) { px[y * w + x] = 0xFF7E8C99; continue; }
+                    if (c.prior[o] == NavMap.FREE) { px[y * w + x] = 0xFF30373D; continue; }
+                }
                 if (v == 0) { px[y * w + x] = 0xFF1A1E22; continue; }
                 int g = v < 0 ? 200 + Math.min(40, -v / 6) : Math.max(0, 140 - v / 3);
                 px[y * w + x] = v > 0 ? (0xFF000000 | (g << 16) | (g << 8) | Math.min(255, g + 30)) : (0xFF000000 | (g << 16) | (g << 8) | g);

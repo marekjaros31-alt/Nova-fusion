@@ -17,7 +17,14 @@ public class Navigator extends Thread {
     private volatile boolean alive = true;
     private boolean driving;
     private final int[] mm = new int[LidarLink.BINS];
-    private final float[] of = new float[LidarLink.BINS + 4], orr = new float[LidarLink.BINS + 4];
+    private final float[] of = new float[LidarLink.BINS + 4 + FENCE_PTS], orr = new float[LidarLink.BINS + 4 + FENCE_PTS];
+    private static final int FENCE_PTS = 500;               // zakazane zony kolem robota jako virtualni prekazky pro DWA
+
+    // ---- trasy po pripravene mape: jednou / hlidka dokola, navrat domu
+    private final java.util.List<double[]> route = new java.util.ArrayList<double[]>();
+    private int routeIdx = -1, laps;
+    private boolean routeLoop;
+    private String routeName = "", task = "";
     private final NavCore.MapSource map;
 
     public Navigator(ModuleService s) {
@@ -32,9 +39,23 @@ public class Navigator extends Thread {
 
     public void quit() { alive = false; interrupt(); }
 
-    public synchronized void goTo(double x, double y) { core.goTo(x, y); }
-    public synchronized void explore() { core.explore(); }
+    public synchronized void goTo(double x, double y) { routeIdx = -1; task = "na místo"; core.goTo(x, y); }
+    public synchronized void explore() { routeIdx = -1; task = "průzkum"; core.explore(); }
+
+    /** Trasa po bodech (m SLAM); loop = hlidka dokola. */
+    public synchronized void route(java.util.List<double[]> pts, boolean loop, String name) {
+        route.clear(); route.addAll(pts);
+        if (route.isEmpty()) return;
+        routeLoop = loop; routeName = name == null ? "" : name; laps = 0;
+        routeIdx = 0; task = loop ? "hlídka" : "trasa";
+        core.goTo(route.get(0)[0], route.get(0)[1]);
+    }
+
+    /** Navrat na start (dok). */
+    public synchronized void home() { double[] h = svc.slam.home(); routeIdx = -1; task = "domů"; core.goTo(h[0], h[1]); }
+
     public synchronized void stop(String why) {
+        routeIdx = -1;
         boolean was = core.mode != NavCore.IDLE;
         core.stop(why);
         if (was || driving) { svc.udp.drive(0, 0); driving = false; }
@@ -172,8 +193,19 @@ public class Navigator extends Thread {
             int n = obstacles();
             lidarDown = n < 0;
             if (lidarDown) { svc.udp.drive(0, 0); driving = false; core.state = "LiDAR neposílá skeny – stojím"; return; }
+            if (!svc.slam.localized()) { svc.udp.drive(0, 0); driving = false; core.state = "čekám na nalezení polohy v připravené mapě"; return; }
+            if (svc.slam.inFence(fp[0], fp[1])) { stop("robot je v zakázané zóně – vyjeď ručně"); return; }
+            n = svc.slam.fencePoints(fp[0], fp[1], fp[2], 1.2, of, orr, n, n + FENCE_PTS);
             boolean poseOk = p[6] == 0 && p[3] >= p[4] * 0.9;
             core.step(now, map, fp, poseOk, of, orr, n);
+            if (routeIdx >= 0 && core.mode == NavCore.IDLE) {          // bod trasy dosazen -> dalsi
+                if ("v cíli".equals(core.state) || core.state.startsWith("dojel")) {
+                    routeIdx++;
+                    if (routeIdx >= route.size() && routeLoop) { routeIdx = 0; laps++; }
+                    if (routeIdx < route.size()) core.goTo(route.get(routeIdx)[0], route.get(routeIdx)[1]);
+                    else { routeIdx = -1; core.state = "trasa dokončena"; }
+                } else routeIdx = -1;
+            }
         }
         if (lidarDown) return;
         double w = Double.NaN;
@@ -192,6 +224,12 @@ public class Navigator extends Thread {
         JSONObject o = new JSONObject();
         try {
             o.put("mode", core.mode == NavCore.GOTO ? "goto" : core.mode == NavCore.EXPLORE ? "explore" : "idle");
+            o.put("task", core.mode == NavCore.IDLE && routeIdx < 0 ? "" : task);
+            if (routeIdx >= 0) {
+                JSONArray rp = new JSONArray();
+                for (double[] q : route) rp.put(new JSONArray().put(r2(q[0])).put(r2(q[1])));
+                o.put("route", new JSONObject().put("name", routeName).put("idx", routeIdx).put("n", route.size()).put("loop", routeLoop).put("laps", laps).put("pts", rp));
+            }
             o.put("state", core.state);
             o.put("msg", core.msg);
             if (core.hasGoal) o.put("goal", new JSONArray().put(r2(core.gx)).put(r2(core.gy)));

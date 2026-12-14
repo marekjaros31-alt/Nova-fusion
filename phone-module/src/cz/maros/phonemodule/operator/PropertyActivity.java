@@ -119,6 +119,8 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
             LinearLayout rr = Ui.row(this, c);
             Ui.add(rr, Ui.button(this, "Interiér", true, new Runnable() { public void run() { if (p.model != null) openInterior(p); } }));
             Ui.add(rr, Ui.button(this, "Umístit…", false, new Runnable() { public void run() { placeMenu(p); } }));
+            LinearLayout r3 = Ui.row(this, c);
+            Ui.add(r3, Ui.button(this, "Mapování a navigace robota", true, new Runnable() { public void run() { if (p.model != null) indoor(p); } }));
             LinearLayout r2 = Ui.row(this, c);
             Ui.add(r2, Ui.button(this, "Přejmenovat", false, new Runnable() { public void run() { rename(p); } }));
             Ui.add(r2, Ui.button(this, "Nový model…", false, new Runnable() { public void run() { replaceTarget = p; pick(PICK_REPLACE); } }));
@@ -349,6 +351,14 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
 
     // ------------------------------------------------------------ interier
 
+    /** Prostredi mapovani a navigace interieru (pripravena mapa patra, SLAM, autonomni jizda). */
+    void indoor(Props.Prop p) {
+        android.content.Intent i = new android.content.Intent(this, IndoorActivity.class);
+        i.putExtra("prop", p.id);
+        if (urls.length > 0) { i.putExtra("url", urls[0]); i.putExtra("name", names.length > 0 ? names[0] : urls[0]); }
+        startActivity(i);
+    }
+
     void openInterior(Props.Prop p) {
         frame.removeAllViews();
         view = new InteriorView(this, p, urls, names);
@@ -363,6 +373,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
         it.add("Navigovat robota sem");
         it.add("Přidat bod zájmu sem…");
         it.add("Robot (SLAM) teď stojí tady – navázat mapu");
+        it.add("Mapování a navigace robota (připravená mapa patra)…");
         it.add("Simulace: start sem");
         it.add("Simulace: cíl sem");
         new AlertDialog.Builder(this).setTitle(where).setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
@@ -370,7 +381,8 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
                 if (w == 0) view.navigate(storey, x, y, where);
                 else if (w == 1) addPoi(p, storey, x, y);
                 else if (w == 2) view.anchorSlam(storey, x, y);
-                else if (w == 3) { if (!view.simOn) view.simToggle(); view.sim.place(storey, x, y); view.pick = 2; view.invalidate(); }
+                else if (w == 3) indoor(p);
+                else if (w == 4) { if (!view.simOn) view.simToggle(); view.sim.place(storey, x, y); view.pick = 2; view.invalidate(); }
                 else { if (!view.simOn) view.simToggle(); view.simGoal(storey, x, y); }
             }
         }).show();
