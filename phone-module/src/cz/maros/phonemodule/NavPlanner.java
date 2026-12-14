@@ -67,8 +67,11 @@ public class NavPlanner {
     public float clearance(double x, double y) { int a = cx(x), b = cy(y); return in(a, b) ? dist[b * w + a] : 0; }
     public byte cat(int x, int y) { return g[y * w + x]; }
 
+    /** Tolerance mrizky: bunka prekazky muze byt zabrana jen zcasti, skutecne volno je az o pul bunky vetsi (pruchod sirky podvozku). */
+    public double slack() { return cs * 0.5; }
+
     private boolean passable(int i) {
-        if (g[i] == 2 || dist[i] < radius) return false;
+        if (g[i] == 2 || dist[i] + slack() < radius) return false;
         return allowUnknown || g[i] == 1;
     }
 

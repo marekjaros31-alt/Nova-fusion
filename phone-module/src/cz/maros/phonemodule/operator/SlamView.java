@@ -45,7 +45,7 @@ public class SlamView extends View {
     /** Prikaz pro modul (POST /api/slam?k=v): run=0/1, reset=1, save=1. */
     public interface Cmd { void send(String k, String v); }
     public Cmd onCmd;
-    private final RectF bRun = new RectF(), bReset = new RectF(), bSave = new RectF(), bSharp = new RectF(), bExpl = new RectF(), bGoal = new RectF(), bNavStop = new RectF();
+    private final RectF bRun = new RectF(), bReset = new RectF(), bSave = new RectF(), bSharp = new RectF(), bTasks = new RectF(), bExpl = new RectF(), bGoal = new RectF(), bNavStop = new RectF();
     private boolean goalMode;
     private float zoom = 60;          // px na metr (v plnem okne; mini = polovina)
     private float offX, offY;         // posun od robota [px]
@@ -160,6 +160,7 @@ public class SlamView extends View {
                 else if (!mini && onCmd != null && bReset.contains(x, y)) { onCmd.send("reset", "1"); }
                 else if (!mini && onCmd != null && bSave.contains(x, y)) { onCmd.send("save", "1"); }
                 else if (!mini && onCmd != null && bSharp.contains(x, y)) { onCmd.send("sharpen", "1"); }
+                else if (!mini && onCmd != null && bTasks.contains(x, y)) { onCmd.send("tasks", "1"); }
                 else if (!mini && x > getWidth() - 60 * d && y < 60 * d) { offX = offY = 0; invalidate(); }   // roh: zpet na robota
                 else if (onTap != null) onTap.run();
             }
@@ -263,8 +264,9 @@ public class SlamView extends View {
                     String.format(Locale.US, "Poloha %.2f / %.2f m · kurz %.0f° · ujeto %.1f m", px, py, th, o.optDouble("distM")),
                     String.format(Locale.US, "Zmapováno %.1f m² · kurz z: %s%s", o.optDouble("areaM2"), o.optString("headingSrc"), o.optBoolean("edge") ? " · ⚠ okraj mapy" : ""),
                     nv == null ? "Autonomní jízda: modul ji nemá (aktualizuj modul)" :
-                            "Jízda: " + ("explore".equals(nv.optString("mode")) ? "auto mapování" : "goto".equals(nv.optString("mode")) ? "k cíli" : "vypnuto")
+                            "Jízda: " + ("explore".equals(nv.optString("mode")) ? "auto mapování" : "goto".equals(nv.optString("mode")) ? "k cíli" : "follow".equals(nv.optString("mode")) ? nv.optString("task", "trasa") : "vypnuto")
                                     + " · " + nv.optString("state") + (nv.optString("msg").length() > 0 ? " · " + nv.optString("msg") : ""),
+                    nv == null ? "" : missionLine(nv),
             };
             float lh = 15 * d, x0 = 116 * d, y0 = 40 * d, mw = 0;
             for (String l : lines) mw = Math.max(mw, txt.measureText(l));
@@ -300,6 +302,9 @@ public class SlamView extends View {
             btn(c, bSave, "ULOŽIT");
             bSharp.set(bx + 3 * bw + 24 * d, by, bx + 4 * bw + 24 * d, by + bh);
             btn(c, bSharp, "ZOSTŘIT");
+            bTasks.set(bx + 4 * bw + 32 * d, by, bx + 5 * bw + 32 * d, by + bh);
+            JSONObject nvm = o.optJSONObject("nav"); JSONObject ms = nvm != null ? nvm.optJSONObject("mission") : null;
+            btn(c, bTasks, ms != null && ms.optBoolean("active") ? "ÚLOHA " + ms.optInt("step") + "/" + ms.optInt("n") : "ÚLOHY");
             // autonomni jizda: druha rada
             float by2 = by - bh - 8 * d;
             bExpl.set(bx, by2, bx + bw, by2 + bh);
@@ -317,6 +322,17 @@ public class SlamView extends View {
         }
         if (err.length() > 0) c.drawText(err, 8 * d, H - 8 * d, txt);
         border(c, W, H);
+    }
+
+    /** Mise, drzeni trasy, uzke misto. */
+    private static String missionLine(JSONObject nv) {
+        StringBuilder b = new StringBuilder();
+        JSONObject m = nv.optJSONObject("mission"), f = nv.optJSONObject("follow"), n = nv.optJSONObject("narrow"), cv = nv.optJSONObject("coverage");
+        if (m != null) b.append(m.optBoolean("active") ? String.format(Locale.US, "Úloha %s: krok %d/%d", m.optString("name"), m.optInt("step"), m.optInt("n")) : m.optString("msg"));
+        if (f != null && "follow".equals(nv.optString("mode"))) b.append(b.length() > 0 ? " · " : "").append(String.format(Locale.US, "trasa %.0f %% · odchylka %.2f m (Ø %.2f) · objížďky %d", f.optDouble("progress"), f.optDouble("xte"), f.optDouble("xteAvg"), f.optInt("detours")));
+        if (cv != null && "follow".equals(nv.optString("mode"))) b.append(String.format(Locale.US, " · %d pásů po %.0f cm, %.0f m²", cv.optInt("lanes"), cv.optDouble("spacing") * 100, cv.optDouble("areaM2")));
+        if (n != null && n.optInt("state") != 0) b.append(" · úzké místo").append(n.optInt("gapMm") > 0 ? " " + n.optInt("gapMm") + " mm" : "");
+        return b.toString();
     }
 
     private void btn(Canvas c, RectF r, String s) {

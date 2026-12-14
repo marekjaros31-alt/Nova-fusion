@@ -310,6 +310,7 @@ body.slamwin main{padding:0}body.slamwin .slamgrid{display:block}body.slamwin #s
     <button class="btn" id="nExplore" title="Robot sám jezdí k hranicím neprozkoumaného prostoru, dokud je co mapovat">🧭 Auto mapování</button>
     <button class="btn" id="nGoal" title="Klikni do mapy (i mimo ni) – robot tam dojede po nejlepší bezpečné trase">📍 Cíl kliknutím</button>
     <button class="btn dng" id="nStop">⏹ Zastavit jízdu</button>
+    <select id="nTask" title="Automatické úlohy: robot jede sám podle SLAM mapy (nástroj zapni ručně)"><option value="">🤖 Úloha…</option><option value="automap">Automatické mapování + uložit + domů</option><option value="vacuum">Vysávání celé mapy</option><option value="vacuum|4,4">Vysávání okolí 4 × 4 m</option><option value="mapvacuum">Zmapovat a vysát</option><option value="mow">Sekání celé mapy</option><option value="mow|8,8">Sekání okolí 8 × 8 m</option><option value="home">Domů</option></select>
     <span class="muted" id="sMsg"></span>
   </div>
   <div class="slamgrid">
@@ -1039,6 +1040,10 @@ $('nGoal').onclick=()=>{SL.goalMode=!SL.goalMode;$('nGoal').classList.toggle('on
 addEventListener('keydown',e=>{if(e.key==='Escape'&&SL.goalMode){SL.goalMode=false;$('nGoal').classList.remove('on');drawSlam()}});
 $('nExplore').onclick=()=>{if(SL.d&&SL.d.nav&&SL.d.nav.mode==='explore'){navCmd({stop:1},'Auto mapování zastaveno');return}if(!armOk())return;navCmd({explore:1},'Auto mapování spuštěno')};
 $('nStop').onclick=()=>navCmd({stop:1},'Jízda zastavena');
+$('nTask').onchange=async()=>{const v=$('nTask').value;$('nTask').value='';if(!v)return;
+  if(v==='home'){navCmd({home:1},'Jedu domů');return}
+  const [m,ar]=v.split('|');if(!confirm('Spustit úlohu? Robot pojede sám, zastaví ho STOP nebo joystick.'))return;
+  try{const q={mission:m};if(ar)q.around=ar;const d=await post('/api/nav',q);toast(d.error?('Úloha nejde spustit: '+d.error):('Úloha: '+((d.nav&&d.nav.state)||'spuštěna')),!!d.error)}catch(e){toast(e.message,true)}};
 $('nPidDef').onclick=async()=>{try{SL.d=await post('/api/nav',{pidDefaults:1});slamInfo();toast('PID: výchozí hodnoty')}catch(e){toast(e.message,true)}};
 document.querySelectorAll('.slamp [data-n]').forEach(el=>{const o=el.nextElementSibling;el.oninput=()=>{if(o&&o.tagName==='OUTPUT')o.textContent=el.value};
   el.onchange=async()=>{el.dataset.busy=1;try{SL.d=await post('/api/nav',{[el.dataset.n]:el.value});slamInfo();toast('Navigace: nastaveno')}catch(e){toast(e.message,true)}finally{delete el.dataset.busy}}});

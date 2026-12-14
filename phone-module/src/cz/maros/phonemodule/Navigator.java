@@ -39,29 +39,147 @@ public class Navigator extends Thread {
 
     public void quit() { alive = false; interrupt(); }
 
-    public synchronized void goTo(double x, double y) { routeIdx = -1; task = "na místo"; core.goTo(x, y); }
-    public synchronized void explore() { routeIdx = -1; task = "průzkum"; core.explore(); }
+    public synchronized void goTo(double x, double y) { endMission(null); goToI(x, y); }
+    private void goToI(double x, double y) { routeIdx = -1; task = "na místo"; core.goTo(x, y); }
+    public synchronized void explore() { endMission(null); exploreI(); }
+    private void exploreI() { routeIdx = -1; task = "průzkum"; core.explore(); }
 
-    /** Trasa po bodech (m SLAM); loop = hlidka dokola. */
-    public synchronized void route(java.util.List<double[]> pts, boolean loop, String name) {
+    /** Trasa po bodech (m SLAM): robot drzi caru trasy (NavCore.follow), objede prekazky a vrati se; loop = hlidka dokola. */
+    public synchronized void route(java.util.List<double[]> pts, boolean loop, String name) { endMission(null); routeI(pts, loop, name, loop ? "hlídka" : "trasa"); }
+    private void routeI(java.util.List<double[]> pts, boolean loop, String name, String tk) {
         route.clear(); route.addAll(pts);
         if (route.isEmpty()) return;
         routeLoop = loop; routeName = name == null ? "" : name; laps = 0;
-        routeIdx = 0; task = loop ? "hlídka" : "trasa";
-        core.goTo(route.get(0)[0], route.get(0)[1]);
+        routeIdx = 0; task = tk;
+        core.follow(route, loop);
     }
 
     /** Navrat na start (dok). */
-    public synchronized void home() { double[] h = svc.slam.home(); routeIdx = -1; task = "domů"; core.goTo(h[0], h[1]); }
+    public synchronized void home() { endMission(null); homeI(); }
+    private void homeI() { double[] h = svc.slam.home(); routeIdx = -1; task = "domů"; core.goTo(h[0], h[1]); }
+
+    // ------------------------------------------------------------ pokryti plochy a mise
+
+    /** Nastroj a pasy: sirka [m], prekryti (0..0,5). */
+    public double vacW = 0.22, mowW = 0.30, overlap = 0.15, vacSpeed = 0.25, mowSpeed = 0.35;
+    private Coverage lastCov;
+
+    /**
+     * Pokryti plochy: kind = vacuum | mow; zone = mnohouhelnik (m SLAM) nebo null = cela znama mapa.
+     * Vraci null = jede, jinak duvod.
+     */
+    private String coverI(String kind, double[] zone, double width, double ov, double angle, boolean edges) {
+        double[] pose = svc.slam.pose();
+        NavPlanner p = core.mapPlanner(map, pose[0], pose[1]);
+        Coverage c = new Coverage();
+        c.spacing = Math.max(0.05, width * (1 - cl(ov, 0, 0.6)));
+        c.zone = zone; c.edges = edges; if (!Double.isNaN(angle)) c.angleDeg = angle;
+        java.util.List<double[]> pts = c.plan(p, core.radius, pose[0], pose[1]);
+        if (pts == null) return c.reason;
+        lastCov = c;
+        routeI(pts, false, ("mow".equals(kind) ? "sekání" : "vysávání") + String.format(java.util.Locale.US, " %d pásů", c.lanes), "mow".equals(kind) ? "sekání" : "vysávání");
+        return null;
+    }
+
+    public synchronized String cover(String kind, double[] zone, double width, double ov, double angle, boolean edges) {
+        endMission(null);
+        return coverI(kind, zone, width, ov, angle, edges);
+    }
+
+    // mise: kroky {"do": explore|cover|route|goto|home|wait|save, ...}
+    private final java.util.List<JSONObject> mission = new java.util.ArrayList<JSONObject>();
+    private int mIdx = -1; private String mName = "", mMsg = ""; private long waitUntil; private boolean mWaiting;
+    private double savedSpeed = Double.NaN;
+
+    /** Prednastavene mise. */
+    public static JSONArray preset(String name, double vacW, double mowW, double ov) throws Exception {
+        JSONArray a = new JSONArray();
+        if ("automap".equals(name)) { a.put(new JSONObject().put("do", "explore")); a.put(new JSONObject().put("do", "save").put("name", "automapa")); a.put(new JSONObject().put("do", "home")); }
+        else if ("vacuum".equals(name)) { a.put(new JSONObject().put("do", "cover").put("kind", "vacuum").put("width", vacW).put("overlap", ov)); a.put(new JSONObject().put("do", "home")); }
+        else if ("mapvacuum".equals(name)) { a.put(new JSONObject().put("do", "explore")); a.put(new JSONObject().put("do", "save").put("name", "automapa")); a.put(new JSONObject().put("do", "cover").put("kind", "vacuum").put("width", vacW).put("overlap", ov)); a.put(new JSONObject().put("do", "home")); }
+        else if ("mow".equals(name)) { a.put(new JSONObject().put("do", "cover").put("kind", "mow").put("width", mowW).put("overlap", Math.max(ov, 0.2))); a.put(new JSONObject().put("do", "home")); }
+        else return null;
+        return a;
+    }
+
+    /** Spusteni mise (kroky v JSON). */
+    public synchronized String mission(String name, JSONArray steps) {
+        endMission(null);
+        stop(null);
+        if (steps == null || steps.length() == 0) return "prázdná mise";
+        for (int i = 0; i < steps.length(); i++) { JSONObject o = steps.optJSONObject(i); if (o != null) mission.add(o); }
+        mName = name == null ? "mise" : name; mIdx = -1; mMsg = "";
+        return nextStep();
+    }
+
+    private void endMission(String why) {
+        if (mIdx < 0 && mission.isEmpty()) return;
+        if (!Double.isNaN(savedSpeed)) { core.maxFwd = savedSpeed; savedSpeed = Double.NaN; }
+        if (why != null) mMsg = why;
+        mission.clear(); mIdx = -1; mWaiting = false;
+    }
+
+    /** Dalsi krok mise; vraci duvod chyby nebo null. */
+    private String nextStep() {
+        while (true) {
+            if (!Double.isNaN(savedSpeed)) { core.maxFwd = savedSpeed; savedSpeed = Double.NaN; }
+            mIdx++;
+            if (mIdx >= mission.size()) { String n = mName; endMission("mise „" + n + "“ dokončena"); core.state = "mise dokončena"; return null; }
+            JSONObject st = mission.get(mIdx);
+            String d = st.optString("do");
+            try {
+                if (st.has("speed")) { savedSpeed = core.maxFwd; core.maxFwd = cl(st.getDouble("speed") / Math.max(0.1, core.vCal), 0.1, 1); }
+                if ("explore".equals(d)) { exploreI(); return null; }
+                if ("home".equals(d)) { homeI(); return null; }
+                if ("goto".equals(d)) { goToI(st.getDouble("x"), st.getDouble("y")); return null; }
+                if ("wait".equals(d)) { mWaiting = true; waitUntil = SystemClock.uptimeMillis() + (long) (st.optDouble("s", 10) * 1000); task = "čekám"; return null; }
+                if ("save".equals(d)) { try { svc.slam.saveVersion(st.optString("name", "mise"), null); } catch (Exception e) { mMsg = "uložení mapy: " + e.getMessage(); } continue; }
+                if ("route".equals(d)) {
+                    java.util.List<double[]> pts = new java.util.ArrayList<double[]>();
+                    JSONArray a = st.getJSONArray("pts");
+                    for (int i = 0; i < a.length(); i++) pts.add(new double[] { a.getJSONArray(i).getDouble(0), a.getJSONArray(i).getDouble(1) });
+                    routeI(pts, st.optBoolean("loop"), st.optString("name", ""), st.optBoolean("loop") ? "hlídka" : "trasa"); return null;
+                }
+                if ("cover".equals(d)) {
+                    String kind = st.optString("kind", "vacuum");
+                    double[] zone = null;
+                    JSONArray z = st.optJSONArray("zone");
+                    if (z != null && z.length() >= 3) { zone = new double[z.length() * 2]; for (int i = 0; i < z.length(); i++) { zone[i * 2] = z.getJSONArray(i).getDouble(0); zone[i * 2 + 1] = z.getJSONArray(i).getDouble(1); } }
+                    if (st.has("around")) {                       // obdelnik kolem robota (sirka x vyska m)
+                        double[] pz = svc.slam.pose(); double hw = st.getJSONArray("around").getDouble(0) / 2, hh = st.getJSONArray("around").getDouble(1) / 2;
+                        zone = new double[] { pz[0] - hw, pz[1] - hh, pz[0] + hw, pz[1] - hh, pz[0] + hw, pz[1] + hh, pz[0] - hw, pz[1] + hh };
+                    }
+                    if (!st.has("speed")) { savedSpeed = core.maxFwd; core.maxFwd = cl(("mow".equals(kind) ? mowSpeed : vacSpeed) / Math.max(0.1, core.vCal), 0.1, 1); }
+                    String r = coverI(kind, zone, st.optDouble("width", "mow".equals(kind) ? mowW : vacW), st.optDouble("overlap", overlap), st.optDouble("angle", Double.NaN), st.optBoolean("edges"));
+                    if (r != null) { if (st.optBoolean("skip")) { mMsg = r; continue; } endMission("mise zastavena: " + r); return r; }
+                    return null;
+                }
+                mMsg = "neznámý krok: " + d;
+            } catch (Exception e) { endMission("mise: chybný krok " + (mIdx + 1) + " (" + e.getMessage() + ")"); return mMsg; }
+        }
+    }
+
+    /** Volano z rizeni, kdyz je jadro v klidu: hotovo -> dalsi krok mise, chyba -> konec mise. */
+    private void missionTick() {
+        if (mIdx < 0 || mIdx >= mission.size()) return;
+        if (mWaiting) { if (SystemClock.uptimeMillis() >= waitUntil) { mWaiting = false; nextStep(); } return; }
+        if (core.mode != NavCore.IDLE) return;
+        String st = core.state;
+        boolean ok = "v cíli".equals(st) || "trasa dokončena".equals(st) || "mapování skončilo".equals(st) || st.startsWith("dojel");
+        if (ok) nextStep();
+        else if (mission.get(mIdx).optBoolean("skip")) { mMsg = core.msg; nextStep(); }
+        else endMission("mise zastavena v kroku " + (mIdx + 1) + ": " + core.msg);
+    }
 
     public synchronized void stop(String why) {
+        if (why != null) endMission(null);
         routeIdx = -1;
         boolean was = core.mode != NavCore.IDLE;
         core.stop(why);
         if (was || driving) { svc.udp.drive(0, 0); driving = false; }
     }
     /** Rucni rizeni ma vzdy prednost. */
-    public void manual() { if (core.mode != NavCore.IDLE) stop("ukončeno ručním řízením"); }
+    public void manual() { if (core.mode != NavCore.IDLE || mIdx >= 0) stop("ukončeno ručním řízením"); }
     public boolean active() { return core.mode != NavCore.IDLE; }
 
     private static double cl(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -90,6 +208,14 @@ public class Navigator extends Thread {
             if (q.containsKey("lag")) { core.lag = cl(Double.parseDouble(q.get("lag")), 0.05, 0.8); }
             if (q.containsKey("autoLag")) core.autoLag = "1".equals(q.get("autoLag")) || "true".equals(q.get("autoLag"));
             if (q.containsKey("hTol")) core.hTol = cl(Double.parseDouble(q.get("hTol")), 0.5, 15);
+            if (q.containsKey("sideTol")) core.sideTol = cl(Double.parseDouble(q.get("sideTol")), 0, 0.05);
+            if (q.containsKey("narrowTol")) core.narrowTol = cl(Double.parseDouble(q.get("narrowTol")), 0.02, 0.3);
+            if (q.containsKey("narrowSpeed")) core.narrowSpeed = cl(Double.parseDouble(q.get("narrowSpeed")), 0.03, 0.2);
+            if (q.containsKey("vacW")) vacW = cl(Double.parseDouble(q.get("vacW")), 0.05, 1.5);
+            if (q.containsKey("mowW")) mowW = cl(Double.parseDouble(q.get("mowW")), 0.05, 2.0);
+            if (q.containsKey("overlap")) overlap = cl(Double.parseDouble(q.get("overlap")), 0, 0.6);
+            if (q.containsKey("vacSpeed")) vacSpeed = cl(Double.parseDouble(q.get("vacSpeed")), 0.05, 1.0);
+            if (q.containsKey("mowSpeed")) mowSpeed = cl(Double.parseDouble(q.get("mowSpeed")), 0.05, 1.5);
             if (q.containsKey("pidDefaults")) { NavCore d = new NavCore(); core.usePid = d.usePid; core.hKp = d.hKp; core.hAcc = d.hAcc; core.rKp = d.rKp; core.rKi = d.rKi; core.rKd = d.rKd; core.minTurn = d.minTurn; core.hTol = d.hTol; core.lag = d.lag; core.autoLag = d.autoLag; }
             save();
         } catch (NumberFormatException ignored) { }
@@ -104,13 +230,19 @@ public class Navigator extends Thread {
                 .putFloat("vCal", (float) core.vCal).putFloat("wCal", (float) core.wCal).putBoolean("calib", core.calibrate)
                 .putBoolean("pid", core.usePid).putFloat("hKp", (float) core.hKp).putFloat("hAcc", (float) core.hAcc).putFloat("rKp", (float) core.rKp)
                 .putFloat("rKi", (float) core.rKi).putFloat("rKd", (float) core.rKd).putFloat("minTurn", (float) core.minTurn).putFloat("hTol", (float) core.hTol)
-                .putFloat("lag", (float) core.lag).putBoolean("autoLag", core.autoLag).commit();
+                .putFloat("lag", (float) core.lag).putBoolean("autoLag", core.autoLag)
+                .putFloat("sideTol", (float) core.sideTol).putFloat("narrowTol", (float) core.narrowTol).putFloat("narrowSpeed", (float) core.narrowSpeed)
+                .putFloat("vacW", (float) vacW).putFloat("mowW", (float) mowW).putFloat("overlap", (float) overlap).putFloat("vacSpeed", (float) vacSpeed).putFloat("mowSpeed", (float) mowSpeed)
+                .putBoolean("r350", true).commit();
     }
 
     private void load() {
         android.content.SharedPreferences p = prefs();
         if (!p.contains("radius")) return;
-        core.radius = p.getFloat("radius", 0.25f); core.margin = p.getFloat("margin", 0.15f); core.maxFwd = p.getFloat("speed", 0.35f);
+        core.radius = p.getFloat("radius", 0.18f); core.margin = p.getFloat("margin", 0.12f);
+        if (!p.getBoolean("r350", false) && Math.abs(core.radius - 0.25) < 1e-3) { core.radius = 0.18; core.margin = 0.12; }   // podvozek 350 mm: stary vychozi polomer 0,25 m nepustil uzkymi misty
+        core.sideTol = p.getFloat("sideTol", (float) core.sideTol); core.narrowTol = p.getFloat("narrowTol", (float) core.narrowTol); core.narrowSpeed = p.getFloat("narrowSpeed", (float) core.narrowSpeed);
+        vacW = p.getFloat("vacW", (float) vacW); mowW = p.getFloat("mowW", (float) mowW); overlap = p.getFloat("overlap", (float) overlap); vacSpeed = p.getFloat("vacSpeed", (float) vacSpeed); mowSpeed = p.getFloat("mowSpeed", (float) mowSpeed); core.maxFwd = p.getFloat("speed", 0.35f);
         core.maxTurn = p.getFloat("turn", 0.45f); core.look = p.getFloat("look", 0.4f); core.stopDist = p.getFloat("stopDist", 0.35f);
         core.goalTol = p.getFloat("goalTol", 0.2f); core.unknownCost = p.getFloat("unknownCost", 3); core.allowUnknown = p.getBoolean("unknown", true);
         core.vCal = p.getFloat("vCal", 0.5f); core.wCal = p.getFloat("wCal", 120); core.calibrate = p.getBoolean("calib", true);
@@ -198,14 +330,11 @@ public class Navigator extends Thread {
             n = svc.slam.fencePoints(fp[0], fp[1], fp[2], 1.2, of, orr, n, n + FENCE_PTS);
             boolean poseOk = p[6] == 0 && p[3] >= p[4] * 0.9;
             core.step(now, map, fp, poseOk, of, orr, n);
-            if (routeIdx >= 0 && core.mode == NavCore.IDLE) {          // bod trasy dosazen -> dalsi
-                if ("v cíli".equals(core.state) || core.state.startsWith("dojel")) {
-                    routeIdx++;
-                    if (routeIdx >= route.size() && routeLoop) { routeIdx = 0; laps++; }
-                    if (routeIdx < route.size()) core.goTo(route.get(routeIdx)[0], route.get(routeIdx)[1]);
-                    else { routeIdx = -1; core.state = "trasa dokončena"; }
-                } else routeIdx = -1;
+            if (routeIdx >= 0) {                                         // trasa: postup (nejblizsi bod trasy), kola hlidky
+                if (core.mode == NavCore.FOLLOW) { laps = core.laps; routeIdx = nearestWp(fp[0], fp[1]); }
+                else if (core.mode == NavCore.IDLE) routeIdx = -1;
             }
+            missionTick();
         }
         if (lidarDown) return;
         double w = Double.NaN;
@@ -220,10 +349,28 @@ public class Navigator extends Thread {
 
     private static double r2(double v) { return Math.round(v * 100) / 100.0; }
 
+    private int nearestWp(double x, double y) {
+        int bi = 0; double bd = 1e9;
+        for (int i = 0; i < route.size(); i++) { double d = Math.hypot(route.get(i)[0] - x, route.get(i)[1] - y); if (d < bd) { bd = d; bi = i; } }
+        return bi;
+    }
+
     public synchronized JSONObject json() {
         JSONObject o = new JSONObject();
         try {
-            o.put("mode", core.mode == NavCore.GOTO ? "goto" : core.mode == NavCore.EXPLORE ? "explore" : "idle");
+            o.put("mode", core.mode == NavCore.GOTO ? "goto" : core.mode == NavCore.EXPLORE ? "explore" : core.mode == NavCore.FOLLOW ? "follow" : "idle");
+            if (core.mode == NavCore.FOLLOW || core.route.size() > 1 && routeIdx >= 0)
+                o.put("follow", new JSONObject().put("progress", Math.round(core.progress() * 1000) / 10.0).put("xte", r2(core.xte)).put("xteAvg", Math.round(core.xteAvg() * 1000) / 1000.0)
+                        .put("xteMax", r2(core.xteMax)).put("hdgErr", Math.round(core.routeHdgErr)).put("detour", core.detour).put("detours", core.detours).put("lenM", Math.round(core.routeLen * 10) / 10.0));
+            if (core.narrow != 0 || core.narrowPassed > 0)
+                o.put("narrow", new JSONObject().put("state", core.narrow).put("gapMm", Double.isNaN(core.nGap) ? -1 : Math.round(core.nGap * 1000)).put("passed", core.narrowPassed));
+            if (mIdx >= 0 || mMsg.length() > 0) {
+                JSONObject m = new JSONObject().put("name", mName).put("step", mIdx + 1).put("n", mission.size()).put("msg", mMsg).put("active", mIdx >= 0);
+                JSONArray sa = new JSONArray(); for (JSONObject q : mission) sa.put(q.optString("do") + (q.has("kind") ? ":" + q.optString("kind") : "")); m.put("steps", sa);
+                o.put("mission", m);
+            }
+            if (lastCov != null) o.put("coverage", new JSONObject().put("lanes", lastCov.lanes).put("areaM2", Math.round(lastCov.area * 10) / 10.0).put("lenM", Math.round(lastCov.length)).put("angle", lastCov.angleUsed)
+                    .put("spacing", r2(lastCov.spacing)));
             o.put("task", core.mode == NavCore.IDLE && routeIdx < 0 ? "" : task);
             if (routeIdx >= 0) {
                 JSONArray rp = new JSONArray();
@@ -248,7 +395,9 @@ public class Navigator extends Thread {
                     .put("look", core.look).put("stopDist", core.stopDist).put("goalTol", core.goalTol).put("unknownCost", core.unknownCost)
                     .put("unknown", core.allowUnknown).put("vCal", r2(core.vCal)).put("wCal", Math.round(core.wCal)).put("calib", core.calibrate)
                     .put("pid", core.usePid).put("hKp", core.hKp).put("hAcc", core.hAcc).put("rKp", core.rKp).put("rKi", core.rKi).put("rKd", core.rKd)
-                    .put("minTurn", r2(core.minTurn)).put("hTol", core.hTol).put("lag", r2(core.lag)).put("autoLag", core.autoLag));
+                    .put("minTurn", r2(core.minTurn)).put("hTol", core.hTol).put("lag", r2(core.lag)).put("autoLag", core.autoLag)
+                    .put("sideTol", core.sideTol).put("narrowTol", core.narrowTol).put("narrowSpeed", core.narrowSpeed)
+                    .put("vacW", vacW).put("mowW", mowW).put("overlap", overlap).put("vacSpeed", vacSpeed).put("mowSpeed", mowSpeed));
             o.put("pidOn", core.usePid && !Double.isNaN(core.wMeas));
             if (!Double.isNaN(core.wMeas)) o.put("wMeas", Math.round(core.wMeas));
             o.put("wDes", Math.round(core.wTgt));

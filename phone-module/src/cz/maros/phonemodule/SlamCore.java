@@ -356,8 +356,17 @@ public class SlamCore {
 
     // ------------------------------------------------------------ zpracovani skenu
 
+    // ---- fuze s vizualni odometrii (kamera): pohyb mezi skeny jako odhad misto "jako minule"
+    public boolean fuse = true;
+    public double fuseJumpW = 0.6;            // penalizace odchylky od odhadu z odometrie [shoda / m] (chodba: lidar podel ni nic nerozlisi)
+    public long fused;                        // kolik skenu melo odometrii
+
     /** Vraci true, kdyz byl sken prijat. */
-    public boolean process(int[] mm, double compass, double gyroDelta, double dt) {
+    public boolean process(int[] mm, double compass, double gyroDelta, double dt) { return process(mm, compass, gyroDelta, dt, null); }
+
+    /** odo = pohyb robota od minuleho skenu z vizualni odometrie {vpred m, vpravo m, otoceni st (+ po smeru hodin)} nebo null. */
+    public boolean process(int[] mm, double compass, double gyroDelta, double dt, double[] odo) {
+        if (!fuse) odo = null;
         int n = points(mm);
         scans++;
         if (n < 30) { rejected++; lost++; return false; }
@@ -380,6 +389,12 @@ public class SlamCore {
         if (gyro && gyroScale != 0) dth = (gyroDelta - gyroBias * dt) * gyroScale;
         else dth = vth * 0.7;                     // bez gyra: posledni otaceni
         double ex = px + vx * 0.8, ey = py + vy * 0.8, eth = wrap(pth + dth);
+        if (odo != null) {                                   // pohyb z kamery: posun v souradnicich robota, otoceni z gyra (kdyz je kalibrovane) nebo z kamery
+            if (!(gyro && gyroScale != 0)) eth = wrap(pth + odo[2]);
+            double tm = Math.toRadians(pth + angDiff(eth, pth) / 2), sm = Math.sin(tm), cm = Math.cos(tm);
+            ex = px + odo[0] * sm + odo[1] * cm; ey = py + odo[0] * cm - odo[1] * sm;
+            fused++;
+        }
         // --- kompas jen kdyz sedi (uvnitr ruseni): vztazny bod = kompas - jeho odhadnuty posun
         double prior = Double.NaN;
         compassUsed = false;
@@ -397,9 +412,12 @@ public class SlamCore {
         } else if (reloc) { thR = gyroScale != 0 ? 15 : 45; tR = 1.0; ts = 0.10; ths = 3; }
         else { thR = gyroScale != 0 ? Math.max(2, thRange * 0.4) : thRange; tR = tRange; ts = tStep; ths = gyroScale != 0 ? Math.max(0.5, thStep / 2) : thStep; }
         predX = ex; predY = ey; predTh = eth; gyroPrior = gyro && gyroScale != 0 && !reloc;
+        double jw0 = jumpW;
+        if (odo != null && !initSearch && !reloc) jumpW = Math.max(jumpW, fuseJumpW);     // drzet se odhadu z kamery tam, kde lidar nerozlisi
         buildField(n, ex, ey, tR);
         double[] best = coarse(n, ex, ey, eth, thR, ths, tR, ts, prior);
         best = refine(n, best[0], best[1], best[2], ts / 2, ths / 2, prior);
+        jumpW = jw0;
         double score = best[3];
         lastScore = score;
         boolean young = accepted < 5 && this.prior == null;          // s pripravenou mapou se nic neprijima "na duveru"
@@ -473,8 +491,9 @@ public class SlamCore {
         } else {
             rejected++;
             lost++;
-            // poloha z odhadu (gyroskop + tlumeny posledni pohyb), mapa se nemeni
-            px = ex - vx * 0.3; py = ey - vy * 0.3; pth = eth;
+            // poloha z odhadu (gyroskop + kamera / tlumeny posledni pohyb), mapa se nemeni
+            if (odo != null) { px = ex; py = ey; } else { px = ex - vx * 0.3; py = ey - vy * 0.3; }
+            pth = eth;
             vx *= 0.5; vy *= 0.5; vth *= 0.5;
         }
         headingInfo = gyroScale != 0 ? String.format(java.util.Locale.US, "gyroskop (×%.2f, posun %.2f°/s)%s", gyroScale, gyroBias, compassUsed ? " + kompas" : "")

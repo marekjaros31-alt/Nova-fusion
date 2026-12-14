@@ -108,6 +108,9 @@ public class VisionActivity extends Activity {
     private volatile double[] robotGeo;                  // {lat, lon, alt, presnost m}
     private volatile String robotGeoSrc = "";
     private volatile Double gpsBearing;
+    // fuze: pohyb z vizualni odometrie do lidaroveho SLAM modulu, poloha lidaroveho SLAM drzi vizualni mapu
+    private boolean fuseSend = true;
+    private double voLE = Double.NaN, voLN, voLH, voAF, voAR, voATh; private long voSentAt, alignAt; private volatile boolean voReset;
     private volatile List<GeoAr.Pt> routePts = new ArrayList<GeoAr.Pt>(), nodePts = new ArrayList<GeoAr.Pt>(), myPts = new ArrayList<GeoAr.Pt>();
 
     static final String[] SRC_HINT = { "Kamera modulu", "ESP32-CAM", "Vlastní MJPEG adresa" };
@@ -242,6 +245,7 @@ public class VisionActivity extends Activity {
         showLidar = prefs.getBoolean("lyLidar", true); showGps = prefs.getBoolean("lyGps", true);
         lidarH = prefs.getFloat("lidarH", 0.20f); camFwd = prefs.getFloat("camFwd", 0f);
         tapMode = prefs.getInt("tap", 2);                   // vychozi: klepnuti = jet sem
+        fuseSend = prefs.getBoolean("fuseSend", true);
         myPts = loadMyPts();
     }
 
@@ -252,7 +256,7 @@ public class VisionActivity extends Activity {
                 .putBoolean("odo", vision.odo).putBoolean("slam", vision.slam).putBoolean("scan3d", vision.scan3d).putBoolean("markers", vision.markers)
                 .putBoolean("motion", vision.motion).putBoolean("feat", vision.showFeatures).putBoolean("imu", vision.vs.imuFuse).putBoolean("faces", faces)
                 .putFloat("markerSize", (float) vision.markerSizeM).putInt("procW", vision.procWidth)
-                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).commit();
+                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).putBoolean("fuseSend", fuseSend).commit();
     }
 
     private String sourceUrl() {
@@ -288,14 +292,14 @@ public class VisionActivity extends Activity {
     private void algoDialog() {
         final String[] it = { "Body obrazu (zobrazit)", "Optická odometrie", "Vizuální SLAM (klíčové snímky, smyčky)", "3D skenování z pohybu",
                 "Značky MAROS (číslo, vzdálenost)", "Barevný objekt (naučený klepnutím)", "Pohyb v obraze (kamera stojí)", "Sledování vybraného objektu",
-                "Obličeje (Android)", "Kurz z IMU robota (spojit s odometrií)" };
-        final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse };
+                "Obličeje (Android)", "Kurz z IMU robota (spojit s odometrií)", "Fúze s lidarovým SLAM modulu (pohyb z kamery ↔ poloha z lidaru)" };
+        final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse, fuseSend };
         new AlertDialog.Builder(this).setTitle("Algoritmy").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("Použít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             synchronized (vision) {
                 vision.showFeatures = on[0]; vision.odo = on[1]; vision.slam = on[2]; vision.scan3d = on[3]; vision.markers = on[4];
-                vision.color = on[5] && vision.colorModel != null; vision.motion = on[6]; vision.track = on[7] && vision.tpl != null; faces = on[8]; vision.vs.imuFuse = on[9];
+                vision.color = on[5] && vision.colorModel != null; vision.motion = on[6]; vision.track = on[7] && vision.tpl != null; faces = on[8]; vision.vs.imuFuse = on[9]; fuseSend = on[10];
             }
             if (on[5] && vision.colorModel == null) { tapMode = 0; toast("Klepni do obrazu na barevný objekt, který se má hledat"); }
             if (on[7] && vision.tpl == null) { tapMode = 1; toast("Klepni do obrazu na objekt, který se má sledovat"); }
@@ -469,6 +473,7 @@ public class VisionActivity extends Activity {
                     goCmd = go.update(at, pok, vision.vs.e, vision.vs.n, vision.vs.hdg, meas);
                     goCmdAt = SystemClock.uptimeMillis();
                 }
+                if (fuseSend && urls.length > 0 && vision.odo) voStep();
                 final Bitmap old = shown;
                 shown = bm; shownW = im.w; shownH = im.h;
                 h.post(redraw);
@@ -547,6 +552,24 @@ public class VisionActivity extends Activity {
             }
         } });
     } };
+
+    /** Fuze: prirustky pohybu z odometrie kamery v souradnicich robota -> modul (5x za s). Pri ztrate / zarovnani se zaklad nastavi znovu. */
+    private void voStep() {
+        double e, n, hh; boolean ok;
+        synchronized (vision) { e = vision.vs.e; n = vision.vs.n; hh = vision.vs.hdg; ok = vision.vs.frames > 2 && vision.vs.lostFrames == 0 && vision.vs.lastInliers >= 12; }
+        if (!ok || voReset || Double.isNaN(voLE)) { voLE = e; voLN = n; voLH = hh; voReset = false; voAF = voAR = voATh = 0; return; }
+        double h0 = Math.toRadians(voLH), dE = e - voLE, dN = n - voLN;
+        voAF += dE * Math.sin(h0) + dN * Math.cos(h0); voAR += dE * Math.cos(h0) - dN * Math.sin(h0); voATh += VSlam.wrap180(hh - voLH);
+        voLE = e; voLN = n; voLH = hh;
+        long now = SystemClock.uptimeMillis();
+        if (now - voSentAt < 200) return;
+        voSentAt = now;
+        Map<String, String> q = new HashMap<String, String>();
+        q.put("voF", String.format(Locale.US, "%.4f", voAF)); q.put("voR", String.format(Locale.US, "%.4f", voAR)); q.put("voTh", String.format(Locale.US, "%.2f", voATh));
+        q.put("voQ", String.valueOf(vision.vs.lastInliers));
+        voAF = voAR = voATh = 0;
+        api.postTo(urls[0], "/api/slam", q);
+    }
 
     /** Body lidaru do obrazu (5x za s, jen kdyz je vrstva zapnuta). */
     private final Runnable lidarPoll = new Runnable() { public void run() {
@@ -642,10 +665,14 @@ public class VisionActivity extends Activity {
         if (liveHeight > 0 && vision.vs.cam.pitchDeg >= 60) s += String.format(Locale.US, " · výška z MTF-01P %.2f m", liveHeight);
         status.setText(s);
         // zarovnat vizualni mapu se SLAM modulu, jakmile modul hlasi polohu (spolecne souradnice pro trasy, cile a mapu; trasa neskoci)
-        if (!aligned && modPose != null) {
-            double[] mp = modPose;
-            synchronized (vision) { vision.vs.align(mp[0], mp[1], mp[2]); }
-            aligned = true;
+        if (modPose != null) {
+            double[] mp = modPose; long now = SystemClock.uptimeMillis();
+            boolean far;
+            synchronized (vision) { far = Math.hypot(vision.vs.e - mp[0], vision.vs.n - mp[1]) > 0.25 || Math.abs(VSlam.wrap180(vision.vs.hdg - mp[2])) > 5; }
+            if (!aligned || (fuseSend && modLocalized && far && now - alignAt > 5000)) {      // lidarovy SLAM drzi vizualni mapu (neujede)
+                synchronized (vision) { vision.vs.align(mp[0], mp[1], mp[2]); }
+                aligned = true; alignAt = now; voReset = true;
+            }
         }
     }
 

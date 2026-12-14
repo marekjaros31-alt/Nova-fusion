@@ -21,10 +21,19 @@ public class NavCore {
         byte[] sample(double x0, double y0, double cs, int w, int h);
     }
 
-    public static final int IDLE = 0, GOTO = 1, EXPLORE = 2;
+    public static final int IDLE = 0, GOTO = 1, EXPLORE = 2, FOLLOW = 3;
+
+    // ---- jizda po trase (FOLLOW): robot drzi caru trasy (ne jen body), bocni odchylka, objizdka a navrat na trasu
+    public final List<double[]> route = new ArrayList<double[]>();     // zhustena trasa (po followStep m)
+    public boolean routeLoop, detour;
+    public int rIdx, rejoin = -1, laps, detours;
+    public double xte, xteMax, xteSum, routeHdgErr, routeLen;          // bocni odchylka [m], odchylka kurzu od smeru trasy [st]
+    private int xteN;
+    public double followStep = 0.15, rejoinTol = 0.35, offRouteM = 0.9;
 
     // ---- parametry
-    public double radius = 0.25, margin = 0.15, maxFwd = 0.35, maxTurn = 0.45, look = 0.40, stopDist = 0.35, goalTol = 0.20, unknownCost = 3;
+    public double sideTol = 0.005, narrowTol = 0.07, narrowSpeed = 0.07;   // bocni rezerva [m]; uzke misto = vule < narrowTol; rychlost v nem [m/s]
+    public double radius = 0.18, margin = 0.12, maxFwd = 0.35, maxTurn = 0.45, look = 0.40, stopDist = 0.35, goalTol = 0.20, unknownCost = 3;
     public boolean allowUnknown = true;
     public double vCal = 0.5, wCal = 120;      // m/s a st/s pri povelu 1.0 (kalibruje se za jizdy)
     public boolean calibrate = true;
@@ -80,13 +89,157 @@ public class NavCore {
         state = "plánuji"; msg = "";
     }
 
+    /** Jizda po trase (body v m SLAM): drzi caru, mezi body nezastavuje, prekazku objede a vrati se na trasu; loop = dokola. */
+    public void follow(List<double[]> pts, boolean loop) {
+        route.clear(); routeLen = 0;
+        for (int i = 0; i < pts.size(); i++) {
+            double[] b = pts.get(i);
+            if (i == 0) { route.add(new double[] { b[0], b[1] }); continue; }
+            double[] a = pts.get(i - 1); double L = Math.hypot(b[0] - a[0], b[1] - a[1]); routeLen += L;
+            int n = Math.max(1, (int) Math.ceil(L / followStep));
+            for (int k = 1; k <= n; k++) route.add(new double[] { a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n });
+        }
+        if (route.size() < 2) { if (route.size() == 1) goTo(route.get(0)[0], route.get(0)[1]); return; }
+        routeLoop = loop; rIdx = 0; rejoin = -1; detour = false; laps = 0; detours = 0; xte = 0; xteMax = 0; xteSum = 0; xteN = 0; routeHdgErr = 0;
+        double[] e = route.get(route.size() - 1); gx = e[0]; gy = e[1]; hasGoal = true;
+        mode = FOLLOW; path.clear(); planAt = 0; planFailSince = 0; recKind = 0; recoveries = 0; lostSince = 0; started = false; fwX = 1e9; fwTries = 0; skips = 0;
+        state = "jedu na začátek trasy"; msg = "";
+    }
+
+    public String dbg = "";
+    private boolean started;                     // robot uz je na trase (pred tim se k ni dojizdi)
+    // ---- prujezd uzkym mistem (vule do narrowTol): zastavit pred vjezdem, natocit do osy, projet stredem podle lidaru
+    public int narrow;                           // 0 ne, 1 k vjezdu, 2 natoceni, 3 prujezd
+    public double nEx, nEy, nXx, nXy, nHdg, nGap = Double.NaN;
+    private long nT;
+    public int narrowPassed; private int nRe, nTight, nS; private boolean nFixed;
+    private double nE0x, nE0y, nH0, nLen; private final double[][] nSam = new double[10][];
+    private long zeroSince;
+    private double fwX = 1e9, fwY; private long fwT; private int fwIdx, fwTries, skips;
+
+    public double progress() { return route.size() < 2 ? 0 : Math.min(1, rIdx / (double) (route.size() - 1)); }
+    public double xteAvg() { return xteN == 0 ? 0 : xteSum / xteN; }
+
+    /** Postup po trase: nejblizsi bod jen kousek dopredu (soubezne pasy pokryti 20 cm vedle se nepreskoci). */
+    private void followProgress(double px, double py, double th) {
+        int n = route.size();
+        if (detour && rejoin >= 0) {                     // objizdka konci, jakmile je robot zpet na care trasy za prekazkou
+            for (int k = -3; k <= 12; k++) {
+                int j = rejoin + k; if (j < 0) continue; if (j >= n) { if (!routeLoop) break; j %= n; }
+                if (Math.hypot(route.get(j)[0] - px, route.get(j)[1] - py) < rejoinTol * 0.8) { detour = false; rIdx = j; started = true; replanNow = true; break; }
+            }
+        }
+        int lo = Math.max(0, rIdx - 1), hi = Math.min(n - 1, rIdx + (int) Math.ceil((started ? 1.0 : offRouteM + 0.5) / followStep));
+        int bi = rIdx; double bd = 1e9;
+        for (int i = lo; i <= hi; i++) { double d = Math.hypot(route.get(i)[0] - px, route.get(i)[1] - py); if (d < bd) { bd = d; bi = i; } }
+        if (bd < offRouteM && bi > rIdx) rIdx = bi;
+        // bocni odchylka od useku kolem postupu a smer trasy
+        double best = 1e9, dir = 0;
+        for (int i = Math.max(1, rIdx - 1); i <= Math.min(n - 1, rIdx + 2); i++) {
+            double[] a = route.get(i - 1), b = route.get(i);
+            double vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy;
+            double u = L2 < 1e-9 ? 0 : cl(((px - a[0]) * vx + (py - a[1]) * vy) / L2, 0, 1);
+            double d = Math.hypot(a[0] + vx * u - px, a[1] + vy * u - py);
+            if (d < best) { best = d; dir = Math.toDegrees(Math.atan2(vx, vy)); }
+        }
+        xte = best;
+        routeHdgErr = angDiff(th, dir);
+        if (started && !detour) { xteSum += xte; xteN++; xteMax = Math.max(xteMax, xte); }
+        if (!started && xte < rejoinTol) started = true;
+    }
+
+    /** Bod trasy lk metru pred projekci robota na trasu (pure pursuit); pri hlidce se trasa toci dokola. */
+    private double[] followLookahead(double px, double py, double lk) {
+        int n = route.size();
+        int i = Math.max(1, Math.min(n - 1, rIdx + 1));
+        double[] a = route.get(i - 1), b = route.get(i);
+        double vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy;
+        double u = L2 < 1e-9 ? 0 : cl(((px - a[0]) * vx + (py - a[1]) * vy) / L2, 0, 1);
+        double x = a[0] + vx * u, y = a[1] + vy * u, rem = lk;
+        for (int k = 0; k < n * 2; k++) {
+            int j = i + k;
+            if (j >= n) { if (!routeLoop) return route.get(n - 1); j %= n; }
+            double[] q = route.get(j);
+            double L = Math.hypot(q[0] - x, q[1] - y);
+            if (L >= rem) return new double[] { x + (q[0] - x) * rem / L, y + (q[1] - y) * rem / L };
+            rem -= L; x = q[0]; y = q[1];
+            // ostra zatacka (> 50 st, konec pasu pokryti): dohled konci v rohu -> robot dojede az do rohu, otoci se na miste
+            if (cornerAt(j) && Math.hypot(q[0] - px, q[1] - py) > 0.06) return q;
+        }
+        return route.get(n - 1);
+    }
+
+    /** Je v bode trasy j ostra zatacka (smer se meni o vic nez 50 st)? */
+    private boolean cornerAt(int j) {
+        int n = route.size();
+        if (j <= 0 || j >= n - 1) return false;
+        double[] a = route.get(j - 1), b = route.get(j), c = route.get(j + 1);
+        double h1 = Math.toDegrees(Math.atan2(b[0] - a[0], b[1] - a[1])), h2 = Math.toDegrees(Math.atan2(c[0] - b[0], c[1] - b[1]));
+        return Math.abs(angDiff(h2, h1)) > 50;
+    }
+
+    /** Planovani jizdy po trase: okno trasy pred robotem, nebo objizdka (A*) k bodu trasy za prekazkou. Vraci false = stop. */
+    private boolean planFollow(long now, NavPlanner p, double px, double py) {
+        int n = route.size();
+        if (detour) {
+            double[] rj = route.get(rejoin);
+            if (Math.hypot(rj[0] - px, rj[1] - py) < rejoinTol) { detour = false; rIdx = rejoin; started = true; }
+        }
+        if (!detour) {
+            if (!started) { rejoin = rIdx; }                                          // jeste neni na trase: dojet na jeji zacatek (A*)
+            else {
+                // zablokovana trasa 2 m pred robotem (prekazka z LiDARu nebo mapy)?
+                int ahead = (int) Math.ceil(2.0 / followStep), blocked = -1;
+                for (int k = 1; k <= ahead; k++) {
+                    int j = rIdx + k; if (j >= n) { if (!routeLoop) break; j %= n; }
+                    double[] q = route.get(j);
+                    if (p.clearance(q[0], q[1]) + p.slack() < radius - 0.01) { blocked = j; break; }       // opravdu neprujezdne (mrizka se lisi o pul bunky)
+                }
+                if (blocked < 0) { path = window(); return true; }
+                // prvni bod za prekazkou, kde je zase volno (3 body po sobe)
+                int ok = 0, rj = -1;
+                for (int k = 1; k < n; k++) {
+                    int j = blocked + k; if (j >= n) { if (!routeLoop) break; j %= n; }
+                    double[] q = route.get(j);
+                    if (p.clearance(q[0], q[1]) >= radius + margin) { if (++ok >= 4) { rj = j; break; } } else ok = 0;
+                }
+                if (rj < 0) {
+                    if (planFailSince == 0) planFailSince = now;
+                    if (now - planFailSince > 10000) { stop("zbytek trasy je za překážkou – neprůjezdné"); return false; }
+                    state = "trasa zablokovaná, čekám"; path = window(); return true;
+                }
+                rejoin = rj; detours++;
+            }
+            detour = true;
+        }
+        double[] rj = route.get(rejoin);
+        List<double[]> np = p.plan(px, py, rj[0], rj[1]);
+        if (np == null) {
+            if (planFailSince == 0) planFailSince = now;
+            if (now - planFailSince > 10000) { stop("objížďka nejde naplánovat: " + p.reason); return false; }
+            state = "objížďku nelze naplánovat, zkouším znovu"; msg = p.reason; path.clear(); return true;
+        }
+        planFailSince = 0;
+        path = np;
+        return true;
+    }
+
+    /** Okno trasy od postupu ~6 m dopredu (zobrazeni). */
+    private List<double[]> window() {
+        List<double[]> w = new ArrayList<double[]>();
+        int n = route.size(), m = (int) Math.ceil(6.0 / followStep);
+        for (int k = -1; k <= m; k++) { int j = rIdx + k; if (j < 0) continue; if (j >= n) { if (!routeLoop) break; j %= n; } w.add(route.get(j)); }
+        if (w.size() < 2) w.add(route.get(n - 1));
+        return w;
+    }
+
     public void explore() {
         mode = EXPLORE; hasGoal = false; path.clear(); planAt = 0; blacklist.clear(); explored = 0; recKind = 0; recoveries = 0; lostSince = 0;
         state = "hledám neprozkoumané"; msg = "";
     }
 
     public void stop(String why) {
-        mode = IDLE; path.clear(); recKind = 0;
+        mode = IDLE; path.clear(); recKind = 0; narrow = 0;
         state = "stojí"; msg = why == null ? "" : why;
         cmdX = cmdY = 0; cmdV = cmdW = 0; vDes = wDes = 0; hMode = false; rI = 0; uPrev = 0;
     }
@@ -121,7 +274,11 @@ public class NavCore {
         if (path.isEmpty() || now - planAt > 2000 || replanNow) {
             planAt = now; replanNow = false;
             NavPlanner p = planner(map, px, py, th, obsF, obsR, nObs);
-            if (mode == EXPLORE) {
+            lastP = p;
+            if (mode == FOLLOW) {
+                followProgress(px, py, th);
+                if (!planFollow(now, p, px, py)) return out(0, 0);
+            } else if (mode == EXPLORE) {
                 frontiers = p.frontiers(Math.max(3, (int) Math.round(0.3 / p.cs)));
                 double[] ch = new double[2];
                 List<double[]> np = p.explore(px, py, blacklist, ch);
@@ -147,10 +304,35 @@ public class NavCore {
                 path = np; msg = "";
             }
         }
+        if (mode == FOLLOW) {
+            if (path.isEmpty()) return out(0, 0);
+            followProgress(px, py, th);
+            // pojistka: robot se 12 s nepohnul (objizdka vede do mista, kam hlidac nepusti) -> navrat na trasu dal, po 3 pokusech stop
+            if (Math.hypot(px - fwX, py - fwY) > 0.15 || rIdx != fwIdx) { fwX = px; fwY = py; fwIdx = rIdx; fwT = now; }
+            else if (now - fwT > 12000) {
+                fwT = now;
+                if (++fwTries > 8) { stop("trasa: robot nemůže dál (zablokováno)"); return out(0, 0); }
+                int n0 = route.size(), sk = (int) Math.ceil(0.6 * fwTries / followStep);
+                rejoin = routeLoop ? (Math.max(rIdx, rejoin) + sk) % n0 : Math.min(n0 - 1, Math.max(rIdx, rejoin) + sk);
+                detour = true; replanNow = true; detours++;
+            }
+            int n = route.size();
+            if (detour) {
+                double[] rj = route.get(rejoin);
+                if (Math.hypot(rj[0] - px, rj[1] - py) < rejoinTol) { detour = false; rIdx = rejoin; started = true; path = window(); }
+            }
+            if (!detour && rIdx >= n - 2) {
+                double[] e = route.get(n - 1);
+                if (Math.hypot(e[0] - px, e[1] - py) < goalTol) {
+                    if (routeLoop) { rIdx = 0; laps++; }
+                    else { stop(String.format(Locale.US, "trasa dokončena (odchylka průměr %.2f m, max %.2f m, objížďky %d)", xteAvg(), xteMax, detours)); state = "trasa dokončena"; return out(0, 0); }
+                }
+            }
+        }
         // --- cil
         double[] end = path.get(path.size() - 1);
         double dEnd = Math.hypot(end[0] - px, end[1] - py);
-        if (dEnd < goalTol) {
+        if (dEnd < goalTol && mode != FOLLOW) {
             if (mode == EXPLORE) { path.clear(); planAt = 0; hasGoal = false; state = "hranice dosažena, hledám další"; return out(0, 0); }
             double dg = Math.hypot(gx - px, gy - py);
             stop(dg < goalTol + 0.05 ? "cíl dosažen" : String.format(Locale.US, "dojel jsem k nejbližšímu bezpečnému místu (%.1f m od cíle)", dg));
@@ -159,7 +341,16 @@ public class NavCore {
         }
         // --- bod trasy pred robotem (dohled roste s rychlosti)
         double lk = cl(look + Math.abs(cmdV) * 0.6, look, look * 2.5);
-        double[] tgt = lookahead(px, py, lk, end);
+        double[] tgt;
+        if (mode == FOLLOW && !detour && started) {
+            if (xte > 0.15) lk = Math.max(0.3, lk * cl(1 - xte, 0.5, 1));          // mimo caru: kratsi dohled = rychlejsi navrat na trasu
+            tgt = followLookahead(px, py, lk);
+        } else tgt = lookahead(px, py, lk, end);
+        // dohled nesmi rezat roh: rovna cara k bodu musi byt pruchozi, jinak bod blize (az 10 cm)
+        if (lastP != null) for (int it = 0; it < 4 && !lineOk(lastP, px, py, tgt[0], tgt[1]); it++) {
+            lk *= 0.5; if (lk < 0.1) break;
+            tgt = mode == FOLLOW && !detour && started ? followLookahead(px, py, lk) : lookahead(px, py, lk, end);
+        }
         // cil v souradnicich robota
         double thB = th + (usePid && !Double.isNaN(wMeas) ? wMeas * lag : 0);     // kurz za dobu zpozdeni podvozku
         double t = Math.toRadians(thB), s = Math.sin(t), c = Math.cos(t);
@@ -176,6 +367,9 @@ public class NavCore {
                 else { recKind = 0; }
             }
         } else if (recKind != 0) { recKind = 0; replanNow = true; }
+        // --- uzke misto na trase pred robotem
+        if (narrow == 0 && recKind == 0) detectNarrow(now, px, py);
+        if (narrow != 0) { float[] o = narrowStep(now, px, py, th, obsF, obsR, nObs); if (o != null) return o; }
         // --- DWA
         double[] best = dwa(obsF, obsR, nObs, tf, tr, tBear);
         if (best == null) {
@@ -186,6 +380,8 @@ public class NavCore {
         // --- zaseknuti: jedu, ale nehybu se
         if (Math.hypot(px - lastPx, py - lastPy) > 0.08 || Math.abs(best[0]) < 0.03) { lastPx = px; lastPy = py; lastMoveAt = now; }
         if (now - lastMoveAt > 5000) { lastMoveAt = now; return recover(now, "robot se nehýbe (zaseknutý?)", obsF, obsR, nObs); }
+        if (Math.abs(best[0]) < 0.01 && Math.abs(best[1]) < 1) { if (zeroSince == 0) zeroSince = now; else if (now - zeroSince > 3000) { zeroSince = 0; return recover(now, "stojím před překážkou", obsF, obsR, nObs); } }
+        else zeroSince = 0;
         // --- hlidac (nezavisly): 0,6 s dopredu s rezervou 30 % na rychlost
         double nowClr = clearance(obsF, obsR, nObs, 0, 0, 0, 0, null);
         if (best[0] > 0 && collides(obsF, obsR, nObs, best[0] * 1.3, best[1], 0.6, Math.max(radius * 0.85, Math.min(radius + 0.02, nowClr - 0.015)))) {
@@ -193,7 +389,8 @@ public class NavCore {
             if (!rotateSafe(obsF, obsR, nObs, Math.abs(best[1]))) best[1] = 0;
             state = "hlídač: zastavení před překážkou";
         } else {
-            state = mode == EXPLORE ? "mapuji (hranice " + explored + ")" : "jedu k cíli";
+            state = mode == EXPLORE ? "mapuji (hranice " + explored + ")" : mode == FOLLOW ? (detour ? "objíždím překážku, vrátím se na trasu" : !started ? "jedu na začátek trasy"
+                    : String.format(Locale.US, "jedu po trase %.0f %% · odchylka %.2f m", progress() * 100, xte)) : "jedu k cíli";
             if (best[2] < 0.15) state += " – úzký průjezd, pomalu";
         }
         cmdV = best[0]; cmdW = best[1];
@@ -321,19 +518,199 @@ public class NavCore {
         return end;
     }
 
+    // ------------------------------------------------------------ uzke misto
+
+    private NavPlanner lastP;
+
+    /** Na naplanovane ceste do 1,6 m pred robotem uzke misto (vule < narrowTol)? -> vjezd, vyjezd, osa. */
+    private void detectNarrow(long now, double px, double py) {
+        NavPlanner p = lastP;
+        if (p == null || path.size() < 2) return;
+        List<double[]> pts = new ArrayList<double[]>();
+        double acc = 0; double[] prev = new double[] { px, py };
+        int i0 = 1;
+        for (int i = 1; i < path.size() && acc < 2.6; i++) {          // zhustit cestu po 5 cm od robota
+            double[] b = path.get(i); double L = Math.hypot(b[0] - prev[0], b[1] - prev[1]); int n = Math.max(1, (int) Math.ceil(L / 0.05));
+            for (int k = 1; k <= n; k++) pts.add(new double[] { prev[0] + (b[0] - prev[0]) * k / n, prev[1] + (b[1] - prev[1]) * k / n, acc + L * k / n });
+            acc += L; prev = b;
+        }
+        int e = -1, x = -1;
+        double lim = 2 * (radius + narrowTol);
+        for (int i = 0; i < pts.size(); i++) {
+            double[] a = pts.get(Math.max(0, i - 2)), b = pts.get(Math.min(pts.size() - 1, i + 2));
+            double wdt = width(p, pts.get(i)[0], pts.get(i)[1], Math.atan2(b[0] - a[0], b[1] - a[1]));
+            if (e < 0) { if (wdt < lim && pts.get(i)[2] < 1.6) { e = i; nGap = wdt; } }
+            else if (wdt >= lim + 0.04) { x = i; break; }
+        }
+        if (e < 0) return;
+        if (x < 0) x = pts.size() - 1;
+        if (pts.get(e)[2] < 0.25 && narrowPassed > 0 && now - nT < 3000) return;     // prave vyjel / stoji ve vjezdu: neopakovat
+        double[] E = pts.get(e), X = pts.get(Math.max(e + 1, x));
+        nHdg = Math.toDegrees(Math.atan2(X[0] - E[0], X[1] - E[1]));
+        if (Math.hypot(X[0] - E[0], X[1] - E[1]) < 0.08) {             // kratke misto (dvere ve stene): osa = smer cesty kolem
+            double[] a = pts.get(Math.max(0, e - 6)), b = pts.get(Math.min(pts.size() - 1, x + 6));
+            nHdg = Math.toDegrees(Math.atan2(b[0] - a[0], b[1] - a[1]));
+        }
+        nEx = E[0]; nEy = E[1]; nXx = X[0]; nXy = X[1];
+        narrow = 1; nT = now; nRe = 0; nTight = 0; nS = 0; nFixed = false;
+        nE0x = nEx; nE0y = nEy; nH0 = nHdg; nLen = Math.max(0.05, Math.hypot(nXx - nEx, nXy - nEy));
+    }
+
+    private boolean lineOk(NavPlanner p, double ax, double ay, double bx, double by) {
+        double L = Math.hypot(bx - ax, by - ay); int n = Math.max(1, (int) Math.ceil(L / 0.03));
+        for (int k = 1; k <= n; k++) { double x = ax + (bx - ax) * k / n, y = ay + (by - ay) * k / n; if (p.clearance(x, y) + p.slack() < radius - 0.01) return false; }
+        return true;
+    }
+
+    /** Sirka volna kolmo ke smeru (rad, azimut) v bode: k prekazce vlevo + vpravo (do 0,6 m na stranu). */
+    private static double width(NavPlanner p, double x, double y, double dir) {
+        double nx = Math.cos(dir), ny = -Math.sin(dir), w = 0;                 // normala doprava
+        for (int sgn = -1; sgn <= 1; sgn += 2) {
+            double d = 0;
+            for (; d < 0.6; d += 0.02) { int cx = p.cx(x + sgn * nx * d), cy = p.cy(y + sgn * ny * d); if (!p.in(cx, cy) || p.cat(cx, cy) == 2) break; }
+            w += d;
+        }
+        return w;
+    }
+
+    /**
+     * Zpresneni osy pruchodu z lidaru: pro natoceni osy +-25 st a posun napric steny hleda nejuzsi prurez (stena kolmo na osu).
+     * Vraci {sirka, stred (vpravo +) vuci ose, posun podel osy} a upravi nHdg; null = nedost bodu.
+     */
+    private double[] refineAxis(double px, double py, double th, float[] f, float[] r, int n) {
+        double t0 = Math.toRadians(th), st = Math.sin(t0), ct = Math.cos(t0);
+        int m = 0;
+        double[] wx = new double[n], wy = new double[n];
+        for (int i = 0; i < n; i++) {
+            double x = px + f[i] * st + r[i] * ct, y = py + f[i] * ct - r[i] * st;
+            if (Math.hypot(x - nE0x, y - nE0y) > 0.7) continue;
+            wx[m] = x; wy[m] = y; m++;
+        }
+        if (m < 6) return null;
+        double bestW = 9, bestPsi = nH0, bestC = 0, bestS = 0;
+        for (double dpsi = -89; dpsi <= 90; dpsi += 1) {                 // osa kdekoli (+-90 st od smeru cesty): nejuzsi prurez = stena kolmo
+            double psi = Math.toRadians(nH0 + dpsi), ax = Math.sin(psi), ay = Math.cos(psi);
+            for (double sOff = -0.15; sOff <= 0.15 + 1e-9; sOff += 0.025) {
+                double lf = -9, rf = 9; int nl = 0, nr = 0;
+                for (int i = 0; i < m; i++) {
+                    double al = (wx[i] - nE0x) * ax + (wy[i] - nE0y) * ay - sOff, lt = -(wx[i] - nE0x) * ay + (wy[i] - nE0y) * ax;
+                    if (Math.abs(al) > 0.025 || Math.abs(lt) > 0.5) continue;
+                    if (lt >= 0) { if (lt < rf) rf = lt; nr++; } else { if (lt > lf) lf = lt; nl++; }
+                }
+                if (nl < 1 || nr < 1) continue;
+                double w = rf - lf;
+                if (w < 0.15) continue;
+                // v ose pruchodu musi byt volno (30 cm pred i za prurezem), jinak je to plocha steny, ne pruchod
+                double half = w / 2 - 0.01, cc = (rf + lf) / 2; boolean blocked = false;
+                for (int i = 0; i < m && !blocked; i++) {
+                    double al = (wx[i] - nE0x) * ax + (wy[i] - nE0y) * ay - sOff, lt = -(wx[i] - nE0x) * ay + (wy[i] - nE0y) * ax;
+                    if (Math.abs(al) < 0.30 && Math.abs(lt - cc) < half) blocked = true;
+                }
+                if (blocked) continue;
+                if (w < bestW - 1e-4) { bestW = w; bestPsi = nH0 + dpsi; bestC = (rf + lf) / 2; bestS = sOff; }
+            }
+        }
+        if (bestW > 2 * (radius + narrowTol) + 0.08) return null;           // nic uzkeho (lidar nevidi steny pruchodu)
+        double hr = Math.toRadians(bestPsi), ax = Math.sin(hr), ay = Math.cos(hr);
+        return new double[] { bestW, bestPsi, nE0x - ay * bestC + ax * bestS, nE0y + ax * bestC + ay * bestS };   // sirka, osa, stred nejuzsiho prurezu
+    }
+
+    /** Median ulozenych mereni osy -> pevna osa pruchodu. */
+    private void applyAxis() {
+        if (nS == 0) return;
+        double[] w = new double[nS], ps = new double[nS], xs = new double[nS], ys = new double[nS];
+        for (int i = 0; i < nS; i++) { w[i] = nSam[i][0]; ps[i] = angDiff(nSam[i][1], nH0); xs[i] = nSam[i][2]; ys[i] = nSam[i][3]; }
+        java.util.Arrays.sort(w); java.util.Arrays.sort(ps); java.util.Arrays.sort(xs); java.util.Arrays.sort(ys);
+        nHdg = ((nH0 + ps[nS / 2]) % 360 + 360) % 360; nEx = xs[nS / 2]; nEy = ys[nS / 2]; nGap = w[nS / 2];
+        double hr = Math.toRadians(nHdg); nXx = nEx + Math.sin(hr) * nLen; nXy = nEy + Math.cos(hr) * nLen;
+    }
+
+    /** null = pokracovat beznou jizdou. */
+    private float[] narrowStep(long now, double px, double py, double th, float[] f, float[] r, int n) {
+        if (now - nT > 30000) { narrow = 0; return recover(now, "úzké místo se nepodařilo projet", f, r, n); }
+        // pred vjezdem z lidaru zpresnit osu a stred (stena kolmo k ose), pak uz jen merit
+        if (narrow == 1 && !nFixed && Math.hypot(px - nE0x, py - nE0y) < 1.1) {
+            double[] rf = refineAxis(px, py, th, f, r, n);
+            if (rf != null && nS < nSam.length) { nSam[nS++] = rf; applyAxis(); }
+            if (nS >= nSam.length) {
+                nFixed = true;
+                if (nGap < 2 * radius - 0.004) { narrow = 0; stop(String.format(Locale.US, "průjezd je užší než robot (%.0f mm < %.0f mm) – nevjedu", nGap * 1000, 2 * radius * 1000)); return out(0, 0); }
+            }
+        }
+        double hr = Math.toRadians(nHdg), ax = Math.sin(hr), ay = Math.cos(hr);
+        double along = (px - nEx) * ax + (py - nEy) * ay, lat = -(px - nEx) * ay + (py - nEy) * ax;   // lat + = vlevo od osy
+        double lenX = (nXx - nEx) * ax + (nXy - nEy) * ay;
+        double pre = 0.55;
+        if (narrow == 1) {                                         // k bodu v ose pred vjezdem
+            double tx = nEx - ax * pre, ty = nEy - ay * pre, d = Math.hypot(tx - px, ty - py);
+            if (d < 0.10 || (along > -pre - 0.05 && along < -0.15 && Math.abs(lat) < 0.04)) narrow = 2;
+            else {
+                state = String.format(Locale.US, "úzké místo: najíždím před vjezd (%.2f m)", d);
+                double t = Math.toRadians(th), s = Math.sin(t), c = Math.cos(t), dx = tx - px, dy = ty - py;
+                double tf = dx * s + dy * c, tr = dx * c - dy * s, b = Math.toDegrees(Math.atan2(tr, tf));
+                if (Math.abs(b) > 25) return turnTo(th + b, th);
+                double[] best = dwa(f, r, n, tf, tr, b);
+                if (best == null) { narrow = 0; return null; }
+                cmdV = Math.min(best[0], Math.max(0.06, d * 0.8)); cmdW = best[1];
+                return out(cmdW / wCal, cmdV / vCal);
+            }
+        }
+        // cilovy kurz: osa + navrat na ni (pure pursuit, dohled 0,2 m)
+        double aim = nHdg + Math.toDegrees(Math.atan2(lat, 0.20));             // vlevo od osy -> zatocit doprava (kurz +)
+        if (narrow == 2) {
+            nFixed = true;
+            double e = angDiff(aim, th);
+            state = String.format(Locale.US, "úzké místo: natáčím do osy (%+.0f°)", e);
+            if (Math.abs(e) > 3) return turnTo(aim, th);
+            narrow = 3;
+        }
+        // uvnitr: stred z lidaru (steny pruchodu v pasu kolem robota)
+        if (along > -0.20 && along < lenX + 0.05) {
+            double t0 = Math.toRadians(th), st = Math.sin(t0), ct = Math.cos(t0);
+            double lf = -9, rg = 9; int nl = 0, nr = 0;
+            double a0 = Math.min(0, lenX) - 0.03, a1 = Math.max(0, lenX) + 0.03;
+            for (int i = 0; i < n; i++) {
+                double wx = px + f[i] * st + r[i] * ct, wy = py + f[i] * ct - r[i] * st;
+                double al = (wx - nEx) * ax + (wy - nEy) * ay, lt = -(wx - nEx) * ay + (wy - nEy) * ax;
+                if (al < a0 || al > a1 || Math.abs(lt) > 0.5) continue;
+                if (lt >= 0) { rg = Math.min(rg, lt); nr++; } else { lf = Math.max(lf, lt); nl++; }
+            }
+            if (nl >= 1 && nr >= 1) { nGap = rg - lf; double c = (rg + lf) / 2; aim = nHdg + Math.toDegrees(Math.atan2(lat - c, 0.20)); }
+        }
+        // celni prekazka v ose (pruchod se zuzuje / neco v nem stoji)
+        double front = 9;
+        for (int i = 0; i < n; i++) { double fw = f[i], lt = r[i]; if (fw > 0 && Math.abs(lt) < radius * 0.75) front = Math.min(front, fw); }
+        if (front < radius + 0.03) { narrow = 0; return recover(now, "v úzkém místě je překážka", f, r, n); }
+        if (along > lenX + 0.25) { narrow = 0; narrowPassed++; nT = now; replanNow = true; state = "úzké místo projeto"; return null; }
+        double vv = narrowSpeed;
+        if (!Double.isNaN(nGap) && nGap < 2 * radius + 0.012) vv *= 0.6;           // skoro nulova vule: jeste pomaleji
+        double wd = cl(angDiff(aim, th) * 3.0, -20, 20);
+        state = String.format(Locale.US, "úzké místo: projíždím středem (vůle %s)", Double.isNaN(nGap) ? "?" : String.format(Locale.US, "%.0f mm", Math.max(0, (nGap - 2 * radius) * 1000)));
+        cmdV = vv; cmdW = wd;
+        return out(wd / wCal, vv / vCal);
+    }
+
     // ------------------------------------------------------------ DWA
 
     /** Odstup trajektorie (v [m/s], w [st/s], T [s]) od prekazek; < 0 = kolize (vzdalenost < r). */
     private double clearance(float[] f, float[] r, int n, double v, double w, double T, double rr, double[] endOut) {
         double x = 0, y = 0, a = 0, dt = 0.1, minD = 9;
+        double rs = Math.min(rr, radius + sideTol);               // do strany staci mensi rezerva (pruchod sirky podvozku), vpredu plna
         int steps = (int) Math.ceil(T / dt);
         for (int k = 0; k <= steps; k++) {
             if (k > 0) { a += Math.toRadians(w) * dt; x += v * Math.cos(a) * dt; y += v * Math.sin(a) * dt; }
+            double ca = Math.cos(a), sa = Math.sin(a);
             for (int i = 0; i < n; i++) {
                 double ddx = f[i] - x, ddy = r[i] - y;
-                if (Math.abs(ddx) > minD || Math.abs(ddy) > minD) continue;
+                if (Math.abs(ddx) > minD + 0.05 || Math.abs(ddy) > minD + 0.05) continue;
                 double d = Math.sqrt(ddx * ddx + ddy * ddy);
-                if (d < minD) { minD = d; if (minD < rr) return -1; }
+                if (d < rr) {
+                    double fw = ddx * ca + ddy * sa, lat = -ddx * sa + ddy * ca;
+                    // vpredu = v pasu, ktery robot pri jizde opravdu prejede (sirka podvozku); co je mimo nej, trefit nemuze
+                    boolean front = v > 0 ? fw > 0 && Math.abs(lat) < radius * 0.9 : v < 0 ? fw < 0 && Math.abs(lat) < radius * 0.9 : false;
+                    if (front || d < rs) return -1;
+                }
+                if (d < minD) minD = d;
             }
         }
         if (endOut != null) { endOut[0] = x; endOut[1] = y; endOut[2] = Math.toDegrees(a); }
@@ -362,7 +739,7 @@ public class NavCore {
         double thr = Math.max(radius * 0.85, Math.min(radius + 0.03, now0 - 0.01));
         double bestS = -1e9;
         double[] best = null, end = new double[3];
-        int NV = 6, NW = 13;
+        int NV = 6, NW = 25;                                     // jemne zataceni: presne drzeni cary trasy
         for (int iv = 0; iv <= NV; iv++) {
             double v = vmax * iv / NV;
             for (int iw = 0; iw < NW; iw++) {
@@ -379,7 +756,7 @@ public class NavCore {
                 if (dEnd < 0.05) headErr = 0;
                 double free = Math.min(clr - radius, 0.6);
                 // v uzkem miste pomalu (rychlost nad povoleny strop je zakazana)
-                double vCap = vmax * cl((clr - radius) / 0.35, 0.25, 1.0);
+                double vCap = vmax * cl((clr - radius) / 0.20, 0.30, 1.0);
                 if (v > vCap + 1e-6) continue;
                 double sc = -2.0 * dEnd - 0.012 * headErr + 1.2 * free + 0.4 * v / Math.max(0.05, vmax);
                 if (tDist < 0.5) sc -= 0.8 * v;                    // u cile zpomalit
@@ -393,6 +770,11 @@ public class NavCore {
     private float[] recover(long now, String why, float[] f, float[] r, int n) {
         recoveries++;
         replanNow = true;
+        if (recoveries > 6 && mode == FOLLOW && route.size() > 2 && ++skips <= 5) {      // trasa: zaseknute misto preskocit (0,6 m dal), ne koncit celou ulohu
+            recoveries = 0; int n0 = route.size(), sk = (int) Math.ceil(0.6 / followStep);
+            rejoin = routeLoop ? (Math.max(rIdx, rejoin) + sk) % n0 : Math.min(n0 - 1, Math.max(rIdx, rejoin) + sk);
+            detour = true; detours++; narrow = 0;
+        }
         if (recoveries > 6) {
             if (mode == EXPLORE) { blacklist.add(new double[] { gx, gy }); hasGoal = false; path.clear(); recoveries = 0; state = "hranice nedosažitelná, zkouším jinou"; return out(0, 0); }
             stop("cesta neprůjezdná (" + why + ")");
@@ -406,13 +788,17 @@ public class NavCore {
 
     // ------------------------------------------------------------ planovani
 
+    /** Planovac nad mapou (bez cerstvych bodu LiDARu) – pro plan pokryti. */
+    public NavPlanner mapPlanner(MapSource map, double px, double py) { int m = mode; mode = IDLE; NavPlanner p = planner(map, px, py, 0, new float[0], new float[0], 0); mode = m; return p; }
+
     private NavPlanner planner(MapSource map, double px, double py, double th, float[] f, float[] r, int n) {
-        double tx = mode == GOTO ? gx : px, ty = mode == GOTO ? gy : py;
+        double tx = mode == GOTO || mode == FOLLOW ? gx : px, ty = mode == GOTO || mode == FOLLOW ? gy : py;
         double[] b = map.boundsM();
         double x0 = Math.min(px, tx), y0 = Math.min(py, ty), x1 = Math.max(px, tx), y1 = Math.max(py, ty);
         if (b != null) { x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); }
+        if (mode == FOLLOW) for (double[] q : route) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
         x0 -= 2; y0 -= 2; x1 += 2; y1 += 2;
-        double cs = 0.10;
+        double cs = 0.05;                                              // 5 cm: prujezd sirky podvozku (350 mm) musi byt v mrizce videt
         while ((x1 - x0) / cs * (y1 - y0) / cs > 400000) cs *= 1.5;
         int w = (int) Math.ceil((x1 - x0) / cs), h = (int) Math.ceil((y1 - y0) / cs);
         byte[] g = map.sample(x0, y0, cs, w, h);

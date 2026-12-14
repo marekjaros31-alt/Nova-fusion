@@ -7,6 +7,7 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.os.Vibrator;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import cz.maros.phonemodule.http.HttpServer;
@@ -179,6 +180,32 @@ public class ApiRouter implements HttpServer.Handler {
                     if (pts.isEmpty()) { res.sendError(400, "prázdná trasa"); return; }
                     svc.nav.route(pts, req.qb("loop"), req.q("name", ""));
                 }
+                String err = null;
+                String ms = req.q("mission", null);                // automap | vacuum | mapvacuum | mow | JSON pole kroku
+                if (ms != null) {
+                    try {
+                        JSONArray st = ms.trim().startsWith("[") ? new JSONArray(ms) : Navigator.preset(ms, svc.nav.vacW, svc.nav.mowW, svc.nav.overlap);
+                        if (st == null) { res.sendError(400, "mission=automap|vacuum|mapvacuum|mow|[kroky]"); return; }
+                        if (req.query.containsKey("around") && !ms.trim().startsWith("[")) {      // jen okoli robota (sirka x vyska m)
+                            String[] wh = req.q("around", "4,4").split(",");
+                            for (int i = 0; i < st.length(); i++) if ("cover".equals(st.getJSONObject(i).optString("do")))
+                                st.getJSONObject(i).put("around", new JSONArray().put(Double.parseDouble(wh[0])).put(Double.parseDouble(wh.length > 1 ? wh[1] : wh[0])));
+                        }
+                        err = svc.nav.mission(req.q("name", ms.trim().startsWith("[") ? "mise" : ms), st);
+                    } catch (Exception e) { res.sendError(400, "mise: " + e.getMessage()); return; }
+                }
+                String cv = req.q("cover", null);                  // vacuum | mow (&zone=x,y;x,y…&width=&overlap=&angle=&edges=1)
+                if (cv != null) {
+                    double[] zone = null;
+                    String zs = req.q("zone", null);
+                    try {
+                        if (zs != null && zs.length() > 0) { String[] pt = zs.split(";"); zone = new double[pt.length * 2]; for (int i = 0; i < pt.length; i++) { String[] xy = pt[i].split(","); zone[i * 2] = Double.parseDouble(xy[0]); zone[i * 2 + 1] = Double.parseDouble(xy[1]); } }
+                        boolean mow = "mow".equals(cv);
+                        err = svc.nav.cover(mow ? "mow" : "vacuum", zone, req.qf("width", (float) (mow ? svc.nav.mowW : svc.nav.vacW)), req.qf("overlap", (float) svc.nav.overlap),
+                                req.query.containsKey("angle") ? req.qf("angle", 0) : Double.NaN, req.qb("edges"));
+                    } catch (Exception e) { res.sendError(400, "cover: " + e.getMessage()); return; }
+                }
+                if (err != null) { JSONObject o = slamJson(); o.put("error", err); res.sendJson(o.toString()); return; }
                 String gt = req.q("goto", null);
                 if (gt != null) {
                     String[] xy = gt.split(",");
@@ -196,6 +223,7 @@ public class ApiRouter implements HttpServer.Handler {
                 if (req.query.containsKey("mapMode")) svc.slam.setMapMode(req.q("mapMode", "map"));     // loc | map
                 if (req.query.containsKey("keyMode")) svc.slam.setKeyMode(req.q("keyMode", "cont"));    // cont | auto | manual
                 if (req.qb("key")) svc.slam.requestKey();
+                if (req.query.containsKey("voF")) { svc.slam.addVo(req.qf("voF", 0), req.qf("voR", 0), req.qf("voTh", 0), req.qi("voQ", 0)); res.sendJson("{\"ok\":true}"); return; }   // fuze: pohyb z kamery
                 if (req.qb("sharpen")) { res.sendJson(new JSONObject().put("removed", svc.slam.sharpen()).toString()); return; }   // zostrit rozmazanou mapu
                 if (req.query.containsKey("kfdel")) svc.slam.deleteKey(req.qi("kfdel", -1));
                 String pz = req.q("pose", null);                                                       // x,y[,kurz[,presnost st[,rozsah m]]]

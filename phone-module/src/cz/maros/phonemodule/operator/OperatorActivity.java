@@ -26,6 +26,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
 
 import cz.maros.phonemodule.MainActivity;
 
@@ -115,6 +116,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                             .setNegativeButton("Zrušit", null).show();
                     return;
                 }
+                if ("tasks".equals(k)) { tasksDialog(); return; }
                 if (k.startsWith("nav.")) {                     // autonomni jizda (POST /api/nav)
                     final String nk = k.substring(4);
                     if (("goto".equals(nk) || "explore".equals(nk)) && !navArmed) {
@@ -443,6 +445,56 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         hud.link = up;
         hud.invalidate();
         if (up) prefs.edit().putString("op.lastUrl", currentUrl).commit();
+    }
+
+    // ------------------------------------------------------------ automaticke ulohy (mise modulu)
+
+    private void tasksDialog() {
+        final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
+                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…" };
+        new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            if (w == 8) { taskSettings(); return; }
+            if (w == 7) { api.post("/api/nav", p("stop", "1"), toastResult("Úloha zastavena")); return; }
+            final Map<String, String> q = new HashMap<String, String>();
+            if (w == 6) q.put("home", "1");
+            else {
+                String[] ms = { "automap", "vacuum", "vacuum", "mapvacuum", "mow", "mow" };
+                q.put("mission", ms[w]);
+                if (w == 2) q.put("around", "4,4");
+                if (w == 5) q.put("around", "8,8");
+            }
+            new AlertDialog.Builder(OperatorActivity.this).setTitle(it[w])
+                    .setMessage("Robot pojede sám podle lidarového SLAM. Úlohu ukončí joystick, STOP nebo „Zastavit úlohu“. Nástroj (vysavač, žací motor) zapni ručně – modul ho zatím neovládá.\nSpustit?")
+                    .setPositiveButton("Spustit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                        navArmed = true;
+                        api.post("/api/nav", q, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                            JSONObject nv = o != null ? o.optJSONObject("nav") : null;
+                            hud.showToast(err != null ? "Úloha: " + err : o.has("error") ? "Úloha nejde spustit: " + o.optString("error") : "Úloha: " + (nv != null ? nv.optString("state") : "spuštěna"));
+                        } });
+                    } }).setNegativeButton("Zrušit", null).show();
+        } }).show();
+    }
+
+    private void taskSettings() {
+        api.get("/api/nav", new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            JSONObject pr = o != null ? o.optJSONObject("params") : null;
+            if (pr == null) { hud.showToast("Modul neodpovídá"); return; }
+            final String[] keys = { "radius", "vacW", "mowW", "overlap", "vacSpeed", "mowSpeed", "narrowSpeed" };
+            final String[] lab = { "Poloměr podvozku [m] (350 mm → 0,175)", "Šířka vysávání [m]", "Šířka sekání [m]", "Překrytí pásů (0–0,5)", "Rychlost vysávání [m/s]", "Rychlost sekání [m/s]", "Rychlost v úzkém místě [m/s]" };
+            final LinearLayout l = new LinearLayout(OperatorActivity.this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding(dp(16), 0, dp(16), 0);
+            final EditText[] ed = new EditText[keys.length];
+            for (int i = 0; i < keys.length; i++) {
+                TextView t = new TextView(OperatorActivity.this); t.setText(lab[i]); l.addView(t);
+                ed[i] = new EditText(OperatorActivity.this); ed[i].setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                ed[i].setText(String.valueOf(pr.optDouble(keys[i]))); l.addView(ed[i]);
+            }
+            android.widget.ScrollView sv = new android.widget.ScrollView(OperatorActivity.this); sv.addView(l);
+            new AlertDialog.Builder(OperatorActivity.this).setTitle("Nastavení úloh").setView(sv).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                Map<String, String> q = new HashMap<String, String>();
+                for (int i = 0; i < keys.length; i++) q.put(keys[i], ed[i].getText().toString().trim().replace(',', '.'));
+                api.post("/api/nav", q, toastResult("Nastavení úloh uloženo"));
+            } }).setNegativeButton("Zrušit", null).show();
+        } });
     }
 
     // ------------------------------------------------------------ drive loop
