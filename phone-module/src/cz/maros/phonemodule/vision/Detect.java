@@ -224,7 +224,21 @@ public final class Detect {
     }
 
     // ================================================================ barevne objekty
-    public static final class ColorModel { public float h, s, v, tolH = 18; public String name = "Barva"; public int rgb; }
+    public static final class ColorModel {
+        public float h, s, v, tolH = 18; public String name = "Barva"; public int rgb;
+        public float minS = Float.NaN, minV = Float.NaN;          // pevne prahy (nastaveni); NaN = z naucene barvy
+        /** Prednastavene barvy: red, green, blue, yellow, orange. */
+        public static ColorModel preset(String k) {
+            ColorModel m = new ColorModel();
+            if ("green".equals(k)) { m.h = 120; m.tolH = 25; m.name = "Zelená"; m.rgb = 0xFF43A047; }
+            else if ("blue".equals(k)) { m.h = 220; m.tolH = 22; m.name = "Modrá"; m.rgb = 0xFF1E88E5; }
+            else if ("yellow".equals(k)) { m.h = 55; m.tolH = 12; m.name = "Žlutá"; m.rgb = 0xFFFDD835; }
+            else if ("orange".equals(k)) { m.h = 25; m.tolH = 10; m.name = "Oranžová"; m.rgb = 0xFFFB8C00; }
+            else { m.h = 0; m.tolH = 15; m.name = "Červená"; m.rgb = 0xFFE53935; }
+            m.s = 0.7f; m.v = 0.6f; m.minS = 0.45f; m.minV = 0.22f;
+            return m;
+        }
+    }
 
     public static ColorModel learn(Img im, int x, int y, int r) {
         float[] hs = new float[3]; double sx = 0, sy = 0, ss = 0, sv = 0; int n = 0; long rr = 0, gg = 0, bb = 0;
@@ -241,7 +255,7 @@ public final class Detect {
 
     public static List<Obj> colorBlobs(Img im, ColorModel m, int minArea) {
         boolean[] mask = new boolean[im.w * im.h]; float[] hs = new float[3];
-        float minS = Math.max(0.2f, m.s * 0.5f), minV = Math.max(0.12f, m.v * 0.4f);
+        float minS = !Float.isNaN(m.minS) ? m.minS : Math.max(0.2f, m.s * 0.5f), minV = !Float.isNaN(m.minV) ? m.minV : Math.max(0.12f, m.v * 0.4f);
         for (int i = 0; i < mask.length; i++) {
             Img.hsv(im.rgb[i], hs);
             float dh = Math.abs(hs[0] - m.h); if (dh > 180) dh = 360 - dh;

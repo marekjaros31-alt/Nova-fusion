@@ -267,6 +267,7 @@ public class SlamView extends View {
                             "Jízda: " + ("explore".equals(nv.optString("mode")) ? "auto mapování" : "goto".equals(nv.optString("mode")) ? "k cíli" : "follow".equals(nv.optString("mode")) ? nv.optString("task", "trasa") : "vypnuto")
                                     + " · " + nv.optString("state") + (nv.optString("msg").length() > 0 ? " · " + nv.optString("msg") : ""),
                     nv == null ? "" : missionLine(nv),
+                    priorLine(o),
             };
             float lh = 15 * d, x0 = 116 * d, y0 = 40 * d, mw = 0;
             for (String l : lines) mw = Math.max(mw, txt.measureText(l));
@@ -322,6 +323,15 @@ public class SlamView extends View {
         }
         if (err.length() > 0) c.drawText(err, 8 * d, H - 8 * d, txt);
         border(c, W, H);
+    }
+
+    /** Stav pripravene mapy domu: hledani polohy = mapa se netvori. */
+    private static String priorLine(JSONObject o) {
+        if (!o.has("prior")) return "";
+        JSONObject se = o.optJSONObject("search");
+        if ("loc".equals(o.optString("mapMode"))) return "Plán domu: jen lokalizace – mapa se nemění" + (se != null ? " · ⚠ robot hledá polohu" : "");
+        if (se != null) return "⚠ Robot hledá polohu v plánu domu (" + se.optInt("tries") + ") – mapa se zatím netvoří · Domy → Kde je robot, nebo ÚLOHY → Mapovat bez plánu";
+        return "Plán domu: mapování nad plánem (zdi pevné)";
     }
 
     /** Mise, drzeni trasy, uzke misto. */

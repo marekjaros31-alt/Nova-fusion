@@ -113,6 +113,7 @@ public class IndoorActivity extends Activity {
         simple.addView(btn("Zpět", 0xE0263340, new Runnable() { public void run() { finish(); } }));
         prepBtn = btn("▶ Připravit", 0xE02E7D32, new Runnable() { public void run() { prepare(); } });
         simple.addView(prepBtn);
+        simple.addView(btn("Start…", 0xE0263340, new Runnable() { public void run() { setTool(T_START); toast("Klepni do místnosti, kde robot startuje (dok). Tahem ze startu nastavíš směr."); } }));
         simple.addView(btn("Kde je robot", 0xE01565C0, new Runnable() { public void run() { setTool(T_FIND); toast("Klepni do místnosti, kde robot teď stojí"); } }));
         simple.addView(btn("Úlohy…", 0xE0E65100, new Runnable() { public void run() { tasksMenu(); } }));
         simple.addView(btn("Domů", 0xE0E65100, new Runnable() { public void run() { navCmd("home", "1", "Jedu domů na start"); } }));
@@ -137,7 +138,7 @@ public class IndoorActivity extends Activity {
         col.addView(btn("Trasy…", 0xE0263340, new Runnable() { public void run() { routesMenu(); } }));
         col.addView(btn("Zpět krok", 0xE0263340, new Runnable() { public void run() { undo(); } }));
         col.addView(btn("Vyčistit", 0xE0263340, new Runnable() { public void run() { cleanMap(); } }));
-        col.addView(btn("Do robota", 0xE02E7D32, new Runnable() { public void run() { upload(false); } }));
+        col.addView(btn("Do robota", 0xE02E7D32, new Runnable() { public void run() { upload(true); } }));
         col.addView(btn("Najít robota…", 0xE02E7D32, new Runnable() { public void run() { findMenu(); } }));
         Button pb = btn("Poloha robota", 0xE0263340, new Runnable() { public void run() { setTool(T_POSE); } });
         toolBtn.put(T_POSE, pb); col.addView(pb);
@@ -243,7 +244,12 @@ public class IndoorActivity extends Activity {
     /** Klepnuti v jednoduchem rezimu: robot zna polohu -> jet sem, jinak -> robot je v teto mistnosti. */
     private void simpleTap(final double x, final double y) {
         if (!needModule()) return;
-        if (!localized()) { findAt(x, y); return; }
+        if (!localized()) {
+            final PropModel.Room r = p.roomAt(x, y, p.model.storeys.isEmpty() ? -1 : storey);
+            Ui.confirm(this, "Robot stojí tady?", "Robot zatím nezná svou polohu v plánu. Mám ho hledat " + (r != null ? "v místnosti " + (r.name.length() > 0 ? r.name : r.number) : "v okolí 5 × 5 m") + "?",
+                    new Runnable() { public void run() { findAt(x, y); } });
+            return;
+        }
         if (goArmed) { gotoModel(x, y); return; }
         Ui.confirm(this, "Jeď sem?", "Robot pojede sám podle mapy a objede překážky. Zastaví ho STOP nebo ruční řízení. Další klepnutí už se nepotvrzují.",
                 new Runnable() { public void run() { goArmed = true; gotoModel(x, y); } });
@@ -666,7 +672,7 @@ public class IndoorActivity extends Activity {
     private void withMap(Runnable r) {
         if (!needStart()) return;
         if (p.slamSet && slam != null && slam.has("prior")) r.run();
-        else upload("loc", r);
+        else upload("map", r);                                     // mapovat nad planem: mapa se dal tvori (jen lokalizace by mapu nekreslila)
     }
 
     /** Hledani v mistnosti pod prstem (IFC mistnost, jinak ctverec 5 x 5 m). */

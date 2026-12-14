@@ -437,7 +437,12 @@ public class SlamCore {
         }
         if (initSearch) {
             if (ok) { initSearch = false; vx = vy = vth = 0; px = best[0]; py = best[1]; pth = wrap(best[2]); }
-            else { initTries++; rejected++; lost++; setPts(n); headingInfo = !initAmbig && score >= Math.max(acceptMin * 1.15, initMin) ? String.format(java.util.Locale.US, "u startu robot není (sedí jen %.0f %% bodů, %.0f %% paprsků skrz zeď) – vyber místnost, kde stojí", lastCheck[0] * 100, lastCheck[1] * 100) : initAmbig ? "poloha nejednoznačná (podobná místa) – zadej směr startu nebo popojeď" : "hledám polohu v připravené mapě (" + initTries + ")"; return false; }
+            else {
+                initTries++; rejected++; lost++; setPts(n);
+                if (initTries >= 12 && this.prior != null && !initAmbig) {          // u startu robot neni: hledat v cele pripravene mape (vsechny smery)
+                    findIn(null); headingInfo = "u startu robot není – hledám ho v celé mapě domu"; return false;
+                } headingInfo = !initAmbig && score >= Math.max(acceptMin * 1.15, initMin) ? String.format(java.util.Locale.US, "u startu robot není (sedí jen %.0f %% bodů, %.0f %% paprsků skrz zeď) – vyber místnost, kde stojí", lastCheck[0] * 100, lastCheck[1] * 100) : initAmbig ? "poloha nejednoznačná (podobná místa) – zadej směr startu nebo popojeď" : "hledám polohu v připravené mapě (" + initTries + ")"; return false;
+            }
         }
         if (ok) {
             double ox = px, oy = py, oth = pth;

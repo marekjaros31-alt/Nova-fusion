@@ -76,7 +76,7 @@ public class SlamEngine extends Thread {
     }
 
     public synchronized void clearPrior() {
-        core.setPrior(null); core.mapMode = SlamCore.MAP; core.initSearch = false; priorName = "";
+        core.setPrior(null); core.mapMode = SlamCore.MAP; core.initSearch = false; core.regionSearch = false; core.lost = 0; priorName = "";
         try { new File(svc.getFilesDir(), "nav_prior.txt").delete(); } catch (Throwable ignored) { }
     }
 
@@ -289,7 +289,7 @@ public class SlamEngine extends Thread {
             synchronized (this) {
                 core.setPrior(m); core.homeX = o.optDouble("hx", 0); core.homeY = o.optDouble("hy", 0);
                 core.mapMode = "map".equals(o.optString("mode")) ? SlamCore.MAP_PRIOR : SlamCore.LOC;
-                core.setPose(core.homeX, core.homeY, 0, true, 180);
+                core.findIn(null);                               // po restartu modulu robot nemusi stat na startu: hledat v cele mape domu
                 priorName = o.optString("name", "");
             }
         } catch (Throwable ignored) { }
@@ -406,8 +406,10 @@ public class SlamEngine extends Thread {
                     lastBridgeYaw = bi[1];
                 } else lastBridgeYaw = Double.NaN;
                 if (bridgeGyro != gyroFromBridge) { gyroFromBridge = bridgeGyro; synchronized (this) { core.resetGyroCal(); } }
-                double comp = bi != null && ((int) bi[2] & 2) != 0 ? bi[0] : compass();
-                if (bi != null) compassSrc = ((int) bi[2] & 2) != 0 ? "IMU + kompas LiDAR Bridge" : "gyro LiDAR Bridge · " + compassSrc;
+                // kompas bridge jen na vyslovnou volbu (nekalibrovany kompas by SLAM tahl ke spatnemu smeru); automaticky jen jeho gyro
+                boolean bridgeComp = bi != null && "bridge".equals(headingMode) && ((int) bi[2] & 2) != 0;
+                double comp = bridgeComp ? bi[0] : compass();
+                if (bi != null) compassSrc = bridgeComp ? "IMU + kompas LiDAR Bridge" : "gyro LiDAR Bridge · " + compassSrc;
                 long t0 = System.nanoTime();
                 synchronized (this) {
                     boolean wasFirst = core.first;
@@ -436,7 +438,8 @@ public class SlamEngine extends Thread {
         if ("none".equals(m)) { compassSrc = "kompas vypnutý"; return Double.NaN; }
         try {
             JSONObject ch = svc.udp.chassis();
-            if (!"module".equals(m) && ch != null && ch.optBoolean("imu") && ch.optLong("ageMs", 9999) < 1500) { compassSrc = "kompas podvozku"; return ch.optDouble("hdg"); }
+            boolean chAbs = ch != null && (!ch.has("imuF") || (ch.optInt("imuF") & 0x08) != 0);      // F_HDG: kurz podvozku je z kompasu (ne jen gyro)
+            if (!"module".equals(m) && ch != null && ch.optBoolean("imu") && chAbs && ch.optLong("ageMs", 9999) < 1500) { compassSrc = "kompas podvozku"; return ch.optDouble("hdg"); }
             JSONObject imu = svc.sensors.imuJson();
             if (!"chassis".equals(m) && imu.has("heading")) { compassSrc = "kompas modulu"; return imu.optDouble("heading"); }
         } catch (Throwable ignored) { }

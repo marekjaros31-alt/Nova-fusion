@@ -451,9 +451,15 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     private void tasksDialog() {
         final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
-                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…" };
+                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)" };
         new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 8) { taskSettings(); return; }
+            if (w == 9) {
+                new AlertDialog.Builder(OperatorActivity.this).setTitle("Mapovat bez plánu domu?").setMessage("Připravená mapa (plán domu) se z robota smaže a SLAM začne volně mapovat od aktuální polohy. Plán v panelu Domy zůstane – můžeš ho kdykoli nahrát znovu.")
+                        .setPositiveButton("Smazat plán z robota", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/slam/prior", p("clear", "1"), toastResult("SLAM mapuje bez plánu domu")); } })
+                        .setNegativeButton("Zrušit", null).show();
+                return;
+            }
             if (w == 7) { api.post("/api/nav", p("stop", "1"), toastResult("Úloha zastavena")); return; }
             final Map<String, String> q = new HashMap<String, String>();
             if (w == 6) q.put("home", "1");

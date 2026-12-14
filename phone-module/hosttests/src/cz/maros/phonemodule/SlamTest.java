@@ -209,6 +209,18 @@ public class SlamTest {
         boolean fail = false;
         double[] m = new double[8], p = new double[8];
         final int L = laps;
+        {   // robot nestoji na startu (jina mistnost): po neuspesnem hledani u startu ho SLAM najde v cele mape domu
+            RND.set(new Random(9)); house();
+            SlamCore c = new SlamCore(); c.sigma = 0.20;
+            c.setPrior(planMap(2, 2)); c.homeX = 0; c.homeY = 0; c.mapMode = SlamCore.MAP_PRIOR;
+            double x = 8.5, y = 2.0, th = 30;                       // skutecne v prave mistnosti, start je v leve
+            int k = 0;
+            for (; k < 60 && (c.initSearch || c.first); k++) c.process(scan(x, y, th, Double.NaN, Double.NaN), Double.NaN, Double.NaN, 0.1);
+            double e = Math.hypot(c.px - (x - 2), c.py - (y - 2));
+            boolean ok = !c.initSearch && e < 0.25;
+            System.out.println(String.format("%s robot mimo start: nalezen po %d skenech, chyba %.2f m (%s)", ok ? "ok  " : "FAIL", k, e, c.headingInfo));
+            if (!ok) fail = true;
+        }
         if (a.length > 2) { System.out.println(run("STARA MAPA", SlamCore.MAP, laps, 1, new double[8], true)); return; }
         for (long seed = 1; seed <= (a.length > 1 ? Integer.parseInt(a[1]) : 1); seed++) {
             final long sd = seed; final double[] mm = m, pp = p; final String[] r = new String[2];
