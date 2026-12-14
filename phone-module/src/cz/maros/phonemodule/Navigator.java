@@ -105,7 +105,7 @@ public class Navigator extends Thread {
     /** Spusteni mise (kroky v JSON). */
     public synchronized String mission(String name, JSONArray steps) {
         endMission(null);
-        stop(null);
+        stop((String) null);
         if (steps == null || steps.length() == 0) return "prázdná mise";
         for (int i = 0; i < steps.length(); i++) { JSONObject o = steps.optJSONObject(i); if (o != null) mission.add(o); }
         mName = name == null ? "mise" : name; mIdx = -1; mMsg = "";
