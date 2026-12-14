@@ -38,6 +38,8 @@ public class SlamEngine extends Thread {
     private double anchorLat = Double.NaN, anchorLon, anchorAlt = Double.NaN;
     private byte[] png;
     private int pngSeq = -1;
+    private byte[] pngL;                              // jen naucena mapa (pruhledne pozadi)
+    private int pngLSeq = -1;
 
     public SlamEngine(ModuleService s) {
         super("maros-slam");
