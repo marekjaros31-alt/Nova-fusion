@@ -394,8 +394,32 @@ public class SensorHub implements SensorEventListener, LocationListener, GpsStat
 
     // ------------------------------------------------------------ JSON
 
+    // nulovani naklonu (panel IMU): odecte se od roll/pitch, ulozeno v telefonu modulu
+    private double rawRoll, rawPitch; private boolean rawOk;
+    private float zeroRoll = Float.NaN, zeroPitch = Float.NaN;
+
+    private void loadZero() {
+        if (!Float.isNaN(zeroRoll) || ctx == null) return;
+        android.content.SharedPreferences p = ctx.getSharedPreferences("imu_zero", Context.MODE_PRIVATE);
+        zeroRoll = p.getFloat("roll", 0); zeroPitch = p.getFloat("pitch", 0);
+    }
+
+    public synchronized boolean zeroNow() {
+        loadZero();
+        if (!rawOk) return false;
+        zeroRoll = (float) rawRoll; zeroPitch = (float) rawPitch;
+        ctx.getSharedPreferences("imu_zero", Context.MODE_PRIVATE).edit().putFloat("roll", zeroRoll).putFloat("pitch", zeroPitch).commit();
+        return true;
+    }
+
+    public synchronized void clearZero() {
+        zeroRoll = 0; zeroPitch = 0;
+        ctx.getSharedPreferences("imu_zero", Context.MODE_PRIVATE).edit().remove("roll").remove("pitch").commit();
+    }
+
     public JSONObject imuJson() throws JSONException {
         JSONObject o = new JSONObject();
+        loadZero();
         synchronized (this) {
             o.put("ax", r2(acc[0])).put("ay", r2(acc[1])).put("az", r2(acc[2]));
             if (haveMag) o.put("mx", r1(mag[0])).put("my", r1(mag[1])).put("mz", r1(mag[2]));
@@ -410,8 +434,10 @@ public class SensorHub implements SensorEventListener, LocationListener, GpsStat
                 double gu = dot(grav, U), gf = dot(grav, F), gl = dot(grav, L);
                 double pitch = Math.toDegrees(Math.atan2(gf, Math.sqrt(gu * gu + gl * gl))); // + = camera up
                 double roll = Math.toDegrees(Math.atan2(gl, gu));                            // + = right side down
-                o.put("roll", r1((float) roll));
-                o.put("pitch", r1((float) pitch));
+                rawRoll = roll; rawPitch = pitch; rawOk = true;
+                o.put("roll", r1((float) (roll - zeroRoll)));
+                o.put("pitch", r1((float) (pitch - zeroPitch)));
+                if (zeroRoll != 0 || zeroPitch != 0) o.put("zeroed", true);
                 o.put("mount", MOUNT_NAME[mount]);
                 // zrychleni v osach kamery (vpred / vlevo / nahoru), m/s^2 - nezavisle na tom, jak telefon v drzaku stoji
                 o.put("af", r2((float) dot(acc, F)));

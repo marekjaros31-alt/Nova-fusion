@@ -209,6 +209,12 @@ public final class GnssNodes implements Runnable {
             delayedAt = now + 1500;
             d = st; code = GnssAid.OP_TTFF; what = "studený start + A-GNSS (" + src[0] + ")";
             r.lastAid = now; r.aidN++;
+        } else if ("imu".equals(op)) {          // panel IMU: 1 nulovani akcelerometru, 2 start / 3 konec kalibrace kompasu
+            int c;
+            try { c = Integer.parseInt(arg == null ? "" : arg.trim()); } catch (NumberFormatException x) { return null; }
+            if (c < 1 || c > 12) return null;
+            note(r, "IMU příkaz " + c, now);
+            return new Out(r.ip, GnssAid.packet(GnssAid.OP_IMU, r.dev, new byte[] { (byte) c }), "imu");
         } else if ("raw".equals(op)) {
             if (arg == null || arg.trim().length() == 0) return null;
             d = GnssAid.raw(arg); what = "příkaz " + (arg.length() > 30 ? arg.substring(0, 30) + "…" : arg);

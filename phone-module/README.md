@@ -1238,3 +1238,10 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Bezpečnost**: telefon NIKDY nearmuje (kanál ARM se nepřepisuje). Přepis kanálů INAV přijme jen při režimu MSP RC OVERRIDE zapnutém spínačem pilota – vypnutím se řízení okamžitě vrátí vysílači. Plyn při převzetí začíná na hodnotě vysílače. Odchodem z panelu se přepis zastaví.
 - Ověřeno na PC: MSP rámce shodné s firmwarem (inav_proto.h) a PC aplikací, skripty bod po bodu shodné s Pythonem/C++, spojení proti simulovanému INAV (telemetrie ~40 dotazů/s, RC override ~16–20 Hz, odpovědi příkazů, chyby). **Neověřeno na skutečném INAV** (čísla zpráv a bity armingFlags jsou z paměti).
 
+## 1.64.0 – panel IMU: nulování akcelerometru a kalibrace kompasu
+- Každá karta zařízení má tlačítko **„Akcel. / kompas“** a řádek se stavem (vynulováno, kompas se kalibruje, kompas ve fúzi…); během kalibrace tlačítko svítí žlutě.
+- **Sensor Hub, Sensor Hub rover, Sensor Hub Drone, LiDAR Bridge**: nulování akcelerometru (3 s v klidu vodorovně), start a konec kalibrace kompasu (osmička). Příkaz jde uzlu UDP 4217 (`OP_IMU`) přímo, nebo přes modul (`/api/gnss/cmd` op `imu`). Potřebuje firmware 24.11.206.
+- **Podvozek**: nulování akcelerometru (a zrušení), nula gyra, kalibrace kompasu (start / dokončit / přerušit / smazat). Přes modul `POST /api/chassis/imu?op=N` → UDP 4211 `{"cmd":"imu","op":N}`. Potřebuje firmware podvozku 24.11.206.
+- **Telefon modulu**: nulování náklonu (`POST /api/imu/zero`, `clear=1` zruší; uloží se v telefonu modulu) a návod na kalibraci kompasu Androidu.
+- Kalibrace severu („Kalibrovat sever“) beze změny.
+

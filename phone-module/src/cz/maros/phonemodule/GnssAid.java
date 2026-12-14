@@ -16,7 +16,7 @@ import java.util.TimeZone;
 public final class GnssAid {
     private GnssAid() { }
 
-    public static final int OP_WRITE = 1, OP_AID = 2, OP_TTFF = 3;
+    public static final int OP_WRITE = 1, OP_AID = 2, OP_TTFF = 3, OP_IMU = 4;   // OP_IMU: data[0] = prikaz IMU uzlu (sh_proto.h)
 
     /** Rodina cipu z textu typu (M10, M8N, LC29H-EA ...). */
     public static boolean ublox(String chip) { String c = chip == null ? "" : chip.toUpperCase(Locale.ROOT); return c.startsWith("M8") || c.startsWith("M9") || c.startsWith("M10") || c.contains("UBLOX") || c.contains("NEO") || c.contains("ZED"); }

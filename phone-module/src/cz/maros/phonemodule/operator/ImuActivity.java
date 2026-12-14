@@ -35,6 +35,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,7 +62,14 @@ public class ImuActivity extends Activity {
         double roll = Double.NaN, pitch = Double.NaN, raw = Double.NaN;
         long at;
         String hdgNote = "";
+        // nulovani akcelerometru a kalibrace kompasu v zarizeni
+        int kind;                    // 0 nic, K_NODE ESP uzel (sh::), K_CHASSIS podvozek (chimu::), K_MODULE telefon modulu
+        String url = "", node = "", devName = "";   // url = modul, pres ktery jde prikaz ("" = primo Wi-Fi)
+        int imuSt = -1, imuF = -1;   // stav z telemetrie: uzel imuSt (bit0 vynulovano, bit1 kalibrace kompasu, bit2 nuluje, bit3 chyba, bit4 kompas ve fuzi), podvozek F_*
+        boolean level;               // podvozek / modul: akcelerometr vynulovan
+        String sent = ""; long sentAt;
     }
+    static final int K_NODE = 1, K_CHASSIS = 2, K_MODULE = 3;
 
     private final Map<String, Dev> devs = new LinkedHashMap<String, Dev>();
     private final Handler h = new Handler();
@@ -206,6 +214,7 @@ public class ImuActivity extends Activity {
         if (im != null && im.has("roll")) {
             Dev v = dev("module:" + url);
             v.title = name; v.sub = "telefon modulu · " + url.replace("http://", ""); v.order = 6; v.calibratable = true;
+            v.kind = K_MODULE; v.url = url; v.level = im.optBoolean("zeroed", false);
             v.roll = im.optDouble("roll", Double.NaN); v.pitch = im.optDouble("pitch", Double.NaN); v.raw = im.optDouble("heading", Double.NaN); v.at = now;
         }
         JSONObject hd = o.optJSONObject("head");
@@ -221,6 +230,7 @@ public class ImuActivity extends Activity {
             Dev v = dev(key);
             String cn = ch.optString("name", "");
             v.title = "Podvozek" + (cn.length() > 0 ? " " + cn : ""); v.sub = "přes " + name; v.order = 0; v.calibratable = true;
+            v.kind = K_CHASSIS; v.url = url; v.imuF = ch.optInt("imuF", -1); v.level = ch.optBoolean("level", false);
             v.roll = ch.optDouble("roll", Double.NaN); v.pitch = ch.optDouble("pitch", Double.NaN); v.raw = ch.optDouble("hdg", Double.NaN); v.at = now;
         }
     }
@@ -230,6 +240,7 @@ public class ImuActivity extends Activity {
         Map<String, JSONObject> best = new LinkedHashMap<String, JSONObject>();
         Map<String, Long> age = new LinkedHashMap<String, Long>();
         Map<String, String> via = new LinkedHashMap<String, String>();
+        Map<String, JSONObject> ent = new LinkedHashMap<String, JSONObject>();
         List<JSONArray> arrs = new ArrayList<JSONArray>();
         List<String> from = new ArrayList<String>();
         for (Map.Entry<String, JSONObject> m : modNodes.entrySet()) { arrs.add(m.getValue().optJSONArray("rx")); from.add(m.getKey()); }
@@ -246,7 +257,7 @@ public class ImuActivity extends Activity {
                 if (node.length() == 0) continue;
                 long ag = e.optLong("age", 99999);
                 Long old = age.get(node);
-                if (old == null || ag < old) { best.put(node, t); age.put(node, ag); via.put(node, from.get(k)); }
+                if (old == null || ag < old) { best.put(node, t); age.put(node, ag); via.put(node, from.get(k)); ent.put(node, e); }
             }
         }
         for (Map.Entry<String, JSONObject> m : best.entrySet()) {
@@ -263,6 +274,8 @@ public class ImuActivity extends Activity {
             else { v.title = node; v.order = 5; }
             v.sub = "uzel " + node + (via.get(node).length() > 0 ? " · přes modul" : " · přímo Wi-Fi");
             v.calibratable = true;
+            v.kind = K_NODE; v.node = node; v.devName = ent.get(node).optString("dev", ""); v.url = via.get(node);
+            v.imuSt = m.getValue().optInt("imuSt", -1);
             long at = now - ag;
             if (at > v.at || v.at == 0) {
                 v.roll = im.optDouble(0, Double.NaN); v.pitch = im.optDouble(1, Double.NaN); v.raw = im.optDouble(2, Double.NaN); v.at = at;
@@ -306,6 +319,102 @@ public class ImuActivity extends Activity {
                         save(v, HeadingCal.offsetFor(raw, HeadingCal.wrap360(att.heading + decl)), "podle telefonu");
                     } else enterHeading(v);
                 } }).setNegativeButton("Zavřít", null).show();
+    }
+
+    // ------------------------------------------------------------ nulovani akcelerometru a kalibrace kompasu
+
+    private void imuMenu(final Dev v) {
+        final List<String> it = new ArrayList<String>();
+        final List<Integer> op = new ArrayList<Integer>();
+        if (v.kind == K_NODE) {
+            if (v.imuSt < 0) { toast(v.title + ": firmware uzlu je starší – nahraj 24.11.206, pak půjde nulovat a kalibrovat z telefonu"); }
+            it.add("Nulovat akcelerometr (vodorovně, 3 s v klidu)"); op.add(1);
+            if (v.imuSt >= 0 && (v.imuSt & 2) != 0) { it.add("Ukončit kalibraci kompasu a uložit"); op.add(3); }
+            else { it.add("Spustit kalibraci kompasu (točit do osmičky)"); op.add(2); }
+            if (v.imuSt < 0) { it.add("Ukončit kalibraci kompasu a uložit"); op.add(3); }
+        } else if (v.kind == K_CHASSIS) {
+            boolean busy = v.imuF >= 0 && (v.imuF & 0x80) != 0;
+            it.add("Nulovat akcelerometr (podvozek na rovině)"); op.add(11);
+            if (v.level) { it.add("Zrušit nulování akcelerometru"); op.add(12); }
+            it.add("Nula gyra (podvozek 2 s v klidu)"); op.add(5);
+            if (busy) { it.add("Dokončit kalibraci kompasu"); op.add(6); it.add("Přerušit kalibraci kompasu"); op.add(2); }
+            else { it.add("Spustit kalibraci kompasu (otáčet dokola na místě)"); op.add(1); }
+            if (v.imuF >= 0 && (v.imuF & 0x40) != 0) { it.add("Smazat kalibraci kompasu (zpět na YAML)"); op.add(3); }
+        } else if (v.kind == K_MODULE) {
+            it.add("Nulovat náklon telefonu modulu (modul na rovině)"); op.add(101);
+            if (v.level) { it.add("Zrušit nulování náklonu"); op.add(102); }
+            it.add("Kalibrace kompasu telefonu modulu – jak na to"); op.add(103);
+        } else return;
+        new AlertDialog.Builder(this).setTitle("Akcelerometr a kompas – " + v.title)
+                .setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
+                    imuCmd(v, op.get(w), it.get(w));
+                } }).setNegativeButton("Zavřít", null).show();
+    }
+
+    private void imuCmd(final Dev v, int c, String label) {
+        if (SystemClock.uptimeMillis() - v.at > STALE_MS && c != 103) { toast(v.title + ": zařízení teď neposílá data"); return; }
+        String tip;
+        if (v.kind == K_NODE) {
+            if (v.url.length() > 0) {
+                Map<String, String> q = new HashMap<String, String>();
+                q.put("node", v.node); q.put("dev", v.devName); q.put("op", "imu"); q.put("arg", String.valueOf(c));
+                api.postTo(v.url, "/api/gnss/cmd", q);
+            } else {
+                final cz.maros.phonemodule.GnssNodes g = direct;
+                final cz.maros.phonemodule.GnssNodes.Out o = g == null ? null : g.command(v.node, v.devName, "imu", String.valueOf(c), g.now(), System.currentTimeMillis());
+                if (o == null) { toast(v.title + ": uzel zatím neznám jeho IP – zkus za chvíli"); return; }
+                new Thread(new Runnable() { public void run() { g.send(o); } }, "imu-cmd").start();
+            }
+            tip = c == 1 ? "Nech zařízení 3 s v klidu ve vodorovné poloze."
+                    : c == 2 ? "Toč zařízením pomalu do osmičky ve všech osách (asi 30 s), pak „Ukončit kalibraci kompasu a uložit“."
+                    : "Kalibrace se uloží, jen když bylo otáčení dost (rozsah pole ≥ 20 µT ve všech osách).";
+        } else if (v.kind == K_CHASSIS) {
+            Map<String, String> q = new HashMap<String, String>();
+            q.put("op", String.valueOf(c));
+            api.postTo(v.url, "/api/chassis/imu", q);
+            tip = c == 11 ? "Podvozek musí stát na rovině (náklon do 25°)."
+                    : c == 5 ? "Podvozek 2 s nehýbat."
+                    : c == 1 ? "Otáčej robotem pomalu dokola na místě (joystick), aspoň jedna celá otáčka; skončí sám, nebo „Dokončit“."
+                    : "";
+        } else {
+            if (c == 103) {
+                new AlertDialog.Builder(this).setTitle("Kompas telefonu modulu")
+                        .setMessage("Magnetometr telefonu kalibruje Android sám. Vezmi telefon modulu do ruky a několikrát s ním opiš osmičku ve vzduchu (otáčej ve všech osách), "
+                                + "daleko od železa a motorů. Pak ho vrať do držáku a nastav sever tlačítkem „Kalibrovat sever“.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            Map<String, String> q = new HashMap<String, String>();
+            if (c == 102) q.put("clear", "1");
+            api.postTo(v.url, "/api/imu/zero", q);
+            tip = c == 101 ? "Modul musí ležet na rovině." : "";
+        }
+        v.sent = label; v.sentAt = SystemClock.uptimeMillis();
+        toast(v.title + ": " + label + (tip.length() > 0 ? "\n" + tip : ""));
+        view.refresh();
+    }
+
+    /** Stav nulovani a kalibrace pro kartu; null = nic. */
+    static String imuState(Dev v, long now) {
+        StringBuilder b = new StringBuilder();
+        if (v.kind == K_NODE) {
+            if (v.imuSt < 0) b.append("nulování a kalibrace z telefonu: starší firmware");
+            else {
+                int s = v.imuSt;
+                b.append((s & 4) != 0 ? "akcelerometr se nuluje…" : (s & 8) != 0 ? "nulování selhalo (pohyb?)" : (s & 1) != 0 ? "akcelerometr vynulován" : "akcelerometr nenulován");
+                b.append((s & 2) != 0 ? " · KOMPAS SE KALIBRUJE – toč do osmičky" : (s & 16) != 0 ? " · kompas ve fúzi" : "");
+            }
+        } else if (v.kind == K_CHASSIS) {
+            b.append(v.level ? "akcelerometr vynulován" : "akcelerometr nenulován");
+            if (v.imuF >= 0) {
+                if ((v.imuF & 0x80) != 0) b.append(" · KOMPAS SE KALIBRUJE – otáčej dokola");
+                else b.append((v.imuF & 0x40) != 0 ? " · kompas kalibrován" : " · kompas bez kalibrace");
+                if ((v.imuF & 0x10) == 0) b.append(" · gyro se nuluje");
+            }
+        } else if (v.kind == K_MODULE) b.append(v.level ? "náklon vynulován" : "náklon nenulován");
+        else return null;
+        if (v.sent.length() > 0 && now - v.sentAt < 6000) b.append(" · odesláno: ").append(v.sent);
+        return b.toString();
     }
 
     private void enterHeading(final Dev v) {
@@ -357,7 +466,7 @@ public class ImuActivity extends Activity {
         protected void onMeasure(int ws, int hs) {
             int W = MeasureSpec.getSize(ws);
             cols = W > 700 * d ? 2 : 1;
-            cardH = 300 * d;
+            cardH = 336 * d;
             int n = Math.max(1, devs.size());
             int H = (int) (10 * d + ((n + cols - 1) / cols) * (cardH + 10 * d) + 10 * d);
             setMeasuredDimension(W, Math.max(H, MeasureSpec.getSize(hs)));
@@ -407,7 +516,7 @@ public class ImuActivity extends Activity {
 
             boolean cal = v.calibratable && HeadingCal.has(v.key);
             double hdg = v.calibratable ? HeadingCal.apply(v.key, v.raw) : v.raw;
-            float gap = 14 * d, size = Math.min((r.width() - 24 * d - gap) / 2, r.height() - 150 * d);
+            float gap = 14 * d, size = Math.min((r.width() - 24 * d - gap) / 2, r.height() - 186 * d);
             float cy = r.top + 54 * d + size / 2, R = size / 2;
             float hx = r.left + 12 * d + R, kx = hx + size + gap;
             int saved = c.save();
@@ -437,7 +546,23 @@ public class ImuActivity extends Activity {
                 RectF b = new RectF(r.right - 12 * d - bw, r.bottom - 46 * d, r.right - 12 * d, r.bottom - 12 * d);
                 p.setStyle(Paint.Style.FILL); p.setColor(cal ? 0xFF263340 : 0xFF1565C0); c.drawRoundRect(b, 8 * d, 8 * d, p);
                 text(c, bt, b.left + 14 * d, b.bottom - 11 * d, 13, Color.WHITE, true);
-                hits.add(new Object[] { b, v });
+                hits.add(new Object[] { b, v, 0 });
+            }
+            String is = imuState(v, now);
+            if (is != null) {
+                ty += 18 * d;
+                boolean run = is.contains("KALIBRUJE") || is.contains("nuluje");
+                t.setTextSize(11.5f * d);
+                String sh = is;
+                while (sh.length() > 8 && t.measureText(sh) > r.width() - 24 * d) sh = sh.substring(0, sh.length() - 2);
+                text(c, sh.equals(is) ? is : sh + "…", x, ty, 11.5f, run ? 0xFFFFD54F : 0xFF90CAF9, run);
+                String bt = "Akcel. / kompas";
+                t.setTextSize(13 * d); t.setTypeface(Typeface.DEFAULT_BOLD);
+                float bw = t.measureText(bt) + 28 * d;
+                RectF b = new RectF(r.left + 12 * d, r.bottom - 46 * d, r.left + 12 * d + bw, r.bottom - 12 * d);
+                p.setStyle(Paint.Style.FILL); p.setColor(run ? 0xFFF9A825 : 0xFF37474F); c.drawRoundRect(b, 8 * d, 8 * d, p);
+                text(c, bt, b.left + 14 * d, b.bottom - 11 * d, 13, run ? Color.BLACK : Color.WHITE, true);
+                hits.add(new Object[] { b, v, 1 });
             }
         }
 
@@ -525,7 +650,10 @@ public class ImuActivity extends Activity {
         public boolean onTouchEvent(MotionEvent e) {
             if (e.getAction() == MotionEvent.ACTION_DOWN) { downX = e.getX(); downY = e.getY(); return true; }
             if (e.getAction() == MotionEvent.ACTION_UP && Math.abs(e.getX() - downX) < 12 * d && Math.abs(e.getY() - downY) < 12 * d) {
-                for (Object[] o : hits) if (((RectF) o[0]).contains(e.getX(), e.getY())) { calibrate((Dev) o[1]); return true; }
+                for (Object[] o : hits) if (((RectF) o[0]).contains(e.getX(), e.getY())) {
+                    if (((Integer) o[2]) == 1) imuMenu((Dev) o[1]); else calibrate((Dev) o[1]);
+                    return true;
+                }
             }
             return true;
         }

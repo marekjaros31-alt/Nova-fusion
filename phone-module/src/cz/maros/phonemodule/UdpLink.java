@@ -119,6 +119,12 @@ public class UdpLink implements Runnable {
         } catch (Exception ignored) { }
     }
 
+    /** Kalibrace IMU podvozku z panelu IMU: N = chassis_imu.h CMD_* (1 start kalibrace kompasu ... 10 orientace z YAML). 3x kvuli UDP. */
+    public void imu(int op) {
+        String j = "{\"src\":\"maros-phone\",\"cmd\":\"imu\",\"op\":" + op + "}";
+        for (int i = 0; i < 3; i++) sendControl(j);
+    }
+
     public long getSentCommands() { return sentCommands; }
 
     static float clamp(float v) { return v < -1 ? -1 : (v > 1 ? 1 : v); }
