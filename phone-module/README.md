@@ -1255,6 +1255,9 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.77.0
+- IMU panel → karta podvozku: enkodéry kol – rychlost L/P v mm/s, ujetá vzdálenost, počet hran, upozornění „kolo stojí“ (motor má výkon, enkodér nic).
+
 ## 1.76.0
 - IMU panel → podvozek: „Kalibrace otáčení podvozku (PID)…“ – podvozek se sám otočí ~2× na místě, změří rozjezd, rychlost a dobíhání a nastaví regulátor otáčení i držení směru. Stav a výsledek na kartě podvozku; přerušení joystickem, STOPem nebo z menu.
 - Navigace: režim „Pod dohledem“ (výchozí, Nastavení úloh) – menší odstup od překážek (max 8 cm), až 15 zotavení a 30 s na nový plán, než úlohu vzdá. Nastavitelná nejvyšší rychlost.

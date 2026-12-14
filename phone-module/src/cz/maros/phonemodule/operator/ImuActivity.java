@@ -68,6 +68,7 @@ public class ImuActivity extends Activity {
         int imuSt = -1, imuF = -1;   // stav z telemetrie: uzel imuSt (bit0 vynulovano, bit1 kalibrace kompasu, bit2 nuluje, bit3 chyba, bit4 kompas ve fuzi), podvozek F_*
         boolean level;               // podvozek / modul: akcelerometr vynulovan
         int hold = -1, hmode;        // podvozek: drzeni smeru z IMU (-1 starsi firmware), stav regulatoru (chassis_heading.h Mode)
+        int[] enc;                   // podvozek: enkodery kol [hrany L, hrany P, mm/s L, mm/s P, zaseknuti bity, mm na hranu*100], null = nejsou
         int[] tune;                  // podvozek: kalibrace otaceni [stav, chyba, faze, ulozeno, rozjezd, udrzeni, zesileni*1000, dobeh, zpozdeni ms], null = starsi FW
         double href = -1;
         String sent = ""; long sentAt;
@@ -235,6 +236,8 @@ public class ImuActivity extends Activity {
             String cn = ch.optString("name", "");
             v.title = "Podvozek" + (cn.length() > 0 ? " " + cn : ""); v.sub = "přes " + name; v.order = 0; v.calibratable = true;
             v.kind = K_CHASSIS; v.url = url; v.imuF = ch.optInt("imuF", -1); v.level = ch.optBoolean("level", false);
+            org.json.JSONArray ea = ch.optJSONArray("enc");
+            if (ea != null && ea.length() >= 6) { v.enc = new int[6]; for (int i = 0; i < 6; i++) v.enc[i] = ea.optInt(i); } else v.enc = null;
             org.json.JSONArray ta = ch.optJSONArray("tune");
             if (ta != null && ta.length() >= 9) { v.tune = new int[9]; for (int i = 0; i < 9; i++) v.tune[i] = ta.optInt(i); } else v.tune = null;
             v.hold = ch.has("hold") ? (ch.optBoolean("hold") ? 1 : 0) : -1; v.hmode = ch.optInt("hmode", 0); v.href = ch.optDouble("href", -1);
@@ -503,6 +506,11 @@ public class ImuActivity extends Activity {
                 else b.append(v.hold == 1 ? " · držení směru zap." : " · držení směru vyp.");
             }
             b.append(tuneState(v.tune));
+            if (v.enc != null) {
+                final double mpe = v.enc[5] / 100.0;
+                b.append(String.format(Locale.US, "\nKola: L %d mm/s · P %d mm/s · ujeto L %.2f m, P %.2f m (hrany %d / %d)", v.enc[2], v.enc[3], v.enc[0] * mpe / 1000.0, v.enc[1] * mpe / 1000.0, v.enc[0], v.enc[1]));
+                if (v.enc[4] != 0) b.append((v.enc[4] & 1) != 0 ? " · LEVÉ KOLO STOJÍ" : "").append((v.enc[4] & 2) != 0 ? " · PRAVÉ KOLO STOJÍ" : "").append(" (motor má výkon, enkodér nic)");
+            }
         } else if (v.kind == K_MODULE) b.append(v.level ? "náklon vynulován" : "náklon nenulován");
         else return null;
         if (v.sent.length() > 0 && now - v.sentAt < 6000) b.append(" · odesláno: ").append(v.sent);
