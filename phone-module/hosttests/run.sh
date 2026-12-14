@@ -8,7 +8,7 @@ S=../src/cz/maros/phonemodule
 javac -nowarn -d "$out" stub/org/json/*.java stub/android/os/*.java $S/vision/*.java $S/operator/NavGuard.java $S/LidarLink.java $S/SlamCore.java $S/NavMap.java \
   src/*.java src/cz/maros/phonemodule/LlTest.java src/cz/maros/phonemodule/SlamTest.java || exit 1
 fail=0
-for t in ObjTest NgTest cz.maros.phonemodule.LlTest VisionTest cz.maros.phonemodule.SlamTest; do
+for t in ObjTest NgTest GoTest cz.maros.phonemodule.LlTest VisionTest cz.maros.phonemodule.SlamTest; do
   if java -cp "$out" $t > "$out/$t.log" 2>&1; then echo "PASS  $t"; else echo "FAIL  $t"; tail -5 "$out/$t.log"; fail=1; fi
 done
 exit $fail

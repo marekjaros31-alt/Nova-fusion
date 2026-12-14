@@ -52,6 +52,8 @@ import java.util.Map;
 import cz.maros.phonemodule.vision.CamModel;
 import cz.maros.phonemodule.vision.Detect;
 import cz.maros.phonemodule.vision.Features;
+import cz.maros.phonemodule.vision.GeoAr;
+import cz.maros.phonemodule.vision.GoPoint;
 import cz.maros.phonemodule.vision.Img;
 import cz.maros.phonemodule.vision.VSlam;
 import cz.maros.phonemodule.vision.Vision;
@@ -60,7 +62,9 @@ import cz.maros.phonemodule.vision.Vision;
  * Vize - zpracovani obrazu z kamer (modul MAROS Phone, ESP32-CAM 1/2/3, vlastni MJPEG adresa) primo v telefonu operatora:
  * body obrazu, opticka odometrie, vizualni SLAM (klicove snimky, uzavirani smycek), 3D sken z pohybu, mapa prostoru,
  * rozpoznani objektu (znacky MAROS, barvy, pohyb, sledovani vybraneho objektu, obliceje) a jejich vzdalenost, a v obraze
- * vykreslene trasy (trasa a cesta navigace modulu, vlastni ujeta trasa) - AR. Klepnutim do obrazu: naucit barvu / sledovat / jet sem.
+ * vykreslene trasy (trasa a cesta navigace modulu, vlastni ujeta trasa) - AR. Klepnutim do obrazu: jet sem / sledovat / naucit barvu / GPS bod.
+ * Obraz na celou obrazovku (Max) s rizenim robota: joystick, STOP, jizda na klepnuty bod (navigace modulu nebo vlastni vizualni
+ * jizda: odometrie + sledovani cile), body lidaru a GPS body (trasa, uzly GNSS, vlastni body) vykreslene do obrazu.
  */
 public class VisionActivity extends Activity {
 
@@ -90,6 +94,21 @@ public class VisionActivity extends Activity {
     private boolean modBusy, slamBusy, navBusy, aligned;
     private volatile double liveHeight = -1;             // vyska nad terenem z MTF-01P dronu [m] (paket nav), -1 = neni
     private volatile HttpURLConnection conn;             // proud MJPEG (stop() ho zavre, at vlakno neceka na timeout)
+    // rizeni robota z obrazu
+    private final GoPoint go = new GoPoint();             // vlastni jizda na bod (bez lidaroveho SLAM modulu)
+    private volatile float[] goCmd = { 0, 0 }; private volatile long goCmdAt;
+    private boolean goWas, manualWas, armed, maxMode;
+    private volatile boolean modLocalized; private volatile String navState = ""; private volatile boolean modNavGoing;
+    private LinearLayout bar, ovl; private FrameLayout vFrame; private JoystickView joy;
+    // vrstvy v obraze: body lidaru, GPS body
+    private boolean showLidar, showGps;
+    private double lidarH = 0.20, camFwd = 0.0;          // vyska lidaru nad zemi, kamera pred stredem lidaru [m]
+    private volatile int[] lidarMm; private volatile long lidarAt; private boolean lidarBusy, gpsBusy, nodesBusy, routeBusy;
+    private long gpsT, nodesT, routeT;
+    private volatile double[] robotGeo;                  // {lat, lon, alt, presnost m}
+    private volatile String robotGeoSrc = "";
+    private volatile Double gpsBearing;
+    private volatile List<GeoAr.Pt> routePts = new ArrayList<GeoAr.Pt>(), nodePts = new ArrayList<GeoAr.Pt>(), myPts = new ArrayList<GeoAr.Pt>();
 
     static final String[] SRC_HINT = { "Kamera modulu", "ESP32-CAM", "Vlastní MJPEG adresa" };
 
@@ -109,10 +128,13 @@ public class VisionActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
+        bar = new LinearLayout(this);
         bar.setBackgroundColor(0xFF1B242C);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         addBtn(bar, "Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } });
+        addBtn(bar, "⛶ Max", 0xFF00897B, new Runnable() { public void run() { setMax(true); } });
+        addBtn(bar, "STOP", 0xFFB71C1C, new Runnable() { public void run() { stopAll("STOP"); } });
+        addBtn(bar, "Vrstvy…", 0xFF263340, new Runnable() { public void run() { layersDialog(); } });
         addBtn(bar, "Zdroj…", 0xFF263340, new Runnable() { public void run() { sourceDialog(); } });
         addBtn(bar, "Algoritmy…", 0xFF1565C0, new Runnable() { public void run() { algoDialog(); } });
         addBtn(bar, "Kamera…", 0xFF263340, new Runnable() { public void run() { camDialog(); } });
@@ -124,7 +146,20 @@ public class VisionActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         view = new VView(this);
         map = new MapView(this);
-        body.addView(view, new LinearLayout.LayoutParams(0, -1, 1.6f));
+        vFrame = new FrameLayout(this);
+        vFrame.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        joy = new JoystickView(this);                               // rizeni v rezimu Max (vpravo dole, palec prave ruky)
+        FrameLayout.LayoutParams jl = new FrameLayout.LayoutParams((int) (150 * d), (int) (150 * d), Gravity.BOTTOM | Gravity.RIGHT);
+        jl.setMargins(0, 0, (int) (16 * d), (int) (20 * d));
+        vFrame.addView(joy, jl);
+        ovl = new LinearLayout(this); ovl.setOrientation(LinearLayout.VERTICAL); ovl.setPadding((int) (4 * d), (int) (4 * d), 0, 0);
+        addBtn(ovl, "STOP", 0xE0B71C1C, new Runnable() { public void run() { stopAll("STOP"); } });
+        addBtn(ovl, "Zmenšit", 0xC0263340, new Runnable() { public void run() { setMax(false); } });
+        addBtn(ovl, "Vrstvy", 0xC0263340, new Runnable() { public void run() { layersDialog(); } });
+        addBtn(ovl, "Klepnutí", 0xC0263340, new Runnable() { public void run() { tapDialog(); } });
+        vFrame.addView(ovl, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT));
+        joy.setVisibility(View.GONE); ovl.setVisibility(View.GONE);
+        body.addView(vFrame, new LinearLayout.LayoutParams(0, -1, 1.6f));
         body.addView(map, new LinearLayout.LayoutParams(0, -1, 1f));
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         status = new TextView(this);
@@ -132,6 +167,54 @@ public class VisionActivity extends Activity {
         status.setPadding((int) (8 * d), (int) (2 * d), (int) (8 * d), (int) (3 * d));
         root.addView(status);
         setContentView(root);
+        if (urls.length > 0) api.setBase(urls[0]);
+    }
+
+    /** Obraz na celou obrazovku s rizenim robota (joystick, STOP, klepnuti = jet sem). */
+    private void setMax(boolean on) {
+        maxMode = on;
+        bar.setVisibility(on ? View.GONE : View.VISIBLE);
+        map.setVisibility(on ? View.GONE : View.VISIBLE);
+        status.setVisibility(on ? View.GONE : View.VISIBLE);
+        joy.setVisibility(on ? View.VISIBLE : View.GONE);
+        ovl.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (on && urls.length == 0) toast("Není připojen modul – joystick a jízda na bod nebudou mít komu posílat");
+        view.invalidate();
+    }
+
+    @Override
+    public void onBackPressed() { if (maxMode) setMax(false); else super.onBackPressed(); }
+
+    // ------------------------------------------------------------ rizeni robota
+
+    /** 10x za s: joystick ma vzdy prednost; jinak prikazy vlastni jizdy na bod (jen ze sveho snimku, jinak 0 = robot stoji). */
+    private final Runnable driveTick = new Runnable() { public void run() {
+        h.postDelayed(this, 100);
+        if (urls.length == 0) return;
+        if (joy.isActive()) {
+            if (go.active) go.stop("ruční řízení – jízda na bod zrušena");
+            if (modNavGoing) navStop();
+            api.drive(joy.getX1(), joy.getY1()); manualWas = true; return;
+        }
+        if (manualWas) { manualWas = false; api.drive(0, 0); return; }
+        if (go.active) {
+            float[] c = goCmd; boolean fresh = SystemClock.uptimeMillis() - goCmdAt < 450;       // bez cerstveho snimku nejet
+            api.drive(fresh ? c[0] : 0, fresh ? c[1] : 0); goWas = true;
+        } else if (goWas) { goWas = false; api.drive(0, 0); toast(go.state); }
+    } };
+
+    private void navStop() {
+        modNavGoing = false;
+        Map<String, String> q = new HashMap<String, String>(); q.put("stop", "1");
+        api.postTo(urls[0], "/api/nav", q);
+    }
+
+    private void stopAll(String why) {
+        go.stop(why);
+        if (urls.length > 0) { navStop(); api.drive(0, 0); h.postDelayed(new Runnable() { public void run() { api.drive(0, 0); } }, 250); }
+        goWas = false;
+        toast("Zastaveno");
     }
 
     private void addBtn(LinearLayout bar, String t, int col, final Runnable r) {
@@ -156,6 +239,10 @@ public class VisionActivity extends Activity {
         vision.vs.imuFuse = prefs.getBoolean("imu", true); faces = prefs.getBoolean("faces", false);
         vision.markerSizeM = prefs.getFloat("markerSize", 0.15f);
         vision.procWidth = prefs.getInt("procW", 320);
+        showLidar = prefs.getBoolean("lyLidar", true); showGps = prefs.getBoolean("lyGps", true);
+        lidarH = prefs.getFloat("lidarH", 0.20f); camFwd = prefs.getFloat("camFwd", 0f);
+        tapMode = prefs.getInt("tap", 2);                   // vychozi: klepnuti = jet sem
+        myPts = loadMyPts();
     }
 
     private void saveSettings() {
@@ -164,7 +251,8 @@ public class VisionActivity extends Activity {
                 .putFloat("yaw", (float) c.yawDeg).putFloat("roll", (float) c.rollDeg)
                 .putBoolean("odo", vision.odo).putBoolean("slam", vision.slam).putBoolean("scan3d", vision.scan3d).putBoolean("markers", vision.markers)
                 .putBoolean("motion", vision.motion).putBoolean("feat", vision.showFeatures).putBoolean("imu", vision.vs.imuFuse).putBoolean("faces", faces)
-                .putFloat("markerSize", (float) vision.markerSizeM).putInt("procW", vision.procWidth).commit();
+                .putFloat("markerSize", (float) vision.markerSizeM).putInt("procW", vision.procWidth)
+                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).commit();
     }
 
     private String sourceUrl() {
@@ -217,8 +305,9 @@ public class VisionActivity extends Activity {
 
     private void camDialog() {
         final CamModel c = vision.vs.cam;
-        final String[] lab = { "Zorný úhel vodorovně [°]", "Výška kamery nad zemí [m]", "Sklon dolů [°] (dron dolů = 90)", "Natočení vůči předku [° vpravo]", "Náklon [°]", "Velikost značky MAROS [m]", "Šířka zpracování [px] (240–640)" };
-        final double[] val = { c.hfovDeg, c.heightM, c.pitchDeg, c.yawDeg, c.rollDeg, vision.markerSizeM, vision.procWidth };
+        final String[] lab = { "Zorný úhel vodorovně [°]", "Výška kamery nad zemí [m]", "Sklon dolů [°] (dron dolů = 90)", "Natočení vůči předku [° vpravo]", "Náklon [°]", "Velikost značky MAROS [m]", "Šířka zpracování [px] (240–640)",
+                "Výška lidaru nad zemí [m]", "Kamera před středem lidaru [m] (za ním záporně)" };
+        final double[] val = { c.hfovDeg, c.heightM, c.pitchDeg, c.yawDeg, c.rollDeg, vision.markerSizeM, vision.procWidth, lidarH, camFwd };
         final LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
         final EditText[] ed = new EditText[lab.length];
         for (int i = 0; i < lab.length; i++) {
@@ -236,6 +325,7 @@ public class VisionActivity extends Activity {
                         synchronized (vision) {
                             c.hfovDeg = clamp(v[0], 20, 170); c.heightM = clamp(v[1], 0.03, 50); c.pitchDeg = clamp(v[2], -10, 90); c.yawDeg = v[3]; c.rollDeg = clamp(v[4], -45, 45);
                             c.update(); vision.markerSizeM = clamp(v[5], 0.02, 3); vision.procWidth = (int) clamp(v[6], 240, 640);
+                            lidarH = clamp(v[7], 0, 3); camFwd = clamp(v[8], -2, 2);
                         }
                         saveSettings(); toast("Uloženo. Pro novou mapu dej Reset.");
                     } catch (Exception e) { toast("Neplatné číslo"); }
@@ -246,18 +336,52 @@ public class VisionActivity extends Activity {
 
     private void tapDialog() {
         new AlertDialog.Builder(this).setTitle("Klepnutí do obrazu").setSingleChoiceItems(new String[] {
-                "Naučit barvu objektu (hledat ji v obraze)", "Sledovat objekt (klepnout na něj)", "Jet sem (podvozek, cíl na zemi → navigace modulu)" }, tapMode,
-                new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { tapMode = w; dl.dismiss();
-                    toast(w == 2 ? "Klepni na místo na zemi – modul tam pošle robota (potřebuje lidarový SLAM)" : "Klepni do obrazu na objekt"); } }).show();
+                "Naučit barvu objektu (hledat ji v obraze)", "Sledovat objekt (klepnout na něj)", "Jet sem (bod na zemi)", "Uložit GPS bod sem (bod na zemi)" }, tapMode,
+                new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { tapMode = w; dl.dismiss(); saveSettings();
+                    toast(w == 2 ? "Klepni na místo na zemi – robot tam dojede (podržení = sledovat objekt)" : w == 3 ? "Klepni na místo na zemi – uloží se jako GPS bod" : "Klepni do obrazu na objekt"); } }).show();
     }
+
+    private void layersDialog() {
+        final String[] it = { "Body lidaru v obraze (barva = vzdálenost)", "GPS body v obraze (trasa, uzly GNSS, moje body)", "Body obrazu a jejich pohyb", "Smazat moje GPS body" };
+        final boolean[] on = { showLidar, showGps, vision.showFeatures, false };
+        new AlertDialog.Builder(this).setTitle("Vrstvy v obraze").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
+            public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
+        }).setPositiveButton("Použít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            showLidar = on[0]; showGps = on[1]; synchronized (vision) { vision.showFeatures = on[2]; }
+            if (on[3]) { myPts = new ArrayList<GeoAr.Pt>(); saveMyPts(); }
+            saveSettings(); view.invalidate();
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private List<GeoAr.Pt> loadMyPts() {
+        List<GeoAr.Pt> l = new ArrayList<GeoAr.Pt>();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("myPts", "[]"));
+            for (int i = 0; i < a.length(); i++) { JSONObject o = a.getJSONObject(i); l.add(new GeoAr.Pt(o.optString("name"), o.getDouble("lat"), o.getDouble("lon"), Double.NaN, 0xFFFF80AB, 2)); }
+        } catch (Exception ignored) { }
+        return l;
+    }
+
+    private void saveMyPts() {
+        JSONArray a = new JSONArray();
+        try { for (GeoAr.Pt p : myPts) a.put(new JSONObject().put("name", p.name).put("lat", p.lat).put("lon", p.lon)); } catch (Exception ignored) { }
+        prefs.edit().putString("myPts", a.toString()).commit();
+    }
+
+    /** Kurz robota pro GPS vrstvu: kompas podvozku / modulu, jinak smer pohybu z GPS. */
+    private Double absHeading() { Double a = imuHdg; return a != null ? a : gpsBearing; }
 
     // ------------------------------------------------------------ zivot a vlakna
 
     @Override
-    protected void onResume() { super.onResume(); start(); h.post(poll); }
+    protected void onResume() { super.onResume(); start(); h.post(poll); h.post(driveTick); h.post(lidarPoll); }
 
     @Override
-    protected void onPause() { h.removeCallbacks(poll); stop(); super.onPause(); }
+    protected void onPause() {
+        h.removeCallbacks(poll); h.removeCallbacks(driveTick); h.removeCallbacks(lidarPoll);
+        if (go.active || modNavGoing || manualWas) stopAll("panel opuštěn");
+        stop(); super.onPause();
+    }
 
     private void restart() { stop(); start(); }
 
@@ -338,6 +462,13 @@ public class VisionActivity extends Activity {
                     CamModel cm = vision.vs.cam; cm.heightM = cm.heightM * 0.7 + lh * 0.3; cm.update();
                 }
                 vision.process(im, at, vision.vs.imuFuse ? imuHdg : null, extra);
+                if (go.active) synchronized (vision) {                 // jizda na bod: poloha z odometrie, cil zpresnuje sledovac
+                    Detect.Template tp = vision.tpl; double[] meas = null;
+                    if (vision.track && tp != null && !tp.lost) meas = vision.vs.cam.ground(tp.x, tp.y, 15);
+                    boolean pok = vision.odo && vision.vs.frames > 2 && vision.vs.lostFrames <= 2;
+                    goCmd = go.update(at, pok, vision.vs.e, vision.vs.n, vision.vs.hdg, meas);
+                    goCmdAt = SystemClock.uptimeMillis();
+                }
                 final Bitmap old = shown;
                 shown = bm; shownW = im.w; shownH = im.h;
                 h.post(redraw);
@@ -399,6 +530,7 @@ public class VisionActivity extends Activity {
                 liveHeight = hgt;
             } });
         }
+        if (showGps) pollGps(url);
         if (slamBusy) return;
         slamBusy = true;
         api.getFrom(url, "/api/slam", 1500, new RemoteApi.Result() { public void done(JSONObject o, String err) {     // lidarovy SLAM modulu: poloha + navigace
@@ -406,10 +538,88 @@ public class VisionActivity extends Activity {
             if (o == null) return;
             JSONObject pose = o.optJSONObject("pose");
             modPose = pose != null && o.optBoolean("running", false) ? new double[] { pose.optDouble("x"), pose.optDouble("y"), pose.optDouble("th") } : null;
+            modLocalized = o.optBoolean("localized", true) && o.optInt("lost", 0) < 5;
             JSONObject nav = o.optJSONObject("nav");
-            if (nav != null) parseNav(nav);
+            if (nav != null) {
+                parseNav(nav);
+                navState = nav.optString("state", "");
+                if (modNavGoing && "idle".equals(nav.optString("mode", ""))) modNavGoing = false;
+            }
         } });
     } };
+
+    /** Body lidaru do obrazu (5x za s, jen kdyz je vrstva zapnuta). */
+    private final Runnable lidarPoll = new Runnable() { public void run() {
+        h.postDelayed(this, 200);
+        if (!showLidar || urls.length == 0 || lidarBusy) return;
+        lidarBusy = true;
+        api.getFrom(urls[0], "/api/lidar", 900, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            lidarBusy = false;
+            JSONArray r = o == null ? null : o.optJSONArray("r");
+            if (r == null || r.length() < 360) return;
+            int[] m = new int[360];
+            for (int i = 0; i < 360; i++) m[i] = r.optInt(i, 0);
+            lidarMm = m; lidarAt = SystemClock.uptimeMillis();
+            if (maxMode || !vision.odo) view.invalidate();
+        } });
+    } };
+
+    /** GPS: poloha robota (RTK uzel na robotu, jinak GPS telefonu modulu), uzly GNSS a body trasy. */
+    private void pollGps(String url) {
+        long now = SystemClock.uptimeMillis();
+        if (!gpsBusy && now - gpsT > 1000) {
+            gpsBusy = true; gpsT = now;
+            api.getFrom(url, "/api/gnss", 1200, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                gpsBusy = false;
+                JSONObject g = o == null ? null : o.optJSONObject("gps");
+                if (g == null || !g.has("lat")) return;
+                if (!robotGeoSrc.startsWith("RTK") || SystemClock.uptimeMillis() - nodesT > 5000) {
+                    robotGeo = new double[] { g.optDouble("lat"), g.optDouble("lon"), g.optDouble("altMsl", g.optDouble("alt", Double.NaN)), g.optDouble("acc", 99) };
+                    robotGeoSrc = "GPS modulu ±" + Math.round(g.optDouble("acc", 99)) + " m";
+                }
+                gpsBearing = g.has("bearing") && g.optDouble("kmh", 0) > 1.5 ? g.optDouble("bearing") : null;
+            } });
+        }
+        if (!nodesBusy && now - nodesT > 2000) {
+            nodesBusy = true;
+            api.getFrom(url, "/api/gnss/nodes", 1500, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                nodesBusy = false;
+                JSONArray rx = o == null ? null : o.optJSONArray("rx");
+                if (rx == null) return;
+                nodesT = SystemClock.uptimeMillis();
+                List<GeoAr.Pt> l = new ArrayList<GeoAr.Pt>();
+                for (int i = 0; i < rx.length(); i++) {
+                    JSONObject e = rx.optJSONObject(i); JSONObject t = e == null ? null : e.optJSONObject("tlm");
+                    if (t == null || !t.has("lat") || !e.optBoolean("fresh")) continue;
+                    String dev = e.optString("dev", e.optString("node", "uzel")); int q = t.optInt("q", 0);
+                    String dl = dev.toLowerCase(Locale.US);
+                    if ((dl.contains("lidar") || dl.contains("bridge") || dl.contains("robot") || dl.contains("chassis")) && (q == 4 || q == 5)) {
+                        robotGeo = new double[] { t.optDouble("lat"), t.optDouble("lon"), t.optDouble("alt", Double.NaN), q == 4 ? 0.03 : 0.3 };
+                        robotGeoSrc = (q == 4 ? "RTK FIX" : "RTK FLOAT") + " (" + dev + ")";
+                        continue;                                  // uzel na robotu = poloha robota, ne bod
+                    }
+                    String lab = (dl.contains("base") ? "Základna RTK" : dl.contains("drone") || dl.contains("dron") ? "Dron" : dev) + (q == 4 ? " · FIX" : q == 5 ? " · FLOAT" : "");
+                    l.add(new GeoAr.Pt(lab, t.optDouble("lat"), t.optDouble("lon"), t.optDouble("alt", Double.NaN), 0xFF26C6DA, 1));
+                }
+                nodePts = l;
+            } });
+        }
+        if (!routeBusy && now - routeT > 15000) {
+            routeBusy = true; routeT = now;
+            api.getFrom(url, "/api/route", 2000, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                routeBusy = false;
+                JSONObject r = o == null ? null : o.optJSONObject("route");
+                JSONArray w = r == null ? null : r.optJSONArray("wps");
+                List<GeoAr.Pt> l = new ArrayList<GeoAr.Pt>();
+                for (int i = 0; w != null && i < w.length(); i++) {
+                    JSONObject p = w.optJSONObject(i); if (p == null) continue;
+                    String nm = p.optString("name", ""); 
+                    l.add(new GeoAr.Pt((i + 1) + (nm.length() > 0 ? " " + nm : ""), p.optDouble("lat"), p.optDouble("lon"), Double.NaN, 0xFFFFB74D, 0));
+                }
+                routePts = l;
+            } });
+        }
+    }
 
     private void parseNav(JSONObject nav) {
         List<double[]> r = new ArrayList<double[]>(), p = new ArrayList<double[]>();
@@ -556,6 +766,10 @@ public class VisionActivity extends Activity {
             if (modGoal != null) marker(c, cam, modGoal[0], modGoal[1], ap, 0xFF66BB6A, "cíl");
             if (mine.size() > 1) groundPath(c, cam, mine, me, 0xAAFFEE58, 2.5f);
             for (int i = 0; i < modRoute.size(); i++) marker(c, cam, modRoute.get(i)[0], modRoute.get(i)[1], ap, 0xFF42A5F5, String.valueOf(i + 1));
+            if (showLidar) drawLidar(c, cam);
+            if (showGps) drawGps(c, cam);
+            // cil vlastni jizdy na bod
+            if (go.active) { marker(c, cam, go.te, go.tn, me, 0xFFFF4081, String.format(Locale.US, "cíl %.1f m", go.dist)); }
             // body obrazu a jejich pohyb
             if (vision.showFeatures && kps != null) {
                 p.setStyle(Paint.Style.FILL);
@@ -585,7 +799,84 @@ public class VisionActivity extends Activity {
                 t.setColor(o.color);
                 c.drawText(o.text() + (o.kind.equals("marker") ? "" : " #" + o.id), ox + o.x0 * sc, oy + o.y0 * sc - 4 * d, t);
             }
+            // stav rizeni (v rezimu Max neni stavovy radek)
+            String st = go.active || go.state.length() > 0 && SystemClock.uptimeMillis() - goCmdAt < 4000 ? go.state : modNavGoing ? "navigace modulu: " + navState : "";
+            if (maxMode) {
+                String s2 = vision.status();
+                if (st.length() > 0) s2 = st + " · " + s2;
+                t.setTextSize(12 * d); t.setColor(0xFFE0F2F1); t.setShadowLayer(3 * d, 0, 0, Color.BLACK); t.setTypeface(Typeface.DEFAULT);
+                c.drawText(s2, 96 * d, 18 * d, t);
+                if (tapMode == 2) c.drawText("klepni na zem = jeď sem · podrž = sleduj", 96 * d, 36 * d, t);
+            } else if (st.length() > 0) {
+                t.setTextSize(13 * d); t.setColor(0xFFFF80AB); t.setShadowLayer(3 * d, 0, 0, Color.BLACK); c.drawText(st, 8 * d, H - 10 * d, t);
+            }
             t.setShadowLayer(0, 0, 0, 0);
+        }
+
+        /** Body posledniho skenu lidaru promitnute do obrazu: barva podle vzdalenosti, blizke prekazky se svislou carou k zemi. */
+        void drawLidar(Canvas c, CamModel cam) {
+            int[] m = lidarMm;
+            if (m == null || SystemClock.uptimeMillis() - lidarAt > 2000) return;
+            p.setStyle(Paint.Style.FILL);
+            double Dl = cam.heightM - lidarH;
+            float minX = ox, maxX = ox + cam.w * sc, minY = oy, maxY = oy + cam.h * sc;
+            for (int i = 0; i < 360; i++) {
+                int mm = m[i]; if (mm <= 0) continue;
+                double r = mm / 1000.0, a = Math.toRadians(i), F = r * Math.cos(a) - camFwd, R = r * Math.sin(a);
+                double[] q = cam.projectBody(F, R, Dl);
+                if (q == null) continue;
+                float x = ox + (float) q[0] * sc, y = oy + (float) q[1] * sc;
+                if (x < minX || x > maxX || y < minY || y > maxY) continue;
+                int col = r < 0.5 ? 0xFFFF1744 : r < 1.0 ? 0xFFFF9100 : r < 2.0 ? 0xFFFFEA00 : r < 4.0 ? 0xFF76FF03 : 0xFF00B0FF;
+                p.setColor(col);
+                if (r < 1.5) {                                         // blizko: cara k zemi (prekazka je videt jako "plot")
+                    double[] g = cam.projectBody(F, R, cam.heightM);
+                    if (g != null) { p.setStrokeWidth(1.5f * d); p.setAlpha(140); c.drawLine(x, y, ox + (float) g[0] * sc, oy + (float) g[1] * sc, p); p.setAlpha(255); }
+                }
+                c.drawCircle(x, y, (r < 1 ? 3.2f : 2.4f) * d, p);
+            }
+            // nejblizsi prekazka vpredu (+-30 st)
+            int best = 0; int bi = -1;
+            for (int i = -30; i <= 30; i++) { int v = m[(i + 360) % 360]; if (v > 0 && (bi < 0 || v < best)) { best = v; bi = i; } }
+            if (bi >= 0) { t.setTextSize(12 * d); t.setColor(best < 500 ? 0xFFFF1744 : 0xFFE0E0E0); t.setShadowLayer(3 * d, 0, 0, Color.BLACK);
+                c.drawText(String.format(Locale.US, "lidar: vpředu %.2f m", best / 1000.0), maxX - 150 * d, maxY - 8 * d, t); }
+        }
+
+        /** GPS body: v zornem poli spendlik se jmenem a vzdalenosti, mimo nej sipka u okraje; trasa jako cara po zemi. */
+        void drawGps(Canvas c, CamModel cam) {
+            double[] rg = robotGeo; Double hd = absHeading();
+            t.setTextSize(11.5f * d); t.setShadowLayer(3 * d, 0, 0, Color.BLACK); t.setTypeface(Typeface.DEFAULT_BOLD);
+            if (rg == null) return;
+            if (hd == null) { t.setColor(0xFFFFB74D); c.drawText("GPS body: chybí kurz robota (kompas)", ox + 8 * d, oy + cam.h * sc - 26 * d, t); return; }
+            List<GeoAr.Pt> all = new ArrayList<GeoAr.Pt>(routePts); all.addAll(nodePts); all.addAll(myPts);
+            // trasa po zemi (body v ENU vuci robotu)
+            List<GeoAr.Pt> rp = routePts;
+            if (rp.size() > 1) {
+                List<double[]> en = new ArrayList<double[]>();
+                for (GeoAr.Pt q : rp) en.add(GeoAr.enu(rg[0], rg[1], q.lat, q.lon));
+                groundPath(c, cam, en, new double[] { 0, 0, hd }, 0xAAFFB74D, 3);
+            }
+            float W = cam.w * sc, Hh = cam.h * sc; int edgeL = 0, edgeR = 0;
+            for (GeoAr.Pt q : all) {
+                double[] pl = GeoAr.place(cam, rg[0], rg[1], rg[2], hd, q);
+                String lab = q.name + " · " + GeoAr.distText(pl[2]);
+                p.setColor(q.color); t.setColor(q.color);
+                if (pl[4] == 1) {
+                    float x = ox + (float) pl[0] * sc, y = oy + (float) pl[1] * sc, top = y - 30 * d;
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); c.drawLine(x, y, x, top, p);
+                    p.setStyle(Paint.Style.FILL); c.drawCircle(x, top, 5 * d, p); c.drawCircle(x, y, 2.5f * d, p);
+                    c.drawText(lab, x + 7 * d, top + 4 * d, t);
+                } else {                                                 // mimo zorne pole: sipka u okraje (vlevo / vpravo)
+                    boolean right = pl[3] > 0;
+                    int k = right ? edgeR++ : edgeL++;
+                    float y = oy + Hh * 0.35f + k * 16 * d;
+                    String arrow = right ? lab + String.format(Locale.US, " %+.0f° ▶", pl[3]) : String.format(Locale.US, "◀ %+.0f° ", pl[3]) + lab;
+                    float tw = t.measureText(arrow);
+                    c.drawText(arrow, right ? ox + W - tw - 6 * d : ox + 6 * d, y, t);
+                }
+            }
+            t.setTypeface(Typeface.DEFAULT); t.setColor(0xFF80CBC4);
+            c.drawText(String.format(Locale.US, "GPS: %s · kurz %03.0f°%s", robotGeoSrc, hd, imuHdg != null ? " (kompas)" : " (pohyb)"), ox + 8 * d, oy + Hh - 10 * d, t);
         }
 
         float dx0, dy0; long t0;
@@ -599,26 +890,73 @@ public class VisionActivity extends Activity {
             int mode = SystemClock.uptimeMillis() - t0 > 600 ? 1 : tapMode;          // podrzeni = sledovat
             if (mode == 0) { vision.learnColor((int) q.x, (int) q.y); toast("Barva naučena – hledám ji v obraze (Algoritmy… ji vypnou)"); }
             else if (mode == 1) { vision.startTrack((int) q.x, (int) q.y); toast("Sleduji vybraný objekt"); }
+            else if (mode == 3) gpsPointHere(q.x, q.y);
             else goHere(q.x, q.y);
             return true;
         }
     }
 
-    /** Cil na zemi pod klepnutim -> souradnice SLAM modulu -> /api/nav goto. */
-    private void goHere(float u, float v) {
-        double[] g; CamModel cam = vision.vs.cam;
-        synchronized (vision) { g = cam.ground(u, v, 15); }
-        if (g == null) { toast("Klepni na zem (pod horizont, do 15 m)"); return; }
-        final double[] mp = modPose;
-        if (mp == null || urls.length == 0) { toast("Modul nehlásí polohu SLAM – jet sem jde jen s lidarovým SLAM v modulu"); return; }
-        double hdg = Math.toRadians(mp[2]), s = Math.sin(hdg), co = Math.cos(hdg);
-        final double x = mp[0] + g[0] * s - g[1] * co, y = mp[1] + g[0] * co + g[1] * s;
-        new AlertDialog.Builder(this).setTitle("Jet sem?").setMessage(String.format(Locale.US, "Cíl %.1f m před robotem, %.1f m %s.\nSLAM: %.2f, %.2f m. Navigace modulu objede překážky z mapy.", g[0], Math.abs(g[1]), g[1] >= 0 ? "vlevo" : "vpravo", x, y))
-                .setPositiveButton("Jet", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
-                    Map<String, String> q = new HashMap<String, String>();
-                    q.put("goto", String.format(Locale.US, "%.2f,%.2f", x, y));
-                    api.postTo(urls[0], "/api/nav", q);
-                    toast("Cíl odeslán navigaci modulu");
+    /**
+     * Jet na bod na zemi pod klepnutim. S lidarovym SLAM modulu (bezi a zna polohu) jede navigace modulu (objede prekazky z mapy),
+     * jinak vlastni vizualni jizda: odometrie kamery + sledovani klepnuteho mista (zpresnuje cil). Prvni jizda se potvrzuje.
+     */
+    private void goHere(final float u, final float v) {
+        if (urls.length == 0) { toast("Není připojen modul – není komu poslat jízdu"); return; }
+        double[] g; synchronized (vision) { g = vision.vs.cam.ground(u, v, 15); }
+        if (g == null) { toast("Klepni na zem pod horizontem (do 15 m) – nad horizontem cíl na zemi určit nejde"); return; }
+        final double F = g[0], L = g[1];
+        final boolean nav = modPose != null && modLocalized;
+        if (armed) { startGo(F, L, u, v, nav); return; }
+        new AlertDialog.Builder(this).setTitle("Jízda na bod v obraze")
+                .setMessage(String.format(Locale.US, "Cíl %.1f m před robotem, %.1f m %s.\n\n%s\n\nZastaví joystick, STOP nebo Zpět. Další klepnutí už se nepotvrzují.",
+                        F, Math.abs(L), L >= 0 ? "vlevo" : "vpravo",
+                        nav ? "Pojede navigace modulu podle lidarového SLAM (objede překážky z mapy)."
+                            : "Lidarový SLAM modulu neběží – pojedu sám podle kamery (odometrie + sledování místa), max. 12 m, pomalu. Překážky nehlídám, dívej se."))
+                .setPositiveButton("Jet", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { armed = true; startGo(F, L, u, v, nav); } })
+                .setNegativeButton("Zrušit", null).show();
+    }
+
+    private void startGo(double F, double L, float u, float v, boolean nav) {
+        if (nav) {
+            double[] mp = modPose;
+            double hdg = Math.toRadians(mp[2]), s = Math.sin(hdg), co = Math.cos(hdg);
+            double x = mp[0] + F * s - L * co, y = mp[1] + F * co + L * s;
+            go.stop("");
+            Map<String, String> q = new HashMap<String, String>();
+            q.put("goto", String.format(Locale.US, "%.2f,%.2f", x, y));
+            modNavGoing = true;
+            api.post("/api/nav", q, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+                JSONObject nv = o != null ? o.optJSONObject("nav") : null;
+                if (err != null) { modNavGoing = false; toast("Navigace modulu: " + err); }
+                else toast("Navigace modulu: " + (nv != null ? nv.optString("state") : "cíl odeslán"));
+            } });
+            return;
+        }
+        if (modNavGoing) navStop();
+        synchronized (vision) {
+            if (!vision.odo) { vision.odo = true; vision.vs.reset(); }        // jizda potrebuje odometrii
+            vision.startTrack((int) u, (int) v);
+            go.start(F, L, vision.vs.e, vision.vs.n, vision.vs.hdg, SystemClock.uptimeMillis());
+        }
+        goCmd = new float[] { 0, 0 }; goCmdAt = 0;
+        toast(String.format(Locale.US, "Jedu na bod %.1f m (kamera)", Math.hypot(F, L)));
+    }
+
+    /** Ulozit GPS bod na zemi pod klepnutim (poloha robota z GPS/RTK + kurz z kompasu). */
+    private void gpsPointHere(float u, float v) {
+        double[] g; synchronized (vision) { g = vision.vs.cam.ground(u, v, 30); }
+        final double[] rg = robotGeo; Double hd = absHeading();
+        if (g == null) { toast("Klepni na zem pod horizontem"); return; }
+        if (rg == null || hd == null) { toast(rg == null ? "Modul nehlásí polohu GPS" : "Chybí kurz robota (kompas podvozku nebo modulu)"); return; }
+        double h0 = Math.toRadians(hd), s = Math.sin(h0), c = Math.cos(h0);
+        double E = g[0] * s - g[1] * c, N = g[0] * c + g[1] * s;
+        final double[] ll = GeoAr.offset(rg[0], rg[1], E, N);
+        final EditText e = new EditText(this); e.setText("Bod " + (myPts.size() + 1));
+        new AlertDialog.Builder(this).setTitle(String.format(Locale.US, "GPS bod %.7f, %.7f", ll[0], ll[1])).setView(e)
+                .setMessage(String.format(Locale.US, "%.1f m od robota · poloha robota: %s", Math.hypot(E, N), robotGeoSrc))
+                .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                    List<GeoAr.Pt> l = new ArrayList<GeoAr.Pt>(myPts); l.add(new GeoAr.Pt(e.getText().toString().trim(), ll[0], ll[1], Double.NaN, 0xFFFF80AB, 2));
+                    myPts = l; saveMyPts(); view.invalidate();
                 } }).setNegativeButton("Zrušit", null).show();
     }
 
