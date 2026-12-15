@@ -25,6 +25,8 @@ public final class NavSeg {
     public int state = IDLE;
     public String info = "";
     public int lastId = -1, blocks, moves;
+    /** Zablokovani (naraz): zapsat prekazku pred robotem do planu (volitelne). */
+    public Runnable onBlock;
     public double lastA, lastD, lastV, alignTarget = Double.NaN;
     private long lastSent, blockedUntil, relocSince;
 
@@ -44,7 +46,9 @@ public final class NavSeg {
     public boolean tick(long now, double h, double e, double spd, double dStop, boolean poseOk, double[] mv, Out out) {
         boolean busy = mv != null && (int) mv[2] == lastId && mv[0] != 0;
         if (mv != null && (int) mv[2] == lastId && mv[0] == 0 && (int) mv[1] == 3 && state != BLOCKED && state != IDLE) {
-            state = BLOCKED; blockedUntil = now + 3500; blocks++;
+            state = BLOCKED; blockedUntil = now + 1800; blocks++;
+            if (onBlock != null) onBlock.run();
+            lastId = out.move(0, -200, 150);                                   // couvnout 20 cm, pak nova trasa
         }
         if (state == BLOCKED) {
             if (now < blockedUntil) { info = "kolo zablokované – motory odpočívají, pak zkusím znovu"; return true; }
@@ -66,6 +70,10 @@ public final class NavSeg {
             if (redo) { send(out, now, e, 0, 0); state = ALIGN; alignTarget = h + e; }
             info = String.format(java.util.Locale.US, "natáčím se o %.0f°", e);
             return true;
+        }
+        if (spd < -0.005) {                                                 // couvani (zotaveni navigace)
+            if (state != DRIVE || now - lastSent >= resendMs) { send(out, now, 0, -150, -spd * 1000); state = DRIVE; }
+            info = "couvám"; return true;
         }
         if (spd <= 0.005) { if (state == DRIVE && busy) out.abort(); state = IDLE; info = "stojím"; return true; }
         double d = Double.isNaN(dStop) ? capM : Math.max(0.0, Math.min(capM, dStop));

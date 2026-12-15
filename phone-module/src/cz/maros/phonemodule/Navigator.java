@@ -178,6 +178,7 @@ public class Navigator extends Thread {
         core.stop(why);
         core.success = false;
         if (segUsed) { svc.udp.moveAbort(); segUsed = false; seg.reset(); }
+        if (pathUsed) { svc.udp.pathAbort(); pathUsed = false; npath.reset(); }
         if (was || driving) { svc.udp.drive(0, 0); driving = false; }
     }
     /** Rucni rizeni ma vzdy prednost. */
@@ -190,6 +191,17 @@ public class Navigator extends Thread {
     /** Jizda po usecich (pohyb na pozici v podvozku): vychozi, kdyz ho podvozek umi (stav "mv"). */
     public volatile boolean segMode = true;
     final NavSeg seg = new NavSeg();
+    final NavPath npath = new NavPath();
+    private volatile boolean pathUsed;
+    private final NavPath.Field field = new NavPath.Field() {
+        public double clearance(double x, double y) { return core.clearanceAt(x, y); }
+        public boolean unknown(double x, double y) { return core.unknownAt(x, y); }
+    };
+    private final NavPath.Out pathOut = new NavPath.Out() {
+        public int path(double h0, double[] b, int n) { return svc.udp.path(h0, b, n); }
+        public void abort() { svc.udp.pathAbort(); }
+        public int back(double mm) { svc.udp.pathAbort(); return svc.udp.move(0, mm, 150, false); }
+    };
     private volatile boolean segUsed, lastPoseOk = true;
     private final NavSeg.Out segOut = new NavSeg.Out() {
         public int move(double a, double d, double v) { return svc.udp.move(a, d, v, false); }
@@ -340,6 +352,7 @@ public class Navigator extends Thread {
         if (core.mode == NavCore.IDLE) {
             // navigace skoncila sama: pri uspechu podvozek dojede posledni usek presne do cile, jinak pohyb hned zrusit
             if (segUsed) { if (!core.success) svc.udp.moveAbort(); segUsed = false; seg.reset(); }
+            if (pathUsed) { if (!core.success) svc.udp.pathAbort(); pathUsed = false; npath.reset(); }   // pri uspechu dojede draha presne do cile
             return;
         }
         svc.sensors.touch();
@@ -366,6 +379,23 @@ public class Navigator extends Thread {
         if (lidarDown) return;
         // podvozek s IMU: posilat chteny kurz a vykon, smer drzi podvozek sam v motorove smycce (jako v rucnim rezimu) - zadne kliceni
         double chH = chassisMode ? svc.udp.chassisHeading() : Double.NaN;
+        // draha jako CNC: nejkratsi s rezervou, oblouky, body s vyhledem -> interpolator podvozku (uzka mista a zotaveni po usecich)
+        final double[] ips = segMode && !Double.isNaN(chH) ? svc.udp.interpState() : null;
+        if (ips != null && core.mode != NavCore.IDLE && core.narrow == 0 && !core.recovering()) {
+            if (segUsed) { svc.udp.moveAbort(); segUsed = false; seg.reset(); }
+            double base = !Double.isNaN(p[11]) ? p[11] : chH, ref = !Double.isNaN(p[11]) ? p[2] : fp[2];
+            double dTh = NavSeg.angDiff(chH, base);                       // otoceni od okamziku skenu
+            final double bx = fp[0], by = fp[1], bth = ref + dTh;
+            final long tnow = now;
+            npath.tick(now, fp[0], fp[1], ref, dTh, core.path, field, core.radius, 0, core.mode == NavCore.EXPLORE, true, lastPoseOk, core.holding(), ips, pathOut,
+                    new Runnable() { public void run() { double t = Math.toRadians(bth), d = core.radius + 0.06; core.addBump(bx + d * Math.sin(t), by + d * Math.cos(t), tnow); } });
+            core.cmdX = 0; core.cmdY = (float) cl(core.spdDes / Math.max(0.1, core.vCal), -1, 1); core.cmdV = core.spdDes; core.wMeas = Double.NaN;
+            driving = npath.state == NavPath.STREAM || npath.state == NavPath.BACKOFF; chassisUsed = true; pathUsed = true;
+            return;
+        }
+        if (pathUsed) { svc.udp.pathAbort(); pathUsed = false; npath.reset(); }
+        if (seg.onBlock == null) seg.onBlock = new Runnable() { public void run() {
+            double[] pp = svc.slam.pose(); double t = Math.toRadians(pp[2]), d = core.radius + 0.06; core.addBump(pp[0] + d * Math.sin(t), pp[1] + d * Math.cos(t), SystemClock.uptimeMillis()); } };
         // jizda po usecich: podvozek dostane "otoc o uhel / ujed vzdalenost" a dojede sam (presny dojezd, vypnuti v cili)
         double[] mvs = segMode && !Double.isNaN(chH) ? svc.udp.moveState() : null;
         if (mvs != null && core.mode != NavCore.IDLE) {
@@ -453,7 +483,13 @@ public class Navigator extends Thread {
                     .put("sup", core.supervised).put("sideTol", core.sideTol).put("narrowTol", core.narrowTol).put("narrowSpeed", core.narrowSpeed)
                     .put("chassisHdg", chassisMode).put("seg", segMode).put("vacW", vacW).put("mowW", mowW).put("overlap", overlap).put("vacSpeed", vacSpeed).put("mowSpeed", mowSpeed));
             o.put("pidOn", core.usePid && !Double.isNaN(core.wMeas));
-            o.put("steer", segUsed ? "segments" : chassisUsed ? "chassis" : "phone");
+            o.put("steer", pathUsed ? "path" : segUsed ? "segments" : chassisUsed ? "chassis" : "phone");
+            if (pathUsed) {
+                JSONArray pl = new JSONArray(); for (double[] q : npath.poly) pl.put(new JSONArray().put(r2(q[0])).put(r2(q[1])));
+                if (pl.length() > 1) o.put("path", pl);                          // mapy kresli drahu, kterou robot opravdu jede (zkracena)
+                o.put("drive", new JSONObject().put("state", NavPath.NAMES[npath.state]).put("info", npath.info).put("blocks", npath.nb).put("arcs", npath.arcs)
+                        .put("viewpoints", npath.viewpoints).put("bumps", npath.bumps).put("sends", npath.sends));
+            }
             if (segUsed) o.put("seg", new JSONObject().put("state", NavSeg.NAMES[seg.state]).put("info", seg.info).put("a", Math.round(seg.lastA * 10) / 10.0)
                     .put("dMm", Math.round(seg.lastD)).put("v", Math.round(seg.lastV)).put("moves", seg.moves).put("blocks", seg.blocks));                 // kdo drzi smer: IMU podvozku / telefon (PID s gyrem)
             if (!Double.isNaN(core.hdgDes)) o.put("hdgDes", Math.round(core.hdgDes));

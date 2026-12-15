@@ -194,6 +194,31 @@ public class UdpLink implements Runnable {
         sendControl(j); sendControl(j);                          // 2x kvuli UDP; podvozek povel se stejnym id prevezme jen jednou
         return id;
     }
+    private int pathSeq = 1;
+    /** Draha pro interpolator podvozku: h0 = pocatecni kurz vuci aktualnimu [deg], bloky {delka mm, otoceni deg, rychlost} x n. Vraci id. */
+    public int path(double h0, double[] b, int n) {
+        int id = pathSeq = pathSeq % 60000 + 1;
+        StringBuilder sb = new StringBuilder(64 + n * 24);
+        sb.append("{\"src\":\"maros-phone\",\"cmd\":\"path\",\"id\":").append(id).append(",\"h\":").append(String.format(java.util.Locale.US, "%.2f", h0)).append(",\"b\":[");
+        for (int i = 0; i < n * 3; i++) { if (i > 0) sb.append(','); sb.append(String.format(java.util.Locale.US, i % 3 == 1 ? "%.2f" : "%.1f", b[i])); }
+        String j = sb.append("]}").toString();
+        sendControl(j); sendControl(j);                          // 2x kvuli UDP; podvozek stejne id prevezme jednou
+        return id;
+    }
+    public void pathAbort() { for (int i = 0; i < 3; i++) sendControl("{\"src\":\"maros-phone\",\"cmd\":\"path\",\"abort\":1}"); }
+    /** Stav interpolatoru {bezi, vysledek, id, blok, bloku, ujeto mm, chyba vpred, chyba vpravo, chyba kurzu, v, ceka} nebo null. */
+    public double[] interpState() {
+        String m = chassisJson;
+        if (m == null || SystemClock.uptimeMillis() - chassisAt > 800) return null;
+        int i = m.indexOf("\"ip\":["); if (i < 0) return null;
+        int e = m.indexOf(']', i); if (e < 0) return null;
+        String[] p = m.substring(i + 6, e).split(",");
+        if (p.length < 11) return null;
+        double[] r = new double[11];
+        try { for (int k = 0; k < 11; k++) r[k] = Double.parseDouble(p[k].trim()); } catch (Exception ex) { return null; }
+        r[8] /= 10;
+        return r;
+    }
     public void moveAbort() { for (int i = 0; i < 3; i++) sendControl("{\"src\":\"maros-phone\",\"cmd\":\"move\",\"abort\":1}"); }
 
     /** Stav pohybu na pozici z podvozku: {stav 0 stoji/1 otaci/2 jede, vysledek 0..5, id, uhel cil, uhel hotovo, draha cil, draha hotovo, v, w} nebo null. */

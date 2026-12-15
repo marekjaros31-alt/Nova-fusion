@@ -228,7 +228,7 @@ public class ChassisCalActivity extends Activity {
     private boolean geoLoaded;
     private void update(JSONObject o) {
         JSONArray dc = o.optJSONArray("dcfg"), mv = o.optJSONArray("mv");
-        if (dc == null || mv == null) { live.setText("Firmware podvozku je starší – nahraj 24.11.217-MOVE (pohyb na pozici)"); return; }
+        if (dc == null || mv == null) { live.setText("Firmware podvozku je starší – nahraj 24.11.218-CNC (pohyb na pozici)"); return; }
         if (!geoLoaded && dc.length() >= 17) {
             geoLoaded = true;
             trackCur = dc.optInt(5, 255); ppmCur = dc.optInt(15) / 10.0; ppmNom = dc.optInt(16) / 10.0;

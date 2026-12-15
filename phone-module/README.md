@@ -1255,6 +1255,13 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.80.0
+- **Dráha jako CNC (NavPath):** z plánu navigace nejkratší dráha s rezervou od překážek (zkracování přímo k nejvzdálenějšímu bodu s odstupem), rohy zaoblené největším obloukem, který místo dovolí, ostré rohy otočkou na místě. Do podvozku jde fronta bloků (přímka / oblouk / otočka / výdrž) a každých 0,4 s se obnoví z polohy SLAM.
+- **Body s výhledem:** roh, za kterým je neznámo (průzkum, nová část mapy) – robot zastaví v rohu, vydrží (ostré skeny, napojení mapy, oprava polohy), pak se otočí a pokračuje.
+- **Náraz / zablokování:** couvnout 20 cm, místo nárazu do plánu jako překážka (2 min), nová trasa. Pohyblivé překážky: živé body LiDARu v plánu, čekání a objetí.
+- Rychlost naplno (omezí jen podvozek: zrychlení, oblouky, dojezd). Úzká místa a zotavení dál po úsecích.
+- Simulace: bludiště 7 chodeb 0,8 m bez dotyku (průměr 0,31 m/s), na bod 14,6 s (po úsecích 85,8 s), pohyblivá a skrytá překážka zvládnuté.
+
 ## 1.79.0
 - **Kalibrace geometrie podvozku po krocích** (Podvozek → Kalibrace…): 1) rozteč kol, pulzy na metr, zkušební vzdálenost → zkušební jízda vpřed / vzad podle enkodérů → zápis skutečné dráhy → nové pulzy/m (uložit, opakovat); 2) zkušební úhel → otočka po / proti směru hodin → zápis skutečného úhlu (návrh z IMU) → efektivní rozteč pro otáčení.
 - **Navigace po úsecích** (výchozí s novým podvozkem): navigace posílá podvozku úseky „otoč o úhel / ujeď vzdálenost do nejbližšího rohu nebo cíle“, za jízdy je každých 0,35 s obnovuje z polohy SLAM; fáze natočení / jízda / dojezd / relokalizace (při nejisté poloze stojí) / zablokováno. Do cíle dojede s přesností ~2 cm (simulace).

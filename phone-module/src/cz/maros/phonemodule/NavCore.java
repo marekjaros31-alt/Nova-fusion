@@ -270,6 +270,20 @@ public class NavCore {
         state = "hledám neprozkoumané"; msg = "";
     }
 
+    /** Mista narazu {x, y, cas ms}: v planu jako prekazka 2 min. */
+    public final List<double[]> bumps = new ArrayList<double[]>();
+    private long nowMs;
+    public void addBump(double x, double y, long now) { bumps.add(new double[] { x, y, now }); replanNow = true; path.clear(); }
+    public void replan() { replanNow = true; }
+    /** Navigace chce stat (ceka na uvolneni, nema plan, hlidac zastavil, hleda polohu). */
+    public boolean holding() { return path.isEmpty() || state.startsWith("trasa zablokovaná") || state.startsWith("hlídač") || state.startsWith("nejistá") || state.startsWith("hledám polohu") || state.startsWith("nelze naplánovat") || state.startsWith("objížďku nelze"); }
+    /** Bezi zotaveni (couvani / otaceni) - ridi ho kurz a rychlost, ne draha. */
+    public boolean recovering() { return recKind != 0; }
+    /** Odstup od nejblizsi prekazky [m] v poslednim planu (vcetne cerstvych prekazek z LiDARu a narazu). */
+    public double clearanceAt(double x, double y) { NavPlanner p = lastP; if (p == null) return 9; int a = p.cx(x), b = p.cy(y); return p.in(a, b) ? p.clearance(x, y) + p.slack() : 0; }
+    /** Je misto v poslednim planu nezname? */
+    public boolean unknownAt(double x, double y) { NavPlanner p = lastP; if (p == null) return false; int a = p.cx(x), b = p.cy(y); return p.in(a, b) && p.cat(a, b) == 0; }
+
     /** Posledni zastaveni bylo dosazeni cile / konec trasy (podvozek smi dojet posledni usek presne do cile). */
     public boolean success;
 
@@ -290,6 +304,7 @@ public class NavCore {
      * nObs = pocet. Vraci {x (zataceni), y (plyn)} pro podvozek (-1..1).
      */
     public float[] step(long now, MapSource map, double[] pose, boolean poseOk, float[] obsF, float[] obsR, int nObs) {
+        nowMs = now;
         if (mode == IDLE) { hdgDes = Double.NaN; return out(0, 0); }
         double px = pose[0], py = pose[1], th = pose[2];
         thStep = th; hdgSet = false;
@@ -854,6 +869,14 @@ public class NavCore {
             double wx = px + f[i] * s + r[i] * c, wy = py + f[i] * c - r[i] * s;
             int ix = (int) Math.floor((wx - x0) / cs), iy = (int) Math.floor((wy - y0) / cs);
             if (ix >= 0 && iy >= 0 && ix < w && iy < h) g[iy * w + ix] = 2;
+        }
+        // naraz (podvozek zastavil o neviditelnou prekazku - nizka, sklo, cerna): kruh 12 cm na 2 min, trasa se mu vyhne
+        for (int k = bumps.size() - 1; k >= 0; k--) {
+            double[] bq = bumps.get(k);
+            if (nowMs - bq[2] > 120000) { bumps.remove(k); continue; }
+            int bi = (int) Math.floor((bq[0] - x0) / cs), bj = (int) Math.floor((bq[1] - y0) / cs), br = (int) Math.ceil(0.15 / cs);
+            for (int dj = -br; dj <= br; dj++) for (int di = -br; di <= br; di++)
+                if (di * di + dj * dj <= br * br && bi + di >= 0 && bj + dj >= 0 && bi + di < w && bj + dj < h) g[(bj + dj) * w + bi + di] = 2;
         }
         NavPlanner p = new NavPlanner(g, x0, y0, cs, w, h);
         p.radius = radius; p.margin = supervised ? Math.min(margin, 0.08) : margin; p.unknownCost = unknownCost; p.allowUnknown = allowUnknown;
