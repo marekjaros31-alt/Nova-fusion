@@ -108,6 +108,7 @@ public class ChassisActivity extends Activity {
         r1.addView(modeBtn, wl());
         r2.addView(btn("Kalibrace…", 0xFF2E7D32, new Runnable() { public void run() { tuneMenu(); } }), wl());
         r2.addView(btn("Nastavení…", 0xFF37474F, new Runnable() { public void run() { settings(); } }), wl());
+        r2.addView(btn("Test kol…", 0xFF6A1B9A, new Runnable() { public void run() { wheelTest(); } }), wl());
         r3.addView(btn("Nulovat odometrii", 0xFF37474F, new Runnable() { public void run() { odoReset(); } }), wl());
         r3.addView(btn("Přiblížit / celé", 0xFF37474F, new Runnable() { public void run() { odo.toggleZoom(); } }), wl());
         btns.addView(r1, new LinearLayout.LayoutParams(-1, 0, 1)); btns.addView(r2, new LinearLayout.LayoutParams(-1, 0, 1)); btns.addView(r3, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -127,7 +128,7 @@ public class ChassisActivity extends Activity {
                 busy = true;
                 api.getFrom(urls[sel], "/api/chassis", 1500, new RemoteApi.Result() { public void done(JSONObject o, String err) {
                     busy = false;
-                    if (o != null && o.has("chassis")) { last = o; lastAt = SystemClock.uptimeMillis(); odo.feed(o); wheels.feed(o); }
+                    if (isChassis(o)) { last = o; lastAt = SystemClock.uptimeMillis(); odo.feed(o); wheels.feed(o); }
                     render();
                 } });
             }
@@ -139,6 +140,9 @@ public class ChassisActivity extends Activity {
         public void run() { if (joy.isActive()) api.drive(joy.getX1(), joy.getY1()); h.postDelayed(this, 100); }
     };
     private final Runnable stopAgain = new Runnable() { public void run() { if (!joy.isActive()) api.drive(0, 0); } };
+
+    /** Stav podvozku z /api/chassis: {"maros":"chassis",...} (prazdne {} = podvozek zatim neodpovedel). */
+    static boolean isChassis(JSONObject o) { return o != null && ("chassis".equals(o.optString("maros")) || o.has("drv") || o.has("enc")); }
 
     private static int[] arr(JSONObject o, String k) {
         JSONArray a = o == null ? null : o.optJSONArray(k);
@@ -245,19 +249,96 @@ public class ChassisActivity extends Activity {
                 .setNegativeButton("Zrušit", null).show();
     }
 
+    // ------------------------------------------------------------ test kol (kazde zvlast)
+
+    private int wtWheel; private long wtAt; private int wtMs; private int wtL0, wtR0; private boolean wtBase;
+    private TextView wtView;
+
+    private void wheelTest() {
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), (int) (8 * d), (int) (16 * d), 0);
+        TextView hint = new TextView(this);
+        hint.setText("Podvozek zvedni, aby se kola točila volně (nebo nech volno kolem). Kolo dostane přímý výkon na zadanou dobu, druhé stojí. Sleduj, jestli se točí správné kolo správným směrem a jestli jeho enkodér počítá.");
+        l.addView(hint);
+        TextView t1 = new TextView(this); t1.setText("Výkon [‰] (100–1000)"); l.addView(t1);
+        final EditText pw = new EditText(this); pw.setInputType(InputType.TYPE_CLASS_NUMBER); pw.setText("450"); l.addView(pw);
+        TextView t2 = new TextView(this); t2.setText("Doba [ms] (100–5000)"); l.addView(t2);
+        final EditText ms = new EditText(this); ms.setInputType(InputType.TYPE_CLASS_NUMBER); ms.setText("2000"); l.addView(ms);
+        String[][] bt = { { "LEVÉ ▲ vpřed", "1", "1" }, { "LEVÉ ▼ vzad", "1", "-1" }, { "PRAVÉ ▲ vpřed", "2", "1" }, { "PRAVÉ ▼ vzad", "2", "-1" } };
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            for (int c = 0; c < 2; c++) {
+                final String[] b = bt[r * 2 + c];
+                row.addView(btn(b[0], 0xFF2E7D32, new Runnable() { public void run() {
+                    int p = 450, m = 2000;
+                    try { p = Integer.parseInt(pw.getText().toString().trim()); m = Integer.parseInt(ms.getText().toString().trim()); } catch (Exception ignored) { }
+                    p = Math.max(100, Math.min(1000, p)) * Integer.parseInt(b[2]); m = Math.max(100, Math.min(5000, m));
+                    wtWheel = Integer.parseInt(b[1]) * (p > 0 ? 1 : -1); wtAt = SystemClock.uptimeMillis(); wtMs = m; wtBase = false;
+                    post("/api/chassis/wtest", m3("w", b[1], "p", String.valueOf(p), "ms", String.valueOf(m)), b[0]);
+                } }), wl());
+            }
+            l.addView(row, new LinearLayout.LayoutParams(-1, (int) (50 * d)));
+        }
+        l.addView(btn("STOP", 0xFFC62828, new Runnable() { public void run() { post("/api/chassis/wtest", m3("w", "0", "p", "0", "ms", "100"), "STOP"); wtWheel = 0; } }), new LinearLayout.LayoutParams(-1, (int) (50 * d)));
+        wtView = new TextView(this); wtView.setTextSize(15); wtView.setPadding(0, (int) (8 * d), 0, (int) (8 * d)); l.addView(wtView);
+        ScrollView sv = new ScrollView(this); sv.addView(l);
+        wtWheel = 0; wtTick.run();
+        new AlertDialog.Builder(this).setTitle("Test kol – každé zvlášť").setView(sv).setNegativeButton("Zavřít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            h.removeCallbacks(wtTick); wtView = null; post("/api/chassis/wtest", m3("w", "0", "p", "0", "ms", "100"), "STOP");
+        } }).setCancelable(false).show();
+    }
+
+    private final Runnable wtTick = new Runnable() {
+        public void run() {
+            if (wtView == null) return;
+            long age = SystemClock.uptimeMillis() - lastAt;
+            int[] en = arr(last, "enc"), dv = arr(last, "drv");
+            StringBuilder b = new StringBuilder();
+            if (last == null || age > 3000) b.append(last == null ? "Čekám na stav podvozku…" : "Podvozek neodpovídá " + age / 1000 + " s");
+            else if (en == null) b.append("Firmware podvozku nehlásí enkodéry – nahraj aktuální firmware.");
+            else {
+                if (wtWheel != 0 && !wtBase && lastAt > wtAt) { wtBase = true; wtL0 = en[0]; wtR0 = en[1]; }
+                b.append(String.format(Locale.US, "Enkodér LEVÝ:  %d pulzů · %d mm/s%s\nEnkodér PRAVÝ: %d pulzů · %d mm/s%s\n", en[0], en[2], (en[4] & 1) != 0 ? " · stojí" : "", en[1], en[3], (en[4] & 2) != 0 ? " · stojí" : ""));
+                if (dv != null && dv.length >= 7) b.append(String.format(Locale.US, "Výkon motorů: L %d ‰ · P %d ‰\n", dv[5], dv[6]));
+                if (wtWheel != 0 && wtBase) {
+                    int dl = en[0] - wtL0, dr = en[1] - wtR0, w = Math.abs(wtWheel), sg = wtWheel > 0 ? 1 : -1;
+                    int mine = w == 1 ? dl : dr, other = w == 1 ? dr : dl;
+                    boolean running = SystemClock.uptimeMillis() - wtAt < wtMs + 400;
+                    b.append(String.format(Locale.US, "\nTest %s kola %s: %+d pulzů (druhé kolo %+d)%s\n", w == 1 ? "LEVÉHO" : "PRAVÉHO", sg > 0 ? "vpřed" : "vzad", mine, other, running ? " – běží…" : ""));
+                    if (!running) {
+                        if (Math.abs(mine) >= 4 && Math.abs(other) <= 1) b.append("✓ Enkodér počítá. Zkontroluj očima, že se točilo opravdu " + (w == 1 ? "LEVÉ" : "PRAVÉ") + " kolo " + (sg > 0 ? "dopředu" : "dozadu") + ".");
+                        else if (Math.abs(mine) < 4 && Math.abs(other) >= 4) b.append("⚠ Počítal enkodér DRUHÉHO kola – prohozené vstupy enkodérů (GPIO10 / GPIO9), nebo prohozené motory.");
+                        else if (Math.abs(mine) < 4) b.append("⚠ Enkodér nepočítá. Točilo se kolo? Ne → motor / driver / slabý výkon (zvyš ‰). Ano → snímač, clona, napájení nebo pin " + (w == 1 ? "GPIO10" : "GPIO9") + ".");
+                        else b.append("⚠ Počítala obě kola – rušení na vstupech nebo se pohnul celý podvozek.");
+                    }
+                }
+            }
+            wtView.setText(b.toString());
+            h.postDelayed(this, 200);
+        }
+    };
+
+    private static Map<String, String> m3(String a, String av, String b, String bv, String c, String cv) {
+        Map<String, String> q = new HashMap<String, String>(); q.put(a, av); q.put(b, bv); q.put(c, cv); return q;
+    }
+
     private void settings() {
         int[] dc = arr(last, "dcfg");
         final String[] keys = { "dia", "slots", "vmax", "acc", "dec", "track", "kp", "ki" };   // pulzy/m: kalibrace geometrie
         final String[] lab = { "Průměr kola [mm]", "Zubů clony na otáčku", "Nejvyšší rychlost [mm/s] (autotune nastaví sám)", "Zrychlení [mm/s²]", "Brzdění [mm/s²]",
                 "Rozchod kol [mm] (jen bez IMU)", "PI kp [‰ na mm/s] (autotune)", "PI ki [‰ na mm] (autotune)" };
         final String[] cur = new String[keys.length];
-        if (dc != null && dc.length >= 8) {
+        final boolean dflt = dc == null || dc.length < 8;
+        if (dflt) {                                  // podvozek zatim neodpovedel: vychozi hodnoty firmwaru (robot007-chassis.yaml, chassis_drive.h)
+            String[] dv = { "70.0", "20", "350", "500", "1200", "255", "0.60", "3.00" };
+            System.arraycopy(dv, 0, cur, 0, cur.length);
+        } else {
             cur[0] = String.format(Locale.US, "%.1f", dc[3] / 10.0); cur[1] = String.valueOf(dc[4]); cur[2] = String.valueOf(dc[0]); cur[3] = String.valueOf(dc[1]);
             cur[4] = String.valueOf(dc[2]); cur[5] = String.valueOf(dc[5]); cur[6] = String.format(Locale.US, "%.2f", dc[6] / 100.0); cur[7] = String.format(Locale.US, "%.2f", dc[7] / 100.0);
         }
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
         TextView hint = new TextView(this);
-        hint.setText("Obvykle stačí změřit průměr kola a spustit Autotune jízdy – zbytek nastaví sám. Prázdné pole = beze změny.");
+        hint.setText((dflt ? "⚠ Podvozek zatím neposlal stav – v polích jsou VÝCHOZÍ hodnoty firmwaru. Uloží se jen ty, které změníš.\n\n" : "Hodnoty jsou aktuálně uložené v podvozku. ")
+                + "Obvykle stačí změřit průměr kola a spustit Autotune jízdy – zbytek nastaví sám. Prázdné pole = beze změny.");
         l.addView(hint);
         final EditText[] ed = new EditText[keys.length];
         for (int i = 0; i < keys.length; i++) {

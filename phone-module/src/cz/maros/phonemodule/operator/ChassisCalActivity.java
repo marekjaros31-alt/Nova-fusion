@@ -50,7 +50,12 @@ public class ChassisCalActivity extends Activity {
     private double encDone = Double.NaN;       // draha [mm] / uhel [deg] podle enkoderu po dokonceni
     private double imuAcc, imuPrev = Double.NaN;   // uhel z IMU behem otocky (napoveda)
     private int resendLeft;
-    private double ppmNom = 0, ppmCur = 0, trackCur = 255;
+    // vychozi hodnoty pred prvnim spojenim: 20 zubu clony, kolo 70 mm, obe hrany -> 2*20/(pi*70 mm) = 181.9 pulzu na metr
+    private double ppmNom = 2 * 20 / (Math.PI * 0.070), ppmCur = ppmNom, trackCur = 255;
+    private double pendPpm = Double.NaN, pendTrack = Double.NaN;   // spocitano, jeste neulozeno
+    private double sentPpm = Double.NaN, sentTrack = Double.NaN;   // odeslano, ceka na potvrzeni ze stavu podvozku
+    private long sentAt;
+    private Button saveBtn;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -92,7 +97,7 @@ public class ChassisCalActivity extends Activity {
 
     private void build() {
         body.removeAllViews();
-        result = null; eReal = eRealA = null;
+        result = null; eReal = eRealA = null; saveBtn = null; pendPpm = pendTrack = Double.NaN;
         if (step == 1) {
             title.setText("  Kalibrace podvozku – 1/2 pojezd");
             note("Zadej rozteč kol a předpokládaný počet pulzů na metr (počítají se obě hrany clony, tj. 2 na zub). Robot ujede zkušební vzdálenost "
@@ -107,7 +112,10 @@ public class ChassisCalActivity extends Activity {
             eReal = field("Skutečně ujeto – změřeno [mm]", "");
             result = text("");
             LinearLayout r2 = row();
-            r2.addView(btn("Spočítat a uložit", 0xFF1565C0, new Runnable() { public void run() { calcDrive(); } }), wl());
+            r2.addView(btn("Spočítat", 0xFF1565C0, new Runnable() { public void run() { calcDrive(); } }), wl());
+            r2.addView(saveBtn = btn("Uložit do podvozku", 0xFF455A64, new Runnable() { public void run() { savePending(); } }), wl());
+            body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
+            r2 = row();
             r2.addView(btn("Dál: otočka ▶", 0xFF37474F, new Runnable() { public void run() { saveGeometry(null, null); step = 2; build(); } }), wl());
             body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
             note("Tip: opakuj, dokud skutečná dráha nesedí na ±5 mm. Jízda vzad ověří, že obě kola počítají stejně.");
@@ -123,7 +131,10 @@ public class ChassisCalActivity extends Activity {
             eRealA = field("Skutečně otočeno [°]", "");
             result = text("");
             LinearLayout r2 = row();
-            r2.addView(btn("Spočítat a uložit", 0xFF1565C0, new Runnable() { public void run() { calcTurn(); } }), wl());
+            r2.addView(btn("Spočítat", 0xFF1565C0, new Runnable() { public void run() { calcTurn(); } }), wl());
+            r2.addView(saveBtn = btn("Uložit do podvozku", 0xFF455A64, new Runnable() { public void run() { savePending(); } }), wl());
+            body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
+            r2 = row();
             r2.addView(btn("◀ Zpět na pojezd", 0xFF37474F, new Runnable() { public void run() { step = 1; build(); } }), wl());
             body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
             r2 = row();
@@ -153,7 +164,7 @@ public class ChassisCalActivity extends Activity {
         testDrive = drive; testTarget = drive ? dd : a; encDone = Double.NaN; testId = -1; resendLeft = 1;
         if (eReal != null) eReal.setText(""); if (eRealA != null) eRealA.setText("");
         sendMove(a, dd);
-        live.setText(drive ? "Jede…" : "Otáčí se…");
+        setLive(drive ? "Jede…" : "Otáčí se…");
     }
 
     private double pA, pD;
@@ -171,7 +182,7 @@ public class ChassisCalActivity extends Activity {
         Map<String, String> q = new HashMap<String, String>(); q.put("abort", "1");
         api.postTo(url, "/api/chassis/move", q);
         api.drive(0, 0);
-        live.setText("Zastaveno");
+        setLive("Zastaveno");
     }
 
     private void calcDrive() {
@@ -181,10 +192,10 @@ public class ChassisCalActivity extends Activity {
         double ppm = num(ePpm, ppmCur);
         double nppm = ppm * Math.abs(encDone) / Math.abs(real);
         if (nppm < 10 || nppm > 20000 || Math.abs(nppm / ppm - 1) > 0.5) { toast("Výsledek mimo rozumný rozsah – zkontroluj měření"); return; }
-        ePpm.setText(fmt(nppm, 1));
-        result.setText(String.format(Locale.US, "Podle enkodérů %.0f mm, skutečně %.0f mm (chyba %+.1f %%) → pulzy na metr %.1f → %.1f. Uloženo – můžeš zkusit znovu.",
+        pendPpm = nppm;
+        result.setText(String.format(Locale.US, "Podle enkodérů %.0f mm, skutečně %.0f mm (chyba %+.1f %%)\nPulzy na metr: %.1f → %.1f\n\nZatím NEULOŽENO – zkontroluj a stiskni „Uložit do podvozku“ (nebo uprav hodnotu v poli a změř znovu).",
                 Math.abs(encDone), Math.abs(real), (Math.abs(encDone) / Math.abs(real) - 1) * 100, ppm, nppm));
-        saveGeometry(eTrack, ePpm);
+        if (saveBtn != null) saveBtn.setBackgroundColor(0xFF2E7D32);
     }
 
     private void calcTurn() {
@@ -193,11 +204,30 @@ public class ChassisCalActivity extends Activity {
         if (Double.isNaN(real) || Math.abs(real) < 20) { toast("Zapiš skutečný úhel ve stupních"); return; }
         double nt = trackCur * Math.abs(encDone) / Math.abs(real);
         if (nt < 50 || nt > 1000 || Math.abs(nt / trackCur - 1) > 0.6) { toast("Výsledek mimo rozumný rozsah – zkontroluj měření"); return; }
-        result.setText(String.format(Locale.US, "Podle enkodérů %.1f°, skutečně %.1f° → rozteč pro otáčení %.1f → %.1f mm. Uloženo – můžeš zkusit znovu (oba směry).",
+        pendTrack = nt;
+        result.setText(String.format(Locale.US, "Podle enkodérů %.1f°, skutečně %.1f°\nRozteč pro otáčení: %.1f → %.1f mm\n\nZatím NEULOŽENO – stiskni „Uložit do podvozku“.",
                 Math.abs(encDone), Math.abs(real), trackCur, nt));
-        Map<String, String> q = new HashMap<String, String>(); q.put("track", fmt(nt, 1));
-        api.postTo(url, "/api/chassis/dcfg", q);
-        trackCur = nt;
+        if (saveBtn != null) saveBtn.setBackgroundColor(0xFF2E7D32);
+    }
+
+    /** Ulozi spocitany vysledek (nebo rucne upravene pole) a pak ceka, az ho podvozek potvrdi ve stavu (dcfg). */
+    private void savePending() {
+        Map<String, String> q = new HashMap<String, String>();
+        if (step == 1) {
+            double v = !Double.isNaN(pendPpm) ? pendPpm : num(ePpm, ppmCur);
+            double t = num(eTrack, trackCur);
+            if (v < 10 || v > 20000) { toast("Pulzy na metr 10–20000"); return; }
+            if (t < 50 || t > 1000) { toast("Rozteč kol 50–1000 mm"); return; }
+            q.put("ppm", fmt(v, 1)); q.put("track", fmt(t, 1)); sentPpm = v; sentTrack = t; ppmCur = v; trackCur = t; ePpm.setText(fmt(v, 1));
+        } else {
+            if (Double.isNaN(pendTrack)) { toast("Nejdřív otočka a Spočítat"); return; }
+            q.put("track", fmt(pendTrack, 1)); sentTrack = pendTrack; sentPpm = Double.NaN; trackCur = pendTrack;
+        }
+        sentAt = SystemClock.uptimeMillis(); pendPpm = pendTrack = Double.NaN;
+        if (saveBtn != null) saveBtn.setBackgroundColor(0xFF455A64);
+        api.postTo(url, "/api/chassis/dcfg", q, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            if (o == null) { toast("Uložení neprošlo: " + err); sentAt = 0; } else if (result != null) result.setText(result.getText() + "\n\nOdesláno, čekám na potvrzení z podvozku…");
+        } });
     }
 
     /** Ulozi roztec / pulzy na metr (jen zmenene). false = neplatne hodnoty. */
@@ -205,7 +235,7 @@ public class ChassisCalActivity extends Activity {
         Map<String, String> q = new HashMap<String, String>();
         if (t != null) { double v = num(t, trackCur); if (v < 50 || v > 1000) { toast("Rozteč kol 50–1000 mm"); return false; } if (Math.abs(v - trackCur) > 0.05) { q.put("track", fmt(v, 1)); trackCur = v; } }
         if (p != null) { double v = num(p, ppmCur); if (v < 10 || v > 20000) { toast("Pulzy na metr 10–20000"); return false; } if (Math.abs(v - ppmCur) > 0.05) { q.put("ppm", fmt(v, 1)); ppmCur = v; } }
-        if (!q.isEmpty()) api.postTo(url, "/api/chassis/dcfg", q);
+        if (!q.isEmpty()) { api.postTo(url, "/api/chassis/dcfg", q); sentAt = SystemClock.uptimeMillis(); sentTrack = q.containsKey("track") ? trackCur : Double.NaN; sentPpm = q.containsKey("ppm") ? ppmCur : Double.NaN; }
         return true;
     }
 
@@ -217,7 +247,7 @@ public class ChassisCalActivity extends Activity {
                 busy = true;
                 api.getFrom(url, "/api/chassis", 1500, new RemoteApi.Result() { public void done(JSONObject o, String err) {
                     busy = false;
-                    if (o != null && o.has("chassis")) { last = o; lastAt = SystemClock.uptimeMillis(); update(o); }
+                    if (ChassisActivity.isChassis(o)) { last = o; lastAt = SystemClock.uptimeMillis(); update(o); }
                     else if (SystemClock.uptimeMillis() - lastAt > 3000) live.setText("Podvozek neodpovídá");
                 } });
             }
@@ -225,15 +255,27 @@ public class ChassisCalActivity extends Activity {
         }
     };
 
+    private String encLine = "", liveMsg = "Připraveno";
+    private void setLive(String m) { liveMsg = m; live.setText(m + encLine); }
     private boolean geoLoaded;
     private void update(JSONObject o) {
         JSONArray dc = o.optJSONArray("dcfg"), mv = o.optJSONArray("mv");
         if (dc == null || mv == null) { live.setText("Firmware podvozku je starší – nahraj 24.11.219-SYNC (pohyb na pozici)"); return; }
+        double chTrack = dc.optInt(5, 255), chPpm = dc.optInt(15) / 10.0;
         if (!geoLoaded && dc.length() >= 17) {
             geoLoaded = true;
-            trackCur = dc.optInt(5, 255); ppmCur = dc.optInt(15) / 10.0; ppmNom = dc.optInt(16) / 10.0;
+            trackCur = chTrack; ppmCur = chPpm > 0 ? chPpm : dc.optInt(16) / 10.0; if (dc.optInt(16) > 0) ppmNom = dc.optInt(16) / 10.0;
             build();
         }
+        if (sentAt > 0) {                                    // potvrzeni ulozeni: podvozek hlasi nove hodnoty ve stavu
+            boolean okP = Double.isNaN(sentPpm) || Math.abs(chPpm - sentPpm) < 0.3, okT = Double.isNaN(sentTrack) || Math.abs(chTrack - Math.round(sentTrack)) <= 1;
+            if (okP && okT) { sentAt = 0; toast("✓ Podvozek potvrdil uložení"); if (result != null) result.setText(result.getText() + "\n✓ Uloženo v podvozku: rozteč " + fmt(chTrack, 0) + " mm, pulzy/m " + fmt(chPpm, 1)); }
+            else if (SystemClock.uptimeMillis() - sentAt > 4000) { sentAt = 0; toast("Podvozek uložení nepotvrdil (hlásí rozteč " + fmt(chTrack, 0) + ", pulzy/m " + fmt(chPpm, 1) + ")"); }
+        }
+        JSONArray en = o.optJSONArray("enc");
+        String encTxt = en == null ? "\nEnkodéry: podvozek je nehlásí (starší firmware?)" : String.format(Locale.US, "\nEnkodéry: L %d  P %d pulzů · %d / %d mm/s%s%s · v podvozku: rozteč %.0f mm, pulzy/m %.1f",
+                en.optInt(0), en.optInt(1), en.optInt(2), en.optInt(3), (en.optInt(4) & 1) != 0 ? " · L STOJÍ" : "", (en.optInt(4) & 2) != 0 ? " · P STOJÍ" : "", chTrack, chPpm);
+        encLine = encTxt; setLive(liveMsg);
         if (o.optBoolean("imu") && o.has("hdg")) {          // IMU uhel behem otocky (napoveda pro operatora)
             double hd = o.optDouble("hdg");
             if (!Double.isNaN(imuPrev)) imuAcc += ((hd - imuPrev + 540) % 360) - 180;
@@ -241,14 +283,14 @@ public class ChassisCalActivity extends Activity {
         }
         int st = mv.optInt(0), res = mv.optInt(1), id = mv.optInt(2);
         double aT = mv.optInt(3) / 10.0, aD = mv.optInt(4) / 10.0, dT = mv.optInt(5), dD = mv.optInt(6);
-        if (testId < 0 && testAt == 0) { live.setText("Připraveno – zadej hodnoty a spusť test"); return; }
+        if (testId < 0 && testAt == 0) { setLive("Připraveno – zadej hodnoty a spusť test"); return; }
         boolean mine = testId > 0 && id == testId;
         if (!mine) {
             if (testId > 0 && SystemClock.uptimeMillis() - testAt > 1200 && resendLeft-- > 0) sendMove(pA, pD);   // povel se ztratil
             return;
         }
         if (st != 0) {
-            live.setText(testDrive ? String.format(Locale.US, "Jede… podle enkodérů %.0f / %.0f mm", dD, dT)
+            setLive(testDrive ? String.format(Locale.US, "Jede… podle enkodérů %.0f / %.0f mm", dD, dT)
                     : String.format(Locale.US, "Otáčí se… podle enkodérů %.0f / %.0f° · IMU %.0f°", aD, aT, imuAcc));
             return;
         }
@@ -256,10 +298,10 @@ public class ChassisCalActivity extends Activity {
         String rs = res >= 0 && res < rn.length ? rn[res] : "";
         if (testDrive) {
             encDone = dD;
-            live.setText(String.format(Locale.US, "Hotovo: podle enkodérů %.0f mm (%s). Změř skutečnou dráhu.", dD, rs));
+            setLive(String.format(Locale.US, "Hotovo: podle enkodérů %.0f mm (%s). Změř skutečnou dráhu.", dD, rs));
         } else {
             encDone = aD;
-            live.setText(String.format(Locale.US, "Hotovo: podle enkodérů %.1f°, IMU %.1f° (%s). Zapiš skutečný úhel.", aD, imuAcc, rs));
+            setLive(String.format(Locale.US, "Hotovo: podle enkodérů %.1f°, IMU %.1f° (%s). Zapiš skutečný úhel.", aD, imuAcc, rs));
             if (eRealA != null && eRealA.getText().length() == 0 && Math.abs(imuAcc) > 20) eRealA.setText(fmt(Math.abs(imuAcc), 1));
         }
         testId = -2;    // vysledek prevzat

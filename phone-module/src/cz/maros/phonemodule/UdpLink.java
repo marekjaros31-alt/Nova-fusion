@@ -174,6 +174,12 @@ public class UdpLink implements Runnable {
     }
 
     /** Nastaveni jizdy podvozku (chassis_drive.h): klice mode, vmax, acc, dec, dia, slots, track, kp, ki (cisla). 3x kvuli UDP. */
+    /** Test jednoho kola: w 1 = leve, 2 = prave, 0 = stop; p vykon -1000..1000 (primo PWM); ms doba 100..5000. */
+    public void wheelTest(int w, int p, int ms) {
+        String j = "{\"src\":\"maros-phone\",\"cmd\":\"wtest\",\"w\":" + w + ",\"p\":" + p + ",\"ms\":" + ms + "}";
+        for (int i = 0; i < 2; i++) sendControl(j);
+    }
+
     public void driveCfg(java.util.Map<String, String> kv) {
         StringBuilder b = new StringBuilder("{\"src\":\"maros-phone\",\"cmd\":\"dcfg\"");
         for (java.util.Map.Entry<String, String> e : kv.entrySet()) {

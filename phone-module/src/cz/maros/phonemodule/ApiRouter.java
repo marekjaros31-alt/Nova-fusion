@@ -151,6 +151,13 @@ public class ApiRouter implements HttpServer.Handler {
                 if (kv.isEmpty()) { res.sendError(400, "no params"); return; }
                 svc.udp.driveCfg(kv); res.sendJson("{\"ok\":true}"); return;
             }
+            if (p.equals("/api/chassis/wtest")) {    // POST w=1 leve | 2 prave | 0 stop, p=-1000..1000 (primo PWM), ms=100..5000: test jednoho kola
+                if (!post) { res.sendError(405, "use POST"); return; }
+                int w = (int) req.qf("w", -1), pw = (int) req.qf("p", 0), ms = (int) req.qf("ms", 1500);
+                if (w < 0 || w > 2 || Math.abs(pw) > 1000 || ms < 100 || ms > 5000) { res.sendError(400, "w=0..2, p=-1000..1000, ms=100..5000"); return; }
+                svc.nav.stop("test kola");
+                svc.udp.wheelTest(w, pw, ms); res.sendJson("{\"ok\":true}"); return;
+            }
             if (p.equals("/api/chassis/move")) {     // POST a=deg (+ po smeru hodin) d=mm (+ vpred) v=mm/s enc=1 (uhel z enkoderu) | abort=1
                 if (!post) { res.sendError(405, "use POST"); return; }
                 if (req.qb("abort")) { svc.udp.moveAbort(); res.sendJson("{\"ok\":true}"); return; }

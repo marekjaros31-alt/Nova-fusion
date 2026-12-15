@@ -1255,6 +1255,12 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.83.0
+- OPRAVA: panel Podvozek a kalibrace zahazovaly stav podvozku (hledaly klíč „chassis“, podvozek posílá „maros":"chassis“) – proto „Čekám na podvozek“ a žádná data enkodérů.
+- Test kol: každé kolo zvlášť vpřed / vzad, živé pulzy obou enkodérů, výkon, vyhodnocení (počítá / nepočítá / prohozené vstupy).
+- Nastavení jízdy: bez spojení předvyplní výchozí hodnoty firmwaru.
+- Kalibrace geometrie: živý stav enkodérů, výsledek přepočtu se ukáže PŘED uložením, tlačítko „Uložit do podvozku“ a potvrzení, že podvozek hodnotu opravdu převzal.
+
 ## 1.82.0
 - Panel INAV: řádek kompasu (kurz, síla pole, varování při chybějícím / nekalibrovaném kompasu), stav senzorů INAV + CPU, signál přijímače s hlášením failsafe, výška označena jako baro od zapnutí.
 
