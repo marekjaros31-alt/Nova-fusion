@@ -190,6 +190,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         col.addView(btn("Simulace", new Runnable() { public void run() { simulate(false); } }));
         col.addView(btn("GPS/RTK", new Runnable() { public void run() { gnssDiag(); } }));
         col.addView(btn("IMU", new Runnable() { public void run() { imuPanel(); } }));
+        col.addView(btn("Podvozek", new Runnable() { public void run() { chassisPanel(); } }));
         col.addView(btn("INAV", new Runnable() { public void run() { inavPanel(); } }));
         col.addView(btn("Lidary", new Runnable() { public void run() { sensorsPanel(); } }));
         col.addView(btn("Vize", new Runnable() { public void run() { visionPanel(); } }));
@@ -1250,6 +1251,14 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     private void sensorsPanel() {
         String[][] dn = deviceLists();
         Intent ii = new Intent(OperatorActivity.this, SensorsActivity.class);
+        ii.putExtra("urls", dn[0]); ii.putExtra("names", dn[1]);
+        startActivity(ii);
+    }
+
+    /** Panel Podvozek: odometrie 2D, rychlosti kol, diagnostika, rizeni, nastaveni a autotune jizdy. Aktualni modul prvni. */
+    private void chassisPanel() {
+        String[][] dn = deviceLists();
+        Intent ii = new Intent(OperatorActivity.this, ChassisActivity.class);
         ii.putExtra("urls", dn[0]); ii.putExtra("names", dn[1]);
         startActivity(ii);
     }

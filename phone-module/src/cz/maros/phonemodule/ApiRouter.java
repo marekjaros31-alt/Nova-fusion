@@ -88,6 +88,11 @@ public class ApiRouter implements HttpServer.Handler {
                 res.send(200, "image/png", svc.slam.png(req.qb("learned")), hh);     // learned=1: jen naucena mapa na pruhlednem pozadi
                 return;
             }
+            if (p.equals("/api/chassis")) {          // jen stav podvozku (panel Podvozek, ~5 Hz)
+                JSONObject ch = svc.udp.chassis();
+                res.sendJson(ch != null ? ch.toString() : "{}");
+                return;
+            }
             if (p.equals("/api/status")) { svc.sensors.touch(); res.sendJson(status().toString()); return; }
             if (p.equals("/api/events")) { events(res); return; }
             if (p.equals("/api/roots")) { res.sendJson(svc.files.rootsJson().toString()); return; }
@@ -135,11 +140,22 @@ public class ApiRouter implements HttpServer.Handler {
                 res.sendJson("{\"ok\":true}");
                 return;
             }
+            if (p.equals("/api/chassis/odo")) {      // POST: vynulovat odometrii
+                if (!post) { res.sendError(405, "use POST"); return; }
+                svc.udp.odoReset(); res.sendJson("{\"ok\":true}"); return;
+            }
+            if (p.equals("/api/chassis/dcfg")) {     // POST mode, vmax, acc, dec, dia, slots, track, kp, ki: nastaveni jizdy (podvozek kontroluje rozsahy)
+                if (!post) { res.sendError(405, "use POST"); return; }
+                java.util.Map<String, String> kv = new java.util.LinkedHashMap<String, String>();
+                for (String k : new String[] { "mode", "vmax", "acc", "dec", "dia", "slots", "track", "kp", "ki" }) { String v = req.q(k, ""); if (v.length() > 0) kv.put(k, v); }
+                if (kv.isEmpty()) { res.sendError(400, "no params"); return; }
+                svc.udp.driveCfg(kv); res.sendJson("{\"ok\":true}"); return;
+            }
             if (p.equals("/api/chassis/tune")) {    // op=1 start kalibrace otaceni podvozku, 0 prerusit, 2 smazat (zpet na YAML)
                 if (!post) { res.sendError(405, "use POST"); return; }
                 int op = req.qi("op", -1);
-                if (op < 0 || op > 2) { res.sendError(400, "op=0..2"); return; }
-                if (op == 1) svc.nav.stop("kalibrace otáčení podvozku");
+                if (op < 0 || op > 4) { res.sendError(400, "op=0..4"); return; }
+                if (op == 1 || op == 3) svc.nav.stop(op == 1 ? "kalibrace otáčení podvozku" : "autotune jízdy podvozku");
                 svc.udp.tune(op);
                 res.sendJson("{\"ok\":true}");
                 return;

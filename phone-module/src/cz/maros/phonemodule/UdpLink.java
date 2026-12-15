@@ -59,7 +59,7 @@ public class UdpLink implements Runnable {
 
     /** Prijem odpovedi podvozku na portu 4212: {"maros":"chassis","name":..,"l":..,"r":..,"cockpit":..}. */
     private void chassisLoop() {
-        byte[] buf = new byte[512];
+        byte[] buf = new byte[2048];
         while (running) {
             try {
                 DatagramSocket s = new DatagramSocket(null);
@@ -173,7 +173,20 @@ public class UdpLink implements Runnable {
         } catch (Exception e) { return Double.NaN; }
     }
 
-    /** Kalibrace otaceni podvozku (autotune PID): 1 start, 0 prerusit, 2 smazat. 3x kvuli UDP. */
+    /** Nastaveni jizdy podvozku (chassis_drive.h): klice mode, vmax, acc, dec, dia, slots, track, kp, ki (cisla). 3x kvuli UDP. */
+    public void driveCfg(java.util.Map<String, String> kv) {
+        StringBuilder b = new StringBuilder("{\"src\":\"maros-phone\",\"cmd\":\"dcfg\"");
+        for (java.util.Map.Entry<String, String> e : kv.entrySet()) {
+            try { double v = Double.parseDouble(e.getValue()); if (!Double.isNaN(v) && !Double.isInfinite(v)) b.append(",\"").append(e.getKey()).append("\":").append(v); } catch (Exception ignored) { }
+        }
+        String j = b.append('}').toString();
+        for (int i = 0; i < 3; i++) sendControl(j);
+    }
+
+    /** Vynulovat odometrii podvozku. */
+    public void odoReset() { for (int i = 0; i < 3; i++) sendControl("{\"src\":\"maros-phone\",\"cmd\":\"odo\",\"op\":0}"); }
+
+    /** Kalibrace podvozku: 1 start otaceni, 0 prerusit, 2 smazat otaceni, 3 start autotune jizdy, 4 smazat nastaveni jizdy. 3x kvuli UDP. */
     public void tune(int op) {
         String j = "{\"src\":\"maros-phone\",\"cmd\":\"tune\",\"op\":" + op + "}";
         for (int i = 0; i < 3; i++) sendControl(j);
