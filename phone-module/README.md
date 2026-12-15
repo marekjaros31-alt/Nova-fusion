@@ -1255,6 +1255,9 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.82.0
+- Panel INAV: řádek kompasu (kurz, síla pole, varování při chybějícím / nekalibrovaném kompasu), stav senzorů INAV + CPU, signál přijímače s hlášením failsafe, výška označena jako baro od zapnutí.
+
 ## 1.81.0
 - **Synchronizace času** podvozku a LiDAR Bridge s telefonem (filtr nejrychlejší zprávy z časových značek ve stavu a ve skenu, bez dotazování; restart modulu se pozná).
 - **Tři polohy v jednom čase (MotionSync):** skutečná (SLAM), aktuální (odometrie podvozku teď), vazba mapa ↔ odometrie se učí z každého skenu v čase skenu a opravy se rozkládají plynule. Navigace a dráha pracují s polohou „teď“ – bez zpoždění skenu i sítě, při výpadku dál dopočítává odometrie. Simulace: chyba 1,6 cm místo 12,5 cm.

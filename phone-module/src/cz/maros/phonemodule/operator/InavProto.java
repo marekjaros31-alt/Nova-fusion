@@ -17,7 +17,7 @@ public final class InavProto {
 
     public static final int MSP_API_VERSION = 1, MSP_FC_VARIANT = 2, MSP_FC_VERSION = 3, MSP_BOARD_INFO = 4, MSP_NAME = 10,
             MSP_WP_MISSION_SAVE = 19, MSP_WP_GETINFO = 20, MSP_MODE_RANGES = 34, MSP_RX_MAP = 64, MSP_SET_REBOOT = 68,
-            MSP_STATUS = 101, MSP_RC = 105, MSP_RAW_GPS = 106, MSP_COMP_GPS = 107, MSP_ATTITUDE = 108, MSP_ALTITUDE = 109,
+            MSP_STATUS = 101, MSP_RAW_IMU = 102, MSP_RC = 105, MSP_RAW_GPS = 106, MSP_COMP_GPS = 107, MSP_ATTITUDE = 108, MSP_ALTITUDE = 109,
             MSP_ANALOG = 110, MSP_BOXNAMES = 116, MSP_WP = 118, MSP_BOXIDS = 119, MSP_NAV_STATUS = 121, MSP_SET_RAW_RC = 200,
             MSP_ACC_CALIBRATION = 205, MSP_MAG_CALIBRATION = 206, MSP_SET_WP = 209, MSP_EEPROM_WRITE = 250,
             MSP2_COMMON_SETTING = 0x1003, MSP2_COMMON_SET_SETTING = 0x1004, MSP2_COMMON_SETTING_INFO = 0x1007, MSP2_INAV_STATUS = 0x2000;
@@ -120,7 +120,8 @@ public final class InavProto {
         public int homeDistM = -1, homeDir;
         public boolean att; public double roll, pitch; public int yaw;
         public double altM, varioMs; public boolean alt;
-        public double vbat, amps; public int mah; public boolean analog;
+        public double vbat, amps; public int mah, rssi = -1; public boolean analog;
+        public int magX, magY, magZ; public boolean imu;            // MSP_RAW_IMU: magnetometr (surove)
         public int navMode, navState, wpAction, wpNum, navErr; public boolean nav;
         public int wpMax, wpValid, wpCount; public boolean wpinfo;
         public int[] rc = new int[0];
@@ -154,7 +155,8 @@ public final class InavProto {
             case MSP_COMP_GPS: if (n < 4) return false; s.homeDistM = u16(d, 0); s.homeDir = i16(d, 2); return true;
             case MSP_ATTITUDE: if (n < 6) return false; s.roll = i16(d, 0) / 10.0; s.pitch = i16(d, 2) / 10.0; s.yaw = i16(d, 4); s.att = true; return true;
             case MSP_ALTITUDE: if (n < 6) return false; s.altM = i32(d, 0) / 100.0; s.varioMs = i16(d, 4) / 100.0; s.alt = true; return true;
-            case MSP_ANALOG: if (n < 7) return false; s.vbat = u8(d, 0) / 10.0; s.mah = u16(d, 1); s.amps = i16(d, 5) / 100.0; s.analog = true; return true;
+            case MSP_ANALOG: if (n < 7) return false; s.vbat = u8(d, 0) / 10.0; s.mah = u16(d, 1); s.rssi = u16(d, 3); s.amps = i16(d, 5) / 100.0; s.analog = true; return true;
+            case MSP_RAW_IMU: if (n < 18) return false; s.magX = i16(d, 12); s.magY = i16(d, 14); s.magZ = i16(d, 16); s.imu = true; return true;
             case MSP_NAV_STATUS: if (n < 5) return false; s.navMode = u8(d, 0); s.navState = u8(d, 1); s.wpAction = u8(d, 2); s.wpNum = u8(d, 3); s.navErr = u8(d, 4); s.nav = true; return true;
             case MSP_WP_GETINFO: if (n < 4) return false; s.wpMax = u8(d, 1); s.wpValid = u8(d, 2); s.wpCount = u8(d, 3); s.wpinfo = true; return true;
             case MSP_RC: { int k = n / 2; int[] r = new int[k]; for (int i = 0; i < k; i++) r[i] = u16(d, i * 2); s.rc = r; return true; }
@@ -203,6 +205,12 @@ public final class InavProto {
         List<String> r = new ArrayList<String>();
         for (int b = 6; b < 31; b++) if ((f & (1L << b)) != 0 && names[b] != null) r.add(names[b]);
         return r;
+    }
+
+    /** Senzory INAV (MSP2_INAV_STATUS): bit 0 acc, 1 baro, 2 mag, 3 gps, 4 dalkomer, 5 opt. tok, 15 porucha. */
+    public static String sensorsText(int s) {
+        return "ACC " + (((s & 1) != 0) ? "✓" : "✗") + "  BARO " + (((s & 2) != 0) ? "✓" : "✗") + "  MAG " + (((s & 4) != 0) ? "✓" : "✗") + "  GPS " + (((s & 8) != 0) ? "✓" : "✗")
+                + (((s & 16) != 0) ? "  dálkoměr ✓" : "") + (((s & 32) != 0) ? "  opt. tok ✓" : "") + (((s & 0x8000) != 0) ? "  · PORUCHA SENZORU" : "");
     }
 
     public static String navModeText(int m) {

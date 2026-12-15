@@ -41,7 +41,7 @@ public final class InavLink {
 
     // telemetrie: prikaz, perioda [ms]
     private static final int[][] POLL = {
-            { InavProto.MSP2_INAV_STATUS, 200 }, { InavProto.MSP_ATTITUDE, 100 }, { InavProto.MSP_ALTITUDE, 200 }, { InavProto.MSP_RAW_GPS, 250 },
+            { InavProto.MSP2_INAV_STATUS, 200 }, { InavProto.MSP_RAW_IMU, 500 }, { InavProto.MSP_ATTITUDE, 100 }, { InavProto.MSP_ALTITUDE, 200 }, { InavProto.MSP_RAW_GPS, 250 },
             { InavProto.MSP_COMP_GPS, 500 }, { InavProto.MSP_ANALOG, 500 }, { InavProto.MSP_NAV_STATUS, 300 }, { InavProto.MSP_RC, 200 },
             { InavProto.MSP_WP_GETINFO, 2000 },
     };

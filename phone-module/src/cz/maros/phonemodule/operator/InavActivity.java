@@ -435,15 +435,21 @@ public class InavActivity extends Activity implements InavLink.Listener {
             float W = getWidth(), H = getHeight(), R = Math.min(H * 0.42f, W * 0.18f), cx = 14 * d + R, cy = 14 * d + R;
             if (!link.up) { tx(c, "Čekám na spojení s řadičem přes Sensor Hub Drone (tlačítko Hub…)", 16 * d, 40 * d, 15, 0xFF90A4AE, true); return; }
             Hud.horizon(c, p, cx, cy, R, st.roll, st.pitch, d);
-            tx(c, String.format(Locale.US, "náklon %+.1f°  klopení %+.1f°  kurz %03d°", st.roll, st.pitch, st.yaw), 14 * d, cy + R + 24 * d, 13, 0xFFCFD8DC, false);
+            tx(c, String.format(Locale.US, "náklon %+.1f°  klopení %+.1f°  kurz %03d°", st.roll, st.pitch, (st.yaw + 360) % 360), 14 * d, cy + R + 24 * d, 13, 0xFFCFD8DC, false);
+            boolean mag = (st.sensors & 4) != 0;
+            double fld = Math.sqrt((double) st.magX * st.magX + (double) st.magY * st.magY + (double) st.magZ * st.magZ);
+            tx(c, !st.status ? "kompas –" : mag ? String.format(Locale.US, "kompas: kurz %03d° · pole %.0f%s", (st.yaw + 360) % 360, fld, fld < 50 && st.imu ? " (slabé / nekalibrováno?)" : "") : "kompas v INAV chybí (kurz jen z gyra / GPS)",
+                    14 * d, cy + R + 40 * d, 12, mag ? 0xFFCFD8DC : 0xFFFFB74D, false);
             float x = cx + R + 24 * d, y = 30 * d, col2 = x + (W - x) / 2;
-            tx(c, "VÝŠKA", x, y, 11, 0xFF78909C, true); tx(c, "RYCHLOST", col2, y, 11, 0xFF78909C, true); y += 26 * d;
+            tx(c, "VÝŠKA (baro, od zapnutí)", x, y, 11, 0xFF78909C, true); tx(c, "RYCHLOST", col2, y, 11, 0xFF78909C, true); y += 26 * d;
             tx(c, String.format(Locale.US, "%.1f m  (%+.1f m/s)", st.altM, st.varioMs), x, y, 20, Color.WHITE, true);
             tx(c, String.format(Locale.US, "%.1f m/s  %03.0f°", st.spdCms / 100.0, st.crsDdeg / 10.0), col2, y, 20, Color.WHITE, true); y += 30 * d;
             tx(c, "GPS (z RTK hubu jako u-blox M10)", x, y, 11, 0xFF78909C, true); tx(c, "BATERIE", col2, y, 11, 0xFF78909C, true); y += 22 * d;
             String fx = st.fix >= 2 ? "3D" : st.fix == 1 ? "2D" : "bez fixu";
             tx(c, String.format(Locale.US, "%s · %d družic · HDOP %.2f", fx, st.sats, st.hdopC / 100.0), x, y, 15, st.fix >= 2 ? 0xFFA5D6A7 : 0xFFFFB74D, true);
             tx(c, String.format(Locale.US, "%.1f V  %.1f A  %d mAh", st.vbat, st.amps, st.mah), col2, y, 15, Color.WHITE, true); y += 20 * d;
+            if (st.status) { tx(c, "SENZORY  " + InavProto.sensorsText(st.sensors) + String.format(Locale.US, "  · CPU %d %%", st.cpuLoad), col2, y + 40 * d, 11, (st.sensors & 0x8000) != 0 ? 0xFFEF5350 : 0xFFB0BEC5, false); }
+            if (st.analog && st.rssi >= 0) tx(c, String.format(Locale.US, "přijímač %d %%%s", Math.round(st.rssi * 100 / 1023.0), st.rssi == 0 ? " (vysílač vypnutý / failsafe)" : ""), col2, y + 56 * d, 11, st.rssi == 0 ? 0xFFFFB74D : 0xFFB0BEC5, false);
             tx(c, String.format(Locale.US, "%.7f  %.7f  %d m n. m.", st.lat, st.lon, st.gpsAltM), x, y, 12, 0xFFCFD8DC, false);
             tx(c, st.homeDistM >= 0 ? String.format(Locale.US, "domov %d m, směr %03d°", st.homeDistM, (st.homeDir + 360) % 360) : "domov –", col2, y, 12, 0xFFCFD8DC, false); y += 26 * d;
             tx(c, "REŽIMY", x, y, 11, 0xFF78909C, true); y += 20 * d;
