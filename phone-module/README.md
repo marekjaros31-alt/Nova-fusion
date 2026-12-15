@@ -1255,6 +1255,12 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.81.0
+- **Synchronizace času** podvozku a LiDAR Bridge s telefonem (filtr nejrychlejší zprávy z časových značek ve stavu a ve skenu, bez dotazování; restart modulu se pozná).
+- **Tři polohy v jednom čase (MotionSync):** skutečná (SLAM), aktuální (odometrie podvozku teď), vazba mapa ↔ odometrie se učí z každého skenu v čase skenu a opravy se rozkládají plynule. Navigace a dráha pracují s polohou „teď“ – bez zpoždění skenu i sítě, při výpadku dál dopočítává odometrie. Simulace: chyba 1,6 cm místo 12,5 cm.
+- **Narovnání skenu:** pohyb robota během otáčky LiDARu (odometrie podvozku, jinak gyro bridge) se odečte – při 0,5 m/s a 60 °/s chyba bodů 3 mm místo 69 mm.
+- Stav SLAM: fusion.sync (vazba, odchylka, zpoždění podvozku, čas bridge), deskewed.
+
 ## 1.80.0
 - **Dráha jako CNC (NavPath):** z plánu navigace nejkratší dráha s rezervou od překážek (zkracování přímo k nejvzdálenějšímu bodu s odstupem), rohy zaoblené největším obloukem, který místo dovolí, ostré rohy otočkou na místě. Do podvozku jde fronta bloků (přímka / oblouk / otočka / výdrž) a každých 0,4 s se obnoví z polohy SLAM.
 - **Body s výhledem:** roh, za kterým je neznámo (průzkum, nová část mapy) – robot zastaví v rohu, vydrží (ostré skeny, napojení mapy, oprava polohy), pak se otočí a pokračuje.

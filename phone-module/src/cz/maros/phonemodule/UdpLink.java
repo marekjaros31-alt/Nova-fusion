@@ -72,7 +72,7 @@ public class UdpLink implements Runnable {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         s.receive(p);
                         String m = new String(p.getData(), 0, p.getLength(), "UTF-8");
-                        if (m.indexOf("\"chassis\"") >= 0) { chassisJson = m; chassisAt = SystemClock.uptimeMillis(); recordHdg(m, chassisAt); recordOdo(m, chassisAt); }
+                        if (m.indexOf("\"chassis\"") >= 0) { chassisJson = m; chassisAt = SystemClock.uptimeMillis(); long tc = chassisTime(m, chassisAt); recordHdg(m, tc); recordOdo(m, tc); }
                     } catch (java.net.SocketTimeoutException ignored) { }
                 }
                 s.close();
@@ -235,6 +235,43 @@ public class UdpLink implements Runnable {
         return r;
     }
 
+    /** Hodiny podvozku (cas odometrie ve stavu) -> cas telefonu: stav ma znacku podvozku, prijem se zpozdi o sit. */
+    public final ClockSync chClock = new ClockSync();
+    private long chassisTime(String m, long recv) {
+        int i = m.indexOf("\"odo\":["); if (i < 0) return recv;
+        int e = m.indexOf(']', i); if (e < 0) return recv;
+        String[] p = m.substring(i + 7, e).split(",");
+        if (p.length < 7) return recv;
+        try { long t = Long.parseLong(p[6].trim()); chClock.sample(t, recv); return chClock.toLocal(t); } catch (Exception ex) { return recv; }
+    }
+
+    /** Zdroj odometrie pro MotionSync (historie v case telefonu). */
+    public final MotionSync.Odo odoSource = new MotionSync.Odo() {
+        public double[] at(long t) { return odoAt(t); }
+        public double[] latest() { return odoLatest(); }
+    };
+    /** Odometrie v case t; novejsi nez posledni zprava = dopocet rychlosti (nejvys 0,3 s). */
+    public double[] odoAtX(long t) {
+        double[] p = odoAt(t);
+        if (p != null) return p;
+        double[] l = odoLatest();
+        if (l == null || t < l[0] || t - l[0] > 300) return null;
+        double dt = (t - l[0]) / 1000.0;
+        return new double[] { l[1] + l[4] * dt, l[2] + l[5] * dt, l[3] + l[6] * dt };
+    }
+
+    /** Posledni odometrie s rychlosti {t, x, y, th, vx, vy, w} (za sekundu) nebo null. */
+    public double[] odoLatest() {
+        synchronized (oT) {
+            if (oN < 2) return null;
+            int i = (oN - 1) % 64, j = (oN - 2) % 64;
+            if (SystemClock.uptimeMillis() - oT[i] > 1500) return null;
+            double dt = Math.max(0.02, (oT[i] - oT[j]) / 1000.0);
+            double dth = ((oTh[i] - oTh[j] + 540) % 360) - 180;
+            return new double[] { oT[i], oX[i], oY[i], oTh[i], (oX[i] - oX[j]) / dt, (oY[i] - oY[j]) / dt, dth / dt };
+        }
+    }
+
     // ---- historie odometrie podvozku (2 s): pohyb mezi dvema okamziky (skeny LiDARu) pro SLAM
     private final long[] oT = new long[64]; private final double[] oX = new double[64], oY = new double[64], oTh = new double[64]; private int oN;
     private void recordOdo(String m, long now) {
@@ -247,9 +284,11 @@ public class UdpLink implements Runnable {
             synchronized (oT) { int k = oN % 64; oT[k] = now; oX[k] = x; oY[k] = y; oTh[k] = th; oN++; }
         } catch (Exception ignored) { }
     }
-    private double[] odoAt(long t) {
+    /** Odometrie podvozku v case t (cas telefonu), interpolace v historii; novejsi nez posledni zprava = null. */
+    public double[] odoAt(long t) {
         synchronized (oT) {
             if (oN < 2 || SystemClock.uptimeMillis() - oT[(oN - 1) % 64] > 600) return null;
+            if (t > oT[(oN - 1) % 64] + 5) return null;
             int n = Math.min(oN, 64);
             for (int k = 0; k < n; k++) {
                 int i = (oN - 1 - k) % 64;
@@ -269,7 +308,7 @@ public class UdpLink implements Runnable {
      * {vpred m, vpravo m, otoceni deg po smeru hodin}, nebo null (podvozek neposila odometrii).
      */
     public double[] odoDelta(long t0, long t1) {
-        double[] a = odoAt(t0), b = odoAt(t1);
+        double[] a = odoAtX(t0), b = odoAtX(t1);
         if (a == null || b == null) return null;
         double dx = b[0] - a[0], dy = b[1] - a[1], th = Math.toRadians(a[2]);
         double fwd = dx * Math.cos(th) + dy * Math.sin(th), left = -dx * Math.sin(th) + dy * Math.cos(th);

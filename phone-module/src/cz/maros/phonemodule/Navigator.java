@@ -192,6 +192,7 @@ public class Navigator extends Thread {
     public volatile boolean segMode = true;
     final NavSeg seg = new NavSeg();
     final NavPath npath = new NavPath();
+    public volatile boolean syncMode = true; private volatile boolean predUsed;
     private volatile boolean pathUsed;
     private final NavPath.Field field = new NavPath.Field() {
         public double clearance(double x, double y) { return core.clearanceAt(x, y); }
@@ -340,6 +341,9 @@ public class Navigator extends Thread {
 
     /** Poloha ze SLAM posunuta o pohyb od okamziku skenu: kurz z gyra, poloha z chtene rychlosti (odstrani zpozdeni SLAM). */
     private double[] fused(double[] p, long now) {
+        // synchronizovano: poloha TED = vazba mapa <- odometrie podvozku (SLAM ji opravuje), bez zpozdeni skenu i site
+        if (syncMode && svc.slam.motion.valid(now)) { double[] q = svc.slam.motion.poseAt(now, svc.udp.odoSource); if (q != null) { predUsed = true; return q; } }
+        predUsed = false;
         double sec = Math.max(0, Math.min(0.6, (now - (long) p[10]) / 1000.0));
         // s podvozkem s IMU se kurz telefonem nedopocitava (gyro telefonu ma zpozdeni ~1 s) - kurz drzi podvozek
         boolean ch = chassisMode && !Double.isNaN(p.length > 11 ? p[11] : Double.NaN);
@@ -385,6 +389,7 @@ public class Navigator extends Thread {
             if (segUsed) { svc.udp.moveAbort(); segUsed = false; seg.reset(); }
             double base = !Double.isNaN(p[11]) ? p[11] : chH, ref = !Double.isNaN(p[11]) ? p[2] : fp[2];
             double dTh = NavSeg.angDiff(chH, base);                       // otoceni od okamziku skenu
+            if (predUsed) { ref = fp[2]; dTh = 0; }                          // poloha uz je "ted" (synchronizovana odometrie)
             final double bx = fp[0], by = fp[1], bth = ref + dTh;
             final long tnow = now;
             npath.tick(now, fp[0], fp[1], ref, dTh, core.path, field, core.radius, 0, core.mode == NavCore.EXPLORE, true, lastPoseOk, core.holding(), ips, pathOut,
@@ -401,7 +406,7 @@ public class Navigator extends Thread {
         if (mvs != null && core.mode != NavCore.IDLE) {
             double base = !Double.isNaN(p[11]) ? p[11] : chH, ref = !Double.isNaN(p[11]) ? p[2] : fp[2];
             // chteny kurz ve SLAM (poloha ze skenu) -> zmena kurzu podvozku; otoceni od okamziku skenu se odecte
-            double e = Double.isNaN(core.hdgDes) ? Double.NaN : NavSeg.angDiff(core.hdgDes, ref) - NavSeg.angDiff(chH, base);
+            double e = Double.isNaN(core.hdgDes) ? Double.NaN : predUsed ? NavSeg.angDiff(core.hdgDes, fp[2]) : NavSeg.angDiff(core.hdgDes, ref) - NavSeg.angDiff(chH, base);
             double dStop = core.stopAhead(fp[0], fp[1], seg.capM);
             seg.tick(now, chH, e, core.spdDes, dStop, lastPoseOk, mvs, segOut);
             core.cmdX = 0; core.cmdY = (float) cl(core.spdDes / Math.max(0.1, core.vCal), -1, 1); core.cmdV = core.spdDes; core.wMeas = Double.NaN;
@@ -483,6 +488,7 @@ public class Navigator extends Thread {
                     .put("sup", core.supervised).put("sideTol", core.sideTol).put("narrowTol", core.narrowTol).put("narrowSpeed", core.narrowSpeed)
                     .put("chassisHdg", chassisMode).put("seg", segMode).put("vacW", vacW).put("mowW", mowW).put("overlap", overlap).put("vacSpeed", vacSpeed).put("mowSpeed", mowSpeed));
             o.put("pidOn", core.usePid && !Double.isNaN(core.wMeas));
+            o.put("pose", predUsed ? "sync" : "slam");
             o.put("steer", pathUsed ? "path" : segUsed ? "segments" : chassisUsed ? "chassis" : "phone");
             if (pathUsed) {
                 JSONArray pl = new JSONArray(); for (double[] q : npath.poly) pl.put(new JSONArray().put(r2(q[0])).put(r2(q[1])));

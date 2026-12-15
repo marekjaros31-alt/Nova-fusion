@@ -108,6 +108,9 @@ public class SlamEngine extends Thread {
     // ---- vizualni odometrie z panelu Vize (telefon operatora): pohyb robota mezi skeny pro fuzi
     private double voF, voR, voTh; private long voAt, voN;
     private long lastScanAt, odoAt; private int odoUsed;        // odometrie podvozku jako predpoved pohybu
+    /** Tri polohy v jednom case: SLAM (skutecna), odometrie podvozku ted (aktualni), vazba mezi nimi. */
+    public final MotionSync motion = new MotionSync();
+    public volatile boolean deskew = true; private final int[] deskTmp = new int[360]; private int deskewed;
     public boolean odoActive() { return odoAt != 0 && android.os.SystemClock.uptimeMillis() - odoAt < 1500; }
     public volatile int voQ;
 
@@ -387,7 +390,7 @@ public class SlamEngine extends Thread {
         loadPrior();
         while (alive) {
             try {
-                if (resetReq) { synchronized (this) { resetReq = false; core.reset(); poseYaw = Double.NaN; anchorLat = Double.NaN; anchorAlt = Double.NaN; histN = 0; lastYaw = Double.NaN; } }
+                if (resetReq) { synchronized (this) { resetReq = false; core.reset(); motion.reset(); poseYaw = Double.NaN; anchorLat = Double.NaN; anchorAlt = Double.NaN; histN = 0; lastYaw = Double.NaN; } }
                 long c = svc.lidar.counter();
                 if (!run || c == lastCounter || c == 0) { Thread.sleep(40); continue; }
                 if (maxRate > 0 && System.currentTimeMillis() - lastProc < 1000 / maxRate) { Thread.sleep(20); continue; }
@@ -421,8 +424,17 @@ public class SlamEngine extends Thread {
                     double[] od = lastScanAt != 0 ? svc.udp.odoDelta(lastScanAt, scanAt) : null;
                     double[] vo = takeVo(now);
                     if (od != null) { odoUsed++; odoAt = now; }
-                    core.process(scan, comp, gd, dt, od != null ? od : vo);
+                    // narovnani skenu: pohyb behem otacky (odometrie podvozku; bez ni aspon otoceni z gyra bridge)
+                    int dur = svc.lidar.scanDurMs();
+                    if (deskew && dur > 50 && dur < 400) {
+                        double[] dm = svc.udp.odoDelta(scanAt - dur, scanAt);
+                        if (dm == null && !Double.isNaN(gd) && dt > 0) dm = new double[] { 0, 0, gd / dt * dur / 1000.0 };
+                        if (dm != null) { int mv = ScanDeskew.apply(scan, dm[0], dm[1], dm[2], deskTmp); if (mv > 0) deskewed++; }
+                    }
+                    boolean okScan = core.process(scan, comp, gd, dt, od != null ? od : vo);
                     lastScanAt = scanAt;
+                    // vazba mapa <- odometrie podvozku (poloha "ted" bez zpozdeni pro navigaci a rizeni)
+                    if (okScan && !core.initSearch) motion.fix(scanAt, new double[] { core.px, core.py, core.pth }, svc.udp.odoAtX(scanAt));
                     poseYaw = gyroFromBridge ? Double.NaN : yaw; poseT = now;     // dopocet kurzu gyrem telefonu jen kdyz se jeho meritko ucilo
                     poseCh = svc.udp.chassisHeadingAt(scanAt);                    // kurz podvozku v okamziku skenu (rizeni bez zpozdeni)
                     if (wasFirst && !core.first) anchor();
@@ -490,7 +502,9 @@ public class SlamEngine extends Thread {
             o.put("ms", Math.round(lastMs)); o.put("avgMs", Math.round(avgMs));
             o.put("distM", Math.round(c.distM * 10) / 10.0);
             o.put("headingSrc", c.headingInfo + (compassSrc.length() > 0 ? " · " + compassSrc : "") + (c.fuse && odoActive() ? " · + odometrie podvozku" : c.fuse && voActive() ? " · + kamera (vizuální odometrie)" : ""));
-            o.put("fusion", new JSONObject().put("on", c.fuse).put("camera", voActive()).put("odo", odoActive()).put("odoScans", odoUsed).put("scans", c.fused).put("q", voQ));
+            o.put("fusion", new JSONObject().put("on", c.fuse).put("camera", voActive()).put("odo", odoActive()).put("odoScans", odoUsed).put("deskewed", deskewed)
+                    .put("sync", new JSONObject().put("ok", motion.valid(android.os.SystemClock.uptimeMillis())).put("innovM", Math.round(motion.innovAvg * 1000) / 1000.0).put("jumps", motion.jumps)
+                            .put("chassisJitterMs", svc.udp.chClock.jitter()).put("bridgeTimed", svc.lidar.timed())).put("scans", c.fused).put("q", voQ));
             o.put("gyroScale", r2(c.gyroScale)); o.put("gyroBias", r2(c.gyroBias));
             o.put("sigma", Math.round(c.sigma * 1000) / 1000.0);
             o.put("lost", c.lost); o.put("relocs", c.relocs);

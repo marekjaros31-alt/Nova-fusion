@@ -24,6 +24,10 @@ public class LidarLink implements Runnable {
     public static final int BINS = 360;
     static final int PKT_LEN = 10 + BINS * 2;
     static final int PKT_IMU_LEN = PKT_LEN + 10;       // novy LiDAR Bridge: + IMU (kurz, spojity kurz, priznaky)
+    static final int PKT_TS_LEN = PKT_IMU_LEN + 10;    // + cas bridge na konci otacky a delka otacky (synchronizace, narovnani skenu)
+    /** Hodiny LiDAR Bridge -> cas telefonu. */
+    public final ClockSync clock = new ClockSync();
+    private long scanEnd; private int scanDur;
 
     private volatile boolean running;
     private Thread thread;
@@ -64,7 +68,7 @@ public class LidarLink implements Runnable {
 
     /** Rozbor paketu (staticky kvuli testu na PC). Vraci false u cizich / poskozenych dat. */
     static boolean decode(byte[] d, int n, int[] out, int[] meta) {
-        if ((n != PKT_LEN && n != PKT_IMU_LEN) || d[0] != 'M' || d[1] != 'L' || d[2] != 'D' || d[3] != '1') return false;
+        if ((n != PKT_LEN && n != PKT_IMU_LEN && n != PKT_TS_LEN) || d[0] != 'M' || d[1] != 'L' || d[2] != 'D' || d[3] != '1') return false;
         if (((d[8] & 0xff) | ((d[9] & 0xff) << 8)) != BINS) return false;
         meta[0] = d[4] & 0xff;            // seq
         meta[1] = (d[5] & 0xff) * 2;      // rpm
@@ -72,11 +76,17 @@ public class LidarLink implements Runnable {
         if (meta.length > 3) meta[3] = d[7] & 0xff;   // zdroj
         for (int i = 0; i < BINS; i++) out[i] = (d[10 + i * 2] & 0xff) | ((d[11 + i * 2] & 0xff) << 8);
         if (meta.length > 6) {                                   // IMU bridge: kurz*100, spojity kurz*100, priznaky (0 = neni)
-            if (n == PKT_IMU_LEN && d[730] == 'I' && d[731] == 'M') {
+            if (n >= PKT_IMU_LEN && d[730] == 'I' && d[731] == 'M') {
                 meta[4] = (d[732] & 0xff) | ((d[733] & 0xff) << 8);
                 meta[5] = (d[734] & 0xff) | ((d[735] & 0xff) << 8) | ((d[736] & 0xff) << 16) | ((d[737] & 0xff) << 24);
                 meta[6] = d[738] & 0xff;
             } else meta[6] = 0;
+        }
+        if (meta.length > 8) {                                   // cas konce otacky [ms bridge], delka [ms] (0 = neni)
+            if (n == PKT_TS_LEN && d[740] == 'T' && d[741] == 'S') {
+                meta[7] = (d[742] & 0xff) | ((d[743] & 0xff) << 8) | ((d[744] & 0xff) << 16) | ((d[745] & 0xff) << 24);
+                meta[8] = (d[746] & 0xff) | ((d[747] & 0xff) << 8);
+            } else { meta[7] = 0; meta[8] = 0; }
         }
         return true;
     }
@@ -95,7 +105,7 @@ public class LidarLink implements Runnable {
     public void run() {
         byte[] buf = new byte[1500];
         int[] tmp = new int[BINS];
-        int[] meta = new int[7];
+        int[] meta = new int[9];
         while (running) {
             try {
                 DatagramSocket s = new DatagramSocket(null);
@@ -122,6 +132,8 @@ public class LidarLink implements Runnable {
                             seq = meta[0]; rpm = meta[1]; duty = meta[2];
                             imuFlags = meta[6]; if (imuFlags != 0) { imuHdg = meta[4] / 100.0; imuYaw = meta[5] / 100.0; imuAt = now; }
                             at = now; counter++; frames++;
+                            if (meta[8] > 0) { long tb = meta[7] & 0xffffffffL; clock.sample(tb, now); scanEnd = clock.toLocal(tb); scanDur = meta[8]; }
+                            else { scanEnd = now; scanDur = rpm > 0 ? (int) (60000 / rpm) : 0; }
                             from = p.getAddress() != null ? p.getAddress().getHostAddress() : "";
                         }
                     } catch (SocketTimeoutException ignored) { }
@@ -147,8 +159,12 @@ public class LidarLink implements Runnable {
     }
 
     public long counter() { synchronized (lock) { return counter; } }
-    /** Cas prijeti posledniho skenu (uptime ms). */
-    public long lastAt() { synchronized (lock) { return at; } }
+    /** Cas posledniho skenu (uptime ms telefonu): konec otacky podle hodin bridge (synchronizovano), jinak cas prijeti. */
+    public long lastAt() { synchronized (lock) { return scanEnd != 0 ? scanEnd : at; } }
+    /** Delka posledni otacky [ms] (0 = neznama). */
+    public int scanDurMs() { synchronized (lock) { return scanDur; } }
+    /** Je cas skenu z hodin bridge (ne jen prijeti)? */
+    public boolean timed() { return clock.valid(SystemClock.uptimeMillis()); }
 
     /** Kopie posledni otacky (mm) do out; vraci pocitadlo otacek. */
     public long copy(int[] out) { synchronized (lock) { System.arraycopy(mm, 0, out, 0, BINS); return counter; } }
