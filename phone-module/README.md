@@ -1255,6 +1255,12 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.79.0
+- **Kalibrace geometrie podvozku po krocích** (Podvozek → Kalibrace…): 1) rozteč kol, pulzy na metr, zkušební vzdálenost → zkušební jízda vpřed / vzad podle enkodérů → zápis skutečné dráhy → nové pulzy/m (uložit, opakovat); 2) zkušební úhel → otočka po / proti směru hodin → zápis skutečného úhlu (návrh z IMU) → efektivní rozteč pro otáčení.
+- **Navigace po úsecích** (výchozí s novým podvozkem): navigace posílá podvozku úseky „otoč o úhel / ujeď vzdálenost do nejbližšího rohu nebo cíle“, za jízdy je každých 0,35 s obnovuje z polohy SLAM; fáze natočení / jízda / dojezd / relokalizace (při nejisté poloze stojí) / zablokováno. Do cíle dojede s přesností ~2 cm (simulace).
+- **SLAM s odometrií podvozku:** pohyb mezi skeny z enkodérů + IMU podvozku jako předpověď (přednost před kamerou).
+- Panel Podvozek: stav pohybu na pozici a geometrie. API: POST /api/chassis/move (a, d, v, enc, abort), dcfg ppm.
+
 ## 1.78.0
 - Nový panel **Podvozek** (Operátor → Podvozek): dráha z odometrie ve 2D (mřížka, start, robot, celá dráha / kolem robota, posun tažením), rychlosti kol (cíl / skutečnost / PWM), diagnostika (enkodéry, zaseknuté kolo, prokluz, IMU), joystick, STOP, režim jízdy (auto / closed / open loop), nastavení jízdy (průměr kola, zuby, vmax, zrychlení, PI), autotune jízdy a otáčení, nulování odometrie.
 - API modulu: GET /api/chassis, POST /api/chassis/dcfg, /api/chassis/odo, /api/chassis/tune op 3/4 (autotune jízdy / smazat).

@@ -176,6 +176,8 @@ public class Navigator extends Thread {
         routeIdx = -1;
         boolean was = core.mode != NavCore.IDLE;
         core.stop(why);
+        core.success = false;
+        if (segUsed) { svc.udp.moveAbort(); segUsed = false; seg.reset(); }
         if (was || driving) { svc.udp.drive(0, 0); driving = false; }
     }
     /** Rucni rizeni ma vzdy prednost. */
@@ -185,6 +187,14 @@ public class Navigator extends Thread {
     /** Rizeni smeru podvozkem (jeho IMU / kompas): kdyz podvozek hlasi kurz z IMU, navigace posila kurz + vykon misto zataceni. */
     public volatile boolean chassisMode = true;
     private volatile boolean chassisUsed;
+    /** Jizda po usecich (pohyb na pozici v podvozku): vychozi, kdyz ho podvozek umi (stav "mv"). */
+    public volatile boolean segMode = true;
+    final NavSeg seg = new NavSeg();
+    private volatile boolean segUsed, lastPoseOk = true;
+    private final NavSeg.Out segOut = new NavSeg.Out() {
+        public int move(double a, double d, double v) { return svc.udp.move(a, d, v, false); }
+        public void abort() { svc.udp.moveAbort(); }
+    };
 
     private static double cl(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -212,6 +222,7 @@ public class Navigator extends Thread {
             if (q.containsKey("lag")) { core.lag = cl(Double.parseDouble(q.get("lag")), 0.05, 0.8); }
             if (q.containsKey("autoLag")) core.autoLag = "1".equals(q.get("autoLag")) || "true".equals(q.get("autoLag"));
             if (q.containsKey("hTol")) core.hTol = cl(Double.parseDouble(q.get("hTol")), 0.5, 15);
+            if (q.containsKey("seg")) segMode = "1".equals(q.get("seg")) || "true".equals(q.get("seg"));
             if (q.containsKey("chassisHdg")) chassisMode = "1".equals(q.get("chassisHdg")) || "true".equals(q.get("chassisHdg"));
             if (q.containsKey("sup")) core.supervised = "1".equals(q.get("sup")) || "true".equals(q.get("sup"));
             if (q.containsKey("sideTol")) core.sideTol = cl(Double.parseDouble(q.get("sideTol")), 0, 0.05);
@@ -239,7 +250,7 @@ public class Navigator extends Thread {
                 .putFloat("lag", (float) core.lag).putBoolean("autoLag", core.autoLag)
                 .putBoolean("sup", core.supervised).putFloat("sideTol", (float) core.sideTol).putFloat("narrowTol", (float) core.narrowTol).putFloat("narrowSpeed", (float) core.narrowSpeed)
                 .putFloat("vacW", (float) vacW).putFloat("mowW", (float) mowW).putFloat("overlap", (float) overlap).putFloat("vacSpeed", (float) vacSpeed).putFloat("mowSpeed", (float) mowSpeed)
-                .putBoolean("r350", true).putBoolean("chassisHdg", chassisMode).commit();
+                .putBoolean("r350", true).putBoolean("chassisHdg", chassisMode).putBoolean("seg", segMode).commit();
     }
 
     private void load() {
@@ -250,6 +261,7 @@ public class Navigator extends Thread {
         core.supervised = p.getBoolean("sup", true);
         core.sideTol = p.getFloat("sideTol", (float) core.sideTol); core.narrowTol = p.getFloat("narrowTol", (float) core.narrowTol); core.narrowSpeed = p.getFloat("narrowSpeed", (float) core.narrowSpeed);
         chassisMode = p.getBoolean("chassisHdg", true);
+        segMode = p.getBoolean("seg", true);
         vacW = p.getFloat("vacW", (float) vacW); mowW = p.getFloat("mowW", (float) mowW); overlap = p.getFloat("overlap", (float) overlap); vacSpeed = p.getFloat("vacSpeed", (float) vacSpeed); mowSpeed = p.getFloat("mowSpeed", (float) mowSpeed); core.maxFwd = p.getFloat("speed", 0.35f);
         core.maxTurn = p.getFloat("turn", 0.45f); core.look = p.getFloat("look", 0.4f); core.stopDist = p.getFloat("stopDist", 0.35f);
         core.goalTol = p.getFloat("goalTol", 0.2f); core.unknownCost = p.getFloat("unknownCost", 3); core.allowUnknown = p.getBoolean("unknown", true);
@@ -325,7 +337,11 @@ public class Navigator extends Thread {
     }
 
     private synchronized void ctl(boolean plan) {
-        if (core.mode == NavCore.IDLE) return;
+        if (core.mode == NavCore.IDLE) {
+            // navigace skoncila sama: pri uspechu podvozek dojede posledni usek presne do cile, jinak pohyb hned zrusit
+            if (segUsed) { if (!core.success) svc.udp.moveAbort(); segUsed = false; seg.reset(); }
+            return;
+        }
         svc.sensors.touch();
         long now = SystemClock.uptimeMillis();
         double[] p = svc.slam.pose();
@@ -339,6 +355,7 @@ public class Navigator extends Thread {
             if (svc.slam.inFence(fp[0], fp[1])) { stop("robot je v zakázané zóně – vyjeď ručně"); return; }
             n = svc.slam.fencePoints(fp[0], fp[1], fp[2], 1.2, of, orr, n, n + FENCE_PTS);
             boolean poseOk = p[6] == 0 && p[3] >= p[4] * 0.9;
+            lastPoseOk = poseOk;
             core.step(now, map, fp, poseOk, of, orr, n);
             if (routeIdx >= 0) {                                         // trasa: postup (nejblizsi bod trasy), kola hlidky
                 if (core.mode == NavCore.FOLLOW) { laps = core.laps; routeIdx = nearestWp(fp[0], fp[1]); }
@@ -349,6 +366,19 @@ public class Navigator extends Thread {
         if (lidarDown) return;
         // podvozek s IMU: posilat chteny kurz a vykon, smer drzi podvozek sam v motorove smycce (jako v rucnim rezimu) - zadne kliceni
         double chH = chassisMode ? svc.udp.chassisHeading() : Double.NaN;
+        // jizda po usecich: podvozek dostane "otoc o uhel / ujed vzdalenost" a dojede sam (presny dojezd, vypnuti v cili)
+        double[] mvs = segMode && !Double.isNaN(chH) ? svc.udp.moveState() : null;
+        if (mvs != null && core.mode != NavCore.IDLE) {
+            double base = !Double.isNaN(p[11]) ? p[11] : chH, ref = !Double.isNaN(p[11]) ? p[2] : fp[2];
+            // chteny kurz ve SLAM (poloha ze skenu) -> zmena kurzu podvozku; otoceni od okamziku skenu se odecte
+            double e = Double.isNaN(core.hdgDes) ? Double.NaN : NavSeg.angDiff(core.hdgDes, ref) - NavSeg.angDiff(chH, base);
+            double dStop = core.stopAhead(fp[0], fp[1], seg.capM);
+            seg.tick(now, chH, e, core.spdDes, dStop, lastPoseOk, mvs, segOut);
+            core.cmdX = 0; core.cmdY = (float) cl(core.spdDes / Math.max(0.1, core.vCal), -1, 1); core.cmdV = core.spdDes; core.wMeas = Double.NaN;
+            driving = seg.state == NavSeg.DRIVE || seg.state == NavSeg.ALIGN; chassisUsed = true; segUsed = true;
+            return;
+        }
+        if (segUsed) { svc.udp.moveAbort(); segUsed = false; seg.reset(); }    // podvozek prestal hlasit pohyb na pozici
         if (!Double.isNaN(chH) && core.mode != NavCore.IDLE && !Double.isNaN(core.hdgDes)) {
             // chteny kurz je ve SLAM (poloha ze skenu) -> kurz podvozku v okamziku TOHO skenu + rozdil (zadne zpozdeni telefonu ani SLAM)
             double base = !Double.isNaN(p[11]) ? p[11] : chH, ref = !Double.isNaN(p[11]) ? p[2] : fp[2];
@@ -421,9 +451,11 @@ public class Navigator extends Thread {
                     .put("pid", core.usePid).put("hKp", core.hKp).put("hAcc", core.hAcc).put("rKp", core.rKp).put("rKi", core.rKi).put("rKd", core.rKd)
                     .put("minTurn", r2(core.minTurn)).put("hTol", core.hTol).put("lag", r2(core.lag)).put("autoLag", core.autoLag)
                     .put("sup", core.supervised).put("sideTol", core.sideTol).put("narrowTol", core.narrowTol).put("narrowSpeed", core.narrowSpeed)
-                    .put("chassisHdg", chassisMode).put("vacW", vacW).put("mowW", mowW).put("overlap", overlap).put("vacSpeed", vacSpeed).put("mowSpeed", mowSpeed));
+                    .put("chassisHdg", chassisMode).put("seg", segMode).put("vacW", vacW).put("mowW", mowW).put("overlap", overlap).put("vacSpeed", vacSpeed).put("mowSpeed", mowSpeed));
             o.put("pidOn", core.usePid && !Double.isNaN(core.wMeas));
-            o.put("steer", chassisUsed ? "chassis" : "phone");                 // kdo drzi smer: IMU podvozku / telefon (PID s gyrem)
+            o.put("steer", segUsed ? "segments" : chassisUsed ? "chassis" : "phone");
+            if (segUsed) o.put("seg", new JSONObject().put("state", NavSeg.NAMES[seg.state]).put("info", seg.info).put("a", Math.round(seg.lastA * 10) / 10.0)
+                    .put("dMm", Math.round(seg.lastD)).put("v", Math.round(seg.lastV)).put("moves", seg.moves).put("blocks", seg.blocks));                 // kdo drzi smer: IMU podvozku / telefon (PID s gyrem)
             if (!Double.isNaN(core.hdgDes)) o.put("hdgDes", Math.round(core.hdgDes));
             if (!Double.isNaN(core.wMeas)) o.put("wMeas", Math.round(core.wMeas));
             o.put("wDes", Math.round(core.wTgt));

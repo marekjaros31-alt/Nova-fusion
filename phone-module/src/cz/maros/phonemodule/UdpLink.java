@@ -72,7 +72,7 @@ public class UdpLink implements Runnable {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         s.receive(p);
                         String m = new String(p.getData(), 0, p.getLength(), "UTF-8");
-                        if (m.indexOf("\"chassis\"") >= 0) { chassisJson = m; chassisAt = SystemClock.uptimeMillis(); recordHdg(m, chassisAt); }
+                        if (m.indexOf("\"chassis\"") >= 0) { chassisJson = m; chassisAt = SystemClock.uptimeMillis(); recordHdg(m, chassisAt); recordOdo(m, chassisAt); }
                     } catch (java.net.SocketTimeoutException ignored) { }
                 }
                 s.close();
@@ -181,6 +181,76 @@ public class UdpLink implements Runnable {
         }
         String j = b.append('}').toString();
         for (int i = 0; i < 3; i++) sendControl(j);
+    }
+
+    private int moveSeq = 1;
+    /**
+     * Pohyb na pozici: otocit o a [deg, + po smeru hodin] a/nebo ujet d [mm, + dopredu], rychlost v [mm/s] (0 = vychozi),
+     * enc = uhel z enkoderu (kalibrace otocky). Podvozek dojede sam (profil, tolerance, vypnuti v cili). Vraci id povelu.
+     */
+    public int move(double a, double d, double v, boolean enc) {
+        int id = moveSeq = moveSeq % 60000 + 1;
+        String j = String.format(java.util.Locale.US, "{\"src\":\"maros-phone\",\"cmd\":\"move\",\"a\":%.2f,\"d\":%.1f,\"v\":%.0f,\"enc\":%d,\"id\":%d}", a, d, v, enc ? 1 : 0, id);
+        sendControl(j); sendControl(j);                          // 2x kvuli UDP; podvozek povel se stejnym id prevezme jen jednou
+        return id;
+    }
+    public void moveAbort() { for (int i = 0; i < 3; i++) sendControl("{\"src\":\"maros-phone\",\"cmd\":\"move\",\"abort\":1}"); }
+
+    /** Stav pohybu na pozici z podvozku: {stav 0 stoji/1 otaci/2 jede, vysledek 0..5, id, uhel cil, uhel hotovo, draha cil, draha hotovo, v, w} nebo null. */
+    public double[] moveState() {
+        String m = chassisJson;
+        if (m == null || SystemClock.uptimeMillis() - chassisAt > 800) return null;
+        int i = m.indexOf("\"mv\":["); if (i < 0) return null;
+        int e = m.indexOf(']', i); if (e < 0) return null;
+        String[] p = m.substring(i + 6, e).split(",");
+        if (p.length < 9) return null;
+        double[] r = new double[9];
+        try { for (int k = 0; k < 9; k++) r[k] = Double.parseDouble(p[k].trim()); } catch (Exception ex) { return null; }
+        r[3] /= 10; r[4] /= 10;
+        return r;
+    }
+
+    // ---- historie odometrie podvozku (2 s): pohyb mezi dvema okamziky (skeny LiDARu) pro SLAM
+    private final long[] oT = new long[64]; private final double[] oX = new double[64], oY = new double[64], oTh = new double[64]; private int oN;
+    private void recordOdo(String m, long now) {
+        int i = m.indexOf("\"odo\":["); if (i < 0) return;
+        int e = m.indexOf(']', i); if (e < 0) return;
+        String[] p = m.substring(i + 7, e).split(",");
+        if (p.length < 3) return;
+        try {
+            double x = Double.parseDouble(p[0].trim()) / 1000.0, y = Double.parseDouble(p[1].trim()) / 1000.0, th = Double.parseDouble(p[2].trim()) / 10.0;
+            synchronized (oT) { int k = oN % 64; oT[k] = now; oX[k] = x; oY[k] = y; oTh[k] = th; oN++; }
+        } catch (Exception ignored) { }
+    }
+    private double[] odoAt(long t) {
+        synchronized (oT) {
+            if (oN < 2 || SystemClock.uptimeMillis() - oT[(oN - 1) % 64] > 600) return null;
+            int n = Math.min(oN, 64);
+            for (int k = 0; k < n; k++) {
+                int i = (oN - 1 - k) % 64;
+                if (oT[i] <= t) {
+                    if (k == 0) return new double[] { oX[i], oY[i], oTh[i] };
+                    int j = (oN - k) % 64;
+                    double f = oT[j] == oT[i] ? 0 : (t - oT[i]) / (double) (oT[j] - oT[i]);
+                    double dth = ((oTh[j] - oTh[i] + 540) % 360) - 180;
+                    return new double[] { oX[i] + (oX[j] - oX[i]) * f, oY[i] + (oY[j] - oY[i]) * f, oTh[i] + dth * f };
+                }
+            }
+            return null;                                         // starsi nez historie
+        }
+    }
+    /**
+     * Pohyb robota z odometrie podvozku mezi casy t0 a t1 (uptime ms) v souradnicich robota v case t0:
+     * {vpred m, vpravo m, otoceni deg po smeru hodin}, nebo null (podvozek neposila odometrii).
+     */
+    public double[] odoDelta(long t0, long t1) {
+        double[] a = odoAt(t0), b = odoAt(t1);
+        if (a == null || b == null) return null;
+        double dx = b[0] - a[0], dy = b[1] - a[1], th = Math.toRadians(a[2]);
+        double fwd = dx * Math.cos(th) + dy * Math.sin(th), left = -dx * Math.sin(th) + dy * Math.cos(th);
+        double dth = ((b[2] - a[2] + 540) % 360) - 180;
+        if (Math.hypot(fwd, left) > 1.0 || Math.abs(dth) > 90) return null;    // odometrie vynulovana / skok
+        return new double[] { fwd, -left, -dth };
     }
 
     /** Vynulovat odometrii podvozku. */

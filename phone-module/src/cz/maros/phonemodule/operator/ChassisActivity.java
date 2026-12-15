@@ -106,7 +106,7 @@ public class ChassisActivity extends Activity {
         r1.addView(btn("STOP", 0xFFC62828, new Runnable() { public void run() { stop(); } }), wl());
         modeBtn = btn("Režim: –", 0xFF37474F, new Runnable() { public void run() { modeMenu(); } });
         r1.addView(modeBtn, wl());
-        r2.addView(btn("Autotune…", 0xFF2E7D32, new Runnable() { public void run() { tuneMenu(); } }), wl());
+        r2.addView(btn("Kalibrace…", 0xFF2E7D32, new Runnable() { public void run() { tuneMenu(); } }), wl());
         r2.addView(btn("Nastavení…", 0xFF37474F, new Runnable() { public void run() { settings(); } }), wl());
         r3.addView(btn("Nulovat odometrii", 0xFF37474F, new Runnable() { public void run() { odoReset(); } }), wl());
         r3.addView(btn("Přiblížit / celé", 0xFF37474F, new Runnable() { public void run() { odo.toggleZoom(); } }), wl());
@@ -157,7 +157,7 @@ public class ChassisActivity extends Activity {
         if (last == null || age > 3000) { diag.setText(last == null ? "Čekám na podvozek…\n(podvozek posílá stav modulu po Wi-Fi, UDP 4212)" : "Podvozek neodpovídá " + age / 1000 + " s"); return; }
         JSONObject o = last;
         int[] dv = arr(o, "drv"), od = arr(o, "odo"), dc = arr(o, "dcfg"), en = arr(o, "enc"), tu = arr(o, "tune");
-        if (dv == null) { b.append("Firmware podvozku je starší – nahraj 24.11.216-DRIVE (driver jízdy, odometrie).\n\n"); modeBtn.setText("Režim: –"); }
+        if (dv == null) { b.append("Firmware podvozku je starší – nahraj 24.11.217-MOVE (driver jízdy, odometrie, pohyb na pozici).\n\n"); modeBtn.setText("Režim: –"); }
         else {
             String[] mn = { "open loop", "closed loop", "auto" };
             modeBtn.setText("Režim: " + mn[Math.max(0, Math.min(2, dv[1]))]);
@@ -179,6 +179,13 @@ public class ChassisActivity extends Activity {
         if (od != null) b.append(String.format(Locale.US, "Odometrie: x %.2f m · y %.2f m · natočení %.1f° · ujeto %.2f m · prokluz při otáčení %d %%%s\n",
                 od[0] / 1000.0, od[1] / 1000.0, od[2] / 10.0, od[3] / 1000.0, od[4], od[5] > 0 ? " · rozchod (změřený) " + od[5] + " mm" : ""));
         if (en != null) b.append(String.format(Locale.US, "Enkodéry: L %d hran · P %d hran · %.2f mm/hrana\n", en[0], en[1], en[5] / 100.0));
+        int[] mv = arr(o, "mv");
+        if (mv != null && (mv[0] != 0 || mv[1] != 0)) {
+            String[] sn = { "stojí", "otáčí se", "jede" }, rn = { "", "dojel", "přerušen", "ZABLOKOVÁN", "vypršel čas", "odmítnut (motory odpočívají)" };
+            b.append(String.format(Locale.US, "Pohyb na pozici #%d: %s%s · úhel %.1f / %.1f° · dráha %d / %d mm\n", mv[2], sn[Math.max(0, Math.min(2, mv[0]))],
+                    mv[0] == 0 && mv[1] > 0 && mv[1] < rn.length ? " – " + rn[mv[1]] : "", mv[4] / 10.0, mv[3] / 10.0, mv[6], mv[5]));
+        }
+        if (dc != null && dc.length >= 17) b.append(String.format(Locale.US, "Geometrie: %.1f pulzů/m%s · rozteč %d mm\n", dc[15] / 10.0, Math.abs(dc[15] - dc[16]) > 1 ? " (kalibrováno)" : " (jmenovitě – spusť kalibraci geometrie)", dc[5]));
         if (o.has("hdg")) b.append(String.format(Locale.US, "IMU kurz %.1f°%s\n", o.optDouble("hdg"), o.optBoolean("imu") ? "" : " (IMU nehlásí)"));
         if (dc != null) b.append(String.format(Locale.US, "Nastavení: vmax %d mm/s · zrychlení %d · brzdění %d mm/s² · kolo ⌀%.1f mm, %d zubů · rozchod %d mm · PI kp %.2f ki %.2f\n",
                 dc[0], dc[1], dc[2], dc[3] / 10.0, dc[4], dc[5], dc[6] / 100.0, dc[7] / 100.0));
@@ -217,8 +224,10 @@ public class ChassisActivity extends Activity {
     }
 
     private void tuneMenu() {
-        final String[] it = { "Autotune jízdy (rychlostní regulace kol)…", "Kalibrace otáčení (natočení na kurz)…", "Přerušit kalibraci", "Smazat kalibraci jízdy", "Smazat kalibraci otáčení" };
-        new AlertDialog.Builder(this).setTitle("Autotune podvozku").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        final String[] it = { "Kalibrace geometrie po krocích (pulzy/m, rozteč kol)…", "Autotune jízdy (rychlostní regulace kol)…", "Kalibrace otáčení (natočení na kurz)…", "Přerušit kalibraci", "Smazat kalibraci jízdy", "Smazat kalibraci otáčení" };
+        new AlertDialog.Builder(this).setTitle("Kalibrace podvozku (doporučené pořadí shora)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (w == 0) { android.content.Intent ci = new android.content.Intent(ChassisActivity.this, ChassisCalActivity.class); ci.putExtra("url", urls.length > 0 ? urls[sel] : ""); startActivity(ci); return; }
+            w--;
             if (w == 0) confirm("Autotune jízdy", "Podvozek sám pojede rovně dopředu a pak zpět (každým směrem asi 0,5–1 m): postupně přidá výkon, zjistí, kdy se každé kolo rozjede, "
                     + "jak rychle jede při dvou výkonech a jak dlouho dobíhá. Z toho nastaví regulaci rychlosti obou kol (feedforward + PI) a nejvyšší rychlost a uloží je.\n\n"
                     + "• před i za robotem aspoň 1,5 m volno, podlaha jako při jízdě\n• enkodéry musí počítat (zkus nejdřív joystick)\n• trvá asi 10 s\n• přerušíš ho joystickem, STOPem nebo z menu\n\nPod dohledem.", "3", "autotune jízdy");
@@ -238,7 +247,7 @@ public class ChassisActivity extends Activity {
 
     private void settings() {
         int[] dc = arr(last, "dcfg");
-        final String[] keys = { "dia", "slots", "vmax", "acc", "dec", "track", "kp", "ki" };
+        final String[] keys = { "dia", "slots", "vmax", "acc", "dec", "track", "kp", "ki" };   // pulzy/m: kalibrace geometrie
         final String[] lab = { "Průměr kola [mm]", "Zubů clony na otáčku", "Nejvyšší rychlost [mm/s] (autotune nastaví sám)", "Zrychlení [mm/s²]", "Brzdění [mm/s²]",
                 "Rozchod kol [mm] (jen bez IMU)", "PI kp [‰ na mm/s] (autotune)", "PI ki [‰ na mm] (autotune)" };
         final String[] cur = new String[keys.length];

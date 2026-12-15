@@ -147,9 +147,19 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/chassis/dcfg")) {     // POST mode, vmax, acc, dec, dia, slots, track, kp, ki: nastaveni jizdy (podvozek kontroluje rozsahy)
                 if (!post) { res.sendError(405, "use POST"); return; }
                 java.util.Map<String, String> kv = new java.util.LinkedHashMap<String, String>();
-                for (String k : new String[] { "mode", "vmax", "acc", "dec", "dia", "slots", "track", "kp", "ki" }) { String v = req.q(k, ""); if (v.length() > 0) kv.put(k, v); }
+                for (String k : new String[] { "mode", "vmax", "acc", "dec", "dia", "slots", "track", "kp", "ki", "ppm" }) { String v = req.q(k, ""); if (v.length() > 0) kv.put(k, v); }
                 if (kv.isEmpty()) { res.sendError(400, "no params"); return; }
                 svc.udp.driveCfg(kv); res.sendJson("{\"ok\":true}"); return;
+            }
+            if (p.equals("/api/chassis/move")) {     // POST a=deg (+ po smeru hodin) d=mm (+ vpred) v=mm/s enc=1 (uhel z enkoderu) | abort=1
+                if (!post) { res.sendError(405, "use POST"); return; }
+                if (req.qb("abort")) { svc.udp.moveAbort(); res.sendJson("{\"ok\":true}"); return; }
+                double a = req.qf("a", 0), d = req.qf("d", 0), v = req.qf("v", 0);
+                if (Math.abs(a) > 3600 || Math.abs(d) > 50000 || v < 0 || v > 3000 || (a == 0 && d == 0)) { res.sendError(400, "a=-3600..3600, d=-50000..50000 mm, v=0..3000"); return; }
+                svc.nav.stop("ruční pohyb na pozici");
+                int id = svc.udp.move(a, d, v, req.qb("enc"));
+                res.sendJson("{\"ok\":true,\"id\":" + id + "}");
+                return;
             }
             if (p.equals("/api/chassis/tune")) {    // op=1 start kalibrace otaceni podvozku, 0 prerusit, 2 smazat (zpet na YAML)
                 if (!post) { res.sendError(405, "use POST"); return; }

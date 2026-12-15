@@ -102,19 +102,65 @@ public class NavSimTest {
 
     /** Jizda: 40 ms krok, planovani kazdy 3. krok (jako Navigator), podvozek 0,5 m/s a 120 st/s pri povelu 1, zpozdeni 0,1 s. */
     static boolean CHASSIS;          // smer drzi podvozek (kurz + vykon, regulator jako chassis_heading.h), ne telefon
+    static boolean SEG;              // jizda po usecich: NavSeg -> pohyb na pozici v podvozku (model chassis_motion.h)
 
+    /** Model pohybu na pozici v podvozku (chassis_motion.h): otoceni s profilem, jizda s profilem dojezdu, drzeni smeru, plynule navazani. */
+    static final class SimMove {
+        int st, res, id; double aT, dT, dDone, hT, h0, v, w; double sx, sy;
+        double[] state() { return new double[] { st, res, id, aT, 0, dT * 1000, dDone * 1000, v * 1000, w }; }
+        void start(double a, double dMm, double vMms, int nid, double hdg, Run R) {
+            boolean blend = st == 2 && dMm != 0 && Math.abs(a) <= 15;
+            id = nid; res = 0; aT = a; dT = dMm / 1000.0; dDone = 0; hT = hdg + a; h0 = hdg; sx = R.x; sy = R.y; vmax = vMms > 0 ? Math.min(vMms / 1000.0, 0.33) : 0.28;
+            if (blend) { st = 2; return; }
+            v = 0; st = Math.abs(a) > (dMm != 0 ? 7.5 : 1) ? 1 : dMm != 0 ? 2 : 0;
+        }
+        double vmax = 0.28;
+        /** krok 40 ms: chtena rychlost [m/s] a otaceni [deg/s] */
+        double[] step(Run R, double vNow, double wNow) {
+            if (st == 0) return new double[] { 0, 0 };
+            double e = ((hT - R.th + 540) % 360) - 180;
+            if (st == 1) {
+                if (Math.abs(e) < 2 + Math.abs(wNow) * 0.08) { if (dT != 0) { st = 2; sx = R.x; sy = R.y; v = 0; } else { st = 0; res = 1; return new double[] { 0, 0 }; } }
+                else { double wt = Math.signum(e) * Math.max(8, Math.min(60, Math.sqrt(2 * 90 * Math.abs(e)))); w += Math.max(-120 * 0.04, Math.min(120 * 0.04, wt - w)); return new double[] { 0, w }; }
+            }
+            double th0 = Math.toRadians(h0);
+            dDone = Math.hypot(R.x - sx, R.y - sy) * Math.signum(dT);
+            double rem = dT - dDone;
+            if (Math.abs(rem) < 0.012 + Math.abs(vNow) * 0.08) { st = 0; res = 1; v = 0; return new double[] { 0, 0 }; }
+            double vt = Math.signum(rem) * Math.max(0.03, Math.min(vmax, Math.sqrt(2 * 0.6 * 0.8 * Math.abs(rem))));
+            v += Math.max(-0.04 * 1.2, Math.min(0.04 * 0.6, vt - v));
+            w = Math.max(-40, Math.min(40, 3 * e)) * Math.min(1, Math.abs(v) / 0.08 + 0.3);
+            return new double[] { v, w };
+        }
+    }
+
+    static int SEGMOVES;
     static Run drive(NavCore c, double x, double y, double th, double maxS, double tool) {
         Run R = new Run(); R.x = x; R.y = y; R.th = th;
         if (tool > 0) R.covered = new boolean[W * H];
         float[] f = new float[400], r = new float[400];
         double v = 0, w = 0; int n = 0;
         long now = 1000;
-        for (int k = 0; k < maxS * 25 && c.mode != NavCore.IDLE; k++) {
+        final SimMove sm = new SimMove(); final NavSeg seg = new NavSeg(); final Run RR = R; final int[] seq = { 0 };
+        NavSeg.Out out = new NavSeg.Out() {
+            public int move(double a, double d, double vv) { sm.start(a, d, vv, ++seq[0], RR.th, RR); return seq[0]; }
+            public void abort() { sm.st = 0; sm.res = 2; }
+        };
+        int tail = 0;
+        for (int k = 0; k < maxS * 25 && (c.mode != NavCore.IDLE || SEG && sm.st != 0 && c.success && tail++ < 125); k++) {
             now += 40;
             if (k % 3 == 0) { n = scan(R.x, R.y, R.th, f, r); c.step(now, MAP, new double[] { R.x, R.y, R.th }, true, f, r, n); }
-            float[] cmd = c.control(now, R.th, w);
+            float[] cmd = c.mode != NavCore.IDLE ? c.control(now, R.th, w) : new float[] { 0, 0 };
             double vt = cmd[1] * 0.5, wt = cmd[0] * 120;
-            if (CHASSIS && !Double.isNaN(c.hdgDes) && c.mode != NavCore.IDLE) {            // podvozek: P + tlumeni z gyra, otaceni na miste nad 20 st
+            if (SEG) {                                                                     // jizda po usecich
+                if (c.mode != NavCore.IDLE) {
+                    double e = Double.isNaN(c.hdgDes) ? Double.NaN : ((c.hdgDes - R.th + 540) % 360) - 180;
+                    seg.tick(now, R.th, e, c.spdDes, c.stopAhead(R.x, R.y, seg.capM), true, sm.state(), out);
+                } else if (!c.success) sm.st = 0;
+                double[] o = sm.step(R, v, w); vt = o[0]; wt = o[1];
+                SEGMOVES = seg.moves;
+            }
+            if (!SEG && CHASSIS && !Double.isNaN(c.hdgDes) && c.mode != NavCore.IDLE) {            // podvozek: P + tlumeni z gyra, otaceni na miste nad 20 st
                 double e = ((c.hdgDes - R.th + 540) % 360) - 180, pw = c.spdDes / 0.5;
                 if (Math.abs(e) > 20 || pw == 0) { vt = 0; wt = Math.abs(e) < 3 ? 0 : Math.signum(e) * Math.min(100, Math.max(35, Math.abs(e) * 3)); }
                 else { vt = pw * 0.5; wt = Math.max(-60, Math.min(60, e * 4 - w * 0.1)); }
@@ -180,6 +226,23 @@ public class NavSimTest {
         check(cc.state.equals("trasa dokončena") && cc.xteAvg() < 0.08 && R.minClr > 0.15, "trasa s rizenim kurzu podvozkem");
         CHASSIS = false;
 
+        // 1c) stejna trasa po usecich (pohyb na pozici v podvozku)
+        build();
+        SEG = true;
+        NavCore cs = new NavCore(); cs.radius = 0.20; cs.margin = 0.10; cs.calibrate = false; cs.usePid = false;
+        cs.follow(rt, false);
+        R = drive(cs, 0.8, 2.6, 90, 240, 0);
+        System.out.println("  trasa (po usecich): " + cs.state + String.format(" · %.1f s, odstup min %.2f m, odchylka prumer %.3f max %.3f m, povelu %d, konec %.3f m od cile", R.time, R.minClr, cs.xteAvg(), cs.xteMax, SEGMOVES, Math.hypot(R.x - 8.0, R.y - 1.0)));
+        check(cs.state.equals("trasa dokončena") && cs.xteAvg() < 0.08 && R.minClr > 0.15, "trasa po usecich");
+        check(Math.hypot(R.x - 8.0, R.y - 1.0) < 0.06, String.format("po usecich dojede presne do cile (%.3f m)", Math.hypot(R.x - 8.0, R.y - 1.0)));
+        // 1d) jizda na bod po usecich: presnost cile
+        NavCore cg = new NavCore(); cg.radius = 0.20; cg.margin = 0.10; cg.calibrate = false; cg.usePid = false;
+        cg.goTo(7.5, 4.5);
+        R = drive(cg, 0.8, 2.6, 200, 240, 0);
+        System.out.println("  na bod (po usecich): " + cg.msg + String.format(" · %.1f s, konec %.3f m od cile, odstup min %.2f m, povelu %d", R.time, Math.hypot(R.x - 7.5, R.y - 4.5), R.minClr, SEGMOVES));
+        check(cg.success && Math.hypot(R.x - 7.5, R.y - 4.5) < 0.06 && R.minClr > 0.15, "na bod po usecich presne a bez kolize");
+        SEG = false;
+
         // 2) vysavani obou mistnosti (cela mapa), nastroj 0,25 m, pasy po 0,21 m
         NavCore v = new NavCore(); v.radius = 0.17; v.margin = 0.05; v.calibrate = false; v.usePid = false; v.maxFwd = 0.5;
         Coverage cov = new Coverage(); cov.spacing = 0.21;
@@ -212,11 +275,12 @@ public class NavSimTest {
             buildGap(gap);
             NavCore g = new NavCore(); g.radius = 0.175; g.margin = 0.10; g.calibrate = false; g.usePid = false;
             CHASSIS = gap == 0.35;                                                           // nejuzsi mezeru i s rizenim kurzu podvozkem
+            SEG = gap == 0.37;                                                               // a mezeru 370 mm po usecich
             g.goTo(4.8, 3.0); GDBG = System.getProperty("gdbg") != null && Math.abs(gap * 1000 - Integer.parseInt(System.getProperty("gdbg"))) < 1;
             R = drive(g, 1.0, 0.9, 40, 240, 0);
             double touch = 0.175 - R.minClr;
             System.out.println(String.format("  mezera %.0f mm: %s / %s · %.0f s, nejmensi odstup od steny %.1f mm, uzkych mist projeto %d", gap * 1000, g.state, g.msg, R.time, (R.minClr - 0.175) * 1000, g.narrowPassed));
-            boolean through = R.x > 3.3; CHASSIS = false;
+            boolean through = R.x > 3.3; CHASSIS = false; SEG = false;
             if (gap >= 0.36) check(through && "v cíli".equals(g.state) && R.minClr > 0.175 - 0.002, String.format("mezera %.0f mm projeta bez dotyku", gap * 1000));
             else check(through && R.minClr > 0.175 - 0.006, String.format("mezera %.0f mm (= průměr podvozku): projeto, dotyk nejvýš 5 mm (%.1f mm)", gap * 1000, Math.max(0, touch * 1000)));
         }

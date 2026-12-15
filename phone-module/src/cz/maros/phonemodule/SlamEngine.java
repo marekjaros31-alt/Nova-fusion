@@ -107,6 +107,8 @@ public class SlamEngine extends Thread {
 
     // ---- vizualni odometrie z panelu Vize (telefon operatora): pohyb robota mezi skeny pro fuzi
     private double voF, voR, voTh; private long voAt, voN;
+    private long lastScanAt, odoAt; private int odoUsed;        // odometrie podvozku jako predpoved pohybu
+    public boolean odoActive() { return odoAt != 0 && android.os.SystemClock.uptimeMillis() - odoAt < 1500; }
     public volatile int voQ;
 
     /** Prirustek pohybu z kamery v souradnicich robota (m, m, st po smeru hodin). */
@@ -415,7 +417,12 @@ public class SlamEngine extends Thread {
                 long t0 = System.nanoTime();
                 synchronized (this) {
                     boolean wasFirst = core.first;
-                    core.process(scan, comp, gd, dt, takeVo(now));
+                    // pohyb mezi skeny: odometrie podvozku (enkodery + IMU, v case skenu) ma prednost pred kamerou
+                    double[] od = lastScanAt != 0 ? svc.udp.odoDelta(lastScanAt, scanAt) : null;
+                    double[] vo = takeVo(now);
+                    if (od != null) { odoUsed++; odoAt = now; }
+                    core.process(scan, comp, gd, dt, od != null ? od : vo);
+                    lastScanAt = scanAt;
                     poseYaw = gyroFromBridge ? Double.NaN : yaw; poseT = now;     // dopocet kurzu gyrem telefonu jen kdyz se jeho meritko ucilo
                     poseCh = svc.udp.chassisHeadingAt(scanAt);                    // kurz podvozku v okamziku skenu (rizeni bez zpozdeni)
                     if (wasFirst && !core.first) anchor();
@@ -482,8 +489,8 @@ public class SlamEngine extends Thread {
             o.put("avgScore", Math.round(c.avgScore * 1000) / 1000.0);
             o.put("ms", Math.round(lastMs)); o.put("avgMs", Math.round(avgMs));
             o.put("distM", Math.round(c.distM * 10) / 10.0);
-            o.put("headingSrc", c.headingInfo + (compassSrc.length() > 0 ? " · " + compassSrc : "") + (c.fuse && voActive() ? " · + kamera (vizuální odometrie)" : ""));
-            o.put("fusion", new JSONObject().put("on", c.fuse).put("camera", voActive()).put("scans", c.fused).put("q", voQ));
+            o.put("headingSrc", c.headingInfo + (compassSrc.length() > 0 ? " · " + compassSrc : "") + (c.fuse && odoActive() ? " · + odometrie podvozku" : c.fuse && voActive() ? " · + kamera (vizuální odometrie)" : ""));
+            o.put("fusion", new JSONObject().put("on", c.fuse).put("camera", voActive()).put("odo", odoActive()).put("odoScans", odoUsed).put("scans", c.fused).put("q", voQ));
             o.put("gyroScale", r2(c.gyroScale)); o.put("gyroBias", r2(c.gyroBias));
             o.put("sigma", Math.round(c.sigma * 1000) / 1000.0);
             o.put("lost", c.lost); o.put("relocs", c.relocs);

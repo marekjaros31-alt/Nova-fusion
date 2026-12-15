@@ -176,6 +176,31 @@ public class NavCore {
         return route.get(n - 1);
     }
 
+    /**
+     * Draha [m] po planu od robota k nejblizsimu mistu, kde ma podvozek zastavit: ostry roh (zmena smeru > 40 st na useku >= 0,15 m,
+     * aby schody mrizky A* nebyly rohy) nebo cil / konec trasy. Nejvys cap (dal se usek obnovi z polohy SLAM). Pro jizdu po usecich.
+     */
+    public double stopAhead(double px, double py, double cap) {
+        List<double[]> L = path; int n = L.size();
+        if (n < 2) return hasGoal && mode != FOLLOW ? Math.min(cap, Math.hypot(gx - px, gy - py)) : cap;
+        int bi = 0; double bd = 1e9;
+        for (int i = 0; i < n; i++) { double d = Math.hypot(L.get(i)[0] - px, L.get(i)[1] - py); if (d < bd) { bd = d; bi = i; } }
+        double acc = 0, accM = 0, x = px, y = py, mx = px, my = py, prevH = Double.NaN;
+        for (int j = bi + 1; j < n; j++) {
+            double[] q = L.get(j);
+            acc += Math.hypot(q[0] - x, q[1] - y); x = q[0]; y = q[1];
+            if (acc >= cap) return cap;
+            if (Math.hypot(x - mx, y - my) >= 0.15) {                 // milnik: smer useku
+                double h = Math.toDegrees(Math.atan2(x - mx, y - my));
+                if (!Double.isNaN(prevH) && Math.abs(angDiff(h, prevH)) > 40) return accM;   // roh = zacatek tohoto useku
+                prevH = h; mx = x; my = y; accM = acc;
+            }
+        }
+        boolean endStop = mode != FOLLOW || detour ? true : !routeLoop && Math.hypot(x - route.get(route.size() - 1)[0], y - route.get(route.size() - 1)[1]) < 0.05;
+        if (mode == FOLLOW && detour) endStop = false;                 // konec objizdky = navrat na trasu, jet dal
+        return endStop ? acc : cap;
+    }
+
     /** Je v bode trasy j ostra zatacka (smer se meni o vic nez 50 st)? */
     private boolean cornerAt(int j) {
         int n = route.size();
@@ -245,7 +270,11 @@ public class NavCore {
         state = "hledám neprozkoumané"; msg = "";
     }
 
+    /** Posledni zastaveni bylo dosazeni cile / konec trasy (podvozek smi dojet posledni usek presne do cile). */
+    public boolean success;
+
     public void stop(String why) {
+        success = why != null && (why.startsWith("cíl dosažen") || why.startsWith("trasa dokončena") || why.startsWith("dojel jsem"));
         mode = IDLE; path.clear(); recKind = 0; narrow = 0;
         state = "stojí"; msg = why == null ? "" : why;
         cmdX = cmdY = 0; cmdV = cmdW = 0; vDes = wDes = 0; hMode = false; rI = 0; uPrev = 0;

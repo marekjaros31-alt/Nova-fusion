@@ -93,6 +93,18 @@ public class RemoteApi {
         });
     }
 
+    /** POST na zadany modul s odpovedi. */
+    public void postTo(final String b, final String path, final Map<String, String> params, final Result cb) {
+        if (b == null || b.length() == 0) return;
+        cmd.execute(new Runnable() {
+            public void run() {
+                JSONObject o = null; String err = null;
+                try { o = request(b + path + query(params), "POST", 4000); } catch (Exception e) { err = e.getMessage(); }
+                deliver(cb, o, err);
+            }
+        });
+    }
+
     /** GET na libovolny modul s kratkym limitem (stav v seznamu modulu). */
     public void getFrom(final String b, final String path, final int timeoutMs, final Result cb) {
         probe.execute(new Runnable() {

@@ -5,7 +5,7 @@
 cd "$(dirname "$0")" || exit 1
 out=$(mktemp -d)
 S=../src/cz/maros/phonemodule
-javac -encoding UTF-8 -nowarn -d "$out" stub/org/json/*.java stub/android/os/*.java $S/vision/*.java $S/operator/NavGuard.java $S/LidarLink.java $S/SlamCore.java $S/NavMap.java $S/NavCore.java $S/NavPlanner.java $S/Coverage.java \
+javac -encoding UTF-8 -nowarn -d "$out" stub/org/json/*.java stub/android/os/*.java $S/vision/*.java $S/operator/NavGuard.java $S/LidarLink.java $S/SlamCore.java $S/NavMap.java $S/NavCore.java $S/NavSeg.java $S/NavPlanner.java $S/Coverage.java \
   src/*.java src/cz/maros/phonemodule/LlTest.java src/cz/maros/phonemodule/SlamTest.java src/cz/maros/phonemodule/NavSimTest.java src/cz/maros/phonemodule/FuseTest.java || exit 1
 fail=0
 for t in ObjTest NgTest GoTest FollowTest cz.maros.phonemodule.LlTest VisionTest cz.maros.phonemodule.SlamTest cz.maros.phonemodule.NavSimTest cz.maros.phonemodule.FuseTest; do
