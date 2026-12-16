@@ -134,7 +134,7 @@ public class RemoteApi {
         driveEx.execute(new Runnable() {
             public void run() {
                 try {
-                    request(b + "/api/drive?x=" + r2(x) + "&y=" + r2(y), "POST", 1500);
+                    request(b + "/api/drive?x=" + r2(x) + "&y=" + r2(y), "POST", 700);   // zaseknuty pozadavek uvolnit rychle (dalsi jde za 100 ms)
                 } catch (Exception ignored) {
                 } finally {
                     driveBusy = false;

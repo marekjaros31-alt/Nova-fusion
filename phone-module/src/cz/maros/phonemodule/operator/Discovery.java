@@ -17,6 +17,7 @@ import java.util.Map;
 
 /** Listens for MAROS module beacons (UDP broadcast port 4210). */
 public class Discovery extends Thread {
+    public volatile int badPackets;   // zahozene vadne pakety (prijem bezi dal)
 
     public static class Device {
         public String ip, name, ver;
@@ -73,7 +74,7 @@ public class Discovery extends Thread {
                 try {
                     sock.receive(p);
                     handle(new String(p.getData(), 0, p.getLength(), "UTF-8"), p.getAddress().getHostAddress());
-                } catch (java.net.SocketTimeoutException ignored) { }
+                } catch (java.net.SocketTimeoutException ignored) { } catch (RuntimeException bad) { badPackets++; }   // vadny paket zahodit, socket drzet (jinak novy bind na stejnem portu uz nic nedostane)
                 expire();
             } catch (Exception e) {
                 if (sock != null) sock.close();

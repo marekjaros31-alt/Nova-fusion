@@ -19,6 +19,7 @@ import java.net.SocketTimeoutException;
  * prave posila (drzi se ho, dokud 2 s neposle nic), nebo pevne zvoleny (/api/lidar/source).
  */
 public class LidarLink implements Runnable {
+    public volatile int badPackets;   // zahozene vadne pakety (prijem bezi dal)
 
     public static final int PORT = 4213;
     public static final int BINS = 360;
@@ -136,7 +137,7 @@ public class LidarLink implements Runnable {
                             else { scanEnd = now; scanDur = rpm > 0 ? (int) (60000 / rpm) : 0; }
                             from = p.getAddress() != null ? p.getAddress().getHostAddress() : "";
                         }
-                    } catch (SocketTimeoutException ignored) { }
+                    } catch (SocketTimeoutException ignored) { } catch (RuntimeException bad) { badPackets++; }   // vadny paket zahodit, socket drzet
                 }
                 s.close();
             } catch (Exception e) {

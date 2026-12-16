@@ -18,11 +18,12 @@ import java.net.InetAddress;
  *    side (broadcast), with a dead-man stop when the GUI stops sending.
  */
 public class UdpLink implements Runnable {
+    public volatile int badPackets;   // zahozene vadne pakety (prijem bezi dal)
 
     public static final int BEACON_PORT = 4210;
     public static final int CONTROL_PORT = 4211;
     public static final int CHASSIS_PORT = 4212;   // odpoved podvozku (phone_drive.h v Robot007 / RC auto)
-    private static final long DEADMAN_MS = 600;
+    private static final long DEADMAN_MS = 800;   // bez povelu z GUI dele = stop (modul mezitim opakuje posledni povel 10x/s)
 
     private final WifiManager wifi;
     private final String version;
@@ -61,8 +62,9 @@ public class UdpLink implements Runnable {
     private void chassisLoop() {
         byte[] buf = new byte[2048];
         while (running) {
+            DatagramSocket s = null;
             try {
-                DatagramSocket s = new DatagramSocket(null);
+                s = new DatagramSocket(null);
                 s.setReuseAddress(true);
                 s.setSoTimeout(1000);
                 s.bind(new java.net.InetSocketAddress(CHASSIS_PORT));
@@ -72,14 +74,37 @@ public class UdpLink implements Runnable {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         s.receive(p);
                         String m = new String(p.getData(), 0, p.getLength(), "UTF-8");
-                        if (m.indexOf("\"chassis\"") >= 0) { chassisJson = m; chassisAt = SystemClock.uptimeMillis(); long tc = chassisTime(m, chassisAt); recordHdg(m, tc); recordOdo(m, tc); }
-                    } catch (java.net.SocketTimeoutException ignored) { }
+                        if (m.indexOf("\"chassis\"") >= 0) {
+                            long t = SystemClock.uptimeMillis();
+                            chassisJson = m; chassisAt = t; chassisAddr = p.getAddress();      // adresa podvozku: povely pak jdou primo (unicast)
+                            synchronized (rxTimes) { rxTimes[rxIdx++ % rxTimes.length] = t; chassisRx++; }
+                            long tc = chassisTime(m, chassisAt); recordHdg(m, tc); recordOdo(m, tc);
+                        }
+                    } catch (java.net.SocketTimeoutException ignored) { } catch (RuntimeException bad) { badPackets++; }   // vadny paket zahodit, socket drzet (jinak novy bind na stejnem portu uz nic nedostane)
                 }
-                s.close();
+                s.close(); s = null;
             } catch (Exception e) {
-                try { Thread.sleep(2000); } catch (InterruptedException ignored) { }
+                try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
+            } finally {
+                if (s != null) try { s.close(); } catch (Exception ignored) { }   // stary socket vzdy zavrit, jinak drzi port a novy nic nedostane
             }
         }
+    }
+
+    // ---- primy (unicast) kanal na podvozek: broadcast se na Wi-Fi neopakuje pri ztrate, jde nejnizsi rychlosti a jen v DTIM intervalech
+    private volatile InetAddress chassisAddr;
+    private final long[] rxTimes = new long[25]; private int rxIdx; public volatile long chassisRx, unicastTx, broadcastTx;
+
+    /** Kvalita spojeni s podvozkem [%]: prijate stavy za posledni 2 s proti ocekavanym 5/s. */
+    public int chassisLinkPct() {
+        long now = SystemClock.uptimeMillis(); int n = 0;
+        synchronized (rxTimes) { for (long t : rxTimes) if (t > 0 && now - t <= 2000) n++; }
+        return Math.min(100, n * 10);
+    }
+
+    private InetAddress chassisTarget() {
+        InetAddress a = chassisAddr;
+        return a != null && SystemClock.uptimeMillis() - chassisAt < 3000 ? a : null;
     }
 
     /** Stav podvozku pro GUI, nebo null (zadny podvozek zatim neodpovedel). */
@@ -89,6 +114,7 @@ public class UdpLink implements Runnable {
         try {
             JSONObject o = new JSONObject(j);
             o.put("ageMs", SystemClock.uptimeMillis() - chassisAt);
+            o.put("link", chassisLinkPct()).put("unicast", chassisTarget() != null).put("rxBad", badPackets);
             return o;
         } catch (Exception e) {
             return null;
@@ -107,8 +133,9 @@ public class UdpLink implements Runnable {
         driveY = clamp(y);
         lastDrive = SystemClock.uptimeMillis();
         driveActive = true;
-        sendControl(driveJson(driveX, driveY));
+        sendControl(driveJson(driveX, driveY)); lastDriveTx = lastDrive;
     }
+    private volatile long lastDriveTx;
 
     public void command(String cmd) {
         try {
@@ -349,8 +376,16 @@ public class UdpLink implements Runnable {
 
     /** Called from HTTP worker threads (never from the main thread). */
     private void sendControl(String json) {
-        send(json, CONTROL_PORT);
+        InetAddress a = chassisTarget();
+        if (a != null) { sendTo(json, a, CONTROL_PORT); unicastTx++; }      // podvozek zname: primo (spolehlive, Wi-Fi ACK + opakovani)
+        else { send(json, CONTROL_PORT); broadcastTx++; }                   // zatim neodpovedel: broadcast (najde ho)
         sentCommands++;
+    }
+
+    private void sendTo(String msg, InetAddress a, int port) {
+        DatagramSocket s = sock;
+        if (s == null) return;
+        try { byte[] d = msg.getBytes("UTF-8"); s.send(new DatagramPacket(d, d.length, a, port)); } catch (Exception ignored) { }
     }
 
     private void send(String msg, int port) {
@@ -389,7 +424,7 @@ public class UdpLink implements Runnable {
             running = false;
             return;
         }
-        long nextBeacon = 0;
+        long nextBeacon = 0, nextKeep = 0;
         while (running) {
             long now = SystemClock.uptimeMillis();
             if (now >= nextBeacon) {
@@ -405,14 +440,24 @@ public class UdpLink implements Runnable {
                     } catch (Exception ignored) { }
                 }
             }
+            // primy beacon podvozku 1x za s: odber stavu nezavisi na broadcastu (routery ho casto zahazuji / zpozduji)
+            if (now >= nextKeep) {
+                nextKeep = now + 1000;
+                InetAddress a = chassisAddr;
+                if (a != null) sendTo(beacon(SensorHub.ipString(wifi.getConnectionInfo() != null ? wifi.getConnectionInfo().getIpAddress() : 0), false), a, BEACON_PORT);
+            }
+            // opakovani posledniho povelu joysticku 10x/s (dokud GUI zije): podvozek ma timeout 0,5 s, HTTP z ovladace kolisa
+            if (driveActive && now - lastDrive <= DEADMAN_MS && now - lastDriveTx >= 100) { sendControl(driveJson(driveX, driveY)); lastDriveTx = now; }
             // dead-man: GUI stopped sending drive commands -> send stop once
             if (driveActive && now - lastDrive > DEADMAN_MS) {
                 driveActive = false;
                 driveX = 0;
                 driveY = 0;
-                send(driveJson(0, 0), CONTROL_PORT);
+                String st = driveJson(0, 0); InetAddress ca = chassisTarget();
+                if (ca != null) { sendTo(st, ca, CONTROL_PORT); sendTo(st, ca, CONTROL_PORT); }   // stop primo 2x + broadcast (jistota)
+                send(st, CONTROL_PORT);
             }
-            try { Thread.sleep(100); } catch (InterruptedException ignored) { }
+            try { Thread.sleep(50); } catch (InterruptedException ignored) { }
         }
         if (sock != null) sock.close();
         sock = null;

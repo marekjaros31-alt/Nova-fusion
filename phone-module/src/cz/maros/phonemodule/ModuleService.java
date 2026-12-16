@@ -78,7 +78,8 @@ public class ModuleService extends Service {
         dimLock = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "maros:cam");
         dimLock.setReferenceCounted(false);
         WifiManager wm = (WifiManager) getSystemService(Context.WIFI_SERVICE);
-        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL, "maros:wifi");
+        // Android 3.1+: FULL_HIGH_PERF (3) = Wi-Fi bez usporneho rezimu i se zhasnutym displejem (jinak zpozdeni a ztraty UDP podvozku)
+        wifiLock = wm.createWifiLock(android.os.Build.VERSION.SDK_INT >= 12 ? 3 : WifiManager.WIFI_MODE_FULL, "maros:wifi");
         wifiLock.acquire();
 
         cam = new CameraCtl(this, main);

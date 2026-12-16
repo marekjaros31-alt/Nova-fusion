@@ -19,6 +19,7 @@ import java.net.SocketTimeoutException;
  * Kdo hlavu ridi, rozhoduje hlava stejne jako mezi kokpity: drzi ten, kdo ridi; novy povel (zmena seq) prebira.
  */
 public class PanTiltLink implements Runnable {
+    public volatile int badPackets;   // zahozene vadne pakety (prijem bezi dal)
 
     public static final int TLM_PORT = 4214, CTL_PORT = 4215;
     static final int TLM_LEN = 71, TLM_LEN_V1 = 63, CTL_LEN = 16;
@@ -158,7 +159,7 @@ public class PanTiltLink implements Runnable {
                             tlm = o; tlmAt = SystemClock.uptimeMillis(); frames++;
                             headAddr = p.getAddress();
                         }
-                    } catch (SocketTimeoutException ignored) { }
+                    } catch (SocketTimeoutException ignored) { } catch (RuntimeException bad) { badPackets++; }   // vadny paket zahodit, socket drzet
                 }
                 s.close();
             } catch (Exception e) {

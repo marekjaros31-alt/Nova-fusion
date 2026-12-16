@@ -362,7 +362,7 @@ public final class GnssNodes implements Runnable {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         s.receive(p);
                         eph.ingestMep(p.getData(), p.getLength(), System.currentTimeMillis());
-                    } catch (java.net.SocketTimeoutException ignored) { }
+                    } catch (java.net.SocketTimeoutException ignored) { } catch (RuntimeException bad) { badPackets++; }   // vadny paket zahodit, socket drzet (jinak novy bind na stejnem portu uz nic nedostane)
                 }
             } catch (Exception e) {
                 try { Thread.sleep(3000); } catch (InterruptedException ignored) { }
@@ -401,7 +401,7 @@ public final class GnssNodes implements Runnable {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         s.receive(p);
                         ingest(new String(p.getData(), 0, p.getLength(), "UTF-8"), p.getAddress().getHostAddress(), mono());
-                    } catch (java.net.SocketTimeoutException ignored) { }
+                    } catch (java.net.SocketTimeoutException ignored) { } catch (RuntimeException bad) { badPackets++; }   // vadny paket zahodit, socket drzet (jinak novy bind na stejnem portu uz nic nedostane)
                     long t = mono();
                     send(takeDelayed(t));
                     if (t - lastTick >= 1000) { lastTick = t; for (Out o : autoTick(t, System.currentTimeMillis())) send(o); }

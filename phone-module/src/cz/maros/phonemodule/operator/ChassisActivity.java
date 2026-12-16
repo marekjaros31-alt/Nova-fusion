@@ -163,6 +163,11 @@ public class ChassisActivity extends Activity {
         if (last == null || age > 3000) { diag.setText(last == null ? "Čekám na podvozek…\n(podvozek posílá stav modulu po Wi-Fi, UDP 4212)" : "Podvozek neodpovídá " + age / 1000 + " s"); return; }
         JSONObject o = last;
         int[] dv = arr(o, "drv"), od = arr(o, "odo"), dc = arr(o, "dcfg"), en = arr(o, "enc"), tu = arr(o, "tune");
+        if (o.has("link")) {
+            int lk = o.optInt("link");
+            b.append(String.format(Locale.US, "Spojení: %d %% stavů%s · stáří %d ms%s\n", lk, o.optBoolean("unicast") ? " · povely přímo" : " · povely broadcastem (podvozek ještě neznám)", age,
+                    lk < 60 ? " – SLABÉ: Wi-Fi signál / vzdálenost od routeru / rušení" : ""));
+        }
         if (dv == null) { b.append("Firmware podvozku je starší – nahraj 24.11.219-SYNC (driver jízdy, odometrie, pohyb na pozici).\n\n"); modeBtn.setText("Režim: –"); }
         else {
             String[] mn = { "open loop", "closed loop", "auto" };
