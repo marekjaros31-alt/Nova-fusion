@@ -34,6 +34,7 @@ public final class NavPath {
     public double startSlow = 0.6;    // podil rychlosti na rozjezdovem oblouku
     public double liveRange = 2.5;    // zive body LiDARu do teto vzdalenosti vstupuji do planovani pasu [m]
     public double liveMarginFrac = 0.5;   // od zivych bodu staci zmensena rezerva (podil margin) - za jizdy se jen koriguje, mapa drzi plnou rezervu
+    public boolean car;               // RC auto (profil RC car): oblouky jen do nejmensiho polomeru (rMin), body vyhledu bez otocky na miste
     public double guardStop = 0.40;   // predpovezena kolize v pasu blize nez [m] = stat a planovat jinou cestu
 
     // ---- vysledek posledniho vypoctu (zobrazeni, testy)
@@ -192,7 +193,7 @@ public final class NavPath {
                     sharp = Math.abs(phi) > sharpDeg || r < rMin;
                     // bod s vyhledem: za rohem je nezname (pruzkum / nova cast mapy)
                     view = Math.abs(phi) > 45 && (explore || unknownAhead(f, b, hNext, 1.5));
-                    if (view) sharp = true;
+                    if (view && !car) sharp = true;                        // auto se na miste neotoci: vyhled jen zastavenim pred obloukem
                 }
             }
             double lineEnd = sharp || last || Math.abs(phi) <= 3 ? 0 : t;
@@ -208,6 +209,7 @@ public final class NavPath {
                 sx = b[0]; sy = b[1];
                 if (view) break;                                    // za bodem vyhledu az po novem planu (mapa za rohem)
             } else {
+                if (view) { add(0, 0, dwellMs); viewpoints++; }
                 double len = r * Math.toRadians(Math.abs(phi));
                 add(len * 1000, phi, v); arcs++; total += len;
                 double hNext = hSeg + phi, tr = Math.toRadians(hNext);

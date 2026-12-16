@@ -442,6 +442,31 @@ public class NavSimTest {
             check(lp.rsvR < 0.11 && lp.speedF < 0.5 && lp.secL > 8, String.format("bod 45 st vpravo: rezerva %.0f mm -> rychlost %.0f %%", lp.rsvR * 1000, lp.speedF * 100));
         }
 
+        // 1k) RC auto: oblouky jen do nejmensiho polomeru, kdyz se nevejde = otocka (podvozek ji jede popojizdenim), rozjezd obloukem
+        {
+            NavPath cp = new NavPath(); cp.car = true; cp.rMin = 0.5; cp.rMax = 1.0; cp.startRMax = 0.9; cp.spinDeg = 10;
+            NavPath.Field ell = new NavPath.Field() {           // chodba L sirky 1 m: nahoru po x = 0, pak doprava po y = 2
+                public double clearance(double x, double y) {
+                    double c1 = Math.min(0.5 - Math.abs(x), Math.min(y + 0.5, 2.5 - y)), c2 = Math.min(0.5 - Math.abs(y - 2), Math.min(x + 0.5, 3 - x));
+                    return Math.max(0, Math.max(c1, c2)); }
+                public boolean unknown(double x, double y) { return false; } };
+            List<double[]> sp = new ArrayList<double[]>(); sp.add(new double[] { 0, 0 }); sp.add(new double[] { 0, 2 }); sp.add(new double[] { 2.5, 2 });
+            cp.build(0, 0, 0, sp, ell, 0.15, 0, false, true);
+            double minR = 99; boolean spin = false;
+            for (int i = 0; i < cp.nb; i++) { double L = cp.blocks[i * 3] / 1000, T = cp.blocks[i * 3 + 1]; if (L == 0 && T != 0) spin = true; if (L > 0 && Math.abs(T) > 1) minR = Math.min(minR, L / Math.toRadians(Math.abs(T))); }
+            System.out.println("  auto, chodba L: " + cp.info + String.format(" · nejmensi oblouk R %.2f m", minR));
+            check(!spin && minR >= 0.5 - 1e-6 && cp.arcs >= 1, "RC auto: roh chodby L objede obloukem R >= nejmensi polomer, bez otocky na miste");
+            NavPath wide = new NavPath(); wide.car = true; wide.rMin = 1.2; wide.rMax = 1.5; wide.startRMax = 1.5; wide.spinDeg = 10;
+            wide.build(0, 0, 0, sp, ell, 0.15, 0, false, true);
+            System.out.println("  auto s polomerem 1,2 m v chodbe 1 m: " + wide.info);
+            check(wide.spins == 1 && wide.arcs == 0, "RC auto: oblouk se do chodby nevejde = otocka (v podvozku popojizdenim)");
+            NavPath.Field open = new NavPath.Field() { public double clearance(double x, double y) { return Math.max(0, Math.min(Math.min(x + 6, 6 - x), Math.min(y + 6, 6 - y))); } public boolean unknown(double x, double y) { return false; } };
+            List<double[]> bk = new ArrayList<double[]>(); bk.add(new double[] { 0, 0 }); bk.add(new double[] { 3, 0.5 });
+            cp.build(0, 0, 0, bk, open, 0.15, 0, false, true);
+            double r0 = cp.blocks[1] != 0 ? cp.blocks[0] / 1000 / Math.toRadians(Math.abs(cp.blocks[1])) : 0;
+            check(cp.startArcs == 1 && cp.spins == 0 && r0 >= 0.5 - 1e-6, String.format("RC auto: rozjezd 80 st obloukem R %.2f m (ne otocka)", r0));
+        }
+
         // 2) vysavani obou mistnosti (cela mapa), nastroj 0,25 m, pasy po 0,21 m
         NavCore v = new NavCore(); v.radius = 0.17; v.margin = 0.05; v.calibrate = false; v.usePid = false; v.maxFwd = 0.5;
         Coverage cov = new Coverage(); cov.spacing = 0.21;

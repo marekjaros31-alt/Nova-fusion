@@ -116,9 +116,29 @@ public class ChassisCalActivity extends Activity {
             r2.addView(saveBtn = btn("Uložit do podvozku", 0xFF455A64, new Runnable() { public void run() { savePending(); } }), wl());
             body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
             r2 = row();
-            r2.addView(btn("Dál: otočka ▶", 0xFF37474F, new Runnable() { public void run() { saveGeometry(null, null); step = 2; build(); } }), wl());
+            r2.addView(btn(isCar ? "Dál: kruh ▶" : "Dál: otočka ▶", 0xFF37474F, new Runnable() { public void run() { saveGeometry(null, null); step = 2; build(); } }), wl());
             body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
             note("Tip: opakuj, dokud skutečná dráha nesedí na ±5 mm. Jízda vzad ověří, že obě kola počítají stejně.");
+        } else if (isCar) {
+            title.setText("  Kalibrace RC auta – 2/2 kruh na plný rejd");
+            note(String.format(Locale.US, "Auto objede kruh s plným rejdem (%.1f°). Podle modelu má střed zadní nápravy opsat kruh o průměru %.0f mm (rozvor %.0f mm). "
+                    + "Označ si na podlaze stopu středu zadní nápravy v nejvzdálenějších bodech, změř skutečný průměr a zapiš ho – spočítá se efektivní rozvor, "
+                    + "aby oblouky, otočky popojížděním a odometrie bez IMU seděly. Potřebuješ volno aspoň %.1f m kolem.", carSmax, 2 * carMinR, carWb, 2 * carMinR / 1000 + 0.6));
+            LinearLayout r = row();
+            r.addView(btn("↻ Kruh vpravo", 0xFF2E7D32, new Runnable() { public void run() { startCircle(1); } }), wl());
+            r.addView(btn("↺ Kruh vlevo", 0xFF2E7D32, new Runnable() { public void run() { startCircle(-1); } }), wl());
+            body.addView(r, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
+            eRealA = field("Skutečný průměr kruhu [mm]", "");
+            result = text("");
+            LinearLayout r2 = row();
+            r2.addView(btn("Spočítat", 0xFF1565C0, new Runnable() { public void run() { calcCircle(); } }), wl());
+            r2.addView(saveBtn = btn("Uložit do podvozku", 0xFF455A64, new Runnable() { public void run() { saveCircle(); } }), wl());
+            body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
+            r2 = row();
+            r2.addView(btn("◀ Zpět na pojezd", 0xFF37474F, new Runnable() { public void run() { step = 1; build(); } }), wl());
+            r2.addView(btn("Hotovo", 0xFF37474F, new Runnable() { public void run() { finish(); } }), wl());
+            body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
+            note("Tip: projeď oba směry – rozdíl ukáže nesouměrný rejd (dolaď střed rejdu v panelu Podvozek → Auto…).");
         } else {
             title.setText("  Kalibrace podvozku – 2/2 otočka");
             note("Robot se otočí o zkušební úhel podle enkodérů (z rozteče kol). Sleduj značku na podvozku proti značce na podlaze a zapiš, o kolik se skutečně otočil "
@@ -158,6 +178,33 @@ public class ChassisCalActivity extends Activity {
         if (a < 30 || a > 1080) { toast("Zkušební úhel 30–1080°"); return; }
         imuAcc = 0; imuPrev = Double.NaN;
         go(dir * a, 0, false);
+    }
+
+    // ---- RC auto: kruh na plny rejd -> efektivni rozvor (rozvor = polomer * tan(rejd))
+    private boolean isCar; private double carWb = 260, carSmax = 28, carMinR = 489, pendWb = Double.NaN, sentWb = Double.NaN;
+    private void startCircle(int dir) {
+        testDrive = false; encDone = Double.NaN; testId = -1; resendLeft = 0; if (eRealA != null) eRealA.setText("");
+        Map<String, String> q = new HashMap<String, String>(); q.put("r", fmt(carMinR, 0)); q.put("dir", String.valueOf(dir)); q.put("turn", "360");
+        testAt = SystemClock.uptimeMillis();
+        api.postTo(url, "/api/chassis/circle", q, new RemoteApi.Result() { public void done(JSONObject o, String err) { if (o != null) testId = o.optInt("id", -1); else toast("Povel neprošel: " + err); } });
+        setLive("Jede kruh…");
+    }
+    private void calcCircle() {
+        double dReal = num(eRealA, Double.NaN);
+        if (Double.isNaN(dReal) || dReal < 200) { toast("Zapiš změřený průměr kruhu v mm"); return; }
+        double nwb = dReal / 2 * Math.tan(Math.toRadians(carSmax));
+        if (nwb < 50 || nwb > 1500 || Math.abs(nwb / carWb - 1) > 0.6) { toast("Výsledek mimo rozumný rozsah – zkontroluj měření"); return; }
+        pendWb = nwb;
+        result.setText(String.format(Locale.US, "Podle modelu průměr %.0f mm, skutečně %.0f mm (%+.1f %%)\nEfektivní rozvor: %.0f → %.0f mm (nejmenší poloměr %.0f → %.0f mm)\n\nZatím NEULOŽENO – stiskni „Uložit do podvozku“.",
+                2 * carMinR, dReal, (dReal / (2 * carMinR) - 1) * 100, carWb, nwb, carMinR, dReal / 2));
+        if (saveBtn != null) saveBtn.setBackgroundColor(0xFF2E7D32);
+    }
+    private void saveCircle() {
+        if (Double.isNaN(pendWb)) { toast("Nejdřív Spočítat"); return; }
+        Map<String, String> q = new HashMap<String, String>(); q.put("wb", fmt(pendWb, 0));
+        sentWb = pendWb; sentAt = SystemClock.uptimeMillis(); pendWb = Double.NaN;
+        if (saveBtn != null) saveBtn.setBackgroundColor(0xFF455A64);
+        api.postTo(url, "/api/chassis/car", q, new RemoteApi.Result() { public void done(JSONObject o, String err) { if (o == null) { toast("Uložení neprošlo: " + err); sentAt = 0; } } });
     }
 
     private void go(final double a, final double dd, boolean drive) {
@@ -272,6 +319,12 @@ public class ChassisCalActivity extends Activity {
             if (okP && okT) { sentAt = 0; toast("✓ Podvozek potvrdil uložení"); if (result != null) result.setText(result.getText() + "\n✓ Uloženo v podvozku: rozteč " + fmt(chTrack, 0) + " mm, pulzy/m " + fmt(chPpm, 1)); }
             else if (SystemClock.uptimeMillis() - sentAt > 4000) { sentAt = 0; toast("Podvozek uložení nepotvrdil (hlásí rozteč " + fmt(chTrack, 0) + ", pulzy/m " + fmt(chPpm, 1) + ")"); }
         }
+        JSONArray ca = o.optJSONArray("car");
+        if (ca != null && ca.length() >= 12) {
+            boolean was = isCar; isCar = true; carWb = ca.optInt(1, 260); carSmax = ca.optInt(2, 280) / 10.0; carMinR = ca.optInt(10, 489);
+            if (!was && step == 2) build();
+            if (!Double.isNaN(sentWb) && Math.abs(carWb - Math.round(sentWb)) <= 1) { sentWb = Double.NaN; sentAt = 0; toast("✓ Podvozek potvrdil rozvor " + fmt(carWb, 0) + " mm"); if (result != null) result.setText(result.getText() + "\n✓ Uloženo v podvozku: rozvor " + fmt(carWb, 0) + " mm"); }
+        } else isCar = false;
         JSONArray en = o.optJSONArray("enc");
         String encTxt = en == null ? "\nEnkodéry: podvozek je nehlásí (starší firmware?)" : String.format(Locale.US, "\nEnkodéry: L %d  P %d pulzů · %d / %d mm/s%s%s · v podvozku: rozteč %.0f mm, pulzy/m %.1f",
                 en.optInt(0), en.optInt(1), en.optInt(2), en.optInt(3), (en.optInt(4) & 1) != 0 ? " · L STOJÍ" : "", (en.optInt(4) & 2) != 0 ? " · P STOJÍ" : "", chTrack, chPpm);
@@ -290,7 +343,7 @@ public class ChassisCalActivity extends Activity {
             return;
         }
         if (st != 0) {
-            setLive(testDrive ? String.format(Locale.US, "Jede… podle enkodérů %.0f / %.0f mm", dD, dT)
+            setLive(isCar && !testDrive && step == 2 ? String.format(Locale.US, "Jede kruh… otočeno %.0f°", aD) : testDrive ? String.format(Locale.US, "Jede… podle enkodérů %.0f / %.0f mm", dD, dT)
                     : String.format(Locale.US, "Otáčí se… podle enkodérů %.0f / %.0f° · IMU %.0f°", aD, aT, imuAcc));
             return;
         }
@@ -299,6 +352,8 @@ public class ChassisCalActivity extends Activity {
         if (testDrive) {
             encDone = dD;
             setLive(String.format(Locale.US, "Hotovo: podle enkodérů %.0f mm (%s). Změř skutečnou dráhu.", dD, rs));
+        } else if (isCar && step == 2) {
+            setLive(String.format(Locale.US, "Kruh hotov (%s). Změř průměr stopy středu zadní nápravy a zapiš ho.", rs));
         } else {
             encDone = aD;
             setLive(String.format(Locale.US, "Hotovo: podle enkodérů %.1f°, IMU %.1f° (%s). Zapiš skutečný úhel.", aD, imuAcc, rs));

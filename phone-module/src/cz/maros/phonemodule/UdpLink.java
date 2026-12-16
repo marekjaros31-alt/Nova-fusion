@@ -227,12 +227,25 @@ public class UdpLink implements Runnable {
         sendControl(j); sendControl(j);                          // 2x kvuli UDP; podvozek povel se stejnym id prevezme jen jednou
         return id;
     }
+    /** Profil podvozku: 0 Robzone, 1 RC Loader, 2 Small vacuum, 3 Roomba, 4 RC car (podvozek ulozi a restartuje). */
+    public void chassisProfile(int p) { String j = "{\"src\":\"maros-phone\",\"cmd\":\"profile\",\"p\":" + p + "}"; sendControl(j); sendControl(j); }
+    /** Geometrie RC auta: klice wb, smax, trim, sinv, umin, umax, leg, esc, kh. */
+    public void carGeo(java.util.Map<String, String> kv) {
+        StringBuilder b = new StringBuilder("{\"src\":\"maros-phone\",\"cmd\":\"car\"");
+        for (java.util.Map.Entry<String, String> e : kv.entrySet()) b.append(",\"").append(e.getKey()).append("\":").append(e.getValue());
+        String j = b.append('}').toString(); sendControl(j); sendControl(j);
+    }
+    /** Roomba: 1 Safe, 2 Full, 3 dokovat. */
+    public void roomba(int m) { String j = "{\"src\":\"maros-phone\",\"cmd\":\"rmb\",\"m\":" + m + "}"; sendControl(j); sendControl(j); }
+
     private int pathSeq = 1;
     /** Draha pro interpolator podvozku: h0 = pocatecni kurz vuci aktualnimu [deg], bloky {delka mm, otoceni deg, rychlost} x n. Vraci id. */
-    public int path(double h0, double[] b, int n) {
+    public int path(double h0, double[] b, int n) { return path(h0, b, n, false); }
+    /** once = jednorazova draha (kalibrace kruhem RC auta): podvozek nehlida obnovovani, stav hlasi jako pohyb na pozici (mv). */
+    public int path(double h0, double[] b, int n, boolean once) {
         int id = pathSeq = pathSeq % 60000 + 1;
         StringBuilder sb = new StringBuilder(64 + n * 24);
-        sb.append("{\"src\":\"maros-phone\",\"cmd\":\"path\",\"id\":").append(id).append(",\"h\":").append(String.format(java.util.Locale.US, "%.2f", h0)).append(",\"b\":[");
+        sb.append("{\"src\":\"maros-phone\",\"cmd\":\"path\",").append(once ? "\"once\":1," : "").append("\"id\":").append(id).append(",\"h\":").append(String.format(java.util.Locale.US, "%.2f", h0)).append(",\"b\":[");
         for (int i = 0; i < n * 3; i++) { if (i > 0) sb.append(','); sb.append(String.format(java.util.Locale.US, i % 3 == 1 ? "%.2f" : "%.1f", b[i])); }
         String j = sb.append("]}").toString();
         sendControl(j); sendControl(j);                          // 2x kvuli UDP; podvozek stejne id prevezme jednou

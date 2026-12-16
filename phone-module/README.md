@@ -1255,6 +1255,14 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.87.0 – profily podvozku
+- Panel Podvozek: volba profilu (Robzone, RC Loader, Small vacuum, Roomba, RC car) s potvrzením a restartem podvozku; stav profilu v diagnostice.
+- Roomba…: režim Safe / Full, dokování; stav OI, baterie, nárazníky, schody, padlé kolo.
+- Auto…: geometrie RC auta (rozvor, rejd, střed, obrácené servo, pulzy serva, délka popojetí, ESC, korekce); test kol = PLYN / REJD.
+- Kalibrace RC auta: 2/2 kruh na plný rejd → efektivní rozvor (náhled, uložení, potvrzení).
+- Navigace pro RC auto: oblouky jen do nejmenšího poloměru otáčení, rozjezd obloukem při každé větší odchylce kurzu, body výhledu bez otočky, otočky popojížděním v podvozku; diagnostika nehodnotí rozchod u auta.
+- Nastavení: výchozí hodnoty podle profilu.
+
 ## 1.86.0
 - Panel INAV – Telemetrie přepracovaná: přizpůsobí se displeji (na výšku horizont nahoře a data pod ním, na šířku vedle), písmo se zmenší, aby se vešlo vše.
 - Řádky: postoj, kurz + kompas, výška baro + stoupání, GPS, poloha, rychlost, domov, baterie, přijímač, senzory, procesor, armování (důvody), režimy, navigace, senzory hubu.

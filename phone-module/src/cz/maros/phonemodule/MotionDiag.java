@@ -43,6 +43,7 @@ public final class MotionDiag {
     private final List<int[]> acc = new ArrayList<int[]>();                  // [t/100, scans, accepted]
     private long lidarAge = 99999, chassisAge = 99999; private double innov; private int jumps; private boolean encOk, imuOk;
     public double ppm, track;                                                  // aktualni hodnoty v podvozku (pro korekci)
+    public volatile boolean car;                                               // RC auto: otaceni z rejdu (rozchod a K-otocky se nehodnoti)
 
     public synchronized void reset() {
         dist.clear(); turn.clear(); gyro.clear(); drift.clear(); acc.clear(); signBad = signOk = 0; segments = 0; start = null; cur = null; stillSince = -1;
@@ -135,7 +136,8 @@ public final class MotionDiag {
         else { g.level = signBad * 2 >= g.n ? BAD : WARN; g.text = "počítání proti směru pohybu " + signBad + "× z " + g.n + " – prohozené motory / směr povelu, nebo prokluz"; }
         r.add(g);
         r.add(ratio("ppm", "Pojezd – enkodéry proti SLAM", dist, "jeď rovně aspoň 0,3 m a zastav (stůj 1 s)", "ppm", "zkontroluj průměr kola, počet zubů clony a jestli enkodér nevynechává / nepočítá dvakrát"));
-        r.add(ratio("track", "Otáčení – enkodéry proti SLAM (rozchod)", turn, "otoč se na místě aspoň o 45° a zastav (po korekci pojezdu)", "track", "zkontroluj rozchod kol, prokluz při otáčení"));
+        if (car) { Item ct = new Item(); ct.key = "track"; ct.name = "Otáčení – RC auto"; ct.level = NA; ct.text = "auto se otáčí rejdem: rozvor kalibruj kruhem (Kalibrace… → 2/2 kruh)"; r.add(ct); }
+        else r.add(ratio("track", "Otáčení – enkodéry proti SLAM (rozchod)", turn, "otoč se na místě aspoň o 45° a zastav (po korekci pojezdu)", "track", "zkontroluj rozchod kol, prokluz při otáčení"));
         Item gy = ratio("gyro", "Otáčení – IMU gyro proti SLAM", gyro, "otoč se na místě aspoň o 45° a zastav", "", "IMU otáčení neodpovídá – kalibrace gyra (panel IMU) nebo zrcadlení os");
         if (!imuOk && gy.level == NA) gy.text = "podvozek nehlásí IMU";
         if (gy.level == WARN && !Double.isNaN(gy.factor)) { gy.factor = Double.NaN; gy.fix = ""; gy.text += " (oprav kalibrací gyra v panelu IMU)"; }

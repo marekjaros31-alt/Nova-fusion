@@ -160,6 +160,35 @@ public class ApiRouter implements HttpServer.Handler {
                 res.sendJson("{\"ok\":true,\"applied\":\"" + r + "\"}"); return;
             }
             if (p.equals("/api/diag/reset")) { svc.nav.diag.reset(); res.sendJson("{\"ok\":true}"); return; }
+            if (p.equals("/api/chassis/profile")) {   // POST p=0..4: profil podvozku (Robzone, RC Loader, Small vacuum, Roomba, RC car) - podvozek se restartuje
+                if (!post) { res.sendError(405, "use POST"); return; }
+                int pr = (int) req.qf("p", -1);
+                if (pr < 0 || pr > 4) { res.sendError(400, "p=0..4"); return; }
+                svc.nav.stop("zmena profilu"); svc.udp.chassisProfile(pr); res.sendJson("{\"ok\":true}"); return;
+            }
+            if (p.equals("/api/chassis/car")) {       // POST wb, smax, trim, sinv, umin, umax, leg, esc, kh: geometrie RC auta
+                if (!post) { res.sendError(405, "use POST"); return; }
+                java.util.Map<String, String> kv = new java.util.LinkedHashMap<String, String>();
+                for (String k : new String[] { "wb", "smax", "trim", "sinv", "umin", "umax", "leg", "esc", "kh" }) { float v = req.qf(k, Float.NaN); if (!Float.isNaN(v)) kv.put(k, String.format(java.util.Locale.US, "%.2f", v)); }
+                if (kv.isEmpty()) { res.sendError(400, "zadny parametr"); return; }
+                svc.udp.carGeo(kv); res.sendJson("{\"ok\":true}"); return;
+            }
+            if (p.equals("/api/chassis/roomba")) {    // POST m=1 Safe | 2 Full | 3 dokovat
+                if (!post) { res.sendError(405, "use POST"); return; }
+                int m = (int) req.qf("m", 0);
+                if (m < 1 || m > 3) { res.sendError(400, "m=1..3"); return; }
+                if (m == 3) svc.nav.stop("dokovani");
+                svc.udp.roomba(m); res.sendJson("{\"ok\":true}"); return;
+            }
+            if (p.equals("/api/chassis/circle")) {    // POST r=mm, dir=1|-1, turn=deg: RC auto - kruh na plny rejd (kalibrace rozvoru)
+                if (!post) { res.sendError(405, "use POST"); return; }
+                double r = req.qf("r", 0), dir = req.qf("dir", 1) >= 0 ? 1 : -1, tn = req.qf("turn", 360);
+                if (r < 100 || r > 5000 || tn < 30 || tn > 720) { res.sendError(400, "r=100..5000 mm, turn=30..720"); return; }
+                svc.nav.stop("kalibrace kruhem");
+                double len = 2 * Math.PI * r * tn / 360.0; int n = (int) Math.ceil(tn / 90.0); double[] b = new double[n * 3];
+                for (int i = 0; i < n; i++) { b[i * 3] = len / n; b[i * 3 + 1] = dir * tn / n; b[i * 3 + 2] = -0.4; }
+                int id = svc.udp.path(0, b, n, true); res.sendJson("{\"ok\":true,\"id\":" + id + "}"); return;
+            }
             if (p.equals("/api/chassis/wtest")) {    // POST w=1 leve | 2 prave | 0 stop, p=-1000..1000 (primo PWM), ms=100..5000: test jednoho kola
                 if (!post) { res.sendError(405, "use POST"); return; }
                 int w = (int) req.qf("w", -1), pw = (int) req.qf("p", 0), ms = (int) req.qf("ms", 1500);

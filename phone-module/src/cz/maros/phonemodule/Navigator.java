@@ -209,6 +209,24 @@ public class Navigator extends Thread {
         public void abort() { svc.udp.moveAbort(); }
     };
 
+    // ---- profil podvozku: RC auto ma vlastni model (nejmensi polomer otaceni, otocka popojizdenim v podvozku)
+    private long carChk; private boolean carMode;
+    private void carModel(long now) {
+        if (now - carChk < 1000) return;
+        carChk = now;
+        JSONObject ch = svc.udp.chassis(); if (ch == null) return;
+        JSONArray pr = ch.optJSONArray("prof"), ca = ch.optJSONArray("car");
+        boolean car = pr != null && pr.optInt(1) == 2 && ca != null && ca.length() >= 11;
+        if (car) {
+            double minR = ca.optInt(10, 500) / 1000.0;
+            npath.car = true; npath.rMin = Math.max(0.12, minR * 1.03); npath.rMax = Math.max(0.9, minR * 2.0);
+            npath.startRMax = Math.max(0.6, minR * 1.8); npath.spinDeg = 10; diag.car = true;   // auto: kazda vetsi odchylka kurzu = rozjezdovy oblouk
+        } else if (carMode) {
+            npath.car = false; npath.rMin = 0.12; npath.rMax = 0.9; npath.startRMax = 0.6; npath.spinDeg = 35; diag.car = false;
+        }
+        carMode = car;
+    }
+
     private static int mm(double m) { return m > 8 ? -1 : (int) Math.round(m * 1000); }
     private static double cl(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -447,6 +465,7 @@ public class Navigator extends Thread {
             if (predUsed) { ref = fp[2]; dTh = 0; }                          // poloha uz je "ted" (synchronizovana odometrie)
             final double bx = fp[0], by = fp[1], bth = ref + dTh;
             final long tnow = now;
+            carModel(now);
             if (npath.onReplan == null) npath.onReplan = new Runnable() { public void run() { core.replan(); } };
             npath.tick(now, fp[0], fp[1], ref, dTh, core.path, field, core.radius, 0, core.mode == NavCore.EXPLORE, true, lastPoseOk, core.holding(), ips, pathOut,
                     new Runnable() { public void run() { double t = Math.toRadians(bth), d = core.radius + 0.06; core.addBump(bx + d * Math.sin(t), by + d * Math.cos(t), tnow); } });
