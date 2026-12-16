@@ -170,9 +170,9 @@ public class ChassisActivity extends Activity {
         {
             int pid = profId(), pk = profKind();
             if (profBtn != null) profBtn.setText("Profil: " + (pid >= 0 ? PROF[pid] : "?"));
-            if (toolBtn != null) toolBtn.setText(pk == 1 ? "Roomba…" : pk == 2 ? "Auto…" : "Profil…");
+            if (toolBtn != null) toolBtn.setText(pk == 1 ? "Roomba…" : pk == 2 ? "Auto…" : pk >= 3 ? "Loď…" : "Profil…");
             if (pid < 0) b.append("Profil: podvozek nehlásí (starší firmware – profily od 24.11.224)\n");
-            else b.append("Profil: ").append(PROF[pid]).append(pk == 1 ? " · Roomba Open Interface" : pk == 2 ? " · RC auto (rejd, otočka popojížděním)" : " · diferenciální").append('\n');
+            else b.append("Profil: ").append(PROF[pid]).append(pk == 1 ? " · Roomba Open Interface" : pk == 2 ? " · RC auto (rejd, otočka popojížděním)" : pk == 3 ? " · loď, rozdílový tah, kurz z IMU" : pk == 4 ? " · loď, kormidlo + ESC" : " · diferenciální").append('\n');
             int[] rm = arr(o, "rmb");
             if (rm != null && rm.length >= 11) {
                 String[] oi = { "vyp.", "Passive", "Safe", "Full" };
@@ -181,8 +181,12 @@ public class ChassisActivity extends Activity {
                         (rm[2] & 3) != 0 ? " · NÁRAZ " + ((rm[2] & 3) == 3 ? "vpředu" : (rm[2] & 2) != 0 ? "vlevo" : "vpravo") : "", (rm[2] & 12) != 0 ? " · PADLÉ KOLO" : "", rm[3] != 0 ? " · SCHOD" : ""));
             }
             int[] cr = arr(o, "car");
-            if (cr != null && cr.length >= 12) b.append(String.format(Locale.US, "Auto: rejd %+.1f° · rozvor %d mm · max rejd %.1f° · min. poloměr %d mm · popojetí %d mm%s · poslední otočka %d×\n",
-                    cr[0] / 10.0, cr[1], cr[2] / 10.0, cr[10], cr[7], cr[8] == 1 ? " · plyn ESC" : " · plyn H-můstek", cr[11]));
+            if (cr != null && cr.length >= 19 && cr[14] == 2) b.append(String.format(Locale.US, "Loď: rozdíl tahu %+.0f ‰ · max %d ‰ · zesílení %d ‰/° · rychlost z modelu %d mm/s (zpoždění %.1f s)%s\n",
+                    cr[0] / 10.0, cr[17], cr[16], cr[18], cr[15] / 100.0, o.optBoolean("imu") ? "" : " · BEZ IMU – autonomie nejde"));
+            else if (cr != null && cr.length >= 12) b.append(String.format(Locale.US, "%s: %s %+.1f° · max %.1f° · poloměr vpravo %d / vlevo %d mm%s%s · %s\n", pk == 4 ? "Loď" : "Auto", pk == 4 ? "kormidlo" : "rejd",
+                    cr[0] / 10.0, cr[2] / 10.0, cr.length >= 14 ? Math.round(cr[13] / Math.tan(Math.toRadians(cr[2] / 10.0))) : cr[10], cr.length >= 14 ? Math.round(cr[12] / Math.tan(Math.toRadians(cr[2] / 10.0))) : cr[10],
+                    pk == 2 ? String.format(Locale.US, " · popojetí %d mm · poslední otočka %d×", cr[7], cr[11]) : "", cr.length >= 19 && pk == 4 ? String.format(Locale.US, " · rychlost z modelu %d mm/s", cr[18]) : "",
+                    cr[8] == 1 ? "plyn ESC" : "plyn H-můstek"));
         }
         if (o.has("link")) {
             int lk = o.optInt("link");
@@ -291,7 +295,7 @@ public class ChassisActivity extends Activity {
         final EditText pw = new EditText(this); pw.setInputType(InputType.TYPE_CLASS_NUMBER); pw.setText("450"); l.addView(pw);
         TextView t2 = new TextView(this); t2.setText("Doba [ms] (100–5000)"); l.addView(t2);
         final EditText ms = new EditText(this); ms.setInputType(InputType.TYPE_CLASS_NUMBER); ms.setText("2000"); l.addView(ms);
-        final boolean car = profKind() == 2;
+        final boolean car = profKind() == 2 || profKind() == 4;
         if (car) hint.setText("RC auto: PLYN točí hnacím motorem (enkodér musí počítat), REJD natočí servo – zkontroluj, že ▶ natočí kola doprava (jinak Auto… → obrácené servo).");
         String[][] bt = car ? new String[][] { { "PLYN ▲ vpřed", "1", "1" }, { "PLYN ▼ vzad", "1", "-1" }, { "REJD ▶ vpravo", "2", "1" }, { "REJD ◀ vlevo", "2", "-1" } }
                 : new String[][] { { "LEVÉ ▲ vpřed", "1", "1" }, { "LEVÉ ▼ vzad", "1", "-1" }, { "PRAVÉ ▲ vpřed", "2", "1" }, { "PRAVÉ ▼ vzad", "2", "-1" } };
@@ -330,7 +334,7 @@ public class ChassisActivity extends Activity {
                 if (wtWheel != 0 && !wtBase && lastAt > wtAt) { wtBase = true; wtL0 = en[0]; wtR0 = en[1]; }
                 b.append(String.format(Locale.US, "Enkodér LEVÝ:  %d pulzů · %d mm/s%s\nEnkodér PRAVÝ: %d pulzů · %d mm/s%s\n", en[0], en[2], (en[4] & 1) != 0 ? " · stojí" : "", en[1], en[3], (en[4] & 2) != 0 ? " · stojí" : ""));
                 if (dv != null && dv.length >= 7) b.append(String.format(Locale.US, "Výkon motorů: L %d ‰ · P %d ‰\n", dv[5], dv[6]));
-                if (wtWheel != 0 && wtBase && profKind() == 2) {      // RC auto: plyn = enkodery (oba nebo jeden), rejd = jen vizualne
+                if (wtWheel != 0 && wtBase && (profKind() == 2 || profKind() == 4)) {      // RC auto: plyn = enkodery (oba nebo jeden), rejd = jen vizualne
                     int dl = en[0] - wtL0, dr = en[1] - wtR0, w = Math.abs(wtWheel), sg = wtWheel > 0 ? 1 : -1, mv = Math.abs(dl) > Math.abs(dr) ? dl : dr;
                     boolean running = SystemClock.uptimeMillis() - wtAt < wtMs + 400;
                     if (w == 2) b.append("\nTest REJDU ").append(sg > 0 ? "vpravo" : "vlevo").append(running ? " – běží…" : " – zkontroluj očima směr natočení kol");
@@ -361,12 +365,14 @@ public class ChassisActivity extends Activity {
     }
 
     // ------------------------------------------------------------ profily podvozku
-    static final String[] PROF = { "Robzone", "RC Loader", "Small vacuum", "Roomba", "RC car" };
+    static final String[] PROF = { "Robzone", "RC Loader", "Small vacuum", "Roomba", "RC car", "Loď 2× vrtule", "Loď vrtule + kormidlo" };
     static final String[] PROF_INFO = { "diferenciální podvozek Robot007 (dosavadní)", "nakladač – smykové řízení, větší prokluz", "malý podvozek z vysavače",
-            "Roomba přes Open Interface (UART, nárazníky, baterie, dok)", "auto s rejdem – vlastní model, otočka popojížděním" };
+            "Roomba přes Open Interface (UART, nárazníky, baterie, dok)", "auto s rejdem – enkodér na hřídeli, rejd a poloměr z kalibrace, otočka popojížděním",
+            "dvě vrtule přes driver (rozdílový tah), bez enkodérů, kurz z IMU + kompasu", "kormidlo servem + modelářské ESC, bez enkodérů, otočka obloukem" };
     // vychozi hodnoty firmwaru (chassis_profile.h): prumer, zuby, vmax, zrychleni, brzdeni, rozchod, kp, ki
     static final String[][] PDEF = { { "70.0", "20", "350", "500", "1200", "255", "0.60", "3.00" }, { "90.0", "20", "300", "300", "800", "200", "0.80", "3.00" },
-            { "65.0", "20", "300", "400", "1000", "230", "0.60", "3.00" }, { "72.0", "254.4", "400", "500", "1000", "235", "0.60", "3.00" }, { "65.0", "20", "1000", "800", "1200", "200", "0.60", "3.00" } };
+            { "65.0", "20", "300", "400", "1000", "230", "0.60", "3.00" }, { "72.0", "254.4", "400", "500", "1000", "235", "0.60", "3.00" }, { "65.0", "20", "1000", "800", "1200", "200", "0.60", "3.00" },
+            { "65.0", "20", "800", "300", "300", "300", "0.60", "3.00" }, { "65.0", "20", "900", "300", "300", "300", "0.60", "3.00" } };
     private Button profBtn, toolBtn;
     private int profId() { int[] p = arr(last, "prof"); return p != null && p.length >= 1 && p[0] >= 0 && p[0] < PROF.length ? p[0] : -1; }
     private int profKind() { int[] p = arr(last, "prof"); return p != null && p.length >= 2 ? p[1] : 0; }
@@ -380,7 +386,9 @@ public class ChassisActivity extends Activity {
             new AlertDialog.Builder(ChassisActivity.this).setTitle("Přepnout na " + PROF[w] + "?")
                     .setMessage("Podvozek uloží profil a restartuje se (asi 5 s). Každý profil má vlastní nastavení a kalibraci – přepnutím zpět se vrátí původní."
                             + (w == 3 ? "\n\nRoomba: připoj serial konektor (TXD Roomby přes dělič 1k/2k na GPIO13, RXD na GPIO12, BRC na GPIO2, GND)." : "")
-                            + (w == 4 ? "\n\nRC auto: servo rejdu na GPIO38, plyn H-můstkem levého kanálu (nebo ESC na GPIO39 – nastav v Auto…)." : ""))
+                            + (w == 4 ? "\n\nRC auto: servo rejdu na GPIO38, plyn H-můstkem levého kanálu (nebo ESC na GPIO39 – nastav v Auto…), enkodér na hřídeli na GPIO10." : "")
+                            + (w == 5 ? "\n\nLoď 2× vrtule: motory vrtulí na H-můstky jako levé a pravé kolo. Bez enkodérů – rychlost z modelu tahu (vmax v Nastavení), kurz z IMU a kompasu (zkalibruj v panelu IMU)." : "")
+                            + (w == 6 ? "\n\nLoď s kormidlem: servo kormidla na GPIO38, ESC na GPIO39 (výchozí). Bez enkodérů – rychlost z modelu tahu, kurz z IMU a kompasu." : ""))
                     .setPositiveButton("Přepnout a restartovat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int x) {
                         Map<String, String> q = new HashMap<String, String>(); q.put("p", String.valueOf(w)); post("/api/chassis/profile", q, "Profil " + PROF[w] + " – podvozek se restartuje"); } })
                     .setNegativeButton("Zrušit", null).show();
@@ -390,7 +398,8 @@ public class ChassisActivity extends Activity {
     private void profileTools() {
         int k = profKind();
         if (k == 1) { roombaTools(); return; }
-        if (k == 2) { carTools(); return; }
+        if (k == 2 || k == 4) { carTools(); return; }
+        if (k == 3) { boatTools(); return; }
         Toast.makeText(this, "Diferenciální podvozek: nastavení v „Nastavení…“, kalibrace v „Kalibrace…“", Toast.LENGTH_LONG).show();
     }
 
@@ -402,25 +411,52 @@ public class ChassisActivity extends Activity {
 
     private void carTools() {
         int[] cr = arr(last, "car");
-        final String[] keys = { "wb", "smax", "trim", "sinv", "umin", "umax", "leg", "esc", "kh" };
-        String[] lab = { "Rozvor [mm] (osa přední – zadní nápravy)", "Největší rejd [°]", "Střed rejdu [°] (auto jede rovně)", "Obrácené servo (0/1)", "Puls serva vlevo [µs]", "Puls serva vpravo [µs]",
-                "Délka popojetí při otočce [mm]", "Plyn na ESC GPIO39 (0 = H-můstek / 1 = ESC)", "Korekce rejdu podle kurzu [°/°]" };
-        String[] cur = cr != null && cr.length >= 12 ? new String[] { String.valueOf(cr[1]), fmt(cr[2] / 10.0, 1), fmt(cr[3] / 10.0, 1), String.valueOf(cr[4]), String.valueOf(cr[5]), String.valueOf(cr[6]), String.valueOf(cr[7]), String.valueOf(cr[8]), fmt(cr[9] / 100.0, 2) }
-                : new String[] { "260", "28.0", "0.0", "0", "1000", "2000", "300", "0", "1.50" };
+        final boolean boat = profKind() == 4;
+        final String[] keys = { "wb", "wbr", "wbl", "smax", "trim", "sinv", "umin", "umax", "leg", "esc", "kh", "tau" };
+        String[] lab = boat ? new String[] { "Efektivní délka [mm] (poloměr = délka / tan(kormidla))", "  … pro zatáčku vpravo (z kalibrace kruhem)", "  … pro zatáčku vlevo (z kalibrace kruhem)", "Největší výchylka kormidla [°]",
+                "Střed kormidla [°] (loď jede rovně)", "Obrácené servo (0/1)", "Puls serva vlevo [µs]", "Puls serva vpravo [µs]", "(nepoužito u lodi)", "Plyn na ESC GPIO39 (1 = ESC)", "Korekce kormidla podle kurzu [°/°]", "Zpoždění rychlosti za plynem [s]" }
+                : new String[] { "Rozvor [mm] (osa přední – zadní nápravy)", "  … efektivní pro zatáčku vpravo (z kalibrace kruhem)", "  … efektivní pro zatáčku vlevo (z kalibrace kruhem)", "Největší rejd [°]",
+                "Střed rejdu [°] (auto jede rovně)", "Obrácené servo (0/1)", "Puls serva vlevo [µs]", "Puls serva vpravo [µs]", "Délka popojetí při otočce [mm]", "Plyn na ESC GPIO39 (0 = H-můstek / 1 = ESC)", "Korekce rejdu podle kurzu [°/°]", "Zpoždění rychlosti (jen bez enkodéru) [s]" };
+        String[] cur = cr != null && cr.length >= 19 ? new String[] { String.valueOf(cr[1]), String.valueOf(cr[13]), String.valueOf(cr[12]), fmt(cr[2] / 10.0, 1), fmt(cr[3] / 10.0, 1), String.valueOf(cr[4]), String.valueOf(cr[5]), String.valueOf(cr[6]), String.valueOf(cr[7]), String.valueOf(cr[8]), fmt(cr[9] / 100.0, 2), fmt(cr[15] / 100.0, 2) }
+                : boat ? new String[] { "450", "450", "450", "35.0", "0.0", "0", "1000", "2000", "300", "1", "1.50", "1.20" } : new String[] { "260", "260", "260", "28.0", "0.0", "0", "1000", "2000", "300", "0", "1.50", "0.40" };
         final String[] orig = cur.clone();
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), (int) (8 * d), (int) (16 * d), 0);
-        TextView hint = new TextView(this); hint.setText((cr == null ? "⚠ Podvozek zatím neposlal geometrii – výchozí hodnoty.\n" : "") + "Nejmenší poloměr otáčení = rozvor / tan(rejd). Rozvor dolaď kalibrací kruhem (Kalibrace… → geometrie). Střed rejdu: nastav, až auto jede rovně."); l.addView(hint);
+        TextView hint = new TextView(this); hint.setText((cr == null ? "⚠ Podvozek zatím neposlal geometrii – výchozí hodnoty.\n" : "") + (boat
+                ? "Poloměr otáčení = délka / tan(kormidla), zvlášť vpravo a vlevo – dolaď kalibrací kruhem (Kalibrace… → 2/2). Bez enkodérů se dráha odhaduje z tahu (vmax v Nastavení…)."
+                : "Enkodér na hřídeli: pulzy na metr z kalibrace pojezdu. Poloměr otáčení = rozvor / tan(rejd) – efektivní rozvor vpravo a vlevo zvlášť z kalibrace kruhem (Kalibrace… → 2/2). Nový rozvor ručně = obě strany se vynulují.")); l.addView(hint);
         final EditText[] ed = new EditText[keys.length];
         for (int i = 0; i < keys.length; i++) {
             TextView t = new TextView(this); t.setText(lab[i]); l.addView(t);
             ed[i] = new EditText(this); ed[i].setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED); ed[i].setText(cur[i]); l.addView(ed[i]);
         }
         ScrollView sv = new ScrollView(this); sv.addView(l);
-        new AlertDialog.Builder(this).setTitle("RC auto – geometrie a servo").setView(sv).setPositiveButton("Uložit do podvozku", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle(boat ? "Loď s kormidlem – geometrie a servo" : "RC auto – geometrie a servo").setView(sv).setPositiveButton("Uložit do podvozku", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             Map<String, String> q = new HashMap<String, String>();
             for (int i = 0; i < keys.length; i++) { String v = ed[i].getText().toString().trim().replace(',', '.'); if (v.length() > 0 && !v.equals(orig[i])) q.put(keys[i], v); }
             if (q.isEmpty()) { Toast.makeText(ChassisActivity.this, "Beze změny", Toast.LENGTH_SHORT).show(); return; }
             post("/api/chassis/car", q, "Geometrie auta uložena");
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private void boatTools() {
+        int[] cr = arr(last, "car");
+        final String[] keys = { "kd", "spow", "tau" };
+        String[] lab = { "Řízení kurzu [‰ rozdílu tahu na 1° odchylky]", "Největší rozdíl tahu / otočka na místě [‰]", "Zpoždění rychlosti za plynem [s] (model bez enkodérů)" };
+        String[] cur = cr != null && cr.length >= 19 ? new String[] { String.valueOf(cr[16]), String.valueOf(cr[17]), fmt(cr[15] / 100.0, 2) } : new String[] { "25", "500", "1.50" };
+        final String[] orig = cur.clone();
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), (int) (8 * d), (int) (16 * d), 0);
+        TextView hint = new TextView(this); hint.setText("Loď nemá enkodéry: ujetá dráha se odhaduje z tahu (rychlost při plném tahu = vmax v Nastavení…). Polohu opravuje SLAM / GPS, kurz drží IMU s kompasem. "
+                + "Když loď kolem kurzu kmitá, sniž řízení kurzu; když se točí líně, zvyš ho."); l.addView(hint);
+        final EditText[] ed = new EditText[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            TextView t = new TextView(this); t.setText(lab[i]); l.addView(t);
+            ed[i] = new EditText(this); ed[i].setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); ed[i].setText(cur[i]); l.addView(ed[i]);
+        }
+        new AlertDialog.Builder(this).setTitle("Loď 2× vrtule – řízení").setView(l).setPositiveButton("Uložit do podvozku", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            Map<String, String> q = new HashMap<String, String>();
+            for (int i = 0; i < keys.length; i++) { String v = ed[i].getText().toString().trim().replace(',', '.'); if (v.length() > 0 && !v.equals(orig[i])) q.put(keys[i], v); }
+            if (q.isEmpty()) { Toast.makeText(ChassisActivity.this, "Beze změny", Toast.LENGTH_SHORT).show(); return; }
+            post("/api/chassis/car", q, "Řízení lodi uloženo");
         } }).setNegativeButton("Zrušit", null).show();
     }
 

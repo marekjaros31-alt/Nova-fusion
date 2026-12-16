@@ -163,13 +163,13 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/chassis/profile")) {   // POST p=0..4: profil podvozku (Robzone, RC Loader, Small vacuum, Roomba, RC car) - podvozek se restartuje
                 if (!post) { res.sendError(405, "use POST"); return; }
                 int pr = (int) req.qf("p", -1);
-                if (pr < 0 || pr > 4) { res.sendError(400, "p=0..4"); return; }
+                if (pr < 0 || pr > 6) { res.sendError(400, "p=0..6"); return; }
                 svc.nav.stop("zmena profilu"); svc.udp.chassisProfile(pr); res.sendJson("{\"ok\":true}"); return;
             }
             if (p.equals("/api/chassis/car")) {       // POST wb, smax, trim, sinv, umin, umax, leg, esc, kh: geometrie RC auta
                 if (!post) { res.sendError(405, "use POST"); return; }
                 java.util.Map<String, String> kv = new java.util.LinkedHashMap<String, String>();
-                for (String k : new String[] { "wb", "smax", "trim", "sinv", "umin", "umax", "leg", "esc", "kh" }) { float v = req.qf(k, Float.NaN); if (!Float.isNaN(v)) kv.put(k, String.format(java.util.Locale.US, "%.2f", v)); }
+                for (String k : new String[] { "wb", "smax", "trim", "sinv", "umin", "umax", "leg", "esc", "kh", "wbl", "wbr", "tau", "kd", "spow" }) { float v = req.qf(k, Float.NaN); if (!Float.isNaN(v)) kv.put(k, String.format(java.util.Locale.US, "%.2f", v)); }
                 if (kv.isEmpty()) { res.sendError(400, "zadny parametr"); return; }
                 svc.udp.carGeo(kv); res.sendJson("{\"ok\":true}"); return;
             }

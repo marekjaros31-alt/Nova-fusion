@@ -216,13 +216,15 @@ public class Navigator extends Thread {
         carChk = now;
         JSONObject ch = svc.udp.chassis(); if (ch == null) return;
         JSONArray pr = ch.optJSONArray("prof"), ca = ch.optJSONArray("car");
-        boolean car = pr != null && pr.optInt(1) == 2 && ca != null && ca.length() >= 11;
+        int kind = pr != null ? pr.optInt(1) : 0;
+        boolean car = (kind == 2 || kind == 4) && ca != null && ca.length() >= 11;   // auto / lod s kormidlem: oblouky do nejmensiho polomeru
+        diag.car = kind >= 2;                                                     // auto a lode: otaceni se nehodnoti z enkoderu kol
         if (car) {
             double minR = ca.optInt(10, 500) / 1000.0;
             npath.car = true; npath.rMin = Math.max(0.12, minR * 1.03); npath.rMax = Math.max(0.9, minR * 2.0);
-            npath.startRMax = Math.max(0.6, minR * 1.8); npath.spinDeg = 10; diag.car = true;   // auto: kazda vetsi odchylka kurzu = rozjezdovy oblouk
+            npath.startRMax = Math.max(0.6, minR * 1.8); npath.spinDeg = 10;   // auto: kazda vetsi odchylka kurzu = rozjezdovy oblouk
         } else if (carMode) {
-            npath.car = false; npath.rMin = 0.12; npath.rMax = 0.9; npath.startRMax = 0.6; npath.spinDeg = 35; diag.car = false;
+            npath.car = false; npath.rMin = 0.12; npath.rMax = 0.9; npath.startRMax = 0.6; npath.spinDeg = 35;
         }
         carMode = car;
     }

@@ -98,6 +98,16 @@ public class ChassisCalActivity extends Activity {
     private void build() {
         body.removeAllViews();
         result = null; eReal = eRealA = null; saveBtn = null; pendPpm = pendTrack = Double.NaN;
+        if (isTwin || (isCar && carMode == 1 && step == 1)) {              // lode bez enkoderu: pojezd nejde zmerit; lod s kormidlem jen kruh
+            if (isTwin) {
+                title.setText("  Kalibrace – loď 2× vrtule");
+                note("Loď nemá enkodéry, takže pulzy na metr ani rozchod se nekalibrují. Kurz drží IMU s kompasem – zkalibruj ho v panelu IMU (kalibrace kompasu, otočit loď 360°). "
+                        + "Rychlost při plném tahu (model dráhy) nastav ve Nastavení… → vmax, řízení kurzu v Podvozek → Loď…. Polohu za jízdy opravuje SLAM / GPS.");
+                LinearLayout r = row(); r.addView(btn("Zavřít", 0xFF37474F, new Runnable() { public void run() { finish(); } }), wl()); body.addView(r, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
+                return;
+            }
+            step = 2;
+        }
         if (step == 1) {
             title.setText("  Kalibrace podvozku – 1/2 pojezd");
             note("Zadej rozteč kol a předpokládaný počet pulzů na metr (počítají se obě hrany clony, tj. 2 na zub). Robot ujede zkušební vzdálenost "
@@ -120,10 +130,12 @@ public class ChassisCalActivity extends Activity {
             body.addView(r2, new LinearLayout.LayoutParams(-1, (int) (52 * d)));
             note("Tip: opakuj, dokud skutečná dráha nesedí na ±5 mm. Jízda vzad ověří, že obě kola počítají stejně.");
         } else if (isCar) {
-            title.setText("  Kalibrace RC auta – 2/2 kruh na plný rejd");
-            note(String.format(Locale.US, "Auto objede kruh s plným rejdem (%.1f°). Podle modelu má střed zadní nápravy opsat kruh o průměru %.0f mm (rozvor %.0f mm). "
-                    + "Označ si na podlaze stopu středu zadní nápravy v nejvzdálenějších bodech, změř skutečný průměr a zapiš ho – spočítá se efektivní rozvor, "
-                    + "aby oblouky, otočky popojížděním a odometrie bez IMU seděly. Potřebuješ volno aspoň %.1f m kolem.", carSmax, 2 * carMinR, carWb, 2 * carMinR / 1000 + 0.6));
+            title.setText(carMode == 1 ? "  Kalibrace lodi – kruh na plné kormidlo" : "  Kalibrace RC auta – 2/2 kruh na plný rejd");
+            note(String.format(Locale.US, carMode == 1
+                    ? "Loď objede kruh s plným kormidlem (%.1f°) – podle modelu o průměru vpravo %.0f / vlevo %.0f mm. Změř průměr kruhu (bóje, břeh, GPS stopa) a zapiš ho – spočítá se poloměr otáčení pro každou stranu zvlášť."
+                    : "Auto objede kruh s plným rejdem (%.1f°). Podle modelu má střed zadní nápravy opsat kruh o průměru vpravo %.0f / vlevo %.0f mm. "
+                    + "Označ si stopu středu zadní nápravy v nejvzdálenějších bodech, změř skutečný průměr a zapiš ho – spočítá se efektivní rozvor pro každou stranu zvlášť, "
+                    + "aby oblouky, otočky popojížděním a odometrie bez IMU seděly. Projeď obě strany.", carSmax, 2 * sideR(1), 2 * sideR(-1)));
             LinearLayout r = row();
             r.addView(btn("↻ Kruh vpravo", 0xFF2E7D32, new Runnable() { public void run() { startCircle(1); } }), wl());
             r.addView(btn("↺ Kruh vlevo", 0xFF2E7D32, new Runnable() { public void run() { startCircle(-1); } }), wl());
@@ -181,27 +193,33 @@ public class ChassisCalActivity extends Activity {
     }
 
     // ---- RC auto: kruh na plny rejd -> efektivni rozvor (rozvor = polomer * tan(rejd))
-    private boolean isCar; private double carWb = 260, carSmax = 28, carMinR = 489, pendWb = Double.NaN, sentWb = Double.NaN;
+    private boolean isCar, isTwin; private int carMode, circleDir = 1; private double carWb = 260, carWbL = 260, carWbR = 260, carSmax = 28, carMinR = 489, pendWb = Double.NaN, sentWb = Double.NaN; private String sentKey = "wb";
+    private double sideWb(int dir) { return dir > 0 ? carWbR : carWbL; }
+    private double sideR(int dir) { return sideWb(dir) / Math.tan(Math.toRadians(carSmax)); }
     private void startCircle(int dir) {
-        testDrive = false; encDone = Double.NaN; testId = -1; resendLeft = 0; if (eRealA != null) eRealA.setText("");
-        Map<String, String> q = new HashMap<String, String>(); q.put("r", fmt(carMinR, 0)); q.put("dir", String.valueOf(dir)); q.put("turn", "360");
+        circleDir = dir; testDrive = false; encDone = Double.NaN; testId = -1; resendLeft = 0; if (eRealA != null) eRealA.setText(""); pendWb = Double.NaN;
+        Map<String, String> q = new HashMap<String, String>();
+        String path;
+        if (carMode == 1) { q.put("a", String.valueOf(dir * 360)); q.put("d", "0"); q.put("v", "0"); q.put("enc", "0"); path = "/api/chassis/move"; }   // lod: otocka = kruh na plne kormidlo
+        else { q.put("r", fmt(sideR(dir), 0)); q.put("dir", String.valueOf(dir)); q.put("turn", "360"); path = "/api/chassis/circle"; }
         testAt = SystemClock.uptimeMillis();
-        api.postTo(url, "/api/chassis/circle", q, new RemoteApi.Result() { public void done(JSONObject o, String err) { if (o != null) testId = o.optInt("id", -1); else toast("Povel neprošel: " + err); } });
-        setLive("Jede kruh…");
+        api.postTo(url, path, q, new RemoteApi.Result() { public void done(JSONObject o, String err) { if (o != null) testId = o.optInt("id", -1); else toast("Povel neprošel: " + err); } });
+        setLive(dir > 0 ? "Jede kruh vpravo…" : "Jede kruh vlevo…");
     }
     private void calcCircle() {
         double dReal = num(eRealA, Double.NaN);
         if (Double.isNaN(dReal) || dReal < 200) { toast("Zapiš změřený průměr kruhu v mm"); return; }
-        double nwb = dReal / 2 * Math.tan(Math.toRadians(carSmax));
-        if (nwb < 50 || nwb > 1500 || Math.abs(nwb / carWb - 1) > 0.6) { toast("Výsledek mimo rozumný rozsah – zkontroluj měření"); return; }
+        double nwb = dReal / 2 * Math.tan(Math.toRadians(carSmax)), wb0 = sideWb(circleDir), r0 = sideR(circleDir);
+        if (nwb < 50 || nwb > 3000 || Math.abs(nwb / wb0 - 1) > 0.7) { toast("Výsledek mimo rozumný rozsah – zkontroluj měření"); return; }
         pendWb = nwb;
-        result.setText(String.format(Locale.US, "Podle modelu průměr %.0f mm, skutečně %.0f mm (%+.1f %%)\nEfektivní rozvor: %.0f → %.0f mm (nejmenší poloměr %.0f → %.0f mm)\n\nZatím NEULOŽENO – stiskni „Uložit do podvozku“.",
-                2 * carMinR, dReal, (dReal / (2 * carMinR) - 1) * 100, carWb, nwb, carMinR, dReal / 2));
+        result.setText(String.format(Locale.US, "Kruh %s: podle modelu průměr %.0f mm, skutečně %.0f mm (%+.1f %%)\nEfektivní rozvor %s: %.0f → %.0f mm (poloměr otáčení %.0f → %.0f mm)\n\nZatím NEULOŽENO – stiskni „Uložit do podvozku“. Pak změř i druhou stranu.",
+                circleDir > 0 ? "vpravo" : "vlevo", 2 * r0, dReal, (dReal / (2 * r0) - 1) * 100, circleDir > 0 ? "vpravo" : "vlevo", wb0, nwb, r0, dReal / 2));
         if (saveBtn != null) saveBtn.setBackgroundColor(0xFF2E7D32);
     }
     private void saveCircle() {
         if (Double.isNaN(pendWb)) { toast("Nejdřív Spočítat"); return; }
-        Map<String, String> q = new HashMap<String, String>(); q.put("wb", fmt(pendWb, 0));
+        sentKey = circleDir > 0 ? "wbr" : "wbl";
+        Map<String, String> q = new HashMap<String, String>(); q.put(sentKey, fmt(pendWb, 0));
         sentWb = pendWb; sentAt = SystemClock.uptimeMillis(); pendWb = Double.NaN;
         if (saveBtn != null) saveBtn.setBackgroundColor(0xFF455A64);
         api.postTo(url, "/api/chassis/car", q, new RemoteApi.Result() { public void done(JSONObject o, String err) { if (o == null) { toast("Uložení neprošlo: " + err); sentAt = 0; } } });
@@ -321,10 +339,13 @@ public class ChassisCalActivity extends Activity {
         }
         JSONArray ca = o.optJSONArray("car");
         if (ca != null && ca.length() >= 12) {
-            boolean was = isCar; isCar = true; carWb = ca.optInt(1, 260); carSmax = ca.optInt(2, 280) / 10.0; carMinR = ca.optInt(10, 489);
-            if (!was && step == 2) build();
-            if (!Double.isNaN(sentWb) && Math.abs(carWb - Math.round(sentWb)) <= 1) { sentWb = Double.NaN; sentAt = 0; toast("✓ Podvozek potvrdil rozvor " + fmt(carWb, 0) + " mm"); if (result != null) result.setText(result.getText() + "\n✓ Uloženo v podvozku: rozvor " + fmt(carWb, 0) + " mm"); }
-        } else isCar = false;
+            boolean was = isCar || isTwin; carMode = ca.length() >= 15 ? ca.optInt(14) : 0;
+            isTwin = carMode == 2; isCar = !isTwin; carWb = ca.optInt(1, 260); carSmax = ca.optInt(2, 280) / 10.0; carMinR = ca.optInt(10, 489);
+            carWbL = ca.length() >= 14 ? ca.optInt(12, (int) carWb) : carWb; carWbR = ca.length() >= 14 ? ca.optInt(13, (int) carWb) : carWb;
+            if (!was) build();
+            double got = sentKey.equals("wbr") ? carWbR : sentKey.equals("wbl") ? carWbL : carWb;
+            if (!Double.isNaN(sentWb) && Math.abs(got - Math.round(sentWb)) <= 1) { sentWb = Double.NaN; sentAt = 0; toast("✓ Podvozek potvrdil rozvor " + fmt(got, 0) + " mm"); if (result != null) result.setText(result.getText() + "\n✓ Uloženo v podvozku: rozvor " + (sentKey.equals("wbr") ? "vpravo " : sentKey.equals("wbl") ? "vlevo " : "") + fmt(got, 0) + " mm"); }
+        } else { isCar = false; isTwin = false; }
         JSONArray en = o.optJSONArray("enc");
         String encTxt = en == null ? "\nEnkodéry: podvozek je nehlásí (starší firmware?)" : String.format(Locale.US, "\nEnkodéry: L %d  P %d pulzů · %d / %d mm/s%s%s · v podvozku: rozteč %.0f mm, pulzy/m %.1f",
                 en.optInt(0), en.optInt(1), en.optInt(2), en.optInt(3), (en.optInt(4) & 1) != 0 ? " · L STOJÍ" : "", (en.optInt(4) & 2) != 0 ? " · P STOJÍ" : "", chTrack, chPpm);
