@@ -1255,6 +1255,11 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.86.0
+- Panel INAV – Telemetrie přepracovaná: přizpůsobí se displeji (na výšku horizont nahoře a data pod ním, na šířku vedle), písmo se zmenší, aby se vešlo vše.
+- Řádky: postoj, kurz + kompas, výška baro + stoupání, GPS, poloha, rychlost, domov, baterie, přijímač, senzory, procesor, armování (důvody), režimy, navigace, senzory hubu.
+- U každé hodnoty je vidět, jestli z řadiče opravdu chodí („bez dat – řadič neodpověděl N×“ / „čekám na data“), místo tichých nul.
+
 ## 1.85.0 – spolehlivé spojení s podvozkem
 - Povely podvozku jdou přímo (unicast) na adresu, ze které podvozek posílá stav – broadcast jen než se podvozek ozve. Broadcast se na Wi-Fi neopakuje při ztrátě, jde nejnižší rychlostí a router ho doručuje jen v DTIM intervalech (ztráty, zpoždění, cukání).
 - Přímý beacon podvozku 1× za s: odběr stavu nezávisí na broadcastu.

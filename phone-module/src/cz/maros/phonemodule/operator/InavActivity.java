@@ -430,62 +430,116 @@ public class InavActivity extends Activity implements InavLink.Listener {
             t.setTextSize(sz * d); t.setColor(col); t.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT); c.drawText(s, x, y, t);
         }
 
-        @Override
-        protected void onDraw(Canvas c) {
-            float W = getWidth(), H = getHeight(), R = Math.min(H * 0.42f, W * 0.18f), cx = 14 * d + R, cy = 14 * d + R;
-            if (!link.up) { tx(c, "Čekám na spojení s řadičem přes Sensor Hub Drone (tlačítko Hub…)", 16 * d, 40 * d, 15, 0xFF90A4AE, true); return; }
-            Hud.horizon(c, p, cx, cy, R, st.roll, st.pitch, d);
-            tx(c, String.format(Locale.US, "náklon %+.1f°  klopení %+.1f°  kurz %03d°", st.roll, st.pitch, (st.yaw + 360) % 360), 14 * d, cy + R + 24 * d, 13, 0xFFCFD8DC, false);
-            boolean mag = (st.sensors & 4) != 0;
-            double fld = Math.sqrt((double) st.magX * st.magX + (double) st.magY * st.magY + (double) st.magZ * st.magZ);
-            tx(c, !st.status ? "kompas –" : mag ? String.format(Locale.US, "kompas: kurz %03d° · pole %.0f%s", (st.yaw + 360) % 360, fld, fld < 50 && st.imu ? " (slabé / nekalibrováno?)" : "") : "kompas v INAV chybí (kurz jen z gyra / GPS)",
-                    14 * d, cy + R + 40 * d, 12, mag ? 0xFFCFD8DC : 0xFFFFB74D, false);
-            float x = cx + R + 24 * d, y = 30 * d, col2 = x + (W - x) / 2;
-            tx(c, "VÝŠKA (baro, od zapnutí)", x, y, 11, 0xFF78909C, true); tx(c, "RYCHLOST", col2, y, 11, 0xFF78909C, true); y += 26 * d;
-            tx(c, String.format(Locale.US, "%.1f m  (%+.1f m/s)", st.altM, st.varioMs), x, y, 20, Color.WHITE, true);
-            tx(c, String.format(Locale.US, "%.1f m/s  %03.0f°", st.spdCms / 100.0, st.crsDdeg / 10.0), col2, y, 20, Color.WHITE, true); y += 30 * d;
-            tx(c, "GPS (z RTK hubu jako u-blox M10)", x, y, 11, 0xFF78909C, true); tx(c, "BATERIE", col2, y, 11, 0xFF78909C, true); y += 22 * d;
-            String fx = st.fix >= 2 ? "3D" : st.fix == 1 ? "2D" : "bez fixu";
-            tx(c, String.format(Locale.US, "%s · %d družic · HDOP %.2f", fx, st.sats, st.hdopC / 100.0), x, y, 15, st.fix >= 2 ? 0xFFA5D6A7 : 0xFFFFB74D, true);
-            tx(c, String.format(Locale.US, "%.1f V  %.1f A  %d mAh", st.vbat, st.amps, st.mah), col2, y, 15, Color.WHITE, true); y += 20 * d;
-            if (st.status) { tx(c, "SENZORY  " + InavProto.sensorsText(st.sensors) + String.format(Locale.US, "  · CPU %d %%", st.cpuLoad), col2, y + 40 * d, 11, (st.sensors & 0x8000) != 0 ? 0xFFEF5350 : 0xFFB0BEC5, false); }
-            if (st.analog && st.rssi >= 0) tx(c, String.format(Locale.US, "přijímač %d %%%s", Math.round(st.rssi * 100 / 1023.0), st.rssi == 0 ? " (vysílač vypnutý / failsafe)" : ""), col2, y + 56 * d, 11, st.rssi == 0 ? 0xFFFFB74D : 0xFFB0BEC5, false);
-            tx(c, String.format(Locale.US, "%.7f  %.7f  %d m n. m.", st.lat, st.lon, st.gpsAltM), x, y, 12, 0xFFCFD8DC, false);
-            tx(c, st.homeDistM >= 0 ? String.format(Locale.US, "domov %d m, směr %03d°", st.homeDistM, (st.homeDir + 360) % 360) : "domov –", col2, y, 12, 0xFFCFD8DC, false); y += 26 * d;
-            tx(c, "REŽIMY", x, y, 11, 0xFF78909C, true); y += 20 * d;
-            float mx = x;
-            for (String m : InavProto.activeModes(st)) {
-                t.setTextSize(12 * d); float w = t.measureText(m) + 14 * d;
-                if (mx + w > W - 8 * d) { mx = x; y += 24 * d; }
-                p.setStyle(Paint.Style.FILL); p.setColor(m.equals("ARM") ? 0xFFC62828 : m.startsWith("NAV") || m.equals("GCS NAV") ? 0xFF1565C0 : 0xFF37474F);
-                c.drawRoundRect(new RectF(mx, y - 15 * d, mx + w, y + 6 * d), 6 * d, 6 * d, p);
-                tx(c, m, mx + 7 * d, y, 12, Color.WHITE, true); mx += w + 6 * d;
-            }
-            y += 26 * d;
-            tx(c, "NAVIGACE: " + InavProto.navModeText(st.navMode) + " · stav " + st.navState + (st.navMode == 3 ? " · bod " + st.wpNum : "") + (st.navErr != 0 ? " · chyba " + st.navErr : ""), x, y, 12, 0xFFCFD8DC, false);
-            y += 22 * d;
-            List<String> bl = InavProto.armBlockers(st.armFlags);
-            tx(c, st.armed ? "ARMED" : bl.isEmpty() ? "Připraveno k armování (armuje jen pilot)" : "Nelze armovat: " + join(bl), x, y, 12, st.armed ? 0xFFEF5350 : bl.isEmpty() ? 0xFFA5D6A7 : 0xFFFFB74D, true);
-            // RC kanaly
-            float ry = cy + R + 44 * d, bw = (cx + R - 14 * d) - 40 * d;
-            for (int i = 0; i < Math.min(st.rc.length, 12) && ry < H - 8 * d; i++) {
-                tx(c, "CH" + (i + 1), 14 * d, ry + 9 * d, 10, 0xFF78909C, false);
-                p.setStyle(Paint.Style.FILL); p.setColor(0xFF263340); c.drawRect(52 * d, ry, 52 * d + bw, ry + 10 * d, p);
-                float f = Math.max(0, Math.min(1, (st.rc[i] - 1000) / 1000f));
-                p.setColor(link.rc != null ? 0xFFFFB74D : 0xFF42A5F5); c.drawRect(52 * d, ry, 52 * d + bw * f, ry + 10 * d, p);
-                tx(c, String.valueOf(st.rc[i]), 56 * d + bw, ry + 9 * d, 10, 0xFFCFD8DC, false);
-                ry += 15 * d;
-            }
-            y += 24 * d;
-            long nw = SystemClock.uptimeMillis();
-            if (guard.fresh(nw)) {
+        // radek telemetrie: popisek, hodnota, barva; cmd = prikaz MSP, ze ktereho hodnota je (0 = odvozene)
+        private final List<Object[]> rows = new java.util.ArrayList<Object[]>();
+        private void row(String label, String val, int col, int cmd) { rows.add(new Object[] { label, val, col, cmd }); }
+
+        /** Hodnota z radice jen kdyz odpoved na prikaz opravdu prisla (jinak "bez dat" + kolik dotazu zustalo bez odpovedi). */
+        private boolean have(int cmd, long now) { long t = link.okAt(cmd); return t > 0 && now - t < 3000; }
+        private String none(int cmd) { long m = link.missed(cmd); return link.okAt(cmd) == 0 ? (m > 0 ? "bez dat – řadič neodpověděl (" + m + "×)" : "čekám na data…") : "data zastaralá"; }
+
+        private void buildRows(long now) {
+            rows.clear();
+            final int OKC = 0xFFECEFF1, WARN = 0xFFFFB74D, BAD = 0xFFEF5350, GOOD = 0xFFA5D6A7, GREY = 0xFF78909C;
+            int A = InavProto.MSP_ATTITUDE, I = InavProto.MSP_RAW_IMU, S = InavProto.MSP2_INAV_STATUS, AL = InavProto.MSP_ALTITUDE, G = InavProto.MSP_RAW_GPS,
+                CG = InavProto.MSP_COMP_GPS, AN = InavProto.MSP_ANALOG, N = InavProto.MSP_NAV_STATUS;
+            if (have(A, now)) row("Postoj", String.format(Locale.US, "náklon %+.1f°  klopení %+.1f°", st.roll, st.pitch), OKC, A); else row("Postoj", none(A), GREY, A);
+            if (have(A, now)) {
+                boolean mag = (st.sensors & 4) != 0;
+                double fld = Math.sqrt((double) st.magX * st.magX + (double) st.magY * st.magY + (double) st.magZ * st.magZ);
+                String mg = !st.status ? "" : mag ? (have(I, now) ? String.format(Locale.US, " · kompas ok, pole %.0f%s", fld, fld < 50 ? " (slabé?)" : "") : " · kompas ok") : " · KOMPAS CHYBÍ (kurz z gyra / GPS)";
+                row("Kurz", String.format(Locale.US, "%03d°%s", (st.yaw % 360 + 360) % 360, mg), st.status && !mag ? WARN : OKC, A);
+            } else row("Kurz", none(A), GREY, A);
+            if (have(AL, now)) row("Výška (baro)", String.format(Locale.US, "%.2f m od zapnutí · stoupání %+.2f m/s", st.altM, st.varioMs), OKC, AL); else row("Výška (baro)", none(AL), GREY, AL);
+            if (have(G, now)) {
+                String fx = st.fix >= 2 ? "3D" : st.fix == 1 ? "2D" : "bez fixu";
+                row("GPS", String.format(Locale.US, "%s · %d družic · HDOP %.2f", fx, st.sats, st.hdopC / 100.0), st.fix >= 2 ? GOOD : WARN, G);
+                row("Poloha", st.fix >= 1 ? String.format(Locale.US, "%.7f, %.7f · %d m n. m.", st.lat, st.lon, st.gpsAltM) : "bez fixu", st.fix >= 1 ? OKC : GREY, G);
+                row("Rychlost", String.format(Locale.US, "%.1f m/s · směr %03.0f°", st.spdCms / 100.0, st.crsDdeg / 10.0), OKC, G);
+            } else { row("GPS", none(G), GREY, G); }
+            if (have(CG, now) && st.homeDistM >= 0) row("Domov", String.format(Locale.US, "%d m · směr %03d°", st.homeDistM, (st.homeDir % 360 + 360) % 360), OKC, CG);
+            if (have(AN, now)) {
+                row("Baterie", String.format(Locale.US, "%.1f V · %.1f A · %d mAh", st.vbat, st.amps, st.mah), st.vbat > 0 && st.vbat < 13.2 ? BAD : OKC, AN);
+                if (st.rssi >= 0) row("Přijímač", String.format(Locale.US, "%d %%%s", Math.round(st.rssi * 100 / 1023.0), st.rssi == 0 ? " – vysílač vypnutý / failsafe" : ""), st.rssi == 0 ? WARN : OKC, AN);
+            } else row("Baterie", none(AN), GREY, AN);
+            if (have(S, now)) {
+                row("Senzory", InavProto.sensorsText(st.sensors), (st.sensors & 0x8000) != 0 ? BAD : OKC, S);
+                row("Procesor", String.format(Locale.US, "CPU %d %% · cyklus %d µs", st.cpuLoad, st.cycleUs), st.cpuLoad > 80 ? WARN : OKC, S);
+                List<String> bl = InavProto.armBlockers(st.armFlags);
+                row("Armování", st.armed ? "ARMED" : bl.isEmpty() ? "připraveno (armuje jen pilot)" : "nelze: " + join(bl), st.armed ? BAD : bl.isEmpty() ? GOOD : WARN, S);
+                List<String> md = InavProto.activeModes(st);
+                row("Režimy", md.isEmpty() ? "–" : join(md), OKC, S);
+            } else row("Stav FC", none(S), GREY, S);
+            if (have(N, now)) row("Navigace", InavProto.navModeText(st.navMode) + " · stav " + st.navState + (st.navMode == 3 ? " · bod " + st.wpNum : "") + (st.navErr != 0 ? " · chyba " + st.navErr : ""), st.navErr != 0 ? WARN : OKC, N);
+            if (guard.fresh(now)) {
                 int near = -1; for (int v : guard.sec) if (v > 0 && (near < 0 || v < near)) near = v;
-                tx(c, String.format(Locale.US, "SENZORY HUBU: strop %s · výška MTF %s · tok %s · lidar nejblíž %s · ochrana %s",
+                row("Senzory hubu", String.format(Locale.US, "strop %s · zem %s · tok %s · lidar %s · ochrana %s",
                         guard.ceil > 0 ? String.format(Locale.US, "%.2f m", guard.ceil / 1000.0) : "–", guard.rf > 0 ? String.format(Locale.US, "%.2f m", guard.rf / 100.0) : "–",
                         guard.fq >= 0 ? guard.fq + "/255" : "–", near > 0 ? String.format(Locale.US, "%.2f m", near / 1000.0) : (guard.lidar ? "volno" : "–"), guardOn() ? "zap." : "VYP."),
-                        x, y, 12, (guard.ceil > 0 && guard.ceil < guard.ceilWarn) || (near > 0 && near < guard.obstWarn) ? 0xFFFF7043 : 0xFFCFD8DC, false);
-            } else tx(c, "SENZORY HUBU: bez dat (strop, lidar, MTF – firmware 24.11.208)", x, y, 12, 0xFF607D8B, false);
-            tx(c, String.format(Locale.US, "cyklus %d µs · CPU %d %% · MSP %d rámců, %d bez odpovědi", st.cycleUs, st.cpuLoad, link.txFrames, link.timeouts), x, H - 10 * d, 10, 0xFF607D8B, false);
+                        (guard.ceil > 0 && guard.ceil < guard.ceilWarn) || (near > 0 && near < guard.obstWarn) ? 0xFFFF7043 : OKC, 0);
+            }
+        }
+
+        /** Text zuzit na sirku (font dolu, pak ... na konci). */
+        private void fit(Canvas c, String s, float x, float y, float maxW, float sz, int col, boolean bold) {
+            t.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT); t.setColor(col);
+            float z = sz * d; t.setTextSize(z);
+            while (t.measureText(s) > maxW && z > 9 * d) { z -= 0.5f * d; t.setTextSize(z); }
+            if (t.measureText(s) > maxW) { while (s.length() > 4 && t.measureText(s + "…") > maxW) s = s.substring(0, s.length() - 1); s += "…"; }
+            c.drawText(s, x, y, t);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float W = getWidth(), H = getHeight();
+            if (!link.up) {
+                fit(c, "Čekám na spojení s řadičem přes Sensor Hub Drone", 16 * d, 40 * d, W - 32 * d, 15, 0xFF90A4AE, true);
+                fit(c, link.err.length() > 0 ? "chyba: " + link.err : "adresa hubu: tlačítko Hub…", 16 * d, 64 * d, W - 32 * d, 13, 0xFF78909C, false);
+                return;
+            }
+            long now = System.currentTimeMillis();
+            buildRows(now);
+            boolean portrait = W < H * 1.15f;
+            float R, cx, cy, x0, y0, colW, rcX, rcY, rcW, rcBottom;
+            if (portrait) {                                    // na vysku: horizont nahore, data pod nim pres celou sirku
+                R = Math.min(W * 0.26f, H * 0.15f); cx = W / 2; cy = 10 * d + R;
+                x0 = 12 * d; y0 = cy + R + 14 * d; colW = W - 24 * d;
+                rcX = 0; rcY = 0; rcW = 0; rcBottom = 0;
+            } else {                                           // na sirku: horizont a RC kanaly vlevo, data vpravo
+                R = Math.min(H * 0.30f, W * 0.15f); cx = 14 * d + R; cy = 10 * d + R;
+                x0 = cx + R + 20 * d; y0 = 8 * d; colW = W - x0 - 10 * d;
+                rcX = 14 * d; rcY = cy + R + 16 * d; rcW = 2 * R; rcBottom = H - 22 * d;
+            }
+            Hud.horizon(c, p, cx, cy, R, st.roll, st.pitch, d);
+            fit(c, String.format(Locale.US, "%03d°", (st.yaw % 360 + 360) % 360), cx - 18 * d, cy - R * 0.55f, 60 * d, 13, Color.WHITE, true);
+            // radky dat: velikost pisma podle mista, at se vse vejde
+            float avail = H - y0 - 20 * d, lh = Math.max(15 * d, Math.min(24 * d, avail / Math.max(1, rows.size())));
+            float fs = lh / d * 0.58f, lw = Math.min(colW * 0.34f, 112 * d);
+            float y = y0 + lh * 0.8f;
+            for (Object[] r : rows) {
+                if (y > H - 18 * d) break;
+                fit(c, (String) r[0], x0, y, lw - 6 * d, fs * 0.9f, 0xFF78909C, true);
+                fit(c, (String) r[1], x0 + lw, y, colW - lw, fs, (Integer) r[2], false);
+                y += lh;
+            }
+            // RC kanaly (na sirku pod horizontem; na vysku jen kdyz zbyde misto)
+            if (!portrait) {
+                float ry = rcY;
+                for (int i = 0; i < Math.min(st.rc.length, 12) && ry + 11 * d < rcBottom; i++) {
+                    fit(c, "CH" + (i + 1), rcX, ry + 9 * d, 34 * d, 10, 0xFF78909C, false);
+                    float bx = rcX + 34 * d, bw = Math.max(20 * d, rcW - 70 * d);
+                    p.setStyle(Paint.Style.FILL); p.setColor(0xFF263340); c.drawRect(bx, ry, bx + bw, ry + 10 * d, p);
+                    float f = Math.max(0, Math.min(1, (st.rc[i] - 1000) / 1000f));
+                    p.setColor(link.rc != null ? 0xFFFFB74D : 0xFF42A5F5); c.drawRect(bx, ry, bx + bw * f, ry + 10 * d, p);
+                    fit(c, String.valueOf(st.rc[i]), bx + bw + 4 * d, ry + 9 * d, 34 * d, 10, 0xFFCFD8DC, false);
+                    ry += 15 * d;
+                }
+            } else if (st.rc.length >= 4 && y + 14 * d < H - 18 * d) {
+                StringBuilder b = new StringBuilder("RC ");
+                for (int i = 0; i < Math.min(st.rc.length, 8); i++) b.append(i == 0 ? "" : " ").append(st.rc[i]);
+                fit(c, b.toString(), x0, y, colW, fs * 0.85f, 0xFF90A4AE, false);
+            }
+            fit(c, String.format(Locale.US, "MSP %d rámců · %d bez odpovědi · přijato %d B", link.txFrames, link.timeouts, link.rxBytes), 12 * d, H - 6 * d, W - 24 * d, 10, 0xFF607D8B, false);
         }
     }
 

@@ -32,6 +32,11 @@ public final class InavLink {
     public volatile boolean up;
     public volatile long rxBytes, txFrames, timeouts;
     public volatile String err = "";
+    /** Posledni platna odpoved a pocet timeoutu po prikazech MSP (panel ukaze, co z radice nechodi). */
+    private final java.util.HashMap<Integer, long[]> stat = new java.util.HashMap<Integer, long[]>();
+    public long okAt(int cmd) { synchronized (stat) { long[] v = stat.get(cmd); return v == null ? 0 : v[0]; } }
+    public long missed(int cmd) { synchronized (stat) { long[] v = stat.get(cmd); return v == null ? 0 : v[1]; } }
+    private void mark(int cmd, boolean ok) { synchronized (stat) { long[] v = stat.get(cmd); if (v == null) { v = new long[2]; stat.put(cmd, v); } if (ok) v[0] = System.currentTimeMillis(); else v[1]++; } }
 
     /** MSP RC override: hodnoty kanalu (null = neposilat). Pripravuje panel rizeni / autonomie. */
     public volatile int[] rc;
@@ -107,6 +112,7 @@ public final class InavLink {
                         rxBytes += n; lastRx = now;
                         for (InavProto.Msg m : par.feed(buf, n)) {
                             boolean ok = !m.err && InavProto.apply(st, m);
+                            mark(m.cmd, ok);
                             st.updated = now;
                             boolean mine = cur != null && m.cmd == cur.cmd;
                             if (mine) { if (cur.user) l.onReply(m.cmd, m, ok, cur.tag); cur = null; }
@@ -114,7 +120,7 @@ public final class InavLink {
                         }
                     }
                     if (cur != null && now - sent > TIMEOUT_MS) {
-                        timeouts++;
+                        timeouts++; mark(cur.cmd, false);
                         if (cur.user) l.onReply(cur.cmd, null, false, cur.tag);
                         cur = null;
                     }
