@@ -490,6 +490,9 @@ public class SlamEngine extends Thread {
 
     private static double r2(double v) { return Math.round(v * 100) / 100.0; }
 
+    /** Citace pro diagnostiku: {skeny, prijate, spatnych za sebou}. */
+    public synchronized int[] counts() { return new int[] { core.scans, core.accepted, core.lost }; }
+
     public synchronized JSONObject json() {
         SlamCore c = core;
         JSONObject o = new JSONObject();

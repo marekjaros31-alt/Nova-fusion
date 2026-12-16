@@ -209,11 +209,13 @@ public class Navigator extends Thread {
         public void abort() { svc.udp.moveAbort(); }
     };
 
+    private static int mm(double m) { return m > 8 ? -1 : (int) Math.round(m * 1000); }
     private static double cl(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
     public synchronized void set(java.util.Map<String, String> q) {
         try {
             if (q.containsKey("radius")) core.radius = cl(Double.parseDouble(q.get("radius")), 0.1, 1.0);
+            if (q.containsKey("width")) core.radius = cl(Double.parseDouble(q.get("width")) / 2, 0.1, 1.0);   // sirka podvozku [m] = sirka pasu stopy
             if (q.containsKey("margin")) core.margin = cl(Double.parseDouble(q.get("margin")), 0, 1.0);
             if (q.containsKey("speed")) core.maxFwd = cl(Double.parseDouble(q.get("speed")), 0.1, 1.0);
             if (q.containsKey("turn")) core.maxTurn = cl(Double.parseDouble(q.get("turn")), 0.1, 1.0);
@@ -263,14 +265,15 @@ public class Navigator extends Thread {
                 .putFloat("lag", (float) core.lag).putBoolean("autoLag", core.autoLag)
                 .putBoolean("sup", core.supervised).putFloat("sideTol", (float) core.sideTol).putFloat("narrowTol", (float) core.narrowTol).putFloat("narrowSpeed", (float) core.narrowSpeed)
                 .putFloat("vacW", (float) vacW).putFloat("mowW", (float) mowW).putFloat("overlap", (float) overlap).putFloat("vacSpeed", (float) vacSpeed).putFloat("mowSpeed", (float) mowSpeed)
-                .putBoolean("r350", true).putBoolean("chassisHdg", chassisMode).putBoolean("seg", segMode).commit();
+                .putBoolean("r350", true).putBoolean("w300", true).putBoolean("chassisHdg", chassisMode).putBoolean("seg", segMode).commit();
     }
 
     private void load() {
         android.content.SharedPreferences p = prefs();
         if (!p.contains("radius")) return;
-        core.radius = p.getFloat("radius", 0.18f); core.margin = p.getFloat("margin", 0.12f);
-        if (!p.getBoolean("r350", false) && Math.abs(core.radius - 0.25) < 1e-3) { core.radius = 0.18; core.margin = 0.12; }   // podvozek 350 mm: stary vychozi polomer 0,25 m nepustil uzkymi misty
+        core.radius = p.getFloat("radius", 0.15f); core.margin = p.getFloat("margin", 0.12f);
+        if (!p.getBoolean("r350", false) && Math.abs(core.radius - 0.25) < 1e-3) { core.radius = 0.18; core.margin = 0.12; }
+        if (!p.getBoolean("w300", false) && Math.abs(core.radius - 0.18) < 1e-3) core.radius = 0.15;   // podvozek sirky 300 mm: pas stopy 300 mm
         core.supervised = p.getBoolean("sup", true);
         core.sideTol = p.getFloat("sideTol", (float) core.sideTol); core.narrowTol = p.getFloat("narrowTol", (float) core.narrowTol); core.narrowSpeed = p.getFloat("narrowSpeed", (float) core.narrowSpeed);
         chassisMode = p.getBoolean("chassisHdg", true);
@@ -296,6 +299,7 @@ public class Navigator extends Thread {
         while (alive) {
             try {
                 ctl(tick++ % 3 == 0);                  // rizeni 25 Hz, planovani a DWA kazdy 3. krok (~8 Hz)
+                if (tick % 6 == 0) diagTick();          // diagnostika mereni ~4 Hz (i bez navigace - rucni jizda)
                 if (core.mode != NavCore.IDLE && SystemClock.uptimeMillis() - lastSave > 30000) { lastSave = SystemClock.uptimeMillis(); synchronized (this) { save(); } }  // kalibrace
                 Thread.sleep(40);
             } catch (InterruptedException e) {
@@ -339,6 +343,56 @@ public class Navigator extends Thread {
 
     private boolean lidarDown;
 
+    /** Automaticke vyhodnoceni mereni (enkodery, IMU, SLAM) pro panel Diagnostika. */
+    public final MotionDiag diag = new MotionDiag();
+
+    private void diagTick() {
+        try {
+            long now = SystemClock.uptimeMillis();
+            double[] p = svc.slam.pose();
+            boolean slamOk = svc.slam.isRunning() && svc.slam.localized() && p[6] == 0 && p[3] >= p[4] * 0.9;
+            JSONObject ch = svc.udp.chassis(), li = null;
+            try { li = svc.lidar.info(); } catch (Exception ignored) { }
+            JSONArray en = ch == null ? null : ch.optJSONArray("enc"), dc = ch == null ? null : ch.optJSONArray("dcfg");
+            boolean chOk = en != null && en.length() >= 6 && ch.optLong("ageMs", 9999) < 1500;
+            double imu = ch != null && ch.optBoolean("imu") && ch.has("hdg") ? ch.optDouble("hdg") : Double.NaN;
+            int[] cnt = svc.slam.counts();
+            diag.sample(now, slamOk, p[0], p[1], p[2], chOk, chOk ? en.optInt(0) : 0, chOk ? en.optInt(1) : 0, chOk ? en.optInt(5) / 100.0 : 0,
+                    dc != null && dc.length() > 5 ? dc.optInt(5) : 255, dc != null && dc.length() > 15 ? dc.optInt(15) / 10.0 : 0,
+                    chOk ? en.optInt(2) : 0, chOk ? en.optInt(3) : 0, imu, cnt[0], cnt[1], svc.slam.motion.innovAvg, svc.slam.motion.jumps,
+                    li == null ? 99999 : li.optLong("ageMs", 99999), ch == null ? 99999 : ch.optLong("ageMs", 99999));
+        } catch (Throwable ignored) { }
+    }
+
+    /** JSON panelu Diagnostika: hodnoceni mereni + strazce pasu. */
+    public JSONObject diagJson() {
+        JSONObject o = new JSONObject();
+        try {
+            JSONArray a = new JSONArray();
+            for (MotionDiag.Item it : diag.items()) {
+                JSONObject j = new JSONObject().put("key", it.key).put("name", it.name).put("level", it.level).put("levelText", MotionDiag.LEVEL[it.level]).put("text", it.text).put("n", it.n);
+                double pv = it.fix.length() > 0 ? diag.proposed(it.fix) : Double.NaN;
+                if (!Double.isNaN(pv)) j.put("fix", it.fix).put("cur", it.fix.equals("ppm") ? r2(diag.ppm) : r2(diag.track)).put("new", r2(pv));
+                a.put(j);
+            }
+            o.put("items", a).put("segments", diag.segments).put("ppm", r2(diag.ppm)).put("track", r2(diag.track));
+            o.put("guard", new JSONObject().put("front", mm(npath.rsvF)).put("left45", mm(npath.rsvL)).put("right45", mm(npath.rsvR)).put("speed", Math.round(npath.speedF * 100))
+                    .put("collideM", r2(npath.collideS)).put("threats", npath.threats.size()).put("detours", npath.detours).put("active", pathUsed));
+        } catch (Exception ignored) { }
+        return o;
+    }
+
+    /** Pouzit navrzenou korekci (ppm / track) - posle se do podvozku a mereni teto velicina zacne znovu. */
+    public String diagApply(String key) {
+        double v = diag.proposed(key);
+        if (Double.isNaN(v)) return null;
+        java.util.Map<String, String> kv = new java.util.HashMap<String, String>();
+        kv.put(key, String.format(java.util.Locale.US, "%.1f", v));
+        svc.udp.driveCfg(kv); diag.resetKey(key);
+        if ("ppm".equals(key)) diag.resetKey("track");                // rozchod se pocita z enkoderu: po zmene pulzu na metr merit znovu
+        return String.format(java.util.Locale.US, "%s → %.1f", key, v);
+    }
+
     /** Poloha ze SLAM posunuta o pohyb od okamziku skenu: kurz z gyra, poloha z chtene rychlosti (odstrani zpozdeni SLAM). */
     private double[] fused(double[] p, long now) {
         // synchronizovano: poloha TED = vazba mapa <- odometrie podvozku (SLAM ji opravuje), bez zpozdeni skenu i site
@@ -371,6 +425,7 @@ public class Navigator extends Thread {
             if (!svc.slam.localized()) { svc.udp.drive(0, 0); driving = false; core.state = "čekám na nalezení polohy v připravené mapě"; return; }
             if (svc.slam.inFence(fp[0], fp[1])) { stop("robot je v zakázané zóně – vyjeď ručně"); return; }
             n = svc.slam.fencePoints(fp[0], fp[1], fp[2], 1.2, of, orr, n, n + FENCE_PTS);
+            npath.live(of, orr, n, fp[0], fp[1], fp[2], core.radius);       // zive body pred robotem do pasu stopy (sektory vpred a 45 st)
             boolean poseOk = p[6] == 0 && p[3] >= p[4] * 0.9;
             lastPoseOk = poseOk;
             core.step(now, map, fp, poseOk, of, orr, n);
@@ -392,6 +447,7 @@ public class Navigator extends Thread {
             if (predUsed) { ref = fp[2]; dTh = 0; }                          // poloha uz je "ted" (synchronizovana odometrie)
             final double bx = fp[0], by = fp[1], bth = ref + dTh;
             final long tnow = now;
+            if (npath.onReplan == null) npath.onReplan = new Runnable() { public void run() { core.replan(); } };
             npath.tick(now, fp[0], fp[1], ref, dTh, core.path, field, core.radius, 0, core.mode == NavCore.EXPLORE, true, lastPoseOk, core.holding(), ips, pathOut,
                     new Runnable() { public void run() { double t = Math.toRadians(bth), d = core.radius + 0.06; core.addBump(bx + d * Math.sin(t), by + d * Math.cos(t), tnow); } });
             core.cmdX = 0; core.cmdY = (float) cl(core.spdDes / Math.max(0.1, core.vCal), -1, 1); core.cmdV = core.spdDes; core.wMeas = Double.NaN;
@@ -494,7 +550,15 @@ public class Navigator extends Thread {
                 JSONArray pl = new JSONArray(); for (double[] q : npath.poly) pl.put(new JSONArray().put(r2(q[0])).put(r2(q[1])));
                 if (pl.length() > 1) o.put("path", pl);                          // mapy kresli drahu, kterou robot opravdu jede (zkracena)
                 o.put("drive", new JSONObject().put("state", NavPath.NAMES[npath.state]).put("info", npath.info).put("blocks", npath.nb).put("arcs", npath.arcs)
-                        .put("viewpoints", npath.viewpoints).put("bumps", npath.bumps).put("sends", npath.sends));
+                        .put("viewpoints", npath.viewpoints).put("bumps", npath.bumps).put("sends", npath.sends).put("startArcs", npath.startArcs));
+                JSONArray bd = new JSONArray();
+                for (double[] q : npath.band) bd.put(new JSONArray().put(r2(q[0])).put(r2(q[1])).put(r2(q[2])).put(r2(q[3])));
+                o.put("band", bd);                                                // pas stopy sirky podvozku (mapy ho kresli)
+                JSONArray th = new JSONArray();
+                for (double[] q : npath.threats) th.put(new JSONArray().put(r2(q[0])).put(r2(q[1])).put((int) q[2]).put(r2(q[3])));
+                o.put("threats", th);                                             // predpovezene hrozby kolize v pasu
+                o.put("guard", new JSONObject().put("front", mm(npath.rsvF)).put("left45", mm(npath.rsvL)).put("right45", mm(npath.rsvR))
+                        .put("speed", Math.round(npath.speedF * 100)).put("collideM", r2(npath.collideS)).put("minReserve", mm(npath.minReserve)).put("live", npath.liveCount()));
             }
             if (segUsed) o.put("seg", new JSONObject().put("state", NavSeg.NAMES[seg.state]).put("info", seg.info).put("a", Math.round(seg.lastA * 10) / 10.0)
                     .put("dMm", Math.round(seg.lastD)).put("v", Math.round(seg.lastV)).put("moves", seg.moves).put("blocks", seg.blocks));                 // kdo drzi smer: IMU podvozku / telefon (PID s gyrem)

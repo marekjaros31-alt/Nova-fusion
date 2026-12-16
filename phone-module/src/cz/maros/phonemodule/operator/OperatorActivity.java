@@ -191,6 +191,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         col.addView(btn("GPS/RTK", new Runnable() { public void run() { gnssDiag(); } }));
         col.addView(btn("IMU", new Runnable() { public void run() { imuPanel(); } }));
         col.addView(btn("Podvozek", new Runnable() { public void run() { chassisPanel(); } }));
+        col.addView(btn("Diagnostika", new Runnable() { public void run() { diagPanel(); } }));
         col.addView(btn("INAV", new Runnable() { public void run() { inavPanel(); } }));
         col.addView(btn("Lidary", new Runnable() { public void run() { sensorsPanel(); } }));
         col.addView(btn("Vize", new Runnable() { public void run() { visionPanel(); } }));
@@ -1259,6 +1260,13 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     private void chassisPanel() {
         String[][] dn = deviceLists();
         Intent ii = new Intent(OperatorActivity.this, ChassisActivity.class);
+        ii.putExtra("urls", dn[0]); ii.putExtra("names", dn[1]);
+        startActivity(ii);
+    }
+
+    private void diagPanel() {
+        String[][] dn = deviceLists();
+        Intent ii = new Intent(OperatorActivity.this, DiagActivity.class);
         ii.putExtra("urls", dn[0]); ii.putExtra("names", dn[1]);
         startActivity(ii);
     }

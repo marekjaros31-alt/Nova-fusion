@@ -109,6 +109,8 @@ public class ChassisActivity extends Activity {
         r2.addView(btn("Kalibrace…", 0xFF2E7D32, new Runnable() { public void run() { tuneMenu(); } }), wl());
         r2.addView(btn("Nastavení…", 0xFF37474F, new Runnable() { public void run() { settings(); } }), wl());
         r2.addView(btn("Test kol…", 0xFF6A1B9A, new Runnable() { public void run() { wheelTest(); } }), wl());
+        r2.addView(btn("Diagnostika", 0xFF00838F, new Runnable() { public void run() {
+            android.content.Intent di = new android.content.Intent(ChassisActivity.this, DiagActivity.class); di.putExtra("urls", urls); di.putExtra("names", names); startActivity(di); } }), wl());
         r3.addView(btn("Nulovat odometrii", 0xFF37474F, new Runnable() { public void run() { odoReset(); } }), wl());
         r3.addView(btn("Přiblížit / celé", 0xFF37474F, new Runnable() { public void run() { odo.toggleZoom(); } }), wl());
         btns.addView(r1, new LinearLayout.LayoutParams(-1, 0, 1)); btns.addView(r2, new LinearLayout.LayoutParams(-1, 0, 1)); btns.addView(r3, new LinearLayout.LayoutParams(-1, 0, 1));

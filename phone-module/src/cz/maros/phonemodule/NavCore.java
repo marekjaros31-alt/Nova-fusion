@@ -40,7 +40,7 @@ public class NavCore {
     public boolean supervised = true;
     private long failMs() { return supervised ? 30000 : 10000; }
     private int maxRec() { return supervised ? 15 : 6; }
-    public double radius = 0.18, margin = 0.12, maxFwd = 0.35, maxTurn = 0.45, look = 0.40, stopDist = 0.35, goalTol = 0.20, unknownCost = 3;
+    public double radius = 0.15, margin = 0.12, maxFwd = 0.35, maxTurn = 0.45, look = 0.40, stopDist = 0.35, goalTol = 0.20, unknownCost = 3;
     public boolean allowUnknown = true;
     public double vCal = 0.5, wCal = 120;      // m/s a st/s pri povelu 1.0 (kalibruje se za jizdy)
     public boolean calibrate = true;

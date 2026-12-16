@@ -29,12 +29,88 @@ public final class NavPath {
     public long dwellMs = 700;        // vydrz v bode vyhledu
     public double unknownSlow = 0.5;  // podil rychlosti pres nezname
     public long resendMs = 400;
+    public double startArcMax = 100;  // pocatecni odchylka do teto meze = rozjezd obloukem ze smeru robota (misto otocky na miste), je-li volno
+    public double startRMax = 0.6;    // nejvetsi polomer rozjezdoveho oblouku [m]
+    public double startSlow = 0.6;    // podil rychlosti na rozjezdovem oblouku
+    public double liveRange = 2.5;    // zive body LiDARu do teto vzdalenosti vstupuji do planovani pasu [m]
+    public double liveMarginFrac = 0.5;   // od zivych bodu staci zmensena rezerva (podil margin) - za jizdy se jen koriguje, mapa drzi plnou rezervu
+    public double guardStop = 0.40;   // predpovezena kolize v pasu blize nez [m] = stat a planovat jinou cestu
 
     // ---- vysledek posledniho vypoctu (zobrazeni, testy)
     public final List<double[]> poly = new ArrayList<double[]>();   // zkraceny lomeny tah
     public double[] blocks = new double[48]; public int nb; final int[] kind = new int[16];   // 0 jizda, 1 otocka, 2 vydrz
     private final int[] sentKind = new int[16]; private int sentN; public double h0; public int viewpoints, arcs, spins;
     public String info = "";
+    public int startArcs;
+
+    // ---- zive body LiDARu (svet) a strazce pasu (sirka podvozku)
+    private float[] lx = new float[0], ly = new float[0]; private int ln;
+    private static final double GCS = 0.05, GCAP = 0.8;
+    private float[] lg = new float[0]; private double gx0, gy0; private int gw;
+    public double secF = 9, secL = 9, secR = 9;       // nejblizsi bod [m]: vpred +-20 st, vlevo / vpravo 25..65 st (hlavne 45 st)
+    public double rsvF = 9, rsvL = 9, rsvR = 9;       // rezerva od okraje pasu [m] (vpred od cela, do stran pri jizde rovne)
+    public double speedF = 1;                         // podil rychlosti od strazce (zuzena rezerva = pomaleji)
+    public final List<double[]> band = new ArrayList<double[]>();      // pas planovane stopy: [levy x, y, pravy x, y] po 10 cm
+    public final List<double[]> threats = new ArrayList<double[]>();   // predpovezene hrozby v pasu: [x, y, uroven 1 tesne / 2 kolize, s]
+    public double collideS = -1, minReserve = 9;      // vzdalenost po draze k prvni predpovezene kolizi [m] (-1 = zadna), nejmensi rezerva pasu
+    public Runnable onReplan;                         // pozadavek na nove planovani (hrozba v pasu)
+    private long lastReplanReq;
+
+    /**
+     * Zive body LiDARu v souradnicich robota (f vpred, r vpravo [m]) a poloha robota -> svet. Body pred robotem (+-110 st) do liveRange
+     * se v planovani pasu berou jako prekazky se zmensenou rezervou; sektory vpred a 45 st vlevo / vpravo davaji rezervu a rychlost.
+     */
+    public void live(float[] f, float[] r, int n, double px, double py, double thDeg, double halfW) {
+        if (lx.length < n) { lx = new float[n]; ly = new float[n]; }
+        double t = Math.toRadians(thDeg), st = Math.sin(t), ct = Math.cos(t);
+        secF = secL = secR = 9; ln = 0;
+        for (int i = 0; i < n; i++) {
+            double fw = f[i], rt = r[i], dd = Math.hypot(fw, rt);
+            if (dd < 0.05 || dd > liveRange) continue;
+            double a = Math.toDegrees(Math.atan2(rt, fw));
+            if (Math.abs(a) > 110) continue;
+            lx[ln] = (float) (px + fw * st + rt * ct); ly[ln] = (float) (py + fw * ct - rt * st); ln++;
+            if (Math.abs(a) <= 20) secF = Math.min(secF, dd);
+            else if (a >= -65 && a <= -25) secL = Math.min(secL, dd);
+            else if (a >= 25 && a <= 65) secR = Math.min(secR, dd);
+        }
+        rsvF = secF - halfW; rsvL = secL * 0.7071 - halfW; rsvR = secR * 0.7071 - halfW;
+        // mrizka vzdalenosti k zivym bodum kolem robota (5 cm, do 0,8 m): dotaz pole je pak O(1) i na starem telefonu
+        gx0 = px - liveRange - 0.1; gy0 = py - liveRange - 0.1; gw = (int) Math.ceil((2 * liveRange + 0.2) / GCS);
+        if (lg.length < gw * gw) lg = new float[gw * gw];
+        java.util.Arrays.fill(lg, 0, gw * gw, (float) GCAP);
+        int rc = (int) Math.ceil(GCAP / GCS);
+        for (int i = 0; i < ln; i++) {
+            int cx = (int) Math.floor((lx[i] - gx0) / GCS), cy = (int) Math.floor((ly[i] - gy0) / GCS);
+            for (int b = Math.max(0, cy - rc); b <= Math.min(gw - 1, cy + rc); b++) {
+                double dy = gy0 + (b + 0.5) * GCS - ly[i];
+                for (int a = Math.max(0, cx - rc); a <= Math.min(gw - 1, cx + rc); a++) {
+                    double dx = gx0 + (a + 0.5) * GCS - lx[i], q = Math.sqrt(dx * dx + dy * dy);
+                    if (q < lg[b * gw + a]) lg[b * gw + a] = (float) q;
+                }
+            }
+        }
+        double m = Math.min(Math.min(rsvL, rsvR), rsvF - 0.25);
+        speedF = Math.max(0.35, Math.min(1.0, m / 0.25));
+    }
+    public void clearLive() { ln = 0; secF = secL = secR = 9; rsvF = rsvL = rsvR = 9; speedF = 1; }
+    public int liveCount() { return ln; }
+
+    /** Pole pro planovani pasu: mapa + zive body (zmensena rezerva = body se "odsunou" o bonus). */
+    private Field withLive(final Field f) {
+        if (ln == 0) return f;
+        final float[] G = lg; final double X0 = gx0, Y0 = gy0; final int W = gw; final double bonus = margin * liveMarginFrac;
+        return new Field() {
+            public double clearance(double x, double y) {
+                double c = f.clearance(x, y); if (c <= 0) return c;
+                int a = (int) Math.floor((x - X0) / GCS), b = (int) Math.floor((y - Y0) / GCS);
+                if (a < 0 || b < 0 || a >= W || b >= W) return c;
+                double q = G[b * W + a]; if (q >= GCAP - 1e-6) return c;
+                return Math.min(c, Math.max(0, q - 0.03) + bonus);         // 3 cm = pul bunky (bod kdekoli v bunce)
+            }
+            public boolean unknown(double x, double y) { return f.unknown(x, y); }
+        };
+    }
 
     static double angDiff(double a, double b) { return ((a - b + 540) % 360 + 360) % 360 - 180; }
     static double bearing(double ax, double ay, double bx, double by) { return Math.toDegrees(Math.atan2(bx - ax, by - ay)); }
@@ -89,7 +165,13 @@ public final class NavPath {
         double hIn = bearing(poly.get(0)[0], poly.get(0)[1], poly.get(1)[0], poly.get(1)[1]);
         double e0 = angDiff(hIn, th);
         double sd = f.clearance(px, py) < radius + 0.15 ? 8 : spinDeg;   // u steny se nejdriv natocit (rozjezd sikmo by ji skrabl)
-        if (Math.abs(e0) > sd) { add(0, e0, 0); spins++; h0 = 0; } else h0 = e0;
+        h0 = 0;
+        if (Math.abs(e0) > sd) {
+            // rozjezd ze smeru robota: oblouk, ktery stopu (pas sirky podvozku) navaze na plan - jen kdyz je v pasu volno (mapa + LiDAR)
+            double[] sa = Math.abs(e0) <= startArcMax && f.clearance(px, py) >= radius + 0.06 ? startArc(f, px, py, th, poly.get(1), radius) : null;
+            if (sa != null) { add(sa[0] * 1000, sa[1], -startSlow); arcs++; startArcs++; poly.set(0, new double[] { sa[2], sa[3] }); }
+            else { add(0, e0, 0); spins++; }
+        } else h0 = e0;
         double sx = poly.get(0)[0], sy = poly.get(0)[1];        // zacatek zbyvajici casti useku
         double total = 0;
         for (int k = 1; k < poly.size(); k++) {
@@ -134,7 +216,103 @@ public final class NavPath {
             if (total > horizon || nb >= 15) break;
         }
         info = String.format(java.util.Locale.US, "%d bloků, %.1f m, oblouky %d, otočky %d%s", nb, total, arcs, spins, viewpoints > 0 ? ", bod výhledu" : "");
+        trace(px, py, th + h0, f, radius);
         return nb;
+    }
+
+    /** Rozjezdovy oblouk z polohy a kurzu robota na smer k bodu tg: {delka m, zmena kurzu, konec x, y} nebo null (neni volno). */
+    private double[] startArc(Field f, double px, double py, double th, double[] tg, double radius) {
+        for (double r = startRMax; r >= rMin; r *= 0.75) {
+            double phi = angDiff(bearing(px, py, tg[0], tg[1]), th), ex = px, ey = py;
+            for (int it = 0; it < 4; it++) {
+                double t = r * Math.tan(Math.toRadians(Math.abs(phi)) / 2), h1 = Math.toRadians(th), h2 = Math.toRadians(th + phi);
+                ex = px + t * Math.sin(h1) + t * Math.sin(h2); ey = py + t * Math.cos(h1) + t * Math.cos(h2);
+                phi = angDiff(bearing(ex, ey, tg[0], tg[1]), th);
+            }
+            if (Math.abs(phi) > startArcMax || Math.abs(phi) < 1) continue;
+            double t = r * Math.tan(Math.toRadians(Math.abs(phi)) / 2), h1 = Math.toRadians(th), h2 = Math.toRadians(th + phi);
+            ex = px + t * Math.sin(h1) + t * Math.sin(h2); ey = py + t * Math.cos(h1) + t * Math.cos(h2);
+            if (Math.hypot(tg[0] - ex, tg[1] - ey) < 0.10 || Math.abs(angDiff(bearing(ex, ey, tg[0], tg[1]), th + phi)) > 4) continue;
+            double[] b = { px + t * Math.sin(h1), py + t * Math.cos(h1) };
+            if (arcOk(f, b, th, phi, r, radius + margin * liveMarginFrac)) return new double[] { r * Math.toRadians(Math.abs(phi)), phi, ex, ey };
+        }
+        return null;
+    }
+
+    /** Stopa podle bloku (jak ji pojede interpolator): pas sirky podvozku a predpovezene hrozby (rezerva pasu od mapy a zivych bodu). */
+    private void trace(double px, double py, double th, Field f, double radius) {
+        band.clear(); threats.clear(); collideS = -1; minReserve = 9;
+        double x = px, y = py, h = th, s = 0, nextBand = 0, lastThr = -1;
+        for (int b = 0; b < nb; b++) {
+            double L = blocks[b * 3] / 1000.0, turn = blocks[b * 3 + 1];
+            if (L <= 0) { h += turn; continue; }
+            int n = Math.max(1, (int) Math.ceil(L / 0.05));
+            for (int k = 0; k < n; k++) {
+                double ds = L / n, hm = Math.toRadians(h + turn * (k + 0.5) / n);
+                x += ds * Math.sin(hm); y += ds * Math.cos(hm); s += ds;
+                double hr = Math.toRadians(h + turn * (k + 1.0) / n), cr = Math.cos(hr), sr = Math.sin(hr);
+                if (s >= nextBand) { band.add(new double[] { x - radius * cr, y + radius * sr, x + radius * cr, y - radius * sr }); nextBand = s + 0.10; }
+                double res = f.clearance(x, y) - radius;
+                if (res < minReserve) minReserve = res;
+                int lvl = res < -0.02 ? 2 : res < margin * liveMarginFrac ? 1 : 0;
+                if (lvl == 2 && collideS < 0) collideS = s;
+                if (lvl > 0 && s - lastThr >= 0.10 && threats.size() < 40) { threats.add(new double[] { x, y, lvl, s }); lastThr = s; }
+            }
+            h += turn;
+        }
+    }
+
+    public int detours;
+
+    /** Lokalni objizdka hrozby v pasu: bocni bod vedle prvni predpovezene kolize. true = nova stopa bez kolize (bloky prepsany). */
+    private boolean detour(double px, double py, double th, Field g, double radius, double vmax, boolean explore, boolean goalEnd) {
+        if (threats.isEmpty() || poly.size() < 2) return false;
+        double[] hit = null; for (double[] q : threats) if (q[2] >= 2) { hit = q; break; }
+        if (hit == null) return false;
+        double cs = hit[3];
+        // smer stopy v miste hrozby a zbytek lomeneho tahu za hrozbou
+        List<double[]> rest = new ArrayList<double[]>(); double acc = 0, hx = 0, hy = 1;
+        for (int k = 1; k < poly.size(); k++) {
+            double[] a = poly.get(k - 1), b = poly.get(k); double L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (acc + L >= cs && hx == 0 && hy == 1) { hx = (b[0] - a[0]) / Math.max(1e-6, L); hy = (b[1] - a[1]) / Math.max(1e-6, L); }
+            acc += L;
+            if (acc > cs + 0.35) rest.add(b);
+        }
+        if (rest.isEmpty()) return false;                                   // hrozba az u cile: nic k objeti
+        List<double[]> keepPoly = new ArrayList<double[]>(poly); double[] keepB = blocks.clone(); int keepN = nb; int[] keepK = kind.clone();
+        List<double[]> keepBand = new ArrayList<double[]>(band), keepThr = new ArrayList<double[]>(threats); double keepC = collideS, keepH0 = h0; String keepI = info;
+        int keepSpins = spins; List<double[]> fb = null; double fbSide = 0, fbOff = 0;
+        double sideFirst = rsvR >= rsvL ? 1 : -1;                           // vic mista vpravo -> nejdriv vpravo
+        for (double off = 0.20; off <= 0.80; off += 0.10) {
+            for (int sd = 0; sd < 2; sd++) {
+                double side = sd == 0 ? sideFirst : -sideFirst;
+                double wx = hit[0] + side * off * hy, wy = hit[1] - side * off * hx;   // vpravo od smeru stopy = (hy, -hx)
+                if (g.clearance(wx, wy) < radius + margin * liveMarginFrac) continue;
+                List<double[]> p2 = new ArrayList<double[]>(); p2.add(new double[] { px, py }); p2.add(new double[] { wx, wy }); p2.addAll(rest);
+                build(px, py, th, p2, g, radius, vmax, explore, goalEnd);
+                if (nb > 0 && collideS < 0) {
+                    if (spins == keepSpins) { info += String.format(java.util.Locale.US, " · objížďka %s %.0f cm", side > 0 ? "vpravo" : "vlevo", off * 100); return true; }   // plynule, bez otocky
+                    if (fb == null) { fb = p2; fbSide = side; fbOff = off; }
+                }
+            }
+        }
+        if (fb != null) {                                                    // jen s otockou na miste: aspon tak (lepsi nez stat)
+            build(px, py, th, fb, g, radius, vmax, explore, goalEnd);
+            info += String.format(java.util.Locale.US, " · objížďka %s %.0f cm (s natočením)", fbSide > 0 ? "vpravo" : "vlevo", fbOff * 100); return true;
+        }
+        poly.clear(); poly.addAll(keepPoly); System.arraycopy(keepB, 0, blocks, 0, keepB.length); nb = keepN; System.arraycopy(keepK, 0, kind, 0, keepK.length);
+        band.clear(); band.addAll(keepBand); threats.clear(); threats.addAll(keepThr); collideS = keepC; h0 = keepH0; info = keepI;
+        return false;
+    }
+
+    /** Rychlost bloku jizdy podle strazce pasu (zuzena rezerva, kolize dal po draze): v > 0 mm/s, v < 0 podil, 0 = naplno. */
+    private void capSpeed(double frac) {
+        if (frac >= 0.999) return;
+        for (int b = 0; b < nb; b++) {
+            if (kind[b] != 0) continue;
+            double v = blocks[b * 3 + 2];
+            blocks[b * 3 + 2] = v > 0 ? v * frac : v < 0 ? -Math.min(-v, frac) : -frac;
+        }
     }
 
     private void add(double len, double turn, double v) {
@@ -210,8 +388,21 @@ public final class NavPath {
         // otocku na miste a vydrz v bode vyhledu nechat dobehnout (nova draha by je prerusila)
         if (due && state == STREAM && mine && ip[0] != 0) { int cb = (int) ip[3]; if (cb >= 0 && cb < sentN && sentKind[cb] != 0) due = false; }
         if (!due) return true;
-        int n = build(px, py, th + dTh, path, f, radius, vmax, explore, goalEnd);
+        Field g = withLive(f);
+        int n = build(px, py, th + dTh, path, g, radius, vmax, explore, goalEnd);
         if (n == 0) { if (state == STREAM) out.abort(); state = IDLE; info = "není kam jet"; return false; }
+        // korekce stopy za jizdy: hrozba v pasu -> obejit bocnim bodem u hrozby (strana s vetsi rezervou v pohledu 45 st), hned, bez cekani na plan
+        if (collideS >= 0 && detour(px, py, th + dTh, g, radius, vmax, explore, goalEnd)) detours++;
+        // strazce pasu: predpovezena kolize ve stope -> blizko stat, dal zpomalit; vzdy nove planovani z aktualnich dat
+        if (collideS >= 0 && onReplan != null && now - lastReplanReq > 1500) { lastReplanReq = now; onReplan.run(); }
+        if (collideS >= 0 && collideS < guardStop) {
+            if (state == STREAM) out.abort();
+            state = HOLD; info = String.format(java.util.Locale.US, "hrozí kolize v pásu za %.2f m – stojím, plánuji jinou cestu", collideS); return true;
+        }
+        double fr = speedF;
+        if (collideS >= 0) fr = Math.min(fr, Math.max(0.3, collideS / 1.5));
+        capSpeed(fr);
+        if (fr < 0.999) info += String.format(java.util.Locale.US, " · zpomaleno na %.0f %% (rezerva %s)", fr * 100, collideS >= 0 ? String.format(java.util.Locale.US, "kolize za %.1f m", collideS) : String.format(java.util.Locale.US, "L %.0f / P %.0f mm", rsvL * 1000, rsvR * 1000));
         lastId = out.path(h0, blocks, nb); lastSent = now; sends++; state = STREAM;
         System.arraycopy(kind, 0, sentKind, 0, nb); sentN = nb;
         return true;

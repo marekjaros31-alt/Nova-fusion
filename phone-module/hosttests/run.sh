@@ -5,10 +5,10 @@
 cd "$(dirname "$0")" || exit 1
 out=$(mktemp -d)
 S=../src/cz/maros/phonemodule
-javac -encoding UTF-8 -nowarn -d "$out" stub/org/json/*.java stub/android/os/*.java $S/vision/*.java $S/operator/NavGuard.java $S/LidarLink.java $S/ClockSync.java $S/MotionSync.java $S/ScanDeskew.java $S/SlamCore.java $S/NavMap.java $S/NavCore.java $S/NavSeg.java $S/NavPath.java $S/NavPlanner.java $S/Coverage.java \
-  src/*.java src/cz/maros/phonemodule/LlTest.java src/cz/maros/phonemodule/SlamTest.java src/cz/maros/phonemodule/NavSimTest.java src/cz/maros/phonemodule/FuseTest.java src/cz/maros/phonemodule/SyncTest.java || exit 1
+javac -encoding UTF-8 -nowarn -d "$out" stub/org/json/*.java stub/android/os/*.java $S/vision/*.java $S/operator/NavGuard.java $S/LidarLink.java $S/ClockSync.java $S/MotionSync.java $S/ScanDeskew.java $S/SlamCore.java $S/NavMap.java $S/MotionDiag.java $S/NavCore.java $S/NavSeg.java $S/NavPath.java $S/NavPlanner.java $S/Coverage.java \
+  src/*.java src/cz/maros/phonemodule/LlTest.java src/cz/maros/phonemodule/SlamTest.java src/cz/maros/phonemodule/NavSimTest.java src/cz/maros/phonemodule/FuseTest.java src/cz/maros/phonemodule/SyncTest.java src/cz/maros/phonemodule/DiagTest.java || exit 1
 fail=0
-for t in ObjTest NgTest GoTest FollowTest cz.maros.phonemodule.LlTest VisionTest cz.maros.phonemodule.SlamTest cz.maros.phonemodule.NavSimTest cz.maros.phonemodule.FuseTest cz.maros.phonemodule.SyncTest; do
+for t in ObjTest NgTest GoTest FollowTest cz.maros.phonemodule.LlTest VisionTest cz.maros.phonemodule.SlamTest cz.maros.phonemodule.NavSimTest cz.maros.phonemodule.FuseTest cz.maros.phonemodule.SyncTest cz.maros.phonemodule.DiagTest; do
   if java -cp "$out" $t > "$out/$t.log" 2>&1; then echo "PASS  $t"; else echo "FAIL  $t"; tail -5 "$out/$t.log"; fail=1; fi
 done
 exit $fail

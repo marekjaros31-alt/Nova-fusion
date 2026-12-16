@@ -93,6 +93,7 @@ public class ApiRouter implements HttpServer.Handler {
                 res.sendJson(ch != null ? ch.toString() : "{}");
                 return;
             }
+            if (p.equals("/api/diag")) { res.sendJson(svc.nav.diagJson().toString()); return; }   // panel Diagnostika: hodnoceni mereni
             if (p.equals("/api/status")) { svc.sensors.touch(); res.sendJson(status().toString()); return; }
             if (p.equals("/api/events")) { events(res); return; }
             if (p.equals("/api/roots")) { res.sendJson(svc.files.rootsJson().toString()); return; }
@@ -151,6 +152,14 @@ public class ApiRouter implements HttpServer.Handler {
                 if (kv.isEmpty()) { res.sendError(400, "no params"); return; }
                 svc.udp.driveCfg(kv); res.sendJson("{\"ok\":true}"); return;
             }
+            if (p.equals("/api/diag/apply")) {        // POST k=ppm|track: pouzit navrzenou korekci z diagnostiky
+                String k = req.q("k", "");
+                if (!k.equals("ppm") && !k.equals("track")) { res.sendError(400, "k=ppm|track"); return; }
+                String r = svc.nav.diagApply(k);
+                if (r == null) { res.sendError(409, "korekce neni k dispozici (malo duveryhodnych mereni)"); return; }
+                res.sendJson("{\"ok\":true,\"applied\":\"" + r + "\"}"); return;
+            }
+            if (p.equals("/api/diag/reset")) { svc.nav.diag.reset(); res.sendJson("{\"ok\":true}"); return; }
             if (p.equals("/api/chassis/wtest")) {    // POST w=1 leve | 2 prave | 0 stop, p=-1000..1000 (primo PWM), ms=100..5000: test jednoho kola
                 if (!post) { res.sendError(405, "use POST"); return; }
                 int w = (int) req.qf("w", -1), pw = (int) req.qf("p", 0), ms = (int) req.qf("ms", 1500);

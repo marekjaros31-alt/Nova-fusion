@@ -408,6 +408,40 @@ public class NavSimTest {
             check(vp.viewpoints == 0 && vp.arcs == 1, "roh ve znamem: plynuly oblouk bez zastaveni");
         }
 
+        // 1j) pas stopy sirky podvozku 300 mm: rozjezd obloukem ze smeru robota, zive body LiDARu, predpoved kolize, sektory 45 st
+        {
+            NavPath bp = new NavPath();
+            NavPath.Field open = new NavPath.Field() { public double clearance(double x, double y) { return Math.max(0, Math.min(Math.min(x + 5, 5 - x), Math.min(y + 5, 5 - y))); } public boolean unknown(double x, double y) { return false; } };
+            List<double[]> sp = new ArrayList<double[]>(); sp.add(new double[] { 0, 0 }); sp.add(new double[] { 0, 3 });
+            bp.build(0, 0, 90, sp, open, 0.15, 0, false, true);       // robot miri na vychod, cil na sever
+            double[] b0 = bp.band.isEmpty() ? new double[4] : bp.band.get(bp.band.size() / 2);
+            double bw = Math.hypot(b0[2] - b0[0], b0[3] - b0[1]);
+            System.out.println("  rozjezd: " + bp.info + String.format(" · sirka pasu %.0f mm", bw * 1000));
+            check(bp.startArcs == 1 && bp.spins == 0 && bp.blocks[1] < -80, "rozjezd obloukem ze smeru robota misto otocky na miste");
+            check(Math.abs(bw - 0.30) < 0.005 && bp.threats.isEmpty() && bp.collideS < 0, "pas stopy 300 mm, bez hrozeb ve volnem prostoru");
+            // zive body: sloupek 1 m pred robotem v ose -> stopa ho objede (body jeste nejsou v mape)
+            final List<double[]> got = new ArrayList<double[]>(); final int[] rp = { 0 };
+            NavPath.Out o = new NavPath.Out() { public int path(double h0, double[] b, int n) { got.add(new double[] { n }); return 7; } public void abort() { } public int back(double mm) { return 0; } };
+            NavPath lp = new NavPath(); lp.onReplan = new Runnable() { public void run() { rp[0]++; } };
+            float[] F = new float[80], Rr = new float[80]; int n = 0;
+            for (int k = -2; k <= 2; k++) { F[n] = 1.0f; Rr[n++] = k * 0.03f; }
+            lp.live(F, Rr, n, 0, 0, 0, 0.15);
+            lp.tick(1000, 0, 0, 0, 0, sp, open, 0.15, 0, false, true, true, false, null, o, null);
+            double maxOff = 0; for (double[] q : lp.band) maxOff = Math.max(maxOff, Math.abs((q[0] + q[2]) / 2));
+            System.out.println("  zivy sloupek: " + lp.info + String.format(" · vybocen %.0f mm, kolize %.2f m", maxOff * 1000, lp.collideS));
+            check(lp.collideS < 0 && maxOff > 0.15 && lp.state == NavPath.STREAM, "zivy sloupek v ose: pas ho objede se zmensenou rezervou");
+            // zed z bodu pres celou sirku 0,3 m pred robotem -> stat a pozadat o nove planovani
+            n = 0; for (int k = -40; k <= 40; k++) { if (n >= 80) break; F[n] = 0.30f; Rr[n++] = k * 0.03f; }
+            lp.live(F, Rr, n, 0, 0, 0, 0.15); lp.reset();
+            lp.tick(3000, 0, 0, 0, 0, sp, open, 0.15, 0, false, true, true, false, null, o, null);
+            System.out.println("  zed pred robotem: " + lp.info);
+            check(lp.state == NavPath.HOLD && rp[0] >= 1 && !lp.threats.isEmpty(), "predpovezena kolize v pasu blizko: stat, hrozba do mapy, nove planovani");
+            // sektor 45 st vpravo: bod 0,35 m -> rezerva pasu ~10 cm -> zpomalit
+            n = 0; F[n] = (float) (0.35 * 0.7071); Rr[n++] = (float) (0.35 * 0.7071);
+            lp.live(F, Rr, n, 0, 0, 0, 0.15);
+            check(lp.rsvR < 0.11 && lp.speedF < 0.5 && lp.secL > 8, String.format("bod 45 st vpravo: rezerva %.0f mm -> rychlost %.0f %%", lp.rsvR * 1000, lp.speedF * 100));
+        }
+
         // 2) vysavani obou mistnosti (cela mapa), nastroj 0,25 m, pasy po 0,21 m
         NavCore v = new NavCore(); v.radius = 0.17; v.margin = 0.05; v.calibrate = false; v.usePid = false; v.maxFwd = 0.5;
         Coverage cov = new Coverage(); cov.spacing = 0.21;

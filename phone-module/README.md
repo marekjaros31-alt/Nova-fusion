@@ -1255,6 +1255,14 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.84.0
+- Navigace – pás stopy: dráha se plánuje jako pás šířky podvozku (výchozí 300 mm, parametr width), interpolátor ho jede po přímkách a obloucích.
+- Rozjezd ze směru robota: místo otočky na místě rozjezdový oblouk, který stopu naváže na plán (do 100°, jen když je v pásu volno podle mapy i LiDARu).
+- Živé body LiDARu před robotem (±110°, do 2,5 m) vstupují do plánování pásu se zmenšenou rezervou; sektory vpřed a 45° vlevo / vpravo dávají rezervu a rychlost.
+- Strážce pásu: předpověď kolize ve stopě → lokální objížďka bočním bodem (strana s větší rezervou, přednostně plynulým obloukem), zpomalení, nové plánování; blízko stát.
+- Mapa (SLAM i interiér): pás stopy a předpovězené hrozby (oranžově těsně, červeně kolize).
+- Panel Diagnostika (Operátor i Podvozek): automatické vyhodnocení měření mezi zastaveními – data senzorů, SLAM, soulad odometrie, směr enkodérů, pojezd (pulzy/m), otáčení (rozchod), gyro IMU, drift kurzu IMU; důvěryhodné / nejisté / chyba, korekce s potvrzením.
+
 ## 1.83.0
 - OPRAVA: panel Podvozek a kalibrace zahazovaly stav podvozku (hledaly klíč „chassis“, podvozek posílá „maros":"chassis“) – proto „Čekám na podvozek“ a žádná data enkodérů.
 - Test kol: každé kolo zvlášť vpřed / vzad, živé pulzy obou enkodérů, výkon, vyhodnocení (počítá / nepočítá / prohozené vstupy).

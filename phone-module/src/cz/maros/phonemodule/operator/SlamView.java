@@ -232,6 +232,22 @@ public class SlamView extends View {
                 JSONArray q = fr.optJSONArray(i);
                 c.drawCircle(cx + (float) ((q.optDouble(0) - px) * k), cy - (float) ((q.optDouble(1) - py) * k), 3.5f * d, p);
             }
+            JSONArray bd = nv.optJSONArray("band");          // pas stopy sirky podvozku
+            if (bd != null && bd.length() > 1) {
+                Path bp = new Path();
+                for (int i = 0; i < bd.length(); i++) { JSONArray q = bd.optJSONArray(i); float x = cx + (float) ((q.optDouble(0) - px) * k), y = cy - (float) ((q.optDouble(1) - py) * k); if (i == 0) bp.moveTo(x, y); else bp.lineTo(x, y); }
+                for (int i = bd.length() - 1; i >= 0; i--) { JSONArray q = bd.optJSONArray(i); bp.lineTo(cx + (float) ((q.optDouble(2) - px) * k), cy - (float) ((q.optDouble(3) - py) * k)); }
+                bp.close();
+                p.setStyle(Paint.Style.FILL); p.setColor(0x3329B6F6); c.drawPath(bp, p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1 * d); p.setColor(0x9929B6F6); c.drawPath(bp, p);
+            }
+            JSONArray tz = nv.optJSONArray("threats");       // predpovezene hrozby kolize v pasu: oranzove tesne, cervene kolize
+            for (int i = 0; tz != null && i < tz.length(); i++) {
+                JSONArray q = tz.optJSONArray(i); float x = cx + (float) ((q.optDouble(0) - px) * k), y = cy - (float) ((q.optDouble(1) - py) * k);
+                boolean col = q.optInt(2) >= 2;
+                p.setStyle(Paint.Style.FILL); p.setColor(col ? 0x99FF1744 : 0x66FFAB00); c.drawCircle(x, y, (col ? 7 : 5) * d, p);
+                if (col) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFFFF1744); c.drawLine(x - 5 * d, y - 5 * d, x + 5 * d, y + 5 * d, p); c.drawLine(x - 5 * d, y + 5 * d, x + 5 * d, y - 5 * d, p); }
+            }
             JSONArray pa = nv.optJSONArray("path");
             if (pa != null && pa.length() > 1) {
                 Path pp = new Path();

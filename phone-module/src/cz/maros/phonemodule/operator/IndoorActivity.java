@@ -1040,6 +1040,19 @@ public class IndoorActivity extends Activity {
                 }
                 pt.setStyle(Paint.Style.STROKE); pt.setStrokeWidth(1.5f * d); pt.setColor(0x9926C6DA); c.drawPath(pa, pt);
             }
+            JSONArray bd2 = nav == null ? null : nav.optJSONArray("band");     // pas stopy sirky podvozku
+            if (bd2 != null && bd2.length() > 1) {
+                Path bp = new Path();
+                for (int i = 0; i < bd2.length(); i++) { JSONArray q = bd2.optJSONArray(i); double[] m = fromRobot(q.optDouble(0), q.optDouble(1)); if (i == 0) bp.moveTo(X(m[0]), Y(m[1])); else bp.lineTo(X(m[0]), Y(m[1])); }
+                for (int i = bd2.length() - 1; i >= 0; i--) { JSONArray q = bd2.optJSONArray(i); double[] m = fromRobot(q.optDouble(2), q.optDouble(3)); bp.lineTo(X(m[0]), Y(m[1])); }
+                bp.close();
+                pt.setStyle(Paint.Style.FILL); pt.setColor(0x3300E676); c.drawPath(bp, pt);
+            }
+            JSONArray th2 = nav == null ? null : nav.optJSONArray("threats");  // predpovezene hrozby kolize
+            for (int i = 0; th2 != null && i < th2.length(); i++) {
+                JSONArray q = th2.optJSONArray(i); double[] m = fromRobot(q.optDouble(0), q.optDouble(1)); boolean col = q.optInt(2) >= 2;
+                pt.setStyle(Paint.Style.FILL); pt.setColor(col ? 0x99FF1744 : 0x66FFAB00); c.drawCircle(X(m[0]), Y(m[1]), (col ? 7 : 5) * d, pt);
+            }
             JSONArray pa2 = nav == null ? null : nav.optJSONArray("path");
             if (pa2 != null && pa2.length() > 1) {
                 Path pa = new Path();
