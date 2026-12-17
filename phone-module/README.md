@@ -1255,6 +1255,19 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.90.0
+- **Komunikace:**
+  - Sloty uzlu s průvodcem **+ Přidat slot** (transport → funkce → předvolba → piny, výchozí piny podle volných sad).
+  - Úprava pinů, předvolby podle transportu a funkce, smazání slotu, přehled rezervovaných pinů, volných UART a SPI sběrnice.
+- **Ovladač ELRS:**
+  - Dvě páčky (AETR), ARM s potvrzením a kontrolou plynu, AUX2–4, odesílání 25 Hz.
+  - Telemetrie: spojení, baterie, GPS, postoj, režim. Po odchodu z panelu se pošle vypnutí.
+- **Komunikační centrum:**
+  - Meshtastic a MeshCore ze všech uzlů: zprávy kanálu a přímé zprávy, výběr adresáta, seznam uzlů (signál, skoky, poloha, naposledy slyšen).
+  - Nastavení klienta: jméno, kanál, PSK, přeposílání; MeshCore jméno a kanály.
+- **Logger:** stahuje body z base, ukládá CSV do `MAROS/logs`, kreslí trasu po zdrojích s měřítkem, export GPX, vymazání záznamu v base.
+- `RadioNet` (UDP 4220 s časem telefonu), `RadioCfg` rozšířen o transporty, funkce, piny a 27 předvoleb (hosttest RadioTest).
+
 ## 1.89.0
 - Nový panel **Operátor → Komunikace**: najde rádiové uzly na Wi-Fi (RTK base station jako hlavní uzel, Sensor Hub Drone jako přijímač) a ukáže sloty A a B.
 - Každý slot ukazuje modul, kmitočet, výkon e.r.p., dobu vysílání, propustnost, dosah, povolenost v ČR a provoz (přijato, CRC, RSSI, SNR, ping).
