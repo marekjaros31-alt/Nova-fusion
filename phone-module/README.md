@@ -1255,6 +1255,14 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.91.0
+- **Komunikační centrum:**
+  - Stav doručení vlastních zpráv (⌛ / ✓ / ✗), 🔒 u přímých zpráv PKI.
+  - Soukromé zprávy MeshCore kontaktům (klepnutím na uzel nebo výběrem adresáta).
+  - Uzly s klíčem 🔑, ověřeným podpisem ✓ a upozorněním na změnu klíče.
+  - Tlačítko **Ohlásit** (NodeInfo / podepsané ohlášení); nastavení MeshCore opakovače a intervalu ohlášení.
+- **Logger na pozadí:** `RadioLogSync` ve službě aplikace stahuje body z base i se zavřeným panelem (každých 10 s, s panelem 2 s) a jako jediný zapisuje CSV. Panel jen zobrazuje; velké záznamy kreslí zředěně.
+
 ## 1.90.0
 - **Komunikace:**
   - Sloty uzlu s průvodcem **+ Přidat slot** (transport → funkce → předvolba → piny, výchozí piny podle volných sad).

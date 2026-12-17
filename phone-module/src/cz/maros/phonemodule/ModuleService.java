@@ -117,6 +117,7 @@ public class ModuleService extends Service {
             }
         }, new java.io.File(getFilesDir(), "agnss.json"));
         gnodes.start();
+        try { cz.maros.phonemodule.operator.RadioLogSync.get(this).start(); } catch (Throwable t) { Log.w(TAG, "radio log sync", t); }   // GPS logger base -> CSV na pozadi
         http = new HttpServer(HTTP_PORT, router);
         startHttp();
         goForeground();
@@ -223,6 +224,7 @@ public class ModuleService extends Service {
         if (slam != null) slam.quit();
         if (head != null) head.stop();
         if (gnodes != null) gnodes.stop();
+        cz.maros.phonemodule.operator.RadioLogSync.get(this).stop();
         if (bcastLock != null && bcastLock.isHeld()) bcastLock.release();
         if (cam != null) cam.shutdown();
         if (sensors != null) sensors.shutdown();
