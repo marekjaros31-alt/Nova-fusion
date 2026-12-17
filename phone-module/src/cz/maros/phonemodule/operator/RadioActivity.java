@@ -182,6 +182,10 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         if (rc.role == RadioCfg.R_ELRS) r.addView(RadioNet.btn(this, "Ovladač ELRS", 0xFFC62828, new Runnable() { public void run() { open(ElrsActivity.class, n, slot); } }), RadioNet.wl(this));
         if (rc.role == RadioCfg.R_MESHT || rc.role == RadioCfg.R_MESHC) r.addView(RadioNet.btn(this, "Komunikační centrum", 0xFF6A1B9A, new Runnable() { public void run() { open(MeshActivity.class, n, slot); } }), RadioNet.wl(this));
         if (rc.role == RadioCfg.R_GPSLOG) r.addView(RadioNet.btn(this, "Logger", 0xFF00695C, new Runnable() { public void run() { open(LogActivity.class, n, slot); } }), RadioNet.wl(this));
+        if (rc.role == RadioCfg.R_SCAN) r.addView(RadioNet.btn(this, "Spektrum", 0xFF00838F, new Runnable() { public void run() { open(SpecActivity.class, n, slot); } }), RadioNet.wl(this));
+        if (rc.role == RadioCfg.R_RID) r.addView(RadioNet.btn(this, "Drony", 0xFFC62828, new Runnable() { public void run() { open(DroneActivity.class, n, slot); } }), RadioNet.wl(this));
+        if (rc.role == RadioCfg.R_RF433) r.addView(RadioNet.btn(this, "433 ovladače", 0xFF6A1B9A, new Runnable() { public void run() { openLearn(n, slot, "rf433"); } }), RadioNet.wl(this));
+        if (rc.role == RadioCfg.R_IR) r.addView(RadioNet.btn(this, "IR ovladač", 0xFF6A1B9A, new Runnable() { public void run() { openLearn(n, slot, "ir"); } }), RadioNet.wl(this));
         r.addView(RadioNet.btn(this, "Předvolba…", 0xFF2E7D32, new Runnable() { public void run() { presetMenu(n, slot, rc); } }), RadioNet.wl(this));
         if (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) r.addView(RadioNet.btn(this, "Piny…", 0xFF37474F, new Runnable() { public void run() { pinEditor(n, slot, rc, -1, -1); } }), RadioNet.wl(this));
         c.addView(r, new LinearLayout.LayoutParams(-1, (int) (46 * d)));
@@ -206,6 +210,9 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
 
     private void open(Class<?> k, NodeSt n, int slot) {
         Intent i = new Intent(this, k); if (n != null) { i.putExtra("ip", n.ip); i.putExtra("node", n.name); } i.putExtra("slot", slot); startActivity(i);
+    }
+    private void openLearn(NodeSt n, int slot, String mode) {
+        Intent i = new Intent(this, LearnActivity.class); if (n != null) { i.putExtra("ip", n.ip); i.putExtra("node", n.name); } i.putExtra("slot", slot); i.putExtra("mode", mode); startActivity(i);
     }
 
     // ------------------------------------------------------------ povely

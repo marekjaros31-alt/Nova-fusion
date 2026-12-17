@@ -1255,6 +1255,13 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.92.0
+- **Panel Spektrum:** spektrum a vodopád ze spektrálního skeneru; nastavení rozsahu a kroku, vrchol signálu.
+- **Panel Drony (Remote ID):** seznam dronů (ID, typ, poloha, výška, rychlost, pilot, vzdálenost od base, signál) a mapka s dronem, pilotem a base.
+- **Panel 433 ovladače a IR ovladač:** nauč tlačítko → pojmenuj a ulož → přehraj; seznam uložených s přehráním a smazáním.
+- Karty slotů v Komunikaci otevírají příslušný panel; průvodce „+ Přidat slot“ nabízí skener, Remote ID, 433 a IR.
+- `RadioCfg` rozšířen o nové funkce a předvolby (34 celkem, hosttest RadioTest).
+
 ## 1.91.0
 - **Komunikační centrum:**
   - Stav doručení vlastních zpráv (⌛ / ✓ / ✗), 🔒 u přímých zpráv PKI.
