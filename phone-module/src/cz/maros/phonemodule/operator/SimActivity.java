@@ -368,10 +368,12 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             bRouteAp.setBackgroundColor(rAp ? 0xCC6A1B9A : 0x99101820);
             top.addView(bRouteAp);
         }
+        top.addView(btn("Body mise", new Runnable() { public void run() { placementStart(); } }));
         top.addView(btn("Zpět", new Runnable() { public void run() { finish(); } }));
         FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams((int) (96 * d), -2, Gravity.TOP | Gravity.RIGHT);
         tl.setMargins(0, (int) (8 * d), (int) (8 * d), 0);
         root.addView(topBox, tl);
+        buildPlaceBar(root);
 
         LinearLayout ud = new LinearLayout(this);
         ud.setOrientation(LinearLayout.VERTICAL);
@@ -443,6 +445,47 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         bBomb.setText((heli ? "Kanón ×" : "Bomba ×") + sim.bombs());
         if (bGuided != null) bGuided.setText("Naváděná ×" + sim.guidedLeft());
     }
+
+    // ---- Level 1: umísťování bodů mise (sloty) ----
+    private LinearLayout placeBar;
+    private Button pType, pOrient;
+
+    private void buildPlaceBar(FrameLayout root) {
+        placeBar = new LinearLayout(this);
+        placeBar.setOrientation(LinearLayout.HORIZONTAL);
+        placeBar.setBackgroundColor(0xCC0B1220);
+        placeBar.setVisibility(View.GONE);
+        pType = pbtn("Typ", new Runnable() { public void run() { sim.placeType = (sim.placeType + 1) % MissionSlots.N; loadSlotInto(); updatePlaceLabels(); sim.postInvalidate(); } });
+        pOrient = pbtn("Vodor.", new Runnable() { public void run() { sim.placeVertical = !sim.placeVertical; updatePlaceLabels(); sim.postInvalidate(); } });
+        placeBar.addView(pType); placeBar.addView(pOrient);
+        placeBar.addView(pbtn("v −", new Runnable() { public void run() { sim.placeHeightM = Math.max(0, sim.placeHeightM - 0.5); sim.postInvalidate(); } }));
+        placeBar.addView(pbtn("v +", new Runnable() { public void run() { sim.placeHeightM = Math.min(30, sim.placeHeightM + 0.5); sim.postInvalidate(); } }));
+        placeBar.addView(pbtn("◄", new Runnable() { public void run() { sim.placeHeadingDeg = (sim.placeHeadingDeg + 345) % 360; sim.postInvalidate(); } }));
+        placeBar.addView(pbtn("►", new Runnable() { public void run() { sim.placeHeadingDeg = (sim.placeHeadingDeg + 15) % 360; sim.postInvalidate(); } }));
+        placeBar.addView(pbtn("ULOŽIT", new Runnable() { public void run() { sim.commitSlot(); toast("Uloženo: " + MissionSlots.NAME[sim.placeType]); } }));
+        placeBar.addView(pbtn("Smaž", new Runnable() { public void run() { sim.slots().clear(sim.placeType); sim.postInvalidate(); toast("Smazáno: " + MissionSlots.NAME[sim.placeType]); } }));
+        placeBar.addView(pbtn("Konec", new Runnable() { public void run() { sim.placeActive = false; placeBar.setVisibility(View.GONE); } }));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), 0);
+        root.addView(placeBar, lp);
+    }
+    private Button pbtn(String s, final Runnable r) {
+        Button b = new Button(this); b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(0x99101820);
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (46 * d), 1); lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0); b.setLayoutParams(lp); return b;
+    }
+    private void updatePlaceLabels() { if (pType != null) pType.setText(MissionSlots.NAME[sim.placeType]); if (pOrient != null) pOrient.setText(sim.placeVertical ? "Kolmo" : "Vodor."); }
+    private void loadSlotInto() {
+        MissionSlots.Slot s = sim.slots().get(sim.placeType);
+        if (s.valid) { sim.placeHeadingDeg = s.headingDeg; sim.placeHeightM = s.heightM; sim.placeVertical = s.vertical; }
+    }
+    private void placementStart() {
+        if (sim == null || placeBar == null) return;
+        sim.placeActive = true; loadSlotInto(); updatePlaceLabels();
+        placeBar.setVisibility(View.VISIBLE); sim.postInvalidate();
+        toast("Miř středem pohledu na místo a dej ULOŽIT. Volná kamera: levá páčka pohyb, pravá rozhled.");
+    }
+    private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
 
     private Button btn(String s, final Runnable r) {
         Button b = new Button(this);

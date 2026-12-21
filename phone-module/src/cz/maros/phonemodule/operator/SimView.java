@@ -1014,6 +1014,7 @@ public class SimView extends View implements TileCache.Listener {
             glF = null;
         }
         hud(c, now);
+        drawPlacement(c);
         sound(dt);
         long spent = SystemClock.uptimeMillis() - now, frameMs = detail == 0 ? 50 : detail == 2 ? 16 : 33;   // 20 / 30 / 60 snimku/s
         postInvalidateDelayed(Math.max(1, frameMs - spent));
@@ -2941,5 +2942,83 @@ public class SimView extends View implements TileCache.Listener {
             if (hit) return Math.max(0.5, r - 0.3);
         }
         return dist;
+    }
+
+    // ============================================================ Level 1: umístění klíčových bodů mise (sloty)
+    public boolean placeActive = false;            // režim umísťování zapnutý
+    public int placeType = 0;                      // MissionSlots.BASE..START
+    public double placeHeightM = 0;                // výška obdélníku nad terénem [m]
+    public double placeHeadingDeg = 0;             // směr obdélníku [° od severu]
+    public boolean placeVertical = false;          // true = kolmý k terénu, false = vodorovný
+    public double placeW = 0.6, placeH = 0.4;      // rozměry zaměřovacího obdélníku [m]
+    private MissionSlots slotStore;
+    private final Paint plPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    public MissionSlots slots() { if (slotStore == null) slotStore = new MissionSlots(getContext()); return slotStore; }
+
+    /** Bod na terénu pod středem pohledu kamery {e, n, u(terén)}. */
+    private double[] aimGround() {
+        double fe = sY * cP, fn = cY * cP, fu = sP;      // směr pohledu (jednotkový)
+        double t = 30;
+        if (fu < -0.02) {
+            for (int k = 0; k < 25; k++) {
+                double e = cx + fe * t, n = cy + fn * t, u = cz + fu * t, g = ground(e, n), dd = (g - u) / fu;
+                t += dd; if (t < 1) t = 1; if (t > 800) { t = 800; break; } if (Math.abs(dd) < 0.05) break;
+            }
+        }
+        double ae = cx + fe * t, an = cy + fn * t;
+        return new double[] { ae, an, ground(ae, an) };
+    }
+
+    /** Uloží aktuálně zaměřený bod do slotu placeType (poloha z aim, směr/výška/orientace z nastavení). */
+    public boolean commitSlot() {
+        double[] a = aimGround();
+        double la = lat0 + a[1] / 111320.0, lo = lon0 + a[0] / (111320.0 * Math.cos(lat0 * D2R));
+        slots().set(placeType, la, lo, placeHeadingDeg, placeHeightM, placeVertical);
+        postInvalidate(); return true;
+    }
+
+    private void drawPlacement(Canvas c) {
+        MissionSlots ms = slots();
+        for (int i = 0; i < MissionSlots.N; i++) { MissionSlots.Slot s = ms.get(i); if (s.valid) drawSlotMarker(c, i, s); }
+        if (!placeActive) return;
+        double[] a = aimGround(); double ae = a[0], an = a[1], ag = a[2];
+        double hd = placeHeadingDeg * D2R, ahE = Math.sin(hd), ahN = Math.cos(hd), prE = Math.cos(hd), prN = -Math.sin(hd);
+        double hw = placeW / 2, hh = placeH / 2;
+        double[][] cor = new double[4][3];
+        if (!placeVertical) {                               // vodorovně, ve výšce ag+placeHeightM
+            double u = ag + placeHeightM;
+            cor[0] = new double[] { ae + ahE * hw + prE * hh, an + ahN * hw + prN * hh, u };
+            cor[1] = new double[] { ae + ahE * hw - prE * hh, an + ahN * hw - prN * hh, u };
+            cor[2] = new double[] { ae - ahE * hw - prE * hh, an - ahN * hw - prN * hh, u };
+            cor[3] = new double[] { ae - ahE * hw + prE * hh, an - ahN * hw + prN * hh, u };
+        } else {                                            // kolmo k terénu, čelem po směru
+            double vh = placeHeightM > 0.05 ? placeHeightM : placeH, cU = ag + vh / 2;
+            cor[0] = new double[] { ae + prE * hw, an + prN * hw, cU + vh / 2 };
+            cor[1] = new double[] { ae - prE * hw, an - prN * hw, cU + vh / 2 };
+            cor[2] = new double[] { ae - prE * hw, an - prN * hw, cU - vh / 2 };
+            cor[3] = new double[] { ae + prE * hw, an + prN * hw, cU - vh / 2 };
+        }
+        float[] o = new float[3]; float[][] p = new float[4][2]; boolean ok = true;
+        for (int i = 0; i < 4; i++) { if (!proj(cor[i][0], cor[i][1], cor[i][2], o)) { ok = false; break; } p[i][0] = o[0]; p[i][1] = o[1]; }
+        int col = MissionSlots.COLOR[placeType];
+        if (ok) { plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d); plPaint.setColor(col);
+            for (int i = 0; i < 4; i++) { int j = (i + 1) & 3; c.drawLine(p[i][0], p[i][1], p[j][0], p[j][1], plPaint); } }
+        if (proj(ae, an, ag, o)) { plPaint.setColor(0xFFFFFFFF); plPaint.setStrokeWidth(2 * d);
+            c.drawLine(o[0] - 9 * d, o[1], o[0] + 9 * d, o[1], plPaint); c.drawLine(o[0], o[1] - 9 * d, o[0], o[1] + 9 * d, plPaint); }
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(col); plPaint.setTextSize(14 * d);
+        c.drawText(MissionSlots.NAME[placeType] + " · " + (placeVertical ? "kolmo" : "vodorovně")
+                + " · v " + String.format(java.util.Locale.US, "%.1f m", placeHeightM) + " · " + (int) placeHeadingDeg + "°", 12 * d, H - 16 * d, plPaint);
+    }
+
+    private void drawSlotMarker(Canvas c, int type, MissionSlots.Slot s) {
+        double nn = (s.lat - lat0) * 111320.0, ee = (s.lon - lon0) * 111320.0 * Math.cos(lat0 * D2R), g = ground(ee, nn);
+        float[] o = new float[3];
+        if (!proj(ee, nn, g + s.heightM, o)) return;
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(MissionSlots.COLOR[type]); c.drawCircle(o[0], o[1], 6 * d, plPaint);
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0xFF000000); plPaint.setStrokeWidth(1.5f * d); c.drawCircle(o[0], o[1], 6 * d, plPaint);
+        float[] o2 = new float[3]; double hd = s.headingDeg * D2R;
+        if (proj(ee + Math.sin(hd) * 0.9, nn + Math.cos(hd) * 0.9, g + s.heightM, o2)) { plPaint.setColor(MissionSlots.COLOR[type]); plPaint.setStrokeWidth(2.5f * d); c.drawLine(o[0], o[1], o2[0], o2[1], plPaint); }
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d); c.drawText(MissionSlots.NAME[type], o[0] + 9 * d, o[1] + 4 * d, plPaint);
     }
 }
