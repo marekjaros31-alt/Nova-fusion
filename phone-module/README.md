@@ -1255,6 +1255,12 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.95.0
+- **Oprava nárazů při čelním nájezdu pod úhlem (~45°):** v DWA prediktoru (`NavCore.clearance`) se čelní překážka dřív počítala jen v úzkém pásu `|lat| < 0,9·radius`; překážka nabíhající zešikma padala mimo pás a nad tvrdý poloměr, takže se ignorovala. Nově pokrývá celou šířku podvozku + rezervu (`|lat| < radius + 3 cm`) a body mírně vedle nosu, takže se diagonální překážky zachytí včas.
+- **Rychlejší jízda v nepřehledném prostoru:** strop rychlosti podle volného místa nabíhá na plnou dřív (plná vůle už od 0,30 m místo 0,20 m) a v těsnu se nespustí pod 45 % (dřív 30 %); robot se tak v místnosti s nábytkem neplazí. Špičková rychlost i přesnost dojezdu zůstávají.
+- **D800 / STL-27L:** druhý lidarový zdroj přejmenován na „D800 / STL-27L (dToF, 25 m)"; dosah skenmatchingu zvednut na 14 m, aby se delší dosah dToF využil (LDS dál než ~8 m stejně nevidí). Dva lidary systém přepíná automaticky podle toho, který posílá.
+- **Hladší mapa:** PNG SLAM mapy se před odesláním bilineárně nadvzorkuje — stěny vypadají hladce (jako u vysavačových aplikací) místo kostek z jedné buňky na pixel.
+
 ## 1.94.0
 - **Profily rádiových modulů base station:** 15 nových předvoleb (celkem 49) pro slot 1 EByte E32-400 (UART), slot 2 E80-400M2213S (SPI, 433/470 MHz + 2,4 GHz) a slot 3 E22-900M22S (SPI, 868 MHz) — pro každý RTK korekce, řízení a telemetrie, plus napojení na komunikační funkce.
 - **Správa modulu E32** (`U_E32` v `RadioCfg`): průvodce a předvolby nastaví registry E32 (přes M0/M1 na zařízení).

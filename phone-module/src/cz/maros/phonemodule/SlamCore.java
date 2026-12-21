@@ -33,7 +33,7 @@ public class SlamCore {
 
     // ---- parametry
     public double compassW = 0.004;           // penalizace odchylky od kompasu na stupen (k shode 0..1)
-    public double thRange = 8, tRange = 0.30, thStep = 2, tStep = 0.05;
+    public double thRange = 14, tRange = 0.30, thStep = 2, tStep = 0.05;   // dosah pro skenmatching [m]: vyuzije dToF D800 (25 m); LDS stejne dal nez ~8 m nevidi
     public double acceptMin = 0.30;           // nejmensi shoda (0..1) pro prijeti skenu
     public double sigma = 0.20;               // sirka pole pravdepodobnosti [m] (siroka = odolne vuci sumu LiDARu)
     public boolean autoSigma = false, useWeights = false;   // simulace: pevna sirsi sigma vychazi robustneji

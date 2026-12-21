@@ -43,7 +43,7 @@ public class LidarLink implements Runnable {
     private long frames, bad;
     private float hzSmooth;
     public static final int SRC_N = 2;
-    public static final String[] SRC_NAME = { "LiDAR Bridge (LDS)", "Sensor Hub Drone (STL-27L)" };
+    public static final String[] SRC_NAME = { "LiDAR Bridge (LDS, ~8 m)", "D800 / STL-27L (dToF, 25 m)" };
     private volatile int prefer = -1;            // -1 automaticky, 0 bridge, 1 dron
     private int active = -1;
     private final long[] srcAt = new long[SRC_N], srcFrames = new long[SRC_N];

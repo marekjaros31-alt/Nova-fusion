@@ -766,8 +766,9 @@ public class NavCore {
                 double d = Math.sqrt(ddx * ddx + ddy * ddy);
                 if (d < rr) {
                     double fw = ddx * ca + ddy * sa, lat = -ddx * sa + ddy * ca;
-                    // vpredu = v pasu, ktery robot pri jizde opravdu prejede (sirka podvozku); co je mimo nej, trefit nemuze
-                    boolean front = v > 0 ? fw > 0 && Math.abs(lat) < radius * 0.9 : v < 0 ? fw < 0 && Math.abs(lat) < radius * 0.9 : false;
+                    // kruhovy robot zabira pas +-radius; pri jizde vpred resime cely zabrany pas i prekazky nabihajici
+                    // zesikma (45 st) - proto |lat| < radius + rezerva a fw az mirne za nos, ne jen uzky stred (0,9 radius).
+                    boolean front = v > 0 ? fw > -radius * 0.5 && Math.abs(lat) < radius + 0.03 : v < 0 ? fw < radius * 0.5 && Math.abs(lat) < radius + 0.03 : false;
                     if (front || d < rs) return -1;
                 }
                 if (d < minD) minD = d;
@@ -815,10 +816,10 @@ public class NavCore {
                 double headErr = Math.abs(angDiff(Math.toDegrees(Math.atan2(tr - end[1], tf - end[0])), end[2]));
                 if (dEnd < 0.05) headErr = 0;
                 double free = Math.min(clr - radius, 0.6);
-                // v uzkem miste pomalu (rychlost nad povoleny strop je zakazana)
-                double vCap = vmax * cl((clr - radius) / 0.20, 0.30, 1.0);
+                // strop rychlosti podle vule: pri male vuli pomalu, ale drive naber plnou rychlost (jen v tesnu se plizi)
+                double vCap = vmax * cl((clr - radius) / 0.30, 0.45, 1.0);
                 if (v > vCap + 1e-6) continue;
-                double sc = -2.0 * dEnd - 0.012 * headErr + 1.2 * free + 0.4 * v / Math.max(0.05, vmax);
+                double sc = -2.0 * dEnd - 0.012 * headErr + 1.2 * free + 0.55 * v / Math.max(0.05, vmax);
                 if (tDist < 0.5) sc -= 0.8 * v;                    // u cile zpomalit
                 if (Math.abs(tBear) > 60 && v > 0) sc -= 1.5 * v;   // nejdriv se natocit
                 if (sc > bestS) { bestS = sc; best = new double[] { v, w, clr - radius }; }

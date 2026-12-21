@@ -609,6 +609,12 @@ public class SlamEngine extends Thread {
             }
         }
         Bitmap b = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+        // vyhlazeni: mapu 1 px/bunka nadvzorkujeme bilinearne (hladke steny jako u vysavacovych aplikaci, misto kostek)
+        int big = Math.max(w, h);
+        if (big > 0 && big < 700) {
+            int scf = Math.max(1, Math.min(5, 1100 / big));
+            if (scf > 1) { Bitmap s = Bitmap.createScaledBitmap(b, w * scf, h * scf, true); b.recycle(); b = s; }
+        }
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
         b.compress(Bitmap.CompressFormat.PNG, 100, bo);
         b.recycle();
