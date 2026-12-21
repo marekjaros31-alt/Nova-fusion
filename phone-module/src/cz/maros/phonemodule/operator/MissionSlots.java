@@ -17,7 +17,7 @@ public final class MissionSlots {
     public static final int[] COLOR = { 0xFFFFC107, 0xFF4FC3F7, 0xFFBA68C8, 0xFF66BB6A };
 
     public static final class Slot {
-        public boolean valid; public double lat, lon, headingDeg, heightM; public boolean vertical;
+        public boolean valid; public double lat, lon, headingDeg, heightM; public boolean vertical; public int vehicle;
     }
 
     private final Slot[] slots = new Slot[N];
@@ -31,9 +31,9 @@ public final class MissionSlots {
 
     public Slot get(int type) { return slots[type < 0 || type >= N ? 0 : type]; }
 
-    public void set(int type, double lat, double lon, double headingDeg, double heightM, boolean vertical) {
+    public void set(int type, double lat, double lon, double headingDeg, double heightM, boolean vertical, int vehicle) {
         Slot s = get(type);
-        s.valid = true; s.lat = lat; s.lon = lon; s.headingDeg = headingDeg; s.heightM = heightM; s.vertical = vertical;
+        s.valid = true; s.lat = lat; s.lon = lon; s.headingDeg = headingDeg; s.heightM = heightM; s.vertical = vertical; s.vehicle = vehicle;
         save();
     }
     public void clear(int type) { get(type).valid = false; save(); }
@@ -45,7 +45,7 @@ public final class MissionSlots {
                 JSONObject o = a.optJSONObject(i); if (o == null) continue;
                 Slot s = slots[i];
                 s.valid = o.optBoolean("v", false); s.lat = o.optDouble("lat", 0); s.lon = o.optDouble("lon", 0);
-                s.headingDeg = o.optDouble("hdg", 0); s.heightM = o.optDouble("h", 0); s.vertical = o.optBoolean("vert", false);
+                s.headingDeg = o.optDouble("hdg", 0); s.heightM = o.optDouble("h", 0); s.vertical = o.optBoolean("vert", false); s.vehicle = o.optInt("veh", 0);
             }
         } catch (Exception ignored) { }
     }
@@ -54,7 +54,7 @@ public final class MissionSlots {
             JSONArray a = new JSONArray();
             for (int i = 0; i < N; i++) {
                 Slot s = slots[i]; JSONObject o = new JSONObject();
-                o.put("v", s.valid).put("lat", s.lat).put("lon", s.lon).put("hdg", s.headingDeg).put("h", s.heightM).put("vert", s.vertical);
+                o.put("v", s.valid).put("lat", s.lat).put("lon", s.lon).put("hdg", s.headingDeg).put("h", s.heightM).put("vert", s.vertical).put("veh", s.vehicle);
                 a.put(o);
             }
             prefs.edit().putString("slots", a.toString()).commit();
@@ -68,7 +68,7 @@ public final class MissionSlots {
             for (int i = 0; i < N; i++) {
                 Slot s = slots[i]; if (!s.valid) continue;
                 JSONObject o = new JSONObject();
-                o.put("lat", s.lat).put("lon", s.lon).put("hdg", s.headingDeg).put("h", s.heightM).put("vert", s.vertical);
+                o.put("lat", s.lat).put("lon", s.lon).put("hdg", s.headingDeg).put("h", s.heightM).put("vert", s.vertical).put("veh", s.vehicle);
                 root.put(key(i), o);
             }
             return root.toString();

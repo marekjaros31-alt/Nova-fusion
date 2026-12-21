@@ -2952,6 +2952,8 @@ public class SimView extends View implements TileCache.Listener {
     public boolean placeVertical = false;          // true = kolmý k terénu, false = vodorovný
     public double placeW = 0.6, placeH = 0.4;      // základní rozměry obdélníku [m]
     public double placeSize = 1.0;                 // násobič velikosti (nastavitelná velikost zaměřovacího obdélníku)
+    public int placeVehicle = 0;                   // vozidlo pro start mise: 0 robot, 1 RC auto, 2 letadlo, 3 vrtulník, 4 dron
+    public static final String[] VEH_NAME = { "Robot", "RC auto", "RC letadlo", "RC vrtulník", "Dron" };
     private MissionSlots slotStore;
     private final Paint plPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -2974,7 +2976,7 @@ public class SimView extends View implements TileCache.Listener {
     /** Uloží aktuálně zaměřený bod do slotu placeType (poloha z aim, směr/výška/orientace z nastavení). */
     public boolean commitSlot() {
         double[] a = aimGround();
-        slots().set(placeType, lat(a[1]), lon(a[0]), placeHeadingDeg, placeHeightM, placeVertical);   // lat()/lon(): shodné se zbytkem simu
+        slots().set(placeType, lat(a[1]), lon(a[0]), placeHeadingDeg, placeHeightM, placeVertical, placeVehicle);   // lat()/lon(): shodné se zbytkem simu
         postInvalidate(); return true;
     }
 
@@ -3013,7 +3015,12 @@ public class SimView extends View implements TileCache.Listener {
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(col); plPaint.setTextSize(14 * d);
         c.drawText(MissionSlots.NAME[placeType] + " · " + (placeVertical ? "nivelace" : "na zem")
                 + " · " + String.format(java.util.Locale.US, "%.1f×%.1f m", placeW * placeSize, placeH * placeSize)
-                + " · v " + String.format(java.util.Locale.US, "%.1f m", placeHeightM) + " · " + (int) placeHeadingDeg + "°", 12 * d, H - 16 * d, plPaint);
+                + " · v " + String.format(java.util.Locale.US, "%.1f m", placeHeightM) + " · " + (int) placeHeadingDeg + "°"
+                + (placeType == MissionSlots.START ? " · " + VEH_NAME[placeVehicle] : ""), 12 * d, H - 16 * d, plPaint);
+        // náhled modelu umísťované komponenty v zaměřeném bodě
+        if (placeType == MissionSlots.BASE) drawBaseStation(c, ae, an, ag, placeHeightM, placeHeadingDeg, rtkLedColor());
+        else if (placeType == MissionSlots.SYNC) drawVehicle(c, ae, an, ag, placeHeadingDeg, 0);              // kalibrace = robot
+        else if (placeType == MissionSlots.START) drawVehicle(c, ae, an, ag, placeHeadingDeg, placeVehicle);
     }
 
     /** Level 1 krok 2: reálná poloha RTK base (z robota) jako plovoucí bod + šipka od pevného slotu base + odchylka [m]. */
@@ -3060,6 +3067,86 @@ public class SimView extends View implements TileCache.Listener {
         if (proj(e1, n1, u1, a) && proj(e2, n2, u2, b)) c.drawLine(a[0], a[1], b[0], b[1], plPaint);
     }
 
+    /** Kvádr L×W×H [m] se středem (e0,n0), spodkem ve výšce baseU, natočený o hd [rad]; horní stěna vyplněna, hrany obtaženy. */
+    private boolean drawBox(Canvas c, double e0, double n0, double baseU, double L, double W, double H, double hd, int topCol, int outline) {
+        double aE = Math.sin(hd), aN = Math.cos(hd), pE = Math.cos(hd), pN = -Math.sin(hd);
+        float[][] s = new float[8][2]; float[] o = new float[3];
+        for (int sx = 0; sx < 2; sx++) for (int sy = 0; sy < 2; sy++) for (int sz = 0; sz < 2; sz++) {
+            int i = sx * 4 + sy * 2 + sz;
+            double dx = (sx == 0 ? -1 : 1) * L / 2, dy = (sy == 0 ? -1 : 1) * W / 2, dz = (sz == 0 ? 0 : H);
+            if (!proj(e0 + aE * dx + pE * dy, n0 + aN * dx + pN * dy, baseU + dz, o)) return false;
+            s[i][0] = o[0]; s[i][1] = o[1];
+        }
+        Path top = new Path(); top.moveTo(s[1][0], s[1][1]); top.lineTo(s[3][0], s[3][1]); top.lineTo(s[7][0], s[7][1]); top.lineTo(s[5][0], s[5][1]); top.close();
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(topCol); c.drawPath(top, plPaint);
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2 * d); plPaint.setColor(outline);
+        int[][] E = { {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7} };
+        for (int[] e : E) c.drawLine(s[e[0]][0], s[e[0]][1], s[e[1]][0], s[e[1]][1], plPaint);
+        return true;
+    }
+
+    /** RTK základna: bílá krabička (jako od bot) s LED stavu RTK, volitelně na stativu výšky tripodH. */
+    private void drawBaseStation(Canvas c, double e0, double n0, double groundU, double tripodH, double hd, int ledCol) {
+        double baseU = groundU + Math.max(0, tripodH);
+        if (tripodH > 0.05) {                                 // stativ: 3 nohy od země k spodku krabičky
+            plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2 * d); plPaint.setColor(0xFFB0BEC5);
+            for (int k = 0; k < 3; k++) { double a = k * 2 * Math.PI / 3; line3(c, e0 + 0.16 * Math.sin(a), n0 + 0.16 * Math.cos(a), groundU, e0, n0, baseU); }
+        }
+        drawBox(c, e0, n0, baseU, 0.30, 0.18, 0.12, hd, 0xFFECEFF1, 0xFF607D8B);   // bílá krabička 30×18×12 cm
+        float[] o = new float[3];                             // LED na horní straně vpředu, barva = stav RTK
+        double aE = Math.sin(hd), aN = Math.cos(hd);
+        if (proj(e0 + aE * 0.10, n0 + aN * 0.10, baseU + 0.125, o)) { plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(ledCol); c.drawCircle(o[0], o[1], 3.5f * d, plPaint); }
+    }
+
+    /** Model vozidla na zemi (bod kalibrace / start mise): 0 robot, 1 RC auto, 2 letadlo, 3 vrtulník, 4 dron. Kvádr + šipka směru + specifika. */
+    private void drawVehicle(Canvas c, double e0, double n0, double groundU, double hd, int type) {
+        double aE = Math.sin(hd), aN = Math.cos(hd), pE = Math.cos(hd), pN = -Math.sin(hd);
+        double bodyTop;
+        switch (type) {
+            case 1: drawBox(c, e0, n0, groundU, 0.30, 0.16, 0.10, hd, 0xFF455A64, 0xFFCFD8DC); bodyTop = 0.10; break;   // RC auto
+            case 2: {                                                                                                  // letadlo: trup + křídla
+                drawBox(c, e0, n0, groundU + 0.05, 0.55, 0.08, 0.08, hd, 0xFF546E7A, 0xFFCFD8DC); bodyTop = 0.13;
+                plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d); plPaint.setColor(0xFFCFD8DC);
+                line3(c, e0 + pE * 0.32, n0 + pN * 0.32, groundU + 0.09, e0 - pE * 0.32, n0 - pN * 0.32, groundU + 0.09);   // křídla
+                line3(c, e0 - aE * 0.26 + pE * 0.12, n0 - aN * 0.26 + pN * 0.12, groundU + 0.09, e0 - aE * 0.26 - pE * 0.12, n0 - aN * 0.26 - pN * 0.12, groundU + 0.09); // ocas
+                break;
+            }
+            case 3: {                                                                                                  // vrtulník: tělo + rotor + ocas
+                drawBox(c, e0, n0, groundU, 0.32, 0.16, 0.16, hd, 0xFF455A64, 0xFFCFD8DC); bodyTop = 0.16;
+                plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(0xFFCFD8DC);
+                line3(c, e0 + aE * 0.28, n0 + aN * 0.28, groundU + 0.22, e0 - aE * 0.28, n0 - aN * 0.28, groundU + 0.22);   // hlavní rotor
+                line3(c, e0 + pE * 0.28, n0 + pN * 0.28, groundU + 0.22, e0 - pE * 0.28, n0 - pN * 0.28, groundU + 0.22);
+                line3(c, e0 - aE * 0.16, n0 - aN * 0.16, groundU + 0.10, e0 - aE * 0.40, n0 - aN * 0.40, groundU + 0.10);   // ocas
+                break;
+            }
+            case 4: {                                                                                                  // dron: tělo + 4 ramena s rotory
+                drawBox(c, e0, n0, groundU + 0.03, 0.16, 0.16, 0.06, hd, 0xFF37474F, 0xFFCFD8DC); bodyTop = 0.09;
+                plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2 * d); plPaint.setColor(0xFFCFD8DC);
+                double[] dx = { 0.18, 0.18, -0.18, -0.18 }, dy = { 0.18, -0.18, 0.18, -0.18 };
+                float[] ctr = new float[3], arm = new float[3];
+                for (int i = 0; i < 4; i++) {
+                    double re = e0 + aE * dx[i] + pE * dy[i], rn = n0 + aN * dx[i] + pN * dy[i];
+                    if (proj(e0, n0, groundU + 0.06, ctr) && proj(re, rn, groundU + 0.06, arm)) { c.drawLine(ctr[0], ctr[1], arm[0], arm[1], plPaint); c.drawCircle(arm[0], arm[1], 5 * d, plPaint); }
+                }
+                break;
+            }
+            default: drawBox(c, e0, n0, groundU, 0.38, 0.30, 0.14, hd, 0xFF455A64, 0xFFCFD8DC); bodyTop = 0.14; break;  // robot
+        }
+        float[] a = new float[3], b = new float[3];                                                                     // šipka směru
+        if (proj(e0, n0, groundU + bodyTop, a) && proj(e0 + aE * 0.3, n0 + aN * 0.3, groundU + bodyTop, b)) {
+            plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d); plPaint.setColor(0xFF66BB6A);
+            c.drawLine(a[0], a[1], b[0], b[1], plPaint);
+            double ang = Math.atan2(b[1] - a[1], b[0] - a[0]); float ah = 8 * d;
+            c.drawLine(b[0], b[1], (float) (b[0] - ah * Math.cos(ang - 0.5)), (float) (b[1] - ah * Math.sin(ang - 0.5)), plPaint);
+            c.drawLine(b[0], b[1], (float) (b[0] - ah * Math.cos(ang + 0.5)), (float) (b[1] - ah * Math.sin(ang + 0.5)), plPaint);
+        }
+    }
+
+    private int rtkLedColor() {   // stav RTK base z robota: 2=fix zelená, >=0 oranžová, jinak červená; při umísťování oranžová
+        double[] b = basePos; if (b == null || b.length < 5) return 0xFFFFB300;
+        int st = (int) b[4]; return st >= 2 ? 0xFF00E676 : st >= 0 ? 0xFFFFB300 : 0xFFFF5252;
+    }
+
     private void drawSlotMarker(Canvas c, int type, MissionSlots.Slot s) {
         double[] w = en(s.lat, s.lon); double ee = w[0], nn = w[1], g = ground(ee, nn);
         float[] o = new float[3];
@@ -3069,5 +3156,9 @@ public class SimView extends View implements TileCache.Listener {
         float[] o2 = new float[3]; double hd = s.headingDeg * D2R;
         if (proj(ee + Math.sin(hd) * 0.9, nn + Math.cos(hd) * 0.9, g + s.heightM, o2)) { plPaint.setColor(MissionSlots.COLOR[type]); plPaint.setStrokeWidth(2.5f * d); c.drawLine(o[0], o[1], o2[0], o2[1], plPaint); }
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d); c.drawText(MissionSlots.NAME[type], o[0] + 9 * d, o[1] + 4 * d, plPaint);
+        // model komponenty v uloženém slotu
+        if (type == MissionSlots.BASE) drawBaseStation(c, ee, nn, g, s.heightM, hd, rtkLedColor());
+        else if (type == MissionSlots.SYNC) drawVehicle(c, ee, nn, g, hd, 0);
+        else if (type == MissionSlots.START) drawVehicle(c, ee, nn, g, hd, s.vehicle);
     }
 }
