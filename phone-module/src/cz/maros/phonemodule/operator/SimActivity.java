@@ -459,8 +459,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         placeBar.setBackgroundColor(0xCC0B1220);
         placeBar.setVisibility(View.GONE);
         pType = pbtn("Typ", new Runnable() { public void run() { sim.placeType = (sim.placeType + 1) % MissionSlots.N; loadSlotInto(); updatePlaceLabels(); sim.postInvalidate(); } });
-        pOrient = pbtn("Vodor.", new Runnable() { public void run() { sim.placeVertical = !sim.placeVertical; updatePlaceLabels(); sim.postInvalidate(); } });
+        pOrient = pbtn("Na zem", new Runnable() { public void run() { sim.placeVertical = !sim.placeVertical; updatePlaceLabels(); sim.postInvalidate(); } });
         placeBar.addView(pType); placeBar.addView(pOrient);
+        placeBar.addView(pbtn("vel −", new Runnable() { public void run() { sim.placeSize = Math.max(0.2, sim.placeSize - 0.2); sim.postInvalidate(); } }));
+        placeBar.addView(pbtn("vel +", new Runnable() { public void run() { sim.placeSize = Math.min(8, sim.placeSize + 0.2); sim.postInvalidate(); } }));
         placeBar.addView(pbtn("v −", new Runnable() { public void run() { sim.placeHeightM = Math.max(0, sim.placeHeightM - 0.5); sim.postInvalidate(); } }));
         placeBar.addView(pbtn("v +", new Runnable() { public void run() { sim.placeHeightM = Math.min(30, sim.placeHeightM + 0.5); sim.postInvalidate(); } }));
         placeBar.addView(pbtn("◄", new Runnable() { public void run() { sim.placeHeadingDeg = (sim.placeHeadingDeg + 345) % 360; sim.postInvalidate(); } }));
@@ -477,7 +479,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (46 * d), 1); lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0); b.setLayoutParams(lp); return b;
     }
-    private void updatePlaceLabels() { if (pType != null) pType.setText(MissionSlots.NAME[sim.placeType]); if (pOrient != null) pOrient.setText(sim.placeVertical ? "Kolmo" : "Vodor."); }
+    private void updatePlaceLabels() { if (pType != null) pType.setText(MissionSlots.NAME[sim.placeType]); if (pOrient != null) pOrient.setText(sim.placeVertical ? "Nivelace" : "Na zem"); }
     private void loadSlotInto() {
         MissionSlots.Slot s = sim.slots().get(sim.placeType);
         if (s.valid) { sim.placeHeadingDeg = s.headingDeg; sim.placeHeightM = s.heightM; sim.placeVertical = s.vertical; }

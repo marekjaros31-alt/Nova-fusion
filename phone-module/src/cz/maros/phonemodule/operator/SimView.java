@@ -2950,7 +2950,8 @@ public class SimView extends View implements TileCache.Listener {
     public double placeHeightM = 0;                // výška obdélníku nad terénem [m]
     public double placeHeadingDeg = 0;             // směr obdélníku [° od severu]
     public boolean placeVertical = false;          // true = kolmý k terénu, false = vodorovný
-    public double placeW = 0.6, placeH = 0.4;      // rozměry zaměřovacího obdélníku [m]
+    public double placeW = 0.6, placeH = 0.4;      // základní rozměry obdélníku [m]
+    public double placeSize = 1.0;                 // násobič velikosti (nastavitelná velikost zaměřovacího obdélníku)
     private MissionSlots slotStore;
     private final Paint plPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -2984,30 +2985,34 @@ public class SimView extends View implements TileCache.Listener {
         if (!placeActive) return;
         double[] a = aimGround(); double ae = a[0], an = a[1], ag = a[2];
         double hd = placeHeadingDeg * D2R, ahE = Math.sin(hd), ahN = Math.cos(hd), prE = Math.cos(hd), prN = -Math.sin(hd);
-        double hw = placeW / 2, hh = placeH / 2;
-        double[][] cor = new double[4][3];
-        if (!placeVertical) {                               // vodorovně, ve výšce ag+placeHeightM
-            double u = ag + placeHeightM;
-            cor[0] = new double[] { ae + ahE * hw + prE * hh, an + ahN * hw + prN * hh, u };
-            cor[1] = new double[] { ae + ahE * hw - prE * hh, an + ahN * hw - prN * hh, u };
-            cor[2] = new double[] { ae - ahE * hw - prE * hh, an - ahN * hw - prN * hh, u };
-            cor[3] = new double[] { ae - ahE * hw + prE * hh, an - ahN * hw + prN * hh, u };
-        } else {                                            // kolmo k terénu, čelem po směru
-            double vh = placeHeightM > 0.05 ? placeHeightM : placeH, cU = ag + vh / 2;
-            cor[0] = new double[] { ae + prE * hw, an + prN * hw, cU + vh / 2 };
-            cor[1] = new double[] { ae - prE * hw, an - prN * hw, cU + vh / 2 };
-            cor[2] = new double[] { ae - prE * hw, an - prN * hw, cU - vh / 2 };
-            cor[3] = new double[] { ae + prE * hw, an + prN * hw, cU - vh / 2 };
-        }
-        float[] o = new float[3]; float[][] p = new float[4][2]; boolean ok = true;
-        for (int i = 0; i < 4; i++) { if (!proj(cor[i][0], cor[i][1], cor[i][2], o)) { ok = false; break; } p[i][0] = o[0]; p[i][1] = o[1]; }
+        double hw = placeW * placeSize / 2, hh = placeH * placeSize / 2;
         int col = MissionSlots.COLOR[placeType];
-        if (ok) { plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d); plPaint.setColor(col);
-            for (int i = 0; i < 4; i++) { int j = (i + 1) & 3; c.drawLine(p[i][0], p[i][1], p[j][0], p[j][1], plPaint); } }
-        if (proj(ae, an, ag, o)) { plPaint.setColor(0xFFFFFFFF); plPaint.setStrokeWidth(2 * d);
-            c.drawLine(o[0] - 9 * d, o[1], o[0] + 9 * d, o[1], plPaint); c.drawLine(o[0], o[1] - 9 * d, o[0], o[1] + 9 * d, plPaint); }
+        plPaint.setColor(col); plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d);
+        if (!placeVertical) {
+            // NA ZEM: obdélník + kříž obtažené po terénu (paprsky protnou podlahu / terén), ve výšce ag+placeHeightM
+            double u = placeHeightM;
+            drapeSeg(c, ae + ahE * hw + prE * hh, an + ahN * hw + prN * hh, ae + ahE * hw - prE * hh, an + ahN * hw - prN * hh, u);
+            drapeSeg(c, ae + ahE * hw - prE * hh, an + ahN * hw - prN * hh, ae - ahE * hw - prE * hh, an - ahN * hw - prN * hh, u);
+            drapeSeg(c, ae - ahE * hw - prE * hh, an - ahN * hw - prN * hh, ae - ahE * hw + prE * hh, an - ahN * hw + prN * hh, u);
+            drapeSeg(c, ae - ahE * hw + prE * hh, an - ahN * hw + prN * hh, ae + ahE * hw + prE * hh, an + ahN * hw + prN * hh, u);
+            drapeSeg(c, ae - ahE * hw, an - ahN * hw, ae + ahE * hw, an + ahN * hw, u);     // kříž: podélná osa
+            drapeSeg(c, ae - prE * hh, an - prN * hh, ae + prE * hh, an + prN * hh, u);     // kříž: příčná osa
+        } else {
+            // NIVELACE: svislý obdélník + kříž (vodorovný paprsek protne kolmo svislou stěnu) ve výšce ag+placeHeightM
+            double vh = 2 * hh, cU = ag + (placeHeightM > 0.05 ? placeHeightM : vh / 2);
+            line3(c, ae + prE * hw, an + prN * hw, cU + vh / 2, ae - prE * hw, an - prN * hw, cU + vh / 2);
+            line3(c, ae - prE * hw, an - prN * hw, cU + vh / 2, ae - prE * hw, an - prN * hw, cU - vh / 2);
+            line3(c, ae - prE * hw, an - prN * hw, cU - vh / 2, ae + prE * hw, an + prN * hw, cU - vh / 2);
+            line3(c, ae + prE * hw, an + prN * hw, cU - vh / 2, ae + prE * hw, an + prN * hw, cU + vh / 2);
+            line3(c, ae - prE * hw, an - prN * hw, cU, ae + prE * hw, an + prN * hw, cU);   // kříž: vodorovná osa (nivelační)
+            line3(c, ae, an, cU - vh / 2, ae, an, cU + vh / 2);                             // kříž: svislá osa
+        }
+        float[] o = new float[3];
+        if (proj(ae, an, ag + (placeVertical ? placeHeightM : 0), o)) { plPaint.setColor(0xFFFFFFFF); plPaint.setStrokeWidth(2 * d);
+            c.drawLine(o[0] - 7 * d, o[1], o[0] + 7 * d, o[1], plPaint); c.drawLine(o[0], o[1] - 7 * d, o[0], o[1] + 7 * d, plPaint); }
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(col); plPaint.setTextSize(14 * d);
-        c.drawText(MissionSlots.NAME[placeType] + " · " + (placeVertical ? "kolmo" : "vodorovně")
+        c.drawText(MissionSlots.NAME[placeType] + " · " + (placeVertical ? "nivelace" : "na zem")
+                + " · " + String.format(java.util.Locale.US, "%.1f×%.1f m", placeW * placeSize, placeH * placeSize)
                 + " · v " + String.format(java.util.Locale.US, "%.1f m", placeHeightM) + " · " + (int) placeHeadingDeg + "°", 12 * d, H - 16 * d, plPaint);
     }
 
@@ -3036,6 +3041,23 @@ public class SimView extends View implements TileCache.Listener {
             plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d);
             c.drawText(String.format(java.util.Locale.US, "RTK base reál · Δ %.2f m", off), oR[0] + 9 * d, oR[1] - 6 * d, plPaint);
         }
+    }
+
+    /** Úsečka obtažená po terénu: navzorkuje body na zemi (+hAbove) a spojí je – paprsky protnou podlahu/terén. */
+    private void drapeSeg(Canvas c, double e1, double n1, double e2, double n2, double hAbove) {
+        int k = 10; float[] o = new float[3]; float px = 0, py = 0; boolean have = false;
+        for (int i = 0; i <= k; i++) {
+            double t = (double) i / k, e = e1 + (e2 - e1) * t, n = n1 + (n2 - n1) * t;
+            if (proj(e, n, ground(e, n) + hAbove, o)) {
+                if (have) c.drawLine(px, py, o[0], o[1], plPaint);
+                px = o[0]; py = o[1]; have = true;
+            } else have = false;
+        }
+    }
+    /** Úsečka mezi dvěma 3D body (svislá rovina nivelace). */
+    private void line3(Canvas c, double e1, double n1, double u1, double e2, double n2, double u2) {
+        float[] a = new float[3], b = new float[3];
+        if (proj(e1, n1, u1, a) && proj(e2, n2, u2, b)) c.drawLine(a[0], a[1], b[0], b[1], plPaint);
     }
 
     private void drawSlotMarker(Canvas c, int type, MissionSlots.Slot s) {
