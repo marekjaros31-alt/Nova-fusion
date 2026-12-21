@@ -3,6 +3,8 @@ package cz.maros.phonemodule.operator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.text.InputType;
+import android.widget.EditText;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -462,10 +464,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         pOrient = pbtn("Na zem", new Runnable() { public void run() { sim.placeVertical = !sim.placeVertical; updatePlaceLabels(); sim.postInvalidate(); } });
         pVeh = pbtn("Robot", new Runnable() { public void run() { sim.placeVehicle = (sim.placeVehicle + 1) % SimView.VEH_NAME.length; updatePlaceLabels(); sim.postInvalidate(); } });
         placeBar.addView(pType); placeBar.addView(pOrient); placeBar.addView(pVeh);
-        placeBar.addView(pbtn("vel −", new Runnable() { public void run() { sim.placeSize = Math.max(0.2, sim.placeSize - 0.2); sim.postInvalidate(); } }));
-        placeBar.addView(pbtn("vel +", new Runnable() { public void run() { sim.placeSize = Math.min(8, sim.placeSize + 0.2); sim.postInvalidate(); } }));
-        placeBar.addView(pbtn("v −", new Runnable() { public void run() { sim.placeHeightM = Math.max(0, sim.placeHeightM - 0.5); sim.postInvalidate(); } }));
-        placeBar.addView(pbtn("v +", new Runnable() { public void run() { sim.placeHeightM = Math.min(30, sim.placeHeightM + 0.5); sim.postInvalidate(); } }));
+        placeBar.addView(pbtn("Velikost", new Runnable() { public void run() { sizeDialog(); } }));
+        placeBar.addView(pbtn("Výška", new Runnable() { public void run() { heightDialog(); } }));
         placeBar.addView(pbtn("◄", new Runnable() { public void run() { sim.placeHeadingDeg = (sim.placeHeadingDeg + 345) % 360; sim.postInvalidate(); } }));
         placeBar.addView(pbtn("►", new Runnable() { public void run() { sim.placeHeadingDeg = (sim.placeHeadingDeg + 15) % 360; sim.postInvalidate(); } }));
         placeBar.addView(pbtn("ULOŽIT", new Runnable() { public void run() { sim.commitSlot(); toast("Uloženo: " + MissionSlots.NAME[sim.placeType]); } }));
@@ -485,15 +485,54 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (pOrient != null) pOrient.setText(sim.placeVertical ? "Nivelace" : "Na zem");
         if (pVeh != null) { pVeh.setText(SimView.VEH_NAME[sim.placeVehicle]); pVeh.setVisibility(sim.placeType == MissionSlots.START ? View.VISIBLE : View.GONE); }
     }
+    /** Dialog: rozměry zaměřovacího obdélníku W × H [m] (např. 1.6 × 1.6). */
+    private void sizeDialog() {
+        final EditText w = new EditText(this), h = new EditText(this);
+        w.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); w.setHint("šířka [m]"); w.setText(String.valueOf(sim.rectW));
+        h.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); h.setHint("délka [m]"); h.setText(String.valueOf(sim.rectH));
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int)(16*d),(int)(8*d),(int)(16*d),0);
+        l.addView(w); l.addView(h);
+        new AlertDialog.Builder(this).setTitle("Velikost obdélníku [m]").setView(l)
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int i) {
+                try { sim.rectW = clampD(parseF(w, sim.rectW), 0.1, 50); sim.rectH = clampD(parseF(h, sim.rectH), 0.1, 50); sim.postInvalidate(); } catch (Exception e) { toast("Neplatné číslo"); }
+            } }).setNegativeButton("Zrušit", null).show();
+    }
+    /** Dialog: tři nezávislé výšky – vodorovné protínání (na zem), nivelační paprsek, stativ base. */
+    private void heightDialog() {
+        final String[] it = {
+            "Výška na zemi (vodorovné protínání): " + fmt(sim.groundH),
+            "Výška nivelačního paprsku: " + fmt(sim.beamH),
+            "Výška stativu RTK base: " + fmt(sim.baseH) };
+        new AlertDialog.Builder(this).setTitle("Výšky [m] (nivelace je vždy vodorovná)").setItems(it, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface di, int w) {
+                if (w == 0) floatDialog("Výška na zemi [m]", sim.groundH, new FSet() { public void set(double v) { sim.groundH = clampD(v, 0, 50); } });
+                else if (w == 1) floatDialog("Výška nivelačního paprsku [m]", sim.beamH, new FSet() { public void set(double v) { sim.beamH = clampD(v, 0, 50); } });
+                else floatDialog("Výška stativu RTK base [m]", sim.baseH, new FSet() { public void set(double v) { sim.baseH = clampD(v, 0, 10); } });
+            }
+        }).show();
+    }
+    private interface FSet { void set(double v); }
+    private void floatDialog(String title, double cur, final FSet cb) {
+        final EditText e = new EditText(this); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); e.setText(String.valueOf(cur));
+        new AlertDialog.Builder(this).setTitle(title).setView(e)
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int i) { try { cb.set(parseF(e, cur)); sim.postInvalidate(); } catch (Exception ex) { toast("Neplatné číslo"); } } })
+            .setNegativeButton("Zrušit", null).show();
+    }
+    private double parseF(EditText e, double def) { try { return Double.parseDouble(e.getText().toString().trim().replace(',', '.')); } catch (Exception ex) { return def; } }
+    private double clampD(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
+    private String fmt(double v) { return String.format(java.util.Locale.US, "%.2f m", v); }
     private void loadSlotInto() {
         MissionSlots.Slot s = sim.slots().get(sim.placeType);
-        if (s.valid) { sim.placeHeadingDeg = s.headingDeg; sim.placeHeightM = s.heightM; sim.placeVertical = s.vertical; sim.placeVehicle = s.vehicle; }
+        if (!s.valid) return;
+        sim.placeHeadingDeg = s.headingDeg; sim.placeVertical = s.vertical; sim.placeVehicle = s.vehicle;
+        if (sim.placeType == MissionSlots.BASE) sim.baseH = s.heightM;
+        else if (s.vertical) sim.beamH = s.heightM; else sim.groundH = s.heightM;
     }
     private void placementStart() {
         if (sim == null || placeBar == null) return;
-        sim.placeActive = true; loadSlotInto(); updatePlaceLabels();
+        sim.placeActive = true; sim.placementCamera(); loadSlotInto(); updatePlaceLabels();
         placeBar.setVisibility(View.VISIBLE); sim.postInvalidate();
-        toast("Miř středem pohledu na místo a dej ULOŽIT. Volná kamera: levá páčka pohyb, pravá rozhled.");
+        toast("Volná kamera u země: levá páčka = chůze, pravá = rozhled, ▲▼ výška. Miř křížem na místo a dej ULOŽIT.");
     }
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
 

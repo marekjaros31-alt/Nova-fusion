@@ -2947,13 +2947,19 @@ public class SimView extends View implements TileCache.Listener {
     // ============================================================ Level 1: umístění klíčových bodů mise (sloty)
     public boolean placeActive = false;            // režim umísťování zapnutý
     public int placeType = 0;                      // MissionSlots.BASE..START
-    public double placeHeightM = 0;                // výška obdélníku nad terénem [m]
-    public double placeHeadingDeg = 0;             // směr obdélníku [° od severu]
-    public boolean placeVertical = false;          // true = kolmý k terénu, false = vodorovný
-    public double placeW = 0.6, placeH = 0.4;      // základní rozměry obdélníku [m]
-    public double placeSize = 1.0;                 // násobič velikosti (nastavitelná velikost zaměřovacího obdélníku)
+    public double placeHeadingDeg = 0;             // směr [° od severu]
+    public boolean placeVertical = false;          // false = Na zem (po terénu), true = Nivelace (vodorovný paprsek ve výšce)
+    public double rectW = 1.0, rectH = 1.0;        // rozměry zaměřovacího obdélníku [m] (nezávisle, např. 1.6 × 1.6)
+    public double groundH = 0;                     // výška obdélníku na zemi (vodorovné protínání) [m]
+    public double beamH = 1.0;                     // výška nivelačního (vodorovného) paprsku [m]
+    public double baseH = 0;                       // výška stativu RTK základny [m] (samostatně)
     public int placeVehicle = 0;                   // vozidlo pro start mise: 0 robot, 1 RC auto, 2 letadlo, 3 vrtulník, 4 dron
     public static final String[] VEH_NAME = { "Robot", "RC auto", "RC letadlo", "RC vrtulník", "Dron" };
+
+    /** Při startu umísťování snížit volnou kameru k zemi (jinak startuje 60 m nad terénem a reticle je daleko/neviditelný). */
+    public void placementCamera() {
+        mode = FREE; cz = ground(cx, cy) + 1.7; cpitch = -32; postInvalidate();
+    }
     private MissionSlots slotStore;
     private final Paint plPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -2976,7 +2982,8 @@ public class SimView extends View implements TileCache.Listener {
     /** Uloží aktuálně zaměřený bod do slotu placeType (poloha z aim, směr/výška/orientace z nastavení). */
     public boolean commitSlot() {
         double[] a = aimGround();
-        slots().set(placeType, lat(a[1]), lon(a[0]), placeHeadingDeg, placeHeightM, placeVertical, placeVehicle);   // lat()/lon(): shodné se zbytkem simu
+        double h = placeType == MissionSlots.BASE ? baseH : (placeVertical ? beamH : groundH);
+        slots().set(placeType, lat(a[1]), lon(a[0]), placeHeadingDeg, h, placeVertical, placeVehicle);   // lat()/lon(): shodné se zbytkem simu
         postInvalidate(); return true;
     }
 
@@ -2987,38 +2994,41 @@ public class SimView extends View implements TileCache.Listener {
         if (!placeActive) return;
         double[] a = aimGround(); double ae = a[0], an = a[1], ag = a[2];
         double hd = placeHeadingDeg * D2R, ahE = Math.sin(hd), ahN = Math.cos(hd), prE = Math.cos(hd), prN = -Math.sin(hd);
-        double hw = placeW * placeSize / 2, hh = placeH * placeSize / 2;
+        double hw = rectW / 2, hh = rectH / 2;
+        // rohy v (podélná, příčná)
+        double c0e = ae + ahE * hw + prE * hh, c0n = an + ahN * hw + prN * hh;
+        double c1e = ae + ahE * hw - prE * hh, c1n = an + ahN * hw - prN * hh;
+        double c2e = ae - ahE * hw - prE * hh, c2n = an - ahN * hw - prN * hh;
+        double c3e = ae - ahE * hw + prE * hh, c3n = an - ahN * hw + prN * hh;
         int col = MissionSlots.COLOR[placeType];
         plPaint.setColor(col); plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d);
         if (!placeVertical) {
-            // NA ZEM: obdélník + kříž obtažené po terénu (paprsky protnou podlahu / terén), ve výšce ag+placeHeightM
-            double u = placeHeightM;
-            drapeSeg(c, ae + ahE * hw + prE * hh, an + ahN * hw + prN * hh, ae + ahE * hw - prE * hh, an + ahN * hw - prN * hh, u);
-            drapeSeg(c, ae + ahE * hw - prE * hh, an + ahN * hw - prN * hh, ae - ahE * hw - prE * hh, an - ahN * hw - prN * hh, u);
-            drapeSeg(c, ae - ahE * hw - prE * hh, an - ahN * hw - prN * hh, ae - ahE * hw + prE * hh, an - ahN * hw + prN * hh, u);
-            drapeSeg(c, ae - ahE * hw + prE * hh, an - ahN * hw + prN * hh, ae + ahE * hw + prE * hh, an + ahN * hw + prN * hh, u);
-            drapeSeg(c, ae - ahE * hw, an - ahN * hw, ae + ahE * hw, an + ahN * hw, u);     // kříž: podélná osa
-            drapeSeg(c, ae - prE * hh, an - prN * hh, ae + prE * hh, an + prN * hh, u);     // kříž: příčná osa
+            // NA ZEM: obdélník + kříž obtažené po terénu (kopírují podlahu/terén/mapu), ve výšce groundH nad terénem
+            drapeSeg(c, c0e, c0n, c1e, c1n, groundH); drapeSeg(c, c1e, c1n, c2e, c2n, groundH);
+            drapeSeg(c, c2e, c2n, c3e, c3n, groundH); drapeSeg(c, c3e, c3n, c0e, c0n, groundH);
+            drapeSeg(c, ae - ahE * hw, an - ahN * hw, ae + ahE * hw, an + ahN * hw, groundH);   // kříž podélně
+            drapeSeg(c, ae - prE * hh, an - prN * hh, ae + prE * hh, an + prN * hh, groundH);   // kříž příčně
         } else {
-            // NIVELACE: svislý obdélník + kříž (vodorovný paprsek protne kolmo svislou stěnu) ve výšce ag+placeHeightM
-            double vh = 2 * hh, cU = ag + (placeHeightM > 0.05 ? placeHeightM : vh / 2);
-            line3(c, ae + prE * hw, an + prN * hw, cU + vh / 2, ae - prE * hw, an - prN * hw, cU + vh / 2);
-            line3(c, ae - prE * hw, an - prN * hw, cU + vh / 2, ae - prE * hw, an - prN * hw, cU - vh / 2);
-            line3(c, ae - prE * hw, an - prN * hw, cU - vh / 2, ae + prE * hw, an + prN * hw, cU - vh / 2);
-            line3(c, ae + prE * hw, an + prN * hw, cU - vh / 2, ae + prE * hw, an + prN * hw, cU + vh / 2);
-            line3(c, ae - prE * hw, an - prN * hw, cU, ae + prE * hw, an + prN * hw, cU);   // kříž: vodorovná osa (nivelační)
-            line3(c, ae, an, cU - vh / 2, ae, an, cU + vh / 2);                             // kříž: svislá osa
+            // NIVELACE: vždy VODOROVNÝ obdélník + kříž v konstantní výšce beamH (nivelační rovina, nekopíruje terén)
+            double u = ag + beamH;
+            line3(c, c0e, c0n, u, c1e, c1n, u); line3(c, c1e, c1n, u, c2e, c2n, u);
+            line3(c, c2e, c2n, u, c3e, c3n, u); line3(c, c3e, c3n, u, c0e, c0n, u);
+            line3(c, ae - ahE * hw, an - ahN * hw, u, ae + ahE * hw, an + ahN * hw, u);         // kříž podélně
+            line3(c, ae - prE * hh, an - prN * hh, u, ae + prE * hh, an + prN * hh, u);         // kříž příčně
+            line3(c, ae, an, ag, ae, an, u);                                                    // svislice z terénu k rovině (patka)
         }
+        // vždy viditelný střed na obrazovce + bod na zemi
         float[] o = new float[3];
-        if (proj(ae, an, ag + (placeVertical ? placeHeightM : 0), o)) { plPaint.setColor(0xFFFFFFFF); plPaint.setStrokeWidth(2 * d);
-            c.drawLine(o[0] - 7 * d, o[1], o[0] + 7 * d, o[1], plPaint); c.drawLine(o[0], o[1] - 7 * d, o[0], o[1] + 7 * d, plPaint); }
+        if (proj(ae, an, ag + (placeVertical ? beamH : groundH), o)) { plPaint.setColor(0xFFFFFFFF); plPaint.setStrokeWidth(2 * d);
+            c.drawLine(o[0] - 8 * d, o[1], o[0] + 8 * d, o[1], plPaint); c.drawLine(o[0], o[1] - 8 * d, o[0], o[1] + 8 * d, plPaint); }
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(col); plPaint.setTextSize(14 * d);
+        double shownH = placeType == MissionSlots.BASE ? baseH : (placeVertical ? beamH : groundH);
         c.drawText(MissionSlots.NAME[placeType] + " · " + (placeVertical ? "nivelace" : "na zem")
-                + " · " + String.format(java.util.Locale.US, "%.1f×%.1f m", placeW * placeSize, placeH * placeSize)
-                + " · v " + String.format(java.util.Locale.US, "%.1f m", placeHeightM) + " · " + (int) placeHeadingDeg + "°"
+                + " · " + String.format(java.util.Locale.US, "%.2f×%.2f m", rectW, rectH)
+                + " · v " + String.format(java.util.Locale.US, "%.2f m", shownH) + " · " + (int) placeHeadingDeg + "°"
                 + (placeType == MissionSlots.START ? " · " + VEH_NAME[placeVehicle] : ""), 12 * d, H - 16 * d, plPaint);
         // náhled modelu umísťované komponenty v zaměřeném bodě
-        if (placeType == MissionSlots.BASE) drawBaseStation(c, ae, an, ag, placeHeightM, placeHeadingDeg, rtkLedColor());
+        if (placeType == MissionSlots.BASE) drawBaseStation(c, ae, an, ag, baseH, placeHeadingDeg, rtkLedColor());
         else if (placeType == MissionSlots.SYNC) drawVehicle(c, ae, an, ag, placeHeadingDeg, 0);              // kalibrace = robot
         else if (placeType == MissionSlots.START) drawVehicle(c, ae, an, ag, placeHeadingDeg, placeVehicle);
     }
