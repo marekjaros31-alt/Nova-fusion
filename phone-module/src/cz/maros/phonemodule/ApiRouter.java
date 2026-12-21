@@ -88,6 +88,27 @@ public class ApiRouter implements HttpServer.Handler {
                 res.send(200, "image/png", svc.slam.png(req.qb("learned")), hh);     // learned=1: jen naucena mapa na pruhlednem pozadi
                 return;
             }
+            if (p.equals("/api/d800")) {             // novy D800 SLAM: stav + prepinani rezimu (GET stav, POST ?mode=hector|toolbox|cartographer)
+                D800Slam s = svc.d800slam;
+                if (post) { String md = req.q("mode", "");
+                    if ("hector".equalsIgnoreCase(md)) s.mode = D800Slam.Mode.HECTOR;
+                    else if ("toolbox".equalsIgnoreCase(md) || "slam_toolbox".equalsIgnoreCase(md)) s.mode = D800Slam.Mode.SLAM_TOOLBOX;
+                    else if ("cartographer".equalsIgnoreCase(md)) s.mode = D800Slam.Mode.CARTOGRAPHER;
+                    if (req.qb("reset")) s.reset();
+                }
+                double[] ps = s.pose();
+                JSONObject o = new JSONObject();
+                o.put("mode", s.mode.name()).put("x", ps[0]).put("y", ps[1]).put("th", Math.toDegrees(ps[2]))
+                 .put("scans", s.scans).put("keyframes", s.keyframeCount()).put("loops", s.loops).put("res", s.res)
+                 .put("hz", Math.round(svc.d800.hz() * 10) / 10.0).put("lost", svc.d800.lost()).put("ageMs", svc.d800.ageMs());
+                res.sendJson(o.toString());
+                return;
+            }
+            if (p.equals("/api/d800/map.png")) {
+                Map<String, String> hh = new HashMap<String, String>(); hh.put("Cache-Control", "no-store");
+                res.send(200, "image/png", d800Png(svc.d800slam), hh);
+                return;
+            }
             if (p.equals("/api/chassis")) {          // jen stav podvozku (panel Podvozek, ~5 Hz)
                 JSONObject ch = svc.udp.chassis();
                 res.sendJson(ch != null ? ch.toString() : "{}");
@@ -535,6 +556,31 @@ public class ApiRouter implements HttpServer.Handler {
     }
 
     /** SLAM + stav navigace (jeden dotaz pro GUI). */
+    /** Vykreslí occupancy grid nového D800 SLAMu do PNG (ořez na obsazenou oblast, bilineární vyhlazení jako vysavačová mapa). */
+    private byte[] d800Png(D800Slam slam) {
+        D800Slam.Grid g = slam.mapGrid();
+        int n = g.n; int minx = n, miny = n, maxx = -1, maxy = -1;
+        for (int cy = 0; cy < n; cy++) for (int cx = 0; cx < n; cx++) { float l = g.lo[cy * n + cx]; if (l > 1.5f || l < -1.5f) { if (cx < minx) minx = cx; if (cx > maxx) maxx = cx; if (cy < miny) miny = cy; if (cy > maxy) maxy = cy; } }
+        try {
+            if (maxx < minx) { android.graphics.Bitmap e = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888); java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); e.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bo); return bo.toByteArray(); }
+            int w = maxx - minx + 1, h = maxy - miny + 1;
+            int[] px = new int[w * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                float l = g.lo[(maxy - y) * n + (minx + x)];                 // y dolů = sever nahoru
+                int c;
+                if (l > 0.5f) { int a = Math.min(255, 150 + (int) (l * 12)); c = (a << 24) | 0x0000E5FF; }   // stěna (azurová)
+                else if (l < -0.5f) c = 0xFF1E2A24;                          // volno
+                else c = 0xFF12161A;                                         // neznámo
+                px[y * w + x] = c;
+            }
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            int big = Math.max(w, h);
+            if (big > 0 && big < 700) { int sc = Math.max(1, Math.min(5, 1100 / big)); if (sc > 1) { android.graphics.Bitmap s = android.graphics.Bitmap.createScaledBitmap(b, w * sc, h * sc, true); b.recycle(); b = s; } }
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bo); b.recycle();
+            return bo.toByteArray();
+        } catch (Throwable t) { return new byte[0]; }
+    }
+
     private JSONObject slamJson() {
         JSONObject o = svc.slam.json();
         try { o.put("nav", svc.nav.json()); } catch (Exception ignored) { }

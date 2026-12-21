@@ -1255,6 +1255,15 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.96.0
+- **Nový D800 (STL-27L) – samostatná cesta v plném rozlišení:** přijímač `D800Link` (bezztrátový stream „MD8" po WiFi, UDP 4215, skládání plné otáčky ~2160 bodů s pravými úhly, detekce ztráty paketů). Původní Xiaomi LDS beze změny.
+- **Nový ROS2 SLAM `D800Slam` s přepínáním režimů:**
+  - **Hector** – korelační scan-to-map + Gauss-Newton, bez uzavírání smyček.
+  - **slam_toolbox** – scan-matcher + klíčové snímky v pose-graphu + uzavírání smyček + optimalizace SE(2) grafu; mapa z opravených pozic.
+  - **Cartographer** – submapy + branch-and-bound uzavírání smyček + stejná optimalizace.
+  - Sdílené jádro: occupancy grid (log-odds), korelační matcher s měkkým priorem z odometrie (brání klouzání podél stěn). Hostový test `D800SlamTest` (všechny režimy + deterministické uzavření smyčky v grafu).
+- **API:** `GET /api/d800` (stav, póza, režim), `POST /api/d800?mode=hector|toolbox|cartographer` (přepnutí, `&reset=1`), `GET /api/d800/map.png` (vyhlazená mapa).
+
 ## 1.95.0
 - **Oprava nárazů při čelním nájezdu pod úhlem (~45°):** v DWA prediktoru (`NavCore.clearance`) se čelní překážka dřív počítala jen v úzkém pásu `|lat| < 0,9·radius`; překážka nabíhající zešikma padala mimo pás a nad tvrdý poloměr, takže se ignorovala. Nově pokrývá celou šířku podvozku + rezervu (`|lat| < radius + 3 cm`) a body mírně vedle nosu, takže se diagonální překážky zachytí včas.
 - **Rychlejší jízda v nepřehledném prostoru:** strop rychlosti podle volného místa nabíhá na plnou dřív (plná vůle už od 0,30 m místo 0,20 m) a v těsnu se nespustí pod 45 % (dřív 30 %); robot se tak v místnosti s nábytkem neplazí. Špičková rychlost i přesnost dojezdu zůstávají.

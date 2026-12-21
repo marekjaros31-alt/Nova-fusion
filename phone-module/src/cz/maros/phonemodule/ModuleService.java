@@ -39,6 +39,9 @@ public class ModuleService extends Service {
     TileStore tiles;
     TrackLog track;
     SlamEngine slam;
+    D800Link d800;
+    D800Slam d800slam;
+    private volatile boolean d800Run;
     Navigator nav;
     UdpLink udp;
     LidarLink lidar;
@@ -93,6 +96,10 @@ public class ModuleService extends Service {
         lidar = new LidarLink();
         lidar.start();
         slam = new SlamEngine(this);     // SLAM z LiDARu (bezi sam, jakmile chodi skeny)
+        d800 = new D800Link();           // D800 (STL-27L) plne rozliseni po WiFi (MD8)
+        d800.start();
+        d800slam = new D800Slam();       // novy ROS2 SLAM pro D800 (prepinani rezimu Hector / slam_toolbox / Cartographer)
+        startD800Feeder();
         head = new PanTiltLink();
         head.start();
         slam.start();
@@ -212,6 +219,23 @@ public class ModuleService extends Service {
     }
 
     @Override
+    /** Vlákno, které z D800Link bere hotové otáčky a plní je do nového D800 SLAMu. Bez odometrie (zatím) – spoléhá na scan-matching. */
+    private void startD800Feeder() {
+        d800Run = true;
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                D800Link.Cloud c = new D800Link.Cloud(); long last = -1;
+                while (d800Run) {
+                    try {
+                        long cnt = d800.copy(c);
+                        if (cnt != 0 && cnt != last && c.n >= 30) { last = cnt; d800slam.process(c.ang, c.dist, c.n, 0.1); }
+                        Thread.sleep(40);
+                    } catch (InterruptedException e) { break; } catch (Throwable ignored) { }
+                }
+            }
+        }, "d800-slam"); t.setDaemon(true); t.start();
+    }
+
     public void onDestroy() {
         alive = false;
         main.removeCallbacks(tick);
@@ -220,6 +244,8 @@ public class ModuleService extends Service {
         if (http != null) http.stop();
         if (udp != null) udp.stop();
         if (lidar != null) lidar.stop();
+        d800Run = false;
+        if (d800 != null) d800.stop();
         if (nav != null) { nav.stop("modul se vypíná"); nav.quit(); }
         if (slam != null) slam.quit();
         if (head != null) head.stop();
