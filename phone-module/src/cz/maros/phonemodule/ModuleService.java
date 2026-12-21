@@ -218,7 +218,6 @@ public class ModuleService extends Service {
         return START_STICKY;
     }
 
-    @Override
     /** Vlákno, které z D800Link bere hotové otáčky a plní je do nového D800 SLAMu. Bez odometrie (zatím) – spoléhá na scan-matching. */
     private void startD800Feeder() {
         d800Run = true;
@@ -236,6 +235,7 @@ public class ModuleService extends Service {
         }, "d800-slam"); t.setDaemon(true); t.start();
     }
 
+    @Override
     public void onDestroy() {
         alive = false;
         main.removeCallbacks(tick);
