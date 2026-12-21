@@ -244,6 +244,12 @@
             android:exported="false"
             android:theme="@android:style/Theme.NoTitleBar"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+        <activity
+            android:name=".operator.BlockProgActivity"
+            android:label="NAV PROG"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <service
             android:name=".operator.MapDownloadService"
