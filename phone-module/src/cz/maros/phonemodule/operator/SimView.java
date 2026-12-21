@@ -730,7 +730,6 @@ public class SimView extends View implements TileCache.Listener {
     private void wait(String s) { if (now() - msgUntil > -2500) msg(s); }
 
     private void camera(double dt) {
-        if (placeActive) { if (instLevel) cpitch = 0; croll = 0; double fe = Math.sin(cyaw * D2R), fn = Math.cos(cyaw * D2R); cx = instE - fe * 0.6; cy = instN - fn * 0.6; cz = instU() + 0.12; return; }   // pohled těsně za přístrojem
         if (mode == OPCAM) {
             if (opValid) geoCam(opLat, opLon, 1.5, opYaw, opPitch, opRoll, dt); else wait("Čekám na GPS a orientaci telefonu");
             return;
@@ -813,7 +812,7 @@ public class SimView extends View implements TileCache.Listener {
     private void setupCam() {
         sY = Math.sin(cyaw * D2R); cY = Math.cos(cyaw * D2R); sP = Math.sin(cpitch * D2R); cP = Math.cos(cpitch * D2R);
         sR = Math.sin(croll * D2R); cR = Math.cos(croll * D2R);
-        F = (H / 2.0) / Math.tan((mode == OPCAM || mode == MODCAM ? 24 : 30) * D2R / (placeActive ? instZoom : 1));      // telefonni kamery maji uzsi zaber
+        F = (H / 2.0) / Math.tan((mode == OPCAM || mode == MODCAM ? 24 : 30) * D2R);      // telefonni kamery maji uzsi zaber
     }
 
     private final float[] pt = new float[3];
@@ -934,17 +933,6 @@ public class SimView extends View implements TileCache.Listener {
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         int a = ev.getAction() & MotionEvent.ACTION_MASK;
-        if (placeActive) {                                           // míření přístrojem
-            if (a == MotionEvent.ACTION_DOWN || ev.getPointerCount() > 1) { tx0 = ev.getX(); ty0 = ev.getY(); return true; }
-            if (a == MotionEvent.ACTION_MOVE) {
-                float dx = ev.getX() - tx0, dy = ev.getY() - ty0; tx0 = ev.getX(); ty0 = ev.getY();
-                double k = 0.12 / instZoom;
-                cyaw = (cyaw - dx * k + 360) % 360;
-                if (!instLevel) cpitch = clamp(cpitch + dy * k, -89, 89);
-                postInvalidate();
-            }
-            return true;
-        }
         if (camMode(mode)) return true;                              // kamerove rezimy rizeni dat (letadlo, telefon, modul)
         if (ev.getPointerCount() >= 2) {
             double dd = Math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1));
@@ -2956,173 +2944,132 @@ public class SimView extends View implements TileCache.Listener {
         return dist;
     }
 
-    // ============================================================ Level 1: laserový zaměřovací přístroj (totální stanice)
-    // Přístroj stojí na stativu (u figury / na zaměřeném bodě). Díváš se jeho dalekohledem: střed = laserový paprsek,
-    // který dopadne na první plochu (terén, budova, model domu). MĚŘIT uloží bod; druhé měření zadá směr bodu.
-    public boolean placeActive = false;            // přístroj zapnutý
-    public double instE, instN;                    // stanoviště přístroje [m od startu]
-    public double instH = 1.50;                    // výška přístroje nad terénem (stativ) [m]
-    public boolean instLevel = false;              // nivelace: paprsek vždy vodorovně
-    public int instZoom = 1;                       // zvětšení dalekohledu 1/2/4/8×
-    public int placeType = 0;                      // typ dalšího bodu (MissionPoints.TYPE)
-    public int placeVehicle = 0;                   // vozidlo pro start mise
-    public MissionPoints.P awaitDir;               // bod čekající na zaměření směru
+    // ============================================================ Level 1: ruční křížový / prostorový laser (drží operátor)
+    // Laser v ruce figury promítne na podlahu/terén obdélník přesné velikosti (např. 1,6 × 1,6 m) s křížem uprostřed;
+    // jeden roh leží na olovnici pod laserem. Nivelační rovina ve výšce laseru dopadá jako vodorovná čára na stěny.
+    // Střed kříže = bod (BS, start, sync…), osa obdélníku = směr. ULOŽIT zapíše bod; ve skutečnosti totéž metrem.
+    public boolean placeActive = false;
+    public double rectW = 1.6, rectL = 1.6;        // šířka (napříč) × délka (vpřed) [m]
+    public double laserH = 1.0;                    // výška laseru nad podlahou [m]
+    public double laserRot = 0;                    // natočení obdélníku vůči figuře [°]
+    public int laserSide = -1;                     // obdélník vlevo (-1), na ose (0), vpravo (+1) od olovnice
+    public boolean wallLine = true;                // nivelační čára na stěnách
+    public int placeType = 1;                      // typ bodu (MissionPoints.TYPE), výchozí RTK base
+    public int placeVehicle = 0;
     public static final String[] VEH_NAME = { "Robot", "RC auto", "RC letadlo", "RC vrtulník", "Dron" };
 
     private MissionSlots slotStore;
     private MissionPoints pointStore;
     private final Paint plPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.DashPathEffect dash = new android.graphics.DashPathEffect(new float[] { 14, 9 }, 0);
     public MissionSlots slots() { if (slotStore == null) slotStore = new MissionSlots(getContext()); return slotStore; }
     public MissionPoints points() { if (pointStore == null) pointStore = new MissionPoints(getContext()); return pointStore; }
 
-    /** Postavit přístroj vedle figury/vozidla (0,8 m vpravo), pohled stejným směrem. */
-    public void instrumentAtFigure() {
-        double re, rn, hd;
-        if (mode == FREE) { re = cx; rn = cy; hd = cyaw; }
-        else { hd = yaw; re = e + 0.8 * Math.cos(hd * D2R); rn = n - 0.8 * Math.sin(hd * D2R); }
-        instE = re; instN = rn; cyaw = hd; cpitch = instLevel ? 0 : -8; postInvalidate();
-    }
-    /** Postavit přístroj nad zaměřený bod (jako při vytyčování z bodu). */
-    public void instrumentAtPoint(MissionPoints.P p) {
-        if (p == null) return; double[] w = en(p.lat, p.lon); instE = w[0]; instN = w[1]; postInvalidate();
-    }
-    public void cpitchZero() { cpitch = 0; postInvalidate(); }
-    public double instU() { return ground(instE, instN) + instH; }
-
-    // ---- výsledek laseru (počítá se 1× za snímek)
-    private final double[] lz = new double[4];      // e, n, u zásahu, vzdálenost
-    private int lzKind = -1;                          // -1 nic, 0 terén, 1 objekt/budova
-    private long lzAt = -1;
-
-    /** Paprsek: přístroj se natočí na místo pod středem kříže (první zásah terénu / budovy / modelu do 600 m).
-     *  lz = {e, n, u zásahu, vzdálenost OD HLAVY PŘÍSTROJE}. */
-    private void laser() {
-        if (lzAt == lastT) return; lzAt = lastT;
-        double oe = instLevel ? instE : cx, on = instLevel ? instN : cy, ou = instLevel ? instU() : cz;   // nivelace: přesně vodorovně z hlavy přístroje
-        double de = sY * cP, dn = cY * cP, du = sP;
-        double t = 0.2, prev = 0; lzKind = -1;
-        while (t < 600) {
-            double pe = oe + de * t, pn = on + dn * t, pu = ou + du * t;
-            boolean terr = pu <= ground(pe, pn);
-            boolean obj = !terr && t < 200 && hitsBuilding(pe, pn, pu - 0.03, pu + 0.03, 0.02);
-            if (terr || obj) {
-                double a = prev, b = t;
-                for (int k = 0; k < 14; k++) {
-                    double m = (a + b) / 2, me = oe + de * m, mn = on + dn * m, mu = ou + du * m;
-                    boolean h = terr ? mu <= ground(me, mn) : hitsBuilding(me, mn, mu - 0.03, mu + 0.03, 0.02);
-                    if (h) b = m; else a = m;
-                }
-                lz[0] = oe + de * b; lz[1] = on + dn * b; lz[2] = terr ? ground(lz[0], lz[1]) : ou + du * b;
-                double ie = lz[0] - instE, in = lz[1] - instN, iu = lz[2] - instU();
-                lz[3] = Math.sqrt(ie * ie + in * in + iu * iu);
-                lzKind = terr ? 0 : 1; return;
-            }
-            prev = t; t += Math.max(0.05, Math.min(1.5, t * 0.008));
-        }
+    // ---- geometrie laseru z polohy figury: {laserE, laserN, laserU, olovniceE, olovniceN, podlaha, středE, středN, směr°}
+    private final double[] lg = new double[9];
+    private double feetU() { return mode == WALK ? u : ground(e, n); }
+    /** Výška podlahy v bodě: uvnitř modelu domu podlaha patra figury, jinak terén. */
+    private double floorAt(double pe, double pn) { return propNear(pe, pn, 0.2) != null ? feetU() : ground(pe, pn); }
+    private void laserGeom() {
+        double h = (yaw + laserRot) % 360, hr = h * D2R, fe = Math.sin(hr), fn = Math.cos(hr), re = Math.cos(hr), rn = -Math.sin(hr);
+        double de = e + Math.sin(yaw * D2R) * 0.35, dn = n + Math.cos(yaw * D2R) * 0.35, fl = feetU();
+        lg[0] = de; lg[1] = dn; lg[2] = fl + laserH; lg[3] = de; lg[4] = dn; lg[5] = fl;
+        lg[6] = de + fe * rectL / 2 + re * laserSide * rectW / 2; lg[7] = dn + fn * rectL / 2 + rn * laserSide * rectW / 2; lg[8] = (h + 360) % 360;
     }
 
-    /** MĚŘIT: nový bod v místě zásahu, nebo (čeká-li bod na směr) směr k zásahu. Vrací popis pro hlášku. */
-    public String measure() {
-        laser();
-        if (lzKind < 0) return "Laser nic nezasáhl (mimo dosah 600 m)";
+    /** ULOŽIT: střed kříže + směr osy obdélníku jako bod mise. */
+    public String commitLaserPoint() {
+        laserGeom();
         MissionPoints mp = points();
-        if (awaitDir != null) {
-            double[] w = en(awaitDir.lat, awaitDir.lon);
-            double hd = Math.atan2(lz[0] - w[0], lz[1] - w[1]) / D2R;
-            mp.setHeading(awaitDir, hd, slots());
-            String s = "P" + awaitDir.id + " směr " + Math.round((hd + 360) % 360) + "°";
-            awaitDir = null; postInvalidate(); return s;
+        MissionPoints.P p = mp.add(placeType, lat(lg[7]), lon(lg[6]), floorAt(lg[6], lg[7]), 0, placeVehicle);
+        mp.setHeading(p, lg[8], slots());
+        postInvalidate();
+        return String.format(java.util.Locale.US, "P%d %s uložen · směr %.0f°", p.id, MissionPoints.TYPE[p.type], lg[8]);
+    }
+
+    // ---- nivelační čára na stěnách: vodorovné paprsky dokola ve výšce laseru (počítá se jen při pohybu)
+    private static final int WR = 120;
+    private final double[] wallE = new double[WR], wallN = new double[WR];
+    private final boolean[] wallHit = new boolean[WR];
+    private double wKeyE = 1e9, wKeyN, wKeyU;
+    private void wallScan() {
+        if (Math.abs(lg[0] - wKeyE) < 0.02 && Math.abs(lg[1] - wKeyN) < 0.02 && Math.abs(lg[2] - wKeyU) < 0.02) return;
+        wKeyE = lg[0]; wKeyN = lg[1]; wKeyU = lg[2];
+        for (int i = 0; i < WR; i++) {
+            double a = i * 2 * Math.PI / WR, se = Math.sin(a), sn = Math.cos(a); wallHit[i] = false;
+            for (double t = 0.15; t < 25; t += 0.12) {
+                double pe = lg[0] + se * t, pn = lg[1] + sn * t;
+                if (hitsBuilding(pe, pn, lg[2] - 0.02, lg[2] + 0.02, 0.02)) { wallE[i] = pe; wallN[i] = pn; wallHit[i] = true; break; }
+            }
         }
-        MissionPoints.P p = mp.add(placeType, lat(lz[1]), lon(lz[0]), lz[2], lz[3], placeVehicle);
-        mp.mirror(p, slots());
-        awaitDir = p; postInvalidate();
-        return String.format(java.util.Locale.US, "P%d %s · %.2f m · teď zaměř směr (nebo Bez směru)", p.id, MissionPoints.TYPE[p.type], lz[3]);
     }
 
     private void drawPlacement(Canvas c) {
-        MissionPoints mp = points();
-        for (MissionPoints.P p : mp.all()) drawPoint(c, p);
+        for (MissionPoints.P p : points().all()) drawPoint(c, p);
         drawBaseLink(c);
         if (!placeActive) return;
-        laser();
-        float cxs = W / 2f, cys = H / 2f;
-        // čára od čekajícího bodu k zásahu = náhled směru
-        if (awaitDir != null && lzKind >= 0) {
-            double[] w = en(awaitDir.lat, awaitDir.lon);
-            plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(0xFFFFEB3B);
-            drapeSeg(c, w[0], w[1], lz[0], lz[1], 0.05);
+        laserGeom();
+        double hr = lg[8] * D2R, fe = Math.sin(hr), fn = Math.cos(hr), re = Math.cos(hr), rn = -Math.sin(hr);
+        double ce = lg[6], cn = lg[7], hl = rectL / 2, hw = rectW / 2;
+        double[] xe = { ce - fe * hl - re * hw, ce - fe * hl + re * hw, ce + fe * hl + re * hw, ce + fe * hl - re * hw };
+        double[] xn = { cn - fn * hl - rn * hw, cn - fn * hl + rn * hw, cn + fn * hl + rn * hw, cn + fn * hl - rn * hw };
+        int LC = 0xFF00FF55;
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setPathEffect(dash);
+        for (int pass = 0; pass < 2; pass++) {                         // záře + jádro laseru
+            plPaint.setColor(pass == 0 ? 0x5500FF55 : LC); plPaint.setStrokeWidth((pass == 0 ? 6 : 2.2f) * d);
+            for (int k = 0; k < 4; k++) floorSeg(c, xe[k], xn[k], xe[(k + 1) % 4], xn[(k + 1) % 4]);   // obdélník
+            floorSeg(c, ce - fe * hl, cn - fn * hl, ce + fe * hl, cn + fn * hl);                          // kříž podélně
+            floorSeg(c, ce - re * hw, cn - rn * hw, ce + re * hw, cn + rn * hw);                          // kříž napříč
+            line3(c, lg[0], lg[1], lg[2], lg[3], lg[4], lg[5] + 0.01);                                   // olovnice k podlaze
+            if (wallLine) {                                                                               // nivelační čára na stěnách
+                wallScan();
+                for (int i = 0; i < WR; i++) { int j = (i + 1) % WR; if (!wallHit[i] || !wallHit[j]) continue;
+                    double gap = Math.hypot(wallE[i] - wallE[j], wallN[i] - wallN[j]), r = Math.hypot(wallE[i] - lg[0], wallN[i] - lg[1]);
+                    if (gap < Math.max(0.6, r * 0.08)) line3(c, wallE[i], wallN[i], lg[2], wallE[j], wallN[j], lg[2]); }
+            }
         }
-        // přístroj na stativu + viditelný laserový paprsek z jeho hlavy do bodu dopadu
-        { double iu = instU(), g0 = ground(instE, instN), hd = cyaw * D2R;
-          plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2 * d); plPaint.setColor(0xFFB0BEC5);
-          for (int k = 0; k < 3; k++) { double aa = hd + Math.PI + (k - 1) * 0.9; line3(c, instE + 0.35 * Math.sin(aa), instN + 0.35 * Math.cos(aa), g0, instE, instN, iu - 0.1); }
-          drawBox(c, instE, instN, iu - 0.1, 0.16, 0.14, 0.16, hd, 0xFFFFD54F, 0xFF37474F); }
-        float[] ia = new float[3], ib = new float[3];
-        if (lzKind >= 0 && proj(instE + Math.sin(cyaw * D2R) * 0.09, instN + Math.cos(cyaw * D2R) * 0.09, instU(), ia) && proj(lz[0], lz[1], lz[2], ib)) {
-            plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0x55FF1744); plPaint.setStrokeWidth(7 * d); c.drawLine(ia[0], ia[1], ib[0], ib[1], plPaint);
-            plPaint.setColor(0xFFFF1744); plPaint.setStrokeWidth(2 * d); c.drawLine(ia[0], ia[1], ib[0], ib[1], plPaint);
-        }
-        // laserová tečka v místě zásahu (ve světě) + kroužek 0,3 m na ploše
-        float[] o = new float[3];
-        if (lzKind >= 0 && proj(lz[0], lz[1], lz[2] + 0.01, o)) {
-            plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0x66FF1744); c.drawCircle(o[0], o[1], 9 * d, plPaint);
-            plPaint.setColor(0xFFFF1744); c.drawCircle(o[0], o[1], 3.5f * d, plPaint);
-            if (lzKind == 0) { plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(1.5f * d);
-                for (int k = 0; k < 24; k++) { double a1 = k * Math.PI / 12, a2 = (k + 1) * Math.PI / 12;
-                    drapeSeg(c, lz[0] + 0.3 * Math.sin(a1), lz[1] + 0.3 * Math.cos(a1), lz[0] + 0.3 * Math.sin(a2), lz[1] + 0.3 * Math.cos(a2), 0.02); } }
-        }
-        // dalekohled: kříž s ryskami – pevná velikost na obrazovce
-        plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0xFF000000); plPaint.setStrokeWidth(3.5f * d);
-        drawScopeCross(c, cxs, cys);
-        plPaint.setColor(0xFFFF1744); plPaint.setStrokeWidth(1.5f * d);
-        drawScopeCross(c, cxs, cys);
-        float rr = Math.min(W, H) * 0.42f;                   // okraj zorného pole
-        plPaint.setColor(0x55000000); plPaint.setStrokeWidth(2 * d); c.drawCircle(cxs, cys, rr, plPaint);
-        // odečet přístroje
-        double az = (cyaw % 360 + 360) % 360, el = cpitch;
+        plPaint.setPathEffect(null);
+        drawBox(c, lg[0], lg[1], lg[2] - 0.05, 0.14, 0.09, 0.10, lg[8] * D2R, 0xFFFFD54F, 0xFF263238);       // laser v ruce
+        double cu = floorAt(ce, cn);
+        if (placeType == 1) drawBaseStation(c, ce, cn, cu, 0, hr, rtkLedColor());                             // náhled komponenty ve středu
+        else if (placeType == 3) drawVehicle(c, ce, cn, cu, hr, 0);
+        else if (placeType == 4) drawVehicle(c, ce, cn, cu, hr, placeVehicle);
         java.util.Locale L = java.util.Locale.US;
-        String[] ln;
-        if (lzKind >= 0) {
-            double hz = lz[3] * Math.cos(el * D2R), dh = lz[2] - instU();
-            ln = new String[] {
-                (lzKind == 0 ? "Cíl: terén" : "Cíl: objekt / stěna") + (instLevel ? "  · NIVELACE" : "") + "  · " + instZoom + "×",
-                String.format(L, "Šikmá %.2f m   Vodor. %.2f m   ΔH %+.2f m", lz[3], hz, dh),
-                String.format(L, "Az %.1f°   Sklon %+.1f°   Přístroj v %.2f m", az, el, instH),
-                String.format(L, "%.7f, %.7f", lat(lz[1]), lon(lz[0])),
-                awaitDir != null ? "Zaměř SMĚR pro P" + awaitDir.id + " → MĚŘIT" : "Další bod: " + MissionPoints.TYPE[placeType] + (placeType == 4 ? " · " + VEH_NAME[placeVehicle] : "") };
-        } else ln = new String[] { "Cíl: — (bez zásahu)", String.format(L, "Az %.1f°   Sklon %+.1f°   %d×", az, el, instZoom) };
-        float tsz = 13 * d, lh = tsz * 1.3f, bx = 10 * d, by = H - 14 * d - lh * ln.length;
+        String[] ln = {
+            String.format(L, "Laser %.2f × %.2f m · výška %.2f m · %s", rectW, rectL, laserH, laserSide < 0 ? "vlevo" : laserSide > 0 ? "vpravo" : "na ose"),
+            String.format(L, "%s ve středu: %.7f, %.7f · směr %.0f°", MissionPoints.TYPE[placeType], lat(cn), lon(ce), lg[8]) };
+        float tsz = 13 * d, lh = tsz * 1.3f, bx = 10 * d, by = H - 14 * d - lh;
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xAA000000);
-        c.drawRect(bx - 6 * d, by - lh + 2 * d, bx + 360 * d, by + lh * (ln.length - 1) + 8 * d, plPaint);
-        plPaint.setTextSize(tsz);
-        for (int i = 0; i < ln.length; i++) { plPaint.setColor(i == ln.length - 1 && awaitDir != null ? 0xFFFFEB3B : 0xFFFFFFFF); c.drawText(ln[i], bx, by + i * lh, plPaint); }
-        postInvalidateDelayed(40);
+        c.drawRect(bx - 6 * d, by - lh + 2 * d, bx + 380 * d, by + lh + 8 * d, plPaint);
+        plPaint.setTextSize(tsz); plPaint.setColor(0xFFFFFFFF);
+        for (int i = 0; i < ln.length; i++) c.drawText(ln[i], bx, by + i * lh, plPaint);
     }
 
-    private void drawScopeCross(Canvas c, float x, float y) {
-        float g = 10 * d, L = Math.min(W, H) * 0.40f, t = 6 * d;
-        c.drawLine(x - L, y, x - g, y, plPaint); c.drawLine(x + g, y, x + L, y, plPaint);
-        c.drawLine(x, y - L, x, y - g, plPaint); c.drawLine(x, y + g, x, y + L, plPaint);
-        for (int k = 1; k <= 4; k++) { float s = k * L / 5f;       // rysky
-            c.drawLine(x - s, y - t, x - s, y + t, plPaint); c.drawLine(x + s, y - t, x + s, y + t, plPaint);
-            c.drawLine(x - t, y + s, x + t, y + s, plPaint); c.drawLine(x - t, y - s, x + t, y - s, plPaint); }
+    /** Laserová úsečka na podlaze/terénu (navzorkovaná, kopíruje terén; v domě podlaha patra). */
+    private void floorSeg(Canvas c, double e1, double n1, double e2, double n2) {
+        int k = 12; float[] o = new float[3]; float px = 0, py = 0; boolean have = false;
+        for (int i = 0; i <= k; i++) {
+            double t = (double) i / k, pe = e1 + (e2 - e1) * t, pn = n1 + (n2 - n1) * t;
+            if (proj(pe, pn, floorAt(pe, pn) + 0.015, o)) { if (have) c.drawLine(px, py, o[0], o[1], plPaint); px = o[0]; py = o[1]; have = true; }
+            else have = false;
+        }
     }
 
-    /** Uložený bod: kolík s číslem, šipka směru na zemi, u typů model komponenty. */
+    /** Uložený bod: kroužek + kolík s číslem, šipka směru, u typů model komponenty. */
     private void drawPoint(Canvas c, MissionPoints.P p) {
-        double[] w = en(p.lat, p.lon); double ee = w[0], nn = w[1], g = ground(ee, nn);
+        double[] w = en(p.lat, p.lon); double ee = w[0], nn = w[1], g = floorAt(ee, nn);
         int col = MissionPoints.COLOR[p.type];
         float[] a = new float[3], b = new float[3];
         plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2 * d); plPaint.setColor(col);
-        for (int k = 0; k < 16; k++) { double a1 = k * Math.PI / 8, a2 = (k + 1) * Math.PI / 8;      // kroužek 0,25 m
-            drapeSeg(c, ee + 0.25 * Math.sin(a1), nn + 0.25 * Math.cos(a1), ee + 0.25 * Math.sin(a2), nn + 0.25 * Math.cos(a2), 0.02); }
-        if (p.hasHdg()) {                                                                         // šipka směru 1 m
+        for (int k = 0; k < 16; k++) { double a1 = k * Math.PI / 8, a2 = (k + 1) * Math.PI / 8;
+            floorSeg(c, ee + 0.25 * Math.sin(a1), nn + 0.25 * Math.cos(a1), ee + 0.25 * Math.sin(a2), nn + 0.25 * Math.cos(a2)); }
+        if (p.hasHdg()) {
             double hd = p.hdg * D2R, te = ee + Math.sin(hd), tn = nn + Math.cos(hd);
-            plPaint.setStrokeWidth(3 * d); drapeSeg(c, ee, nn, te, tn, 0.03);
-            drapeSeg(c, te, tn, te - 0.25 * Math.sin(hd - 0.5), tn - 0.25 * Math.cos(hd - 0.5), 0.03);
-            drapeSeg(c, te, tn, te - 0.25 * Math.sin(hd + 0.5), tn - 0.25 * Math.cos(hd + 0.5), 0.03);
+            plPaint.setStrokeWidth(3 * d); floorSeg(c, ee, nn, te, tn);
+            floorSeg(c, te, tn, te - 0.25 * Math.sin(hd - 0.5), tn - 0.25 * Math.cos(hd - 0.5));
+            floorSeg(c, te, tn, te - 0.25 * Math.sin(hd + 0.5), tn - 0.25 * Math.cos(hd + 0.5));
         }
-        if (proj(ee, nn, g, a) && proj(ee, nn, g + 1.2, b)) {                                    // kolík + štítek
+        if (proj(ee, nn, g, a) && proj(ee, nn, g + 1.2, b)) {
             plPaint.setStrokeWidth(2 * d); c.drawLine(a[0], a[1], b[0], b[1], plPaint);
             plPaint.setStyle(Paint.Style.FILL); c.drawCircle(b[0], b[1], 5 * d, plPaint);
             plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d);
