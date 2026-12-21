@@ -379,6 +379,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         tl.setMargins(0, (int) (8 * d), (int) (8 * d), 0);
         root.addView(topBox, tl);
         buildPlaceBar(root);
+        buildAlignBar(root);
 
         LinearLayout ud = new LinearLayout(this);
         ud.setOrientation(LinearLayout.VERTICAL);
@@ -453,7 +454,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     // ---- Level 1: ruční křížový laser figury ----
     private LinearLayout placeBar;
-    private Button pType, pVeh, pSide, pWall, pMeasure;
+    private Button pType, pVeh, pSide, pWall, pMeasure, pTri, pLidar;
+    private LinearLayout alignBar;
+    private Button aStep;
+    private double aStepM = 0.05, aStepDeg = 0.5;
 
     private void buildPlaceBar(FrameLayout root) {
         placeBar = new LinearLayout(this);
@@ -463,6 +467,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         pType = pbtn("RTK base", new Runnable() { public void run() { sim.placeType = (sim.placeType + 1) % MissionPoints.TYPE.length; } });
         pVeh = pbtn("Robot", new Runnable() { public void run() { sim.placeVehicle = (sim.placeVehicle + 1) % SimView.VEH_NAME.length; } });
         placeBar.addView(pType); placeBar.addView(pVeh);
+        pTri = pbtn("Stativ", new Runnable() { public void run() { floatDialog("Výška stativu RTK base [m] (0 = na zemi)", sim.tripodH, new FSet() { public void set(double v) { sim.tripodH = clampD(v, 0, 5); updatePlaceLabels(); } }); } });
+        placeBar.addView(pTri);
         placeBar.addView(pbtn("Velikost", new Runnable() { public void run() { sizeDialog(); } }));
         placeBar.addView(pbtn("Výška", new Runnable() { public void run() { floatDialog("Výška laseru nad podlahou [m]", sim.laserH, new FSet() { public void set(double v) { sim.laserH = clampD(v, 0.05, 3); } }); } }));
         pSide = pbtn("Vlevo", new Runnable() { public void run() { sim.laserSide = sim.laserSide >= 1 ? -1 : sim.laserSide + 1; } });
@@ -472,13 +478,18 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         pWall = pbtn("Stěny", new Runnable() { public void run() { sim.wallLine = !sim.wallLine; } });
         placeBar.addView(pWall);
         placeBar.addView(pbtn("Body", new Runnable() { public void run() { pointsDialog(); } }));
+        placeBar.addView(pbtn("SLAM sync", new Runnable() { public void run() { alignPick(); } }));
+        pLidar = pbtn("Lidar ✗", new Runnable() { public void run() {
+            if (module == null) { toast("Modul není připojen – spusť simulaci z Operátora"); return; }
+            sim.lidarShow = !sim.lidarShow; sim.loadGeo(); } });
+        placeBar.addView(pLidar);
         placeBar.addView(pbtn("Zpět", new Runnable() { public void run() {
             MissionPoints mp = sim.points(); MissionPoints.P last = mp.get(mp.size() - 1);
             if (last != null) { mp.remove(last); toast("P" + last.id + " smazán"); } } }));
         placeBar.addView(pbtn("Konec", new Runnable() { public void run() { sim.placeActive = false; placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); } }));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), 0);
-        root.addView(placeBar, lp);
+        root.addView(hscroll(placeBar), lp);
         pMeasure = new Button(this); pMeasure.setText("ULOŽIT\nBOD"); pMeasure.setTextColor(Color.BLACK); pMeasure.setTextSize(16);
         pMeasure.setBackgroundColor(0xDD00E676); pMeasure.setVisibility(View.GONE);
         pMeasure.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toast(sim.commitLaserPoint()); } });
@@ -489,13 +500,85 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private Button pbtn(String s, final Runnable r) {
         Button b = new Button(this); b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(0x99101820);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); updatePlaceLabels(); sim.postInvalidate(); } });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (46 * d), 1); lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0); b.setLayoutParams(lp); return b;
+        b.setMinWidth((int) (64 * d)); b.setPadding((int) (8 * d), 0, (int) (8 * d), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, (int) (46 * d)); lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0); b.setLayoutParams(lp); return b;
     }
     private void updatePlaceLabels() {
         if (pType != null) pType.setText(MissionPoints.TYPE[sim.placeType]);
         if (pSide != null) pSide.setText(sim.laserSide < 0 ? "Vlevo" : sim.laserSide > 0 ? "Vpravo" : "Na ose");
         if (pWall != null) pWall.setText(sim.wallLine ? "Stěny ✓" : "Stěny ✗");
         if (pVeh != null) { pVeh.setText(SimView.VEH_NAME[sim.placeVehicle]); pVeh.setVisibility(sim.placeType == 4 ? View.VISIBLE : View.GONE); }
+        if (pLidar != null) pLidar.setText(sim.lidarShow ? "Lidar ✓" : "Lidar ✗");
+        if (pTri != null) { pTri.setText(String.format(java.util.Locale.US, "Stativ %.2f", sim.tripodH)); pTri.setVisibility(sim.placeType == 1 ? View.VISIBLE : View.GONE); }
+    }
+
+    // ---- SLAM sync: robot stojí na bodu synchronizace/startu, živý sken se srovná se simulací
+    private void alignPick() {
+        final java.util.List<MissionPoints.P> all = sim.points().all(), l = new java.util.ArrayList<MissionPoints.P>();
+        for (MissionPoints.P p : all) if (p.type == 3 || p.type == 4) l.add(p);
+        if (l.isEmpty()) { toast("Nejdřív ulož bod Synchronizace nebo Start mise"); return; }
+        if (module == null) { toast("Modul není připojen – spusť simulaci z Operátora"); return; }
+        String[] it = new String[l.size()];
+        for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
+        new AlertDialog.Builder(this).setTitle("Na kterém bodu robot stojí?").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            MissionPoints.P p = l.get(w);
+            if (!p.hasHdg()) toast("Bod nemá směr – počítám 0°");
+            sim.alignStart(p); placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); alignBar.setVisibility(View.VISIBLE); updateAlignLabels();
+            toast("Postav robota na P" + p.id + " směrem podle bodu. Sken (růžově) srovnej se stěnami a dej Potvrdit.");
+        } }).show();
+    }
+    private Button abtn(String s, final Runnable r) { Button b = pbtn(s, r); return b; }
+    private void buildAlignBar(FrameLayout root) {
+        alignBar = new LinearLayout(this); alignBar.setOrientation(LinearLayout.HORIZONTAL); alignBar.setBackgroundColor(0xCC1A0B16); alignBar.setVisibility(View.GONE);
+        alignBar.addView(abtn("▲ vpřed", new Runnable() { public void run() { sim.alignNudge(aStepM, 0); } }));
+        alignBar.addView(abtn("▼ vzad", new Runnable() { public void run() { sim.alignNudge(-aStepM, 0); } }));
+        alignBar.addView(abtn("◄ vlevo", new Runnable() { public void run() { sim.alignNudge(0, -aStepM); } }));
+        alignBar.addView(abtn("► vpravo", new Runnable() { public void run() { sim.alignNudge(0, aStepM); } }));
+        alignBar.addView(abtn("⟲", new Runnable() { public void run() { sim.alignRot -= aStepDeg; } }));
+        alignBar.addView(abtn("⟳", new Runnable() { public void run() { sim.alignRot += aStepDeg; } }));
+        aStep = abtn("5 cm", new Runnable() { public void run() {
+            if (aStepM > 0.15) { aStepM = 0.01; aStepDeg = 0.1; } else if (aStepM > 0.03) { aStepM = 0.20; aStepDeg = 2; } else { aStepM = 0.05; aStepDeg = 0.5; } updateAlignLabels(); } });
+        alignBar.addView(aStep);
+        alignBar.addView(abtn("Znovu kotvit", new Runnable() { public void run() { sim.alignReanchor(); toast("Kotva = aktuální poloha SLAM (robot na bodu)"); } }));
+        alignBar.addView(abtn("Potvrdit", new Runnable() { public void run() { alignConfirm(); } }));
+        alignBar.addView(abtn("Zrušit", new Runnable() { public void run() { alignClose(); } }));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), 0);
+        root.addView(hscroll(alignBar), lp);
+    }
+    /** Lišta ve vodorovném posuvu; viditelnost řídí vnitřní lišta (posuv ji kopíruje). */
+    private View hscroll(final LinearLayout bar) {
+        final android.widget.HorizontalScrollView sv = new android.widget.HorizontalScrollView(this) {
+            @Override protected void onMeasure(int w, int h) { setVisibility(bar.getVisibility()); super.onMeasure(w, h); }
+        };
+        sv.setHorizontalScrollBarEnabled(false); sv.addView(bar);
+        bar.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() { public void onGlobalLayout() { if (sv.getVisibility() != bar.getVisibility()) sv.setVisibility(bar.getVisibility()); } });
+        return sv;
+    }
+    private void updateAlignLabels() { if (aStep != null) aStep.setText(aStepM < 0.03 ? "1 cm/0,1°" : aStepM > 0.15 ? "20 cm/2°" : "5 cm/0,5°"); }
+    private void alignClose() { sim.alignStop(); alignBar.setVisibility(View.GONE); if (sim.placeActive) { placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); } }
+    private void alignConfirm() {
+        String g = sim.geoJson();
+        if (g == null) { toast("Zatím žádná data SLAM z modulu"); return; }
+        api.postJson("/api/slam/geo", g, new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            if (o == null) { toast("Odeslání do modulu selhalo: " + err); return; }
+            getSharedPreferences("maros", 0).edit().putString("slamGeo", sim.geoJson()).commit();
+            toast("SLAM srovnán s mapou a uložen v modulu"); sim.loadGeo(); alignClose();
+        } });
+    }
+    private boolean slamPolling;
+    private void pollSlam() {
+        if (sim == null || !(sim.alignActive || sim.lidarShow) || module == null || slamPolling) return;
+        slamPolling = true;
+        api.get("/api/slam", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            slamPolling = false;
+            if (o == null || sim == null) return;
+            org.json.JSONObject pz = o.optJSONObject("pose"); if (pz == null) return;
+            org.json.JSONArray sc = o.optJSONArray("scan"); int n = sc == null ? 0 : sc.length();
+            float[] pts = new float[n * 2]; int k = 0;
+            for (int i = 0; i < n; i++) { org.json.JSONArray q = sc.optJSONArray(i); if (q == null) continue; pts[k++] = (float) q.optDouble(0); pts[k++] = (float) q.optDouble(1); }
+            sim.feedSlam(pz.optDouble("x"), pz.optDouble("y"), pz.optDouble("th"), pts, k);
+        } });
     }
     /** Rozměry obdélníku na podlaze: šířka × délka [m], např. 1.6 × 1.6. */
     private void sizeDialog() {
@@ -569,7 +652,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     private final android.os.Handler h = new android.os.Handler();
-    private final Runnable tick = new Runnable() { public void run() { if (!started) return; try { colors(); arms(); pollModule(); } catch (Throwable ignored) { } h.postDelayed(this, 500); } };
+    private final Runnable tick = new Runnable() { public void run() { if (!started) return; try { colors(); arms(); pollModule(); pollSlam(); } catch (Throwable ignored) { } h.postDelayed(this, 500); } };
     private boolean polling;
     private int tickN;
 

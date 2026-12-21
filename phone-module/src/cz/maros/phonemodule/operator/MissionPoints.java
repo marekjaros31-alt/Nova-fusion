@@ -20,7 +20,7 @@ public final class MissionPoints {
     public static final int[] COLOR = { 0xFFFF5252, 0xFFFFC107, 0xFF4FC3F7, 0xFFBA68C8, 0xFF66BB6A };
 
     public static final class P {
-        public int id, type, vehicle; public double lat, lon, alt, hdg = Double.NaN, dist;
+        public int id, type, vehicle; public double lat, lon, alt, hdg = Double.NaN, dist, tripod;   // tripod = výška stativu [m] (RTK base)
         public boolean hasHdg() { return !Double.isNaN(hdg); }
     }
 
@@ -45,7 +45,7 @@ public final class MissionPoints {
     /** Typovaný bod zapsat do slotů (pro base link a odeslání do robota). */
     public void mirror(P p, MissionSlots slots) {
         if (p == null || slots == null || p.type < 1 || p.type > 4) return;
-        slots.set(p.type - 1, p.lat, p.lon, p.hasHdg() ? p.hdg : 0, 0, false, p.vehicle);
+        slots.set(p.type - 1, p.lat, p.lon, p.hasHdg() ? p.hdg : 0, p.tripod, false, p.vehicle);
     }
 
     private void load() {
@@ -54,7 +54,7 @@ public final class MissionPoints {
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.optJSONObject(i); if (o == null) continue;
                 P p = new P(); p.id = o.optInt("id", i + 1); p.type = o.optInt("t", 0); p.vehicle = o.optInt("veh", 0);
-                p.lat = o.optDouble("lat", 0); p.lon = o.optDouble("lon", 0); p.alt = o.optDouble("alt", 0); p.dist = o.optDouble("d", 0);
+                p.lat = o.optDouble("lat", 0); p.lon = o.optDouble("lon", 0); p.alt = o.optDouble("alt", 0); p.dist = o.optDouble("d", 0); p.tripod = o.optDouble("tri", 0);
                 p.hdg = o.has("hdg") ? o.optDouble("hdg", Double.NaN) : Double.NaN;
                 list.add(p); nextId = Math.max(nextId, p.id + 1);
             }
@@ -65,7 +65,7 @@ public final class MissionPoints {
             JSONArray a = new JSONArray();
             for (P p : list) {
                 JSONObject o = new JSONObject();
-                o.put("id", p.id).put("t", p.type).put("veh", p.vehicle).put("lat", p.lat).put("lon", p.lon).put("alt", p.alt).put("d", p.dist);
+                o.put("id", p.id).put("t", p.type).put("veh", p.vehicle).put("lat", p.lat).put("lon", p.lon).put("alt", p.alt).put("d", p.dist).put("tri", p.tripod);
                 if (p.hasHdg()) o.put("hdg", p.hdg);
                 a.put(o);
             }
@@ -78,7 +78,7 @@ public final class MissionPoints {
         try {
             JSONArray a = new JSONArray();
             for (P p : list) {
-                JSONObject o = new JSONObject().put("id", p.id).put("type", TYPE[p.type]).put("lat", p.lat).put("lon", p.lon).put("alt", p.alt);
+                JSONObject o = new JSONObject().put("id", p.id).put("type", TYPE[p.type]).put("lat", p.lat).put("lon", p.lon).put("alt", p.alt).put("tripod", p.tripod);
                 if (p.hasHdg()) o.put("hdg", p.hdg);
                 a.put(o);
             }

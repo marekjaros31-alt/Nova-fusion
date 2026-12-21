@@ -267,6 +267,12 @@ public class ApiRouter implements HttpServer.Handler {
                 res.sendJson(o.toString());
                 return;
             }
+            if (p.equals("/api/slam/geo")) {    // GET = georeference SLAM↔lat/lon; POST tělo JSON {x0,y0,lat,lon,rot,...} | clear=1
+                if (post && req.qb("clear")) rprefs().edit().remove("slamGeo").commit();
+                else if (post) { JSONObject b = new JSONObject(req.readBodyString(64 * 1024)); b.put("at", System.currentTimeMillis()); rprefs().edit().putString("slamGeo", b.toString()).commit(); }
+                res.sendJson(new JSONObject().put("geo", slamGeo() == null ? JSONObject.NULL : slamGeo()).toString());
+                return;
+            }
             if (p.equals("/api/slam/prior")) {  // telo JSON: {map: NavMap.encode(), mode: loc|map, pose: [x,y,kurz,presnost], home: [x,y], name} | clear=1
                 if (req.qb("clear")) { svc.nav.stop("připravená mapa odebrána"); svc.slam.clearPrior(); res.sendJson(slamJson().toString()); return; }
                 JSONObject b = new JSONObject(req.readBodyString(6 * 1024 * 1024));
@@ -581,9 +587,13 @@ public class ApiRouter implements HttpServer.Handler {
         } catch (Throwable t) { return new byte[0]; }
     }
 
+    /** Georeference SLAM mapy (z operátorské aplikace, SLAM sync v bodu): null = není. */
+    private JSONObject slamGeo() { try { String g = rprefs().getString("slamGeo", null); return g == null ? null : new JSONObject(g); } catch (Exception e) { return null; } }
+
     private JSONObject slamJson() {
         JSONObject o = svc.slam.json();
         try { o.put("nav", svc.nav.json()); } catch (Exception ignored) { }
+        try { JSONObject g = slamGeo(); if (g != null) o.put("geo", g); } catch (Exception ignored) { }
         return o;
     }
 

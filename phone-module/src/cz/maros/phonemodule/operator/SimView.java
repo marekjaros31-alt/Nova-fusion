@@ -2955,6 +2955,7 @@ public class SimView extends View implements TileCache.Listener {
     public int laserSide = -1;                     // obdélník vlevo (-1), na ose (0), vpravo (+1) od olovnice
     public boolean wallLine = true;                // nivelační čára na stěnách
     public int placeType = 1;                      // typ bodu (MissionPoints.TYPE), výchozí RTK base
+    public double tripodH = 0;                     // výška stativu RTK base [m] (0 = na zemi)
     public int placeVehicle = 0;
     public static final String[] VEH_NAME = { "Robot", "RC auto", "RC letadlo", "RC vrtulník", "Dron" };
 
@@ -2982,6 +2983,7 @@ public class SimView extends View implements TileCache.Listener {
         laserGeom();
         MissionPoints mp = points();
         MissionPoints.P p = mp.add(placeType, lat(lg[7]), lon(lg[6]), floorAt(lg[6], lg[7]), 0, placeVehicle);
+        if (placeType == 1) { p.tripod = tripodH; mp.save(); }
         mp.setHeading(p, lg[8], slots());
         postInvalidate();
         return String.format(java.util.Locale.US, "P%d %s uložen · směr %.0f°", p.id, MissionPoints.TYPE[p.type], lg[8]);
@@ -3007,6 +3009,7 @@ public class SimView extends View implements TileCache.Listener {
     private void drawPlacement(Canvas c) {
         for (MissionPoints.P p : points().all()) drawPoint(c, p);
         drawBaseLink(c);
+        drawAlign(c);
         if (!placeActive) return;
         laserGeom();
         double hr = lg[8] * D2R, fe = Math.sin(hr), fn = Math.cos(hr), re = Math.cos(hr), rn = -Math.sin(hr);
@@ -3031,12 +3034,12 @@ public class SimView extends View implements TileCache.Listener {
         plPaint.setPathEffect(null);
         drawBox(c, lg[0], lg[1], lg[2] - 0.05, 0.14, 0.09, 0.10, lg[8] * D2R, 0xFFFFD54F, 0xFF263238);       // laser v ruce
         double cu = floorAt(ce, cn);
-        if (placeType == 1) drawBaseStation(c, ce, cn, cu, 0, hr, rtkLedColor());                             // náhled komponenty ve středu
+        if (placeType == 1) drawBaseStation(c, ce, cn, cu, tripodH, hr, rtkLedColor());                             // náhled komponenty ve středu
         else if (placeType == 3) drawVehicle(c, ce, cn, cu, hr, 0);
         else if (placeType == 4) drawVehicle(c, ce, cn, cu, hr, placeVehicle);
         java.util.Locale L = java.util.Locale.US;
         String[] ln = {
-            String.format(L, "Laser %.2f × %.2f m · výška %.2f m · %s", rectW, rectL, laserH, laserSide < 0 ? "vlevo" : laserSide > 0 ? "vpravo" : "na ose"),
+            String.format(L, "Laser %.2f × %.2f m · výška %.2f m · %s%s", rectW, rectL, laserH, laserSide < 0 ? "vlevo" : laserSide > 0 ? "vpravo" : "na ose", placeType == 1 ? String.format(L, " · stativ %.2f m", tripodH) : ""),
             String.format(L, "%s ve středu: %.7f, %.7f · směr %.0f°", MissionPoints.TYPE[placeType], lat(cn), lon(ce), lg[8]) };
         float tsz = 13 * d, lh = tsz * 1.3f, bx = 10 * d, by = H - 14 * d - lh;
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xAA000000);
@@ -3076,9 +3079,131 @@ public class SimView extends View implements TileCache.Listener {
             c.drawText("P" + p.id + (p.type > 0 ? " " + MissionPoints.TYPE[p.type] : "") + (p.hasHdg() ? " " + Math.round(p.hdg) + "°" : ""), b[0] + 8 * d, b[1] + 4 * d, plPaint);
         }
         double hd = p.hasHdg() ? p.hdg * D2R : 0;
-        if (p.type == 1) drawBaseStation(c, ee, nn, g, 0, hd, rtkLedColor());
+        if (p.type == 1) drawBaseStation(c, ee, nn, g, p.tripod, hd, rtkLedColor());
         else if (p.type == 3) drawVehicle(c, ee, nn, g, hd, 0);
         else if (p.type == 4) drawVehicle(c, ee, nn, g, hd, p.vehicle);
+    }
+
+
+    // ============================================================ Level 1 krok 3: SLAM sync v bodu synchronizace / startu
+    // Robot stojí ve skutečnosti na bodu (poloha + směr z laseru). Živý sken lidaru a poloha ze SLAM modulu se vykreslí
+    // v simulaci; operátor posunem/otočením srovná sken se stěnami modelu. Potvrzení = georeference SLAM ↔ lat/lon.
+    public boolean alignActive;
+    public MissionPoints.P alignPt;
+    public double alignRot = 0, alignDE = 0, alignDN = 0;      // ruční korekce [°], [m]
+    private boolean geoHave; private double geoX0, geoY0, geoTh0;   // poloha SLAM v okamžiku kotvení
+    private double slamX, slamY, slamTh; private boolean slamHave; private long slamAt;
+    private static final int SCN = 4000;
+    private final float[] scX = new float[SCN], scY = new float[SCN]; private int scN, scHead;
+
+    public synchronized void alignStart(MissionPoints.P p) { alignPt = p; alignActive = true; alignRot = alignDE = alignDN = 0; geoHave = false; scN = scHead = 0; slamHave = false; postInvalidate(); }
+    public synchronized void alignReanchor() { geoHave = false; scN = scHead = 0; postInvalidate(); }
+    public synchronized void alignStop() { alignActive = false; alignPt = null; postInvalidate(); }
+    /** Data z /api/slam modulu: poloha {x, y, th°} a sken (body v rámci SLAM mapy). */
+    public synchronized void feedSlam(double x, double y, double th, float[] pts, int np) {
+        if (lidarShow && !alignActive) {                         // jen náhled lidaru při polohování laserem: poslední sken
+            slamX = x; slamY = y; slamTh = th; slamHave = true; slamAt = SystemClock.uptimeMillis();
+            if (lastScan.length < np) lastScan = new float[np];
+            System.arraycopy(pts, 0, lastScan, 0, np); lastScanN = np; postInvalidate(); return;
+        }
+        if (!alignActive) return;
+        if (!geoHave) { geoX0 = x; geoY0 = y; geoTh0 = th; geoHave = true; }
+        slamX = x; slamY = y; slamTh = th; slamHave = true; slamAt = SystemClock.uptimeMillis();
+        for (int i = 0; i + 1 < np; i += 2) { scX[scHead] = pts[i]; scY[scHead] = pts[i + 1]; scHead = (scHead + 1) % SCN; if (scN < SCN) scN++; }
+        postInvalidate();
+    }
+    private double alignHdg() { return alignPt != null && alignPt.hasHdg() ? alignPt.hdg : 0; }
+    /** Otočení SLAM → svět [°]: směr bodu − kurz SLAM při kotvení + ruční korekce. */
+    public double alignRotDeg() { return alignHdg() - geoTh0 + alignRot; }
+    /** Bod SLAM (x, y) → svět {e, n}. */
+    private void slam2w(double x, double y, double[] o) {
+        double[] a = en(alignPt.lat, alignPt.lon); double r = alignRotDeg() * D2R, vx = x - geoX0, vy = y - geoY0;
+        o[0] = a[0] + vx * Math.cos(r) + vy * Math.sin(r) + alignDE; o[1] = a[1] - vx * Math.sin(r) + vy * Math.cos(r) + alignDN;
+    }
+    /** Posun vpřed/vlevo ve směru bodu [m]. */
+    public void alignNudge(double fwd, double right) {
+        double h = alignHdg() * D2R; alignDE += fwd * Math.sin(h) + right * Math.cos(h); alignDN += fwd * Math.cos(h) - right * Math.sin(h); postInvalidate();
+    }
+    /** Georeference pro modul: SLAM (x0, y0) ↔ (lat, lon), světový azimut = SLAM kurz + rot. */
+    public synchronized String geoJson() {
+        if (!geoHave || alignPt == null) return null;
+        double[] a = en(alignPt.lat, alignPt.lon);
+        try {
+            return new org.json.JSONObject().put("x0", geoX0).put("y0", geoY0).put("lat", lat(a[1] + alignDN)).put("lon", lon(a[0] + alignDE))
+                .put("rot", ((alignRotDeg() % 360) + 360) % 360).put("point", alignPt.id).put("type", MissionPoints.TYPE[alignPt.type])
+                .put("corr", new org.json.JSONObject().put("de", alignDE).put("dn", alignDN).put("rot", alignRot)).put("t", System.currentTimeMillis()).toString();
+        } catch (Exception e) { return null; }
+    }
+
+    // ---- náhled živého lidaru při polohování laserem
+    public boolean lidarShow;
+    private float[] lastScan = new float[0]; private int lastScanN;
+    private double[] geoSaved;                                   // {x0, y0, lat, lon, rot} z potvrzeného SLAM sync
+    public void loadGeo() {
+        geoSaved = null;
+        try { String g = getContext().getSharedPreferences("maros", 0).getString("slamGeo", null);
+            if (g != null) { org.json.JSONObject o = new org.json.JSONObject(g);
+                geoSaved = new double[] { o.getDouble("x0"), o.getDouble("y0"), o.getDouble("lat"), o.getDouble("lon"), o.getDouble("rot") }; } } catch (Exception ignored) { }
+    }
+    /** SLAM → svět pro náhled: přes georeferenci, jinak přes GPS polohu + kurz robota. false = nejde. */
+    private boolean lidar2w(double x, double y, double[] o) {
+        double ae, an, r, x0, y0;
+        if (geoSaved != null) { double[] a = en(geoSaved[2], geoSaved[3]); ae = a[0]; an = a[1]; r = geoSaved[4] * D2R; x0 = geoSaved[0]; y0 = geoSaved[1]; }
+        else if (modValid) { double[] a = en(modLat, modLon); ae = a[0]; an = a[1]; r = (modYaw - slamTh) * D2R; x0 = slamX; y0 = slamY; }
+        else return false;
+        double vx = x - x0, vy = y - y0;
+        o[0] = ae + vx * Math.cos(r) + vy * Math.sin(r); o[1] = an - vx * Math.sin(r) + vy * Math.cos(r); return true;
+    }
+    private synchronized void drawLidar(Canvas c) {
+        if (!lidarShow || alignActive) return;
+        String head;
+        if (!slamHave) head = "Lidar: čekám na sken z modulu…";
+        else {
+            double[] w = new double[2]; float[] o = new float[3]; boolean ok = true;
+            plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFF40C4FF);
+            float ps = Math.max(1.5f, 1.6f * d);
+            for (int i = 0; i + 1 < lastScanN; i += 2) {
+                if (!lidar2w(lastScan[i], lastScan[i + 1], w)) { ok = false; break; }
+                if (proj(w[0], w[1], floorAt(w[0], w[1]) + 0.25, o) && o[2] < 120) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
+            }
+            if (ok && lidar2w(slamX, slamY, w)) drawVehicle(c, w[0], w[1], floorAt(w[0], w[1]), (geoSaved != null ? slamTh + geoSaved[4] : modYaw) * D2R, 0);
+            head = !ok ? "Lidar: robot nemá GPS fix a SLAM není srovnán (SLAM sync)"
+                : "Lidar " + (lastScanN / 2) + " bodů · " + (geoSaved != null ? "podle SLAM sync" : "podle GPS + kurzu robota") + (SystemClock.uptimeMillis() - slamAt > 3000 ? " · modul neodpovídá" : "");
+        }
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setTextSize(13 * d);
+        float tw = plPaint.measureText(head);
+        plPaint.setColor(0xAA000000); c.drawRect(4 * d, 58 * d, tw + 16 * d, 80 * d, plPaint);
+        plPaint.setColor(0xFF80D8FF); c.drawText(head, 10 * d, 74 * d, plPaint);
+        postInvalidateDelayed(150);
+    }
+
+    private synchronized void drawAlign(Canvas c) {
+        drawLidar(c);
+        if (!alignActive || alignPt == null) return;
+        java.util.Locale L = java.util.Locale.US;
+        String head;
+        if (geoHave) {
+            double[] w = new double[2]; float[] o = new float[3];
+            double lidarH = 0.25;
+            plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFF4081);
+            float ps = Math.max(1.5f, 1.6f * d);
+            for (int i = 0; i < scN; i++) {
+                slam2w(scX[i], scY[i], w);
+                if (proj(w[0], w[1], floorAt(w[0], w[1]) + lidarH, o) && o[2] < 120) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
+            }
+            if (slamHave) {                                        // robot podle SLAM
+                slam2w(slamX, slamY, w);
+                double hd = (slamTh + alignRotDeg() - 0) * D2R;
+                drawVehicle(c, w[0], w[1], floorAt(w[0], w[1]), hd, alignPt.type == 4 ? alignPt.vehicle : 0);
+            }
+            head = String.format(L, "SLAM sync P%d · posun %+.2f / %+.2f m · otočení %+.1f° · bodů skenu %d%s", alignPt.id, alignDE, alignDN, alignRot, scN,
+                SystemClock.uptimeMillis() - slamAt > 3000 ? " · SLAM neodpovídá" : "");
+        } else head = "SLAM sync P" + alignPt.id + " · čekám na SLAM z modulu (robot musí stát na bodu)…";
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setTextSize(13 * d);
+        float tw = plPaint.measureText(head);
+        plPaint.setColor(0xAA000000); c.drawRect(4 * d, 58 * d, tw + 16 * d, 80 * d, plPaint);
+        plPaint.setColor(0xFFFF80AB); c.drawText(head, 10 * d, 74 * d, plPaint);
+        postInvalidateDelayed(100);
     }
 
     /** Level 1 krok 2: reálná poloha RTK base (z robota) jako plovoucí bod + šipka od pevného slotu base + odchylka [m]. */
