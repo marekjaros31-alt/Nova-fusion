@@ -730,6 +730,7 @@ public class SimView extends View implements TileCache.Listener {
     private void wait(String s) { if (now() - msgUntil > -2500) msg(s); }
 
     private void camera(double dt) {
+        if (placeActive) { cx = instE; cy = instN; cz = instU(); if (instLevel) cpitch = 0; croll = 0; return; }   // pohled dalekohledem přístroje
         if (mode == OPCAM) {
             if (opValid) geoCam(opLat, opLon, 1.5, opYaw, opPitch, opRoll, dt); else wait("Čekám na GPS a orientaci telefonu");
             return;
@@ -812,7 +813,7 @@ public class SimView extends View implements TileCache.Listener {
     private void setupCam() {
         sY = Math.sin(cyaw * D2R); cY = Math.cos(cyaw * D2R); sP = Math.sin(cpitch * D2R); cP = Math.cos(cpitch * D2R);
         sR = Math.sin(croll * D2R); cR = Math.cos(croll * D2R);
-        F = (H / 2.0) / Math.tan((mode == OPCAM || mode == MODCAM ? 24 : 30) * D2R);      // telefonni kamery maji uzsi zaber
+        F = (H / 2.0) / Math.tan((mode == OPCAM || mode == MODCAM ? 24 : 30) * D2R / (placeActive ? instZoom : 1));      // telefonni kamery maji uzsi zaber
     }
 
     private final float[] pt = new float[3];
@@ -933,6 +934,17 @@ public class SimView extends View implements TileCache.Listener {
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         int a = ev.getAction() & MotionEvent.ACTION_MASK;
+        if (placeActive) {                                           // míření přístrojem
+            if (a == MotionEvent.ACTION_DOWN || ev.getPointerCount() > 1) { tx0 = ev.getX(); ty0 = ev.getY(); return true; }
+            if (a == MotionEvent.ACTION_MOVE) {
+                float dx = ev.getX() - tx0, dy = ev.getY() - ty0; tx0 = ev.getX(); ty0 = ev.getY();
+                double k = 0.12 / instZoom;
+                cyaw = (cyaw - dx * k + 360) % 360;
+                if (!instLevel) cpitch = clamp(cpitch + dy * k, -89, 89);
+                postInvalidate();
+            }
+            return true;
+        }
         if (camMode(mode)) return true;                              // kamerove rezimy rizeni dat (letadlo, telefon, modul)
         if (ev.getPointerCount() >= 2) {
             double dd = Math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1));
@@ -2944,93 +2956,169 @@ public class SimView extends View implements TileCache.Listener {
         return dist;
     }
 
-    // ============================================================ Level 1: umístění klíčových bodů mise (sloty)
-    public boolean placeActive = false;            // režim umísťování zapnutý
-    public int placeType = 0;                      // MissionSlots.BASE..START
-    public double placeHeadingDeg = 0;             // směr [° od severu]
-    public boolean placeVertical = false;          // false = Na zem (po terénu), true = Nivelace (vodorovný paprsek ve výšce)
-    public double rectW = 1.0, rectH = 1.0;        // rozměry zaměřovacího obdélníku [m] (nezávisle, např. 1.6 × 1.6)
-    public double groundH = 0;                     // výška obdélníku na zemi (vodorovné protínání) [m]
-    public double beamH = 1.0;                     // výška nivelačního (vodorovného) paprsku [m]
-    public double baseH = 0;                       // výška stativu RTK základny [m] (samostatně)
-    public int placeVehicle = 0;                   // vozidlo pro start mise: 0 robot, 1 RC auto, 2 letadlo, 3 vrtulník, 4 dron
+    // ============================================================ Level 1: laserový zaměřovací přístroj (totální stanice)
+    // Přístroj stojí na stativu (u figury / na zaměřeném bodě). Díváš se jeho dalekohledem: střed = laserový paprsek,
+    // který dopadne na první plochu (terén, budova, model domu). MĚŘIT uloží bod; druhé měření zadá směr bodu.
+    public boolean placeActive = false;            // přístroj zapnutý
+    public double instE, instN;                    // stanoviště přístroje [m od startu]
+    public double instH = 1.50;                    // výška přístroje nad terénem (stativ) [m]
+    public boolean instLevel = false;              // nivelace: paprsek vždy vodorovně
+    public int instZoom = 1;                       // zvětšení dalekohledu 1/2/4/8×
+    public int placeType = 0;                      // typ dalšího bodu (MissionPoints.TYPE)
+    public int placeVehicle = 0;                   // vozidlo pro start mise
+    public MissionPoints.P awaitDir;               // bod čekající na zaměření směru
     public static final String[] VEH_NAME = { "Robot", "RC auto", "RC letadlo", "RC vrtulník", "Dron" };
 
-    /** Při startu umísťování snížit volnou kameru k zemi (jinak startuje 60 m nad terénem a reticle je daleko/neviditelný). */
-    public void placementCamera() {
-        mode = FREE; cz = ground(cx, cy) + 1.7; cpitch = -32; postInvalidate();
-    }
     private MissionSlots slotStore;
+    private MissionPoints pointStore;
     private final Paint plPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
     public MissionSlots slots() { if (slotStore == null) slotStore = new MissionSlots(getContext()); return slotStore; }
+    public MissionPoints points() { if (pointStore == null) pointStore = new MissionPoints(getContext()); return pointStore; }
 
-    /** Bod na terénu pod středem pohledu kamery {e, n, u(terén)}. */
-    private double[] aimGround() {
-        double fe = sY * cP, fn = cY * cP, fu = sP;      // směr pohledu (jednotkový)
-        double t = 30;
-        if (fu < -0.02) {
-            for (int k = 0; k < 25; k++) {
-                double e = cx + fe * t, n = cy + fn * t, u = cz + fu * t, g = ground(e, n), dd = (g - u) / fu;
-                t += dd; if (t < 1) t = 1; if (t > 800) { t = 800; break; } if (Math.abs(dd) < 0.05) break;
+    /** Postavit přístroj vedle figury/vozidla (0,8 m vpravo), pohled stejným směrem. */
+    public void instrumentAtFigure() {
+        double re, rn, hd;
+        if (mode == FREE) { re = cx; rn = cy; hd = cyaw; }
+        else { hd = yaw; re = e + 0.8 * Math.cos(hd * D2R); rn = n - 0.8 * Math.sin(hd * D2R); }
+        instE = re; instN = rn; cyaw = hd; cpitch = instLevel ? 0 : -8; postInvalidate();
+    }
+    /** Postavit přístroj nad zaměřený bod (jako při vytyčování z bodu). */
+    public void instrumentAtPoint(MissionPoints.P p) {
+        if (p == null) return; double[] w = en(p.lat, p.lon); instE = w[0]; instN = w[1]; postInvalidate();
+    }
+    public void cpitchZero() { cpitch = 0; postInvalidate(); }
+    public double instU() { return ground(instE, instN) + instH; }
+
+    // ---- výsledek laseru (počítá se 1× za snímek)
+    private final double[] lz = new double[4];      // e, n, u zásahu, vzdálenost
+    private int lzKind = -1;                          // -1 nic, 0 terén, 1 objekt/budova
+    private long lzAt = -1;
+
+    /** Laser ze stanoviště ve směru dalekohledu: první zásah terénu nebo budovy/modelu (do 600 m). */
+    private void laser() {
+        if (lzAt == lastT) return; lzAt = lastT;
+        double oe = instE, on = instN, ou = instU();
+        double de = sY * cP, dn = cY * cP, du = sP;
+        double t = 0.2, prev = 0; lzKind = -1;
+        while (t < 600) {
+            double pe = oe + de * t, pn = on + dn * t, pu = ou + du * t;
+            boolean terr = pu <= ground(pe, pn);
+            boolean obj = !terr && t < 200 && hitsBuilding(pe, pn, pu - 0.03, pu + 0.03, 0.02);
+            if (terr || obj) {
+                double a = prev, b = t;                    // zpřesnit hranu půlením
+                for (int k = 0; k < 14; k++) {
+                    double m = (a + b) / 2, me = oe + de * m, mn = on + dn * m, mu = ou + du * m;
+                    boolean h = terr ? mu <= ground(me, mn) : hitsBuilding(me, mn, mu - 0.03, mu + 0.03, 0.02);
+                    if (h) b = m; else a = m;
+                }
+                lz[0] = oe + de * b; lz[1] = on + dn * b; lz[2] = terr ? ground(lz[0], lz[1]) : ou + du * b; lz[3] = b;
+                lzKind = terr ? 0 : 1; return;
             }
+            prev = t; t += Math.max(0.05, Math.min(1.5, t * 0.008));
         }
-        double ae = cx + fe * t, an = cy + fn * t;
-        return new double[] { ae, an, ground(ae, an) };
     }
 
-    /** Uloží aktuálně zaměřený bod do slotu placeType (poloha z aim, směr/výška/orientace z nastavení). */
-    public boolean commitSlot() {
-        double[] a = aimGround();
-        double h = placeType == MissionSlots.BASE ? baseH : (placeVertical ? beamH : groundH);
-        slots().set(placeType, lat(a[1]), lon(a[0]), placeHeadingDeg, h, placeVertical, placeVehicle);   // lat()/lon(): shodné se zbytkem simu
-        postInvalidate(); return true;
+    /** MĚŘIT: nový bod v místě zásahu, nebo (čeká-li bod na směr) směr k zásahu. Vrací popis pro hlášku. */
+    public String measure() {
+        laser();
+        if (lzKind < 0) return "Laser nic nezasáhl (mimo dosah 600 m)";
+        MissionPoints mp = points();
+        if (awaitDir != null) {
+            double[] w = en(awaitDir.lat, awaitDir.lon);
+            double hd = Math.atan2(lz[0] - w[0], lz[1] - w[1]) / D2R;
+            mp.setHeading(awaitDir, hd, slots());
+            String s = "P" + awaitDir.id + " směr " + Math.round((hd + 360) % 360) + "°";
+            awaitDir = null; postInvalidate(); return s;
+        }
+        MissionPoints.P p = mp.add(placeType, lat(lz[1]), lon(lz[0]), lz[2], lz[3], placeVehicle);
+        mp.mirror(p, slots());
+        awaitDir = p; postInvalidate();
+        return String.format(java.util.Locale.US, "P%d %s · %.2f m · teď zaměř směr (nebo Bez směru)", p.id, MissionPoints.TYPE[p.type], lz[3]);
     }
 
     private void drawPlacement(Canvas c) {
-        MissionSlots ms = slots();
-        for (int i = 0; i < MissionSlots.N; i++) { MissionSlots.Slot s = ms.get(i); if (s.valid) drawSlotMarker(c, i, s); }
+        MissionPoints mp = points();
+        for (MissionPoints.P p : mp.all()) drawPoint(c, p);
         drawBaseLink(c);
         if (!placeActive) return;
-        double[] a = aimGround(); double ae = a[0], an = a[1], ag = a[2];
-        double hd = placeHeadingDeg * D2R, ahE = Math.sin(hd), ahN = Math.cos(hd), prE = Math.cos(hd), prN = -Math.sin(hd);
-        double hw = rectW / 2, hh = rectH / 2;
-        // rohy v (podélná, příčná)
-        double c0e = ae + ahE * hw + prE * hh, c0n = an + ahN * hw + prN * hh;
-        double c1e = ae + ahE * hw - prE * hh, c1n = an + ahN * hw - prN * hh;
-        double c2e = ae - ahE * hw - prE * hh, c2n = an - ahN * hw - prN * hh;
-        double c3e = ae - ahE * hw + prE * hh, c3n = an - ahN * hw + prN * hh;
-        int col = MissionSlots.COLOR[placeType];
-        plPaint.setColor(col); plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d);
-        if (!placeVertical) {
-            // NA ZEM: obdélník + kříž obtažené po terénu (kopírují podlahu/terén/mapu), ve výšce groundH nad terénem
-            drapeSeg(c, c0e, c0n, c1e, c1n, groundH); drapeSeg(c, c1e, c1n, c2e, c2n, groundH);
-            drapeSeg(c, c2e, c2n, c3e, c3n, groundH); drapeSeg(c, c3e, c3n, c0e, c0n, groundH);
-            drapeSeg(c, ae - ahE * hw, an - ahN * hw, ae + ahE * hw, an + ahN * hw, groundH);   // kříž podélně
-            drapeSeg(c, ae - prE * hh, an - prN * hh, ae + prE * hh, an + prN * hh, groundH);   // kříž příčně
-        } else {
-            // NIVELACE: vždy VODOROVNÝ obdélník + kříž v konstantní výšce beamH (nivelační rovina, nekopíruje terén)
-            double u = ag + beamH;
-            line3(c, c0e, c0n, u, c1e, c1n, u); line3(c, c1e, c1n, u, c2e, c2n, u);
-            line3(c, c2e, c2n, u, c3e, c3n, u); line3(c, c3e, c3n, u, c0e, c0n, u);
-            line3(c, ae - ahE * hw, an - ahN * hw, u, ae + ahE * hw, an + ahN * hw, u);         // kříž podélně
-            line3(c, ae - prE * hh, an - prN * hh, u, ae + prE * hh, an + prN * hh, u);         // kříž příčně
-            line3(c, ae, an, ag, ae, an, u);                                                    // svislice z terénu k rovině (patka)
+        laser();
+        float cxs = W / 2f, cys = H / 2f;
+        // čára od čekajícího bodu k zásahu = náhled směru
+        if (awaitDir != null && lzKind >= 0) {
+            double[] w = en(awaitDir.lat, awaitDir.lon);
+            plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(0xFFFFEB3B);
+            drapeSeg(c, w[0], w[1], lz[0], lz[1], 0.05);
         }
-        // vždy viditelný střed na obrazovce + bod na zemi
+        // laserová tečka v místě zásahu (ve světě) + kroužek 0,3 m na ploše
         float[] o = new float[3];
-        if (proj(ae, an, ag + (placeVertical ? beamH : groundH), o)) { plPaint.setColor(0xFFFFFFFF); plPaint.setStrokeWidth(2 * d);
-            c.drawLine(o[0] - 8 * d, o[1], o[0] + 8 * d, o[1], plPaint); c.drawLine(o[0], o[1] - 8 * d, o[0], o[1] + 8 * d, plPaint); }
-        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(col); plPaint.setTextSize(14 * d);
-        double shownH = placeType == MissionSlots.BASE ? baseH : (placeVertical ? beamH : groundH);
-        c.drawText(MissionSlots.NAME[placeType] + " · " + (placeVertical ? "nivelace" : "na zem")
-                + " · " + String.format(java.util.Locale.US, "%.2f×%.2f m", rectW, rectH)
-                + " · v " + String.format(java.util.Locale.US, "%.2f m", shownH) + " · " + (int) placeHeadingDeg + "°"
-                + (placeType == MissionSlots.START ? " · " + VEH_NAME[placeVehicle] : ""), 12 * d, H - 16 * d, plPaint);
-        // náhled modelu umísťované komponenty v zaměřeném bodě
-        if (placeType == MissionSlots.BASE) drawBaseStation(c, ae, an, ag, baseH, placeHeadingDeg, rtkLedColor());
-        else if (placeType == MissionSlots.SYNC) drawVehicle(c, ae, an, ag, placeHeadingDeg, 0);              // kalibrace = robot
-        else if (placeType == MissionSlots.START) drawVehicle(c, ae, an, ag, placeHeadingDeg, placeVehicle);
+        if (lzKind >= 0 && proj(lz[0], lz[1], lz[2] + 0.01, o)) {
+            plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0x66FF1744); c.drawCircle(o[0], o[1], 9 * d, plPaint);
+            plPaint.setColor(0xFFFF1744); c.drawCircle(o[0], o[1], 3.5f * d, plPaint);
+            if (lzKind == 0) { plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(1.5f * d);
+                for (int k = 0; k < 24; k++) { double a1 = k * Math.PI / 12, a2 = (k + 1) * Math.PI / 12;
+                    drapeSeg(c, lz[0] + 0.3 * Math.sin(a1), lz[1] + 0.3 * Math.cos(a1), lz[0] + 0.3 * Math.sin(a2), lz[1] + 0.3 * Math.cos(a2), 0.02); } }
+        }
+        // dalekohled: kříž s ryskami – pevná velikost na obrazovce
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0xFF000000); plPaint.setStrokeWidth(3.5f * d);
+        drawScopeCross(c, cxs, cys);
+        plPaint.setColor(0xFFFF1744); plPaint.setStrokeWidth(1.5f * d);
+        drawScopeCross(c, cxs, cys);
+        float rr = Math.min(W, H) * 0.42f;                   // okraj zorného pole
+        plPaint.setColor(0x55000000); plPaint.setStrokeWidth(2 * d); c.drawCircle(cxs, cys, rr, plPaint);
+        // odečet přístroje
+        double az = (cyaw % 360 + 360) % 360, el = cpitch;
+        java.util.Locale L = java.util.Locale.US;
+        String[] ln;
+        if (lzKind >= 0) {
+            double hz = lz[3] * Math.cos(el * D2R), dh = lz[2] - instU();
+            ln = new String[] {
+                (lzKind == 0 ? "Cíl: terén" : "Cíl: objekt / stěna") + (instLevel ? "  · NIVELACE" : "") + "  · " + instZoom + "×",
+                String.format(L, "Šikmá %.2f m   Vodor. %.2f m   ΔH %+.2f m", lz[3], hz, dh),
+                String.format(L, "Az %.1f°   Sklon %+.1f°   Přístroj v %.2f m", az, el, instH),
+                String.format(L, "%.7f, %.7f", lat(lz[1]), lon(lz[0])),
+                awaitDir != null ? "Zaměř SMĚR pro P" + awaitDir.id + " → MĚŘIT" : "Další bod: " + MissionPoints.TYPE[placeType] + (placeType == 4 ? " · " + VEH_NAME[placeVehicle] : "") };
+        } else ln = new String[] { "Cíl: — (bez zásahu)", String.format(L, "Az %.1f°   Sklon %+.1f°   %d×", az, el, instZoom) };
+        float tsz = 13 * d, lh = tsz * 1.3f, bx = 10 * d, by = H - 14 * d - lh * ln.length;
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xAA000000);
+        c.drawRect(bx - 6 * d, by - lh + 2 * d, bx + 360 * d, by + lh * (ln.length - 1) + 8 * d, plPaint);
+        plPaint.setTextSize(tsz);
+        for (int i = 0; i < ln.length; i++) { plPaint.setColor(i == ln.length - 1 && awaitDir != null ? 0xFFFFEB3B : 0xFFFFFFFF); c.drawText(ln[i], bx, by + i * lh, plPaint); }
+        postInvalidateDelayed(40);
+    }
+
+    private void drawScopeCross(Canvas c, float x, float y) {
+        float g = 10 * d, L = Math.min(W, H) * 0.40f, t = 6 * d;
+        c.drawLine(x - L, y, x - g, y, plPaint); c.drawLine(x + g, y, x + L, y, plPaint);
+        c.drawLine(x, y - L, x, y - g, plPaint); c.drawLine(x, y + g, x, y + L, plPaint);
+        for (int k = 1; k <= 4; k++) { float s = k * L / 5f;       // rysky
+            c.drawLine(x - s, y - t, x - s, y + t, plPaint); c.drawLine(x + s, y - t, x + s, y + t, plPaint);
+            c.drawLine(x - t, y + s, x + t, y + s, plPaint); c.drawLine(x - t, y - s, x + t, y - s, plPaint); }
+    }
+
+    /** Uložený bod: kolík s číslem, šipka směru na zemi, u typů model komponenty. */
+    private void drawPoint(Canvas c, MissionPoints.P p) {
+        double[] w = en(p.lat, p.lon); double ee = w[0], nn = w[1], g = ground(ee, nn);
+        int col = MissionPoints.COLOR[p.type];
+        float[] a = new float[3], b = new float[3];
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2 * d); plPaint.setColor(col);
+        for (int k = 0; k < 16; k++) { double a1 = k * Math.PI / 8, a2 = (k + 1) * Math.PI / 8;      // kroužek 0,25 m
+            drapeSeg(c, ee + 0.25 * Math.sin(a1), nn + 0.25 * Math.cos(a1), ee + 0.25 * Math.sin(a2), nn + 0.25 * Math.cos(a2), 0.02); }
+        if (p.hasHdg()) {                                                                         // šipka směru 1 m
+            double hd = p.hdg * D2R, te = ee + Math.sin(hd), tn = nn + Math.cos(hd);
+            plPaint.setStrokeWidth(3 * d); drapeSeg(c, ee, nn, te, tn, 0.03);
+            drapeSeg(c, te, tn, te - 0.25 * Math.sin(hd - 0.5), tn - 0.25 * Math.cos(hd - 0.5), 0.03);
+            drapeSeg(c, te, tn, te - 0.25 * Math.sin(hd + 0.5), tn - 0.25 * Math.cos(hd + 0.5), 0.03);
+        }
+        if (proj(ee, nn, g, a) && proj(ee, nn, g + 1.2, b)) {                                    // kolík + štítek
+            plPaint.setStrokeWidth(2 * d); c.drawLine(a[0], a[1], b[0], b[1], plPaint);
+            plPaint.setStyle(Paint.Style.FILL); c.drawCircle(b[0], b[1], 5 * d, plPaint);
+            plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d);
+            c.drawText("P" + p.id + (p.type > 0 ? " " + MissionPoints.TYPE[p.type] : "") + (p.hasHdg() ? " " + Math.round(p.hdg) + "°" : ""), b[0] + 8 * d, b[1] + 4 * d, plPaint);
+        }
+        double hd = p.hasHdg() ? p.hdg * D2R : 0;
+        if (p.type == 1) drawBaseStation(c, ee, nn, g, 0, hd, rtkLedColor());
+        else if (p.type == 3) drawVehicle(c, ee, nn, g, hd, 0);
+        else if (p.type == 4) drawVehicle(c, ee, nn, g, hd, p.vehicle);
     }
 
     /** Level 1 krok 2: reálná poloha RTK base (z robota) jako plovoucí bod + šipka od pevného slotu base + odchylka [m]. */
@@ -3157,18 +3245,4 @@ public class SimView extends View implements TileCache.Listener {
         int st = (int) b[4]; return st >= 2 ? 0xFF00E676 : st >= 0 ? 0xFFFFB300 : 0xFFFF5252;
     }
 
-    private void drawSlotMarker(Canvas c, int type, MissionSlots.Slot s) {
-        double[] w = en(s.lat, s.lon); double ee = w[0], nn = w[1], g = ground(ee, nn);
-        float[] o = new float[3];
-        if (!proj(ee, nn, g + s.heightM, o)) return;
-        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(MissionSlots.COLOR[type]); c.drawCircle(o[0], o[1], 6 * d, plPaint);
-        plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0xFF000000); plPaint.setStrokeWidth(1.5f * d); c.drawCircle(o[0], o[1], 6 * d, plPaint);
-        float[] o2 = new float[3]; double hd = s.headingDeg * D2R;
-        if (proj(ee + Math.sin(hd) * 0.9, nn + Math.cos(hd) * 0.9, g + s.heightM, o2)) { plPaint.setColor(MissionSlots.COLOR[type]); plPaint.setStrokeWidth(2.5f * d); c.drawLine(o[0], o[1], o2[0], o2[1], plPaint); }
-        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d); c.drawText(MissionSlots.NAME[type], o[0] + 9 * d, o[1] + 4 * d, plPaint);
-        // model komponenty v uloženém slotu
-        if (type == MissionSlots.BASE) drawBaseStation(c, ee, nn, g, s.heightM, hd, rtkLedColor());
-        else if (type == MissionSlots.SYNC) drawVehicle(c, ee, nn, g, hd, 0);
-        else if (type == MissionSlots.START) drawVehicle(c, ee, nn, g, hd, s.vehicle);
-    }
 }

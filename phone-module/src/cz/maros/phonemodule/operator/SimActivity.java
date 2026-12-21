@@ -373,7 +373,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             bRouteAp.setBackgroundColor(rAp ? 0xCC6A1B9A : 0x99101820);
             top.addView(bRouteAp);
         }
-        top.addView(btn("Body mise", new Runnable() { public void run() { placementStart(); } }));
+        top.addView(btn("Laser zaměřovač", new Runnable() { public void run() { placementStart(); } }));
         top.addView(btn("Zpět", new Runnable() { public void run() { finish(); } }));
         FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams((int) (96 * d), -2, Gravity.TOP | Gravity.RIGHT);
         tl.setMargins(0, (int) (8 * d), (int) (8 * d), 0);
@@ -451,88 +451,101 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (bGuided != null) bGuided.setText("Naváděná ×" + sim.guidedLeft());
     }
 
-    // ---- Level 1: umísťování bodů mise (sloty) ----
+    // ---- Level 1: laserový zaměřovací přístroj ----
     private LinearLayout placeBar;
-    private Button pType, pOrient, pVeh;
+    private Button pType, pLevel, pVeh, pZoom, pMeasure;
 
     private void buildPlaceBar(FrameLayout root) {
         placeBar = new LinearLayout(this);
         placeBar.setOrientation(LinearLayout.HORIZONTAL);
         placeBar.setBackgroundColor(0xCC0B1220);
         placeBar.setVisibility(View.GONE);
-        pType = pbtn("Typ", new Runnable() { public void run() { sim.placeType = (sim.placeType + 1) % MissionSlots.N; loadSlotInto(); updatePlaceLabels(); sim.postInvalidate(); } });
-        pOrient = pbtn("Na zem", new Runnable() { public void run() { sim.placeVertical = !sim.placeVertical; updatePlaceLabels(); sim.postInvalidate(); } });
-        pVeh = pbtn("Robot", new Runnable() { public void run() { sim.placeVehicle = (sim.placeVehicle + 1) % SimView.VEH_NAME.length; updatePlaceLabels(); sim.postInvalidate(); } });
-        placeBar.addView(pType); placeBar.addView(pOrient); placeBar.addView(pVeh);
-        placeBar.addView(pbtn("Velikost", new Runnable() { public void run() { sizeDialog(); } }));
-        placeBar.addView(pbtn("Výška", new Runnable() { public void run() { heightDialog(); } }));
-        placeBar.addView(pbtn("◄", new Runnable() { public void run() { sim.placeHeadingDeg = (sim.placeHeadingDeg + 345) % 360; sim.postInvalidate(); } }));
-        placeBar.addView(pbtn("►", new Runnable() { public void run() { sim.placeHeadingDeg = (sim.placeHeadingDeg + 15) % 360; sim.postInvalidate(); } }));
-        placeBar.addView(pbtn("ULOŽIT", new Runnable() { public void run() { sim.commitSlot(); toast("Uloženo: " + MissionSlots.NAME[sim.placeType]); } }));
-        placeBar.addView(pbtn("Smaž", new Runnable() { public void run() { sim.slots().clear(sim.placeType); sim.postInvalidate(); toast("Smazáno: " + MissionSlots.NAME[sim.placeType]); } }));
-        placeBar.addView(pbtn("Konec", new Runnable() { public void run() { sim.placeActive = false; placeBar.setVisibility(View.GONE); } }));
+        pType = pbtn("Bod", new Runnable() { public void run() { sim.placeType = (sim.placeType + 1) % MissionPoints.TYPE.length; updatePlaceLabels(); } });
+        pVeh = pbtn("Robot", new Runnable() { public void run() { sim.placeVehicle = (sim.placeVehicle + 1) % SimView.VEH_NAME.length; updatePlaceLabels(); } });
+        pLevel = pbtn("Volně", new Runnable() { public void run() { sim.instLevel = !sim.instLevel; if (sim.instLevel) sim.cpitchZero(); updatePlaceLabels(); } });
+        pZoom = pbtn("1×", new Runnable() { public void run() { sim.instZoom = sim.instZoom >= 8 ? 1 : sim.instZoom * 2; updatePlaceLabels(); } });
+        placeBar.addView(pType); placeBar.addView(pVeh); placeBar.addView(pLevel); placeBar.addView(pZoom);
+        placeBar.addView(pbtn("Přístroj", new Runnable() { public void run() { instrumentDialog(); } }));
+        placeBar.addView(pbtn("Bez směru", new Runnable() { public void run() { sim.awaitDir = null; sim.postInvalidate(); } }));
+        placeBar.addView(pbtn("Zpět", new Runnable() { public void run() {
+            MissionPoints mp = sim.points(); MissionPoints.P last = mp.get(mp.size() - 1);
+            if (last == null) return;
+            if (sim.awaitDir == null && last.hasHdg()) { last.hdg = Double.NaN; mp.save(); sim.awaitDir = last; toast("P" + last.id + ": směr zrušen"); }
+            else { mp.remove(last); sim.awaitDir = null; toast("P" + last.id + " smazán"); }
+            sim.postInvalidate(); } }));
+        placeBar.addView(pbtn("Body", new Runnable() { public void run() { pointsDialog(); } }));
+        placeBar.addView(pbtn("Konec", new Runnable() { public void run() { sim.placeActive = false; sim.awaitDir = null; placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); sim.postInvalidate(); } }));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), 0);
         root.addView(placeBar, lp);
+        pMeasure = new Button(this); pMeasure.setText("MĚŘIT"); pMeasure.setTextColor(Color.WHITE); pMeasure.setTextSize(18);
+        pMeasure.setBackgroundColor(0xDDD50000); pMeasure.setVisibility(View.GONE);
+        pMeasure.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toast(sim.measure()); } });
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams((int) (120 * d), (int) (120 * d), Gravity.END | Gravity.CENTER_VERTICAL);
+        mlp.setMargins(0, 0, (int) (16 * d), 0);
+        root.addView(pMeasure, mlp);
     }
     private Button pbtn(String s, final Runnable r) {
         Button b = new Button(this); b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(0x99101820);
-        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); sim.postInvalidate(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (46 * d), 1); lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0); b.setLayoutParams(lp); return b;
     }
     private void updatePlaceLabels() {
-        if (pType != null) pType.setText(MissionSlots.NAME[sim.placeType]);
-        if (pOrient != null) pOrient.setText(sim.placeVertical ? "Nivelace" : "Na zem");
-        if (pVeh != null) { pVeh.setText(SimView.VEH_NAME[sim.placeVehicle]); pVeh.setVisibility(sim.placeType == MissionSlots.START ? View.VISIBLE : View.GONE); }
+        if (pType != null) pType.setText(MissionPoints.TYPE[sim.placeType]);
+        if (pLevel != null) pLevel.setText(sim.instLevel ? "Nivelace" : "Volně");
+        if (pZoom != null) pZoom.setText(sim.instZoom + "×");
+        if (pVeh != null) { pVeh.setText(SimView.VEH_NAME[sim.placeVehicle]); pVeh.setVisibility(sim.placeType == 4 ? View.VISIBLE : View.GONE); }
     }
-    /** Dialog: rozměry zaměřovacího obdélníku W × H [m] (např. 1.6 × 1.6). */
-    private void sizeDialog() {
-        final EditText w = new EditText(this), h = new EditText(this);
-        w.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); w.setHint("šířka [m]"); w.setText(String.valueOf(sim.rectW));
-        h.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); h.setHint("délka [m]"); h.setText(String.valueOf(sim.rectH));
-        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int)(16*d),(int)(8*d),(int)(16*d),0);
-        l.addView(w); l.addView(h);
-        new AlertDialog.Builder(this).setTitle("Velikost obdélníku [m]").setView(l)
-            .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int i) {
-                try { sim.rectW = clampD(parseF(w, sim.rectW), 0.1, 50); sim.rectH = clampD(parseF(h, sim.rectH), 0.1, 50); sim.postInvalidate(); } catch (Exception e) { toast("Neplatné číslo"); }
-            } }).setNegativeButton("Zrušit", null).show();
-    }
-    /** Dialog: tři nezávislé výšky – vodorovné protínání (na zem), nivelační paprsek, stativ base. */
-    private void heightDialog() {
-        final String[] it = {
-            "Výška na zemi (vodorovné protínání): " + fmt(sim.groundH),
-            "Výška nivelačního paprsku: " + fmt(sim.beamH),
-            "Výška stativu RTK base: " + fmt(sim.baseH) };
-        new AlertDialog.Builder(this).setTitle("Výšky [m] (nivelace je vždy vodorovná)").setItems(it, new DialogInterface.OnClickListener() {
+    /** Stanoviště a výška přístroje. */
+    private void instrumentDialog() {
+        final String[] it = { "Postavit u figury / vozidla", "Postavit nad zaměřený bod…", String.format(java.util.Locale.US, "Výška přístroje (stativ): %.2f m", sim.instH) };
+        new AlertDialog.Builder(this).setTitle("Přístroj").setItems(it, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface di, int w) {
-                if (w == 0) floatDialog("Výška na zemi [m]", sim.groundH, new FSet() { public void set(double v) { sim.groundH = clampD(v, 0, 50); } });
-                else if (w == 1) floatDialog("Výška nivelačního paprsku [m]", sim.beamH, new FSet() { public void set(double v) { sim.beamH = clampD(v, 0, 50); } });
-                else floatDialog("Výška stativu RTK base [m]", sim.baseH, new FSet() { public void set(double v) { sim.baseH = clampD(v, 0, 10); } });
+                if (w == 0) sim.instrumentAtFigure();
+                else if (w == 1) pickPoint("Postavit nad bod", new PSel() { public void sel(MissionPoints.P p) { sim.instrumentAtPoint(p); } });
+                else floatDialog("Výška přístroje [m]", sim.instH, new FSet() { public void set(double v) { sim.instH = clampD(v, 0.1, 30); } });
+                sim.postInvalidate();
             }
         }).show();
     }
+    private interface PSel { void sel(MissionPoints.P p); }
+    private void pickPoint(String title, final PSel cb) {
+        final java.util.List<MissionPoints.P> l = sim.points().all();
+        if (l.isEmpty()) { toast("Zatím žádné body"); return; }
+        String[] it = new String[l.size()];
+        for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
+        new AlertDialog.Builder(this).setTitle(title).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { cb.sel(l.get(w)); sim.postInvalidate(); } }).show();
+    }
+    private String label(MissionPoints.P p) {
+        return String.format(java.util.Locale.US, "P%d %s  %.7f, %.7f  %s", p.id, MissionPoints.TYPE[p.type], p.lat, p.lon, p.hasHdg() ? Math.round(p.hdg) + "°" : "bez směru");
+    }
+    /** Seznam bodů: klepnutí = smazat / zaměřit znovu směr. */
+    private void pointsDialog() {
+        pickPoint("Body (" + sim.points().size() + ")", new PSel() { public void sel(final MissionPoints.P p) {
+            new AlertDialog.Builder(SimActivity.this).setTitle(label(p)).setItems(new String[] { "Zaměřit znovu směr", "Smazat bod", "Smazat všechny body" }, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface di, int w) {
+                    if (w == 0) { sim.awaitDir = p; toast("Zaměř směr pro P" + p.id + " a dej MĚŘIT"); }
+                    else if (w == 1) { sim.points().remove(p); if (sim.awaitDir == p) sim.awaitDir = null; }
+                    else { sim.points().clear(); sim.awaitDir = null; }
+                    sim.postInvalidate();
+                }
+            }).show();
+        } });
+    }
     private interface FSet { void set(double v); }
-    private void floatDialog(String title, double cur, final FSet cb) {
+    private void floatDialog(String title, final double cur, final FSet cb) {
         final EditText e = new EditText(this); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); e.setText(String.valueOf(cur));
         new AlertDialog.Builder(this).setTitle(title).setView(e)
-            .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int i) { try { cb.set(parseF(e, cur)); sim.postInvalidate(); } catch (Exception ex) { toast("Neplatné číslo"); } } })
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int i) { cb.set(parseF(e, cur)); sim.postInvalidate(); } })
             .setNegativeButton("Zrušit", null).show();
     }
     private double parseF(EditText e, double def) { try { return Double.parseDouble(e.getText().toString().trim().replace(',', '.')); } catch (Exception ex) { return def; } }
     private double clampD(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
-    private String fmt(double v) { return String.format(java.util.Locale.US, "%.2f m", v); }
-    private void loadSlotInto() {
-        MissionSlots.Slot s = sim.slots().get(sim.placeType);
-        if (!s.valid) return;
-        sim.placeHeadingDeg = s.headingDeg; sim.placeVertical = s.vertical; sim.placeVehicle = s.vehicle;
-        if (sim.placeType == MissionSlots.BASE) sim.baseH = s.heightM;
-        else if (s.vertical) sim.beamH = s.heightM; else sim.groundH = s.heightM;
-    }
     private void placementStart() {
         if (sim == null || placeBar == null) return;
-        sim.placeActive = true; sim.placementCamera(); loadSlotInto(); updatePlaceLabels();
-        placeBar.setVisibility(View.VISIBLE); sim.postInvalidate();
-        toast("Volná kamera u země: levá páčka = chůze, pravá = rozhled, ▲▼ výška. Miř křížem na místo a dej ULOŽIT.");
+        sim.placeActive = true; sim.instrumentAtFigure(); updatePlaceLabels();
+        placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); sim.postInvalidate();
+        toast("Přístroj stojí u figury. Tahem miř dalekohledem, MĚŘIT = bod, druhé MĚŘIT = jeho směr.");
     }
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
 
