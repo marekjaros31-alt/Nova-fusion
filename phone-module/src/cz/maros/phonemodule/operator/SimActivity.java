@@ -339,10 +339,13 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         topBox.setOrientation(LinearLayout.VERTICAL);
         final LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.VERTICAL);
-        top.setVisibility(View.GONE);
-        topBox.addView(btn("☰ Menu", new Runnable() { public void run() { top.setVisibility(top.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); } }));
-        topBox.addView(top);
-        menuBox = top;
+        final android.widget.ScrollView menuScroll = new android.widget.ScrollView(this);
+        menuScroll.addView(top);
+        menuScroll.setVisibility(View.GONE);
+        topBox.addView(btn("☰ Menu", new Runnable() { public void run() { menuScroll.setVisibility(menuScroll.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); } }));
+        int menuMaxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.6);   // menu scrolluje, ať nepřeteče přes ovládání
+        topBox.addView(menuScroll, new LinearLayout.LayoutParams(-1, menuMaxH));
+        menuBox = menuScroll;
         sim.hudFull = mp.getBoolean("sim.hudFull", false);
         bData = btn(sim.hudFull ? "Data ✓" : "Data ✗", new Runnable() { public void run() {
             sim.hudFull = !sim.hudFull; mp.edit().putBoolean("sim.hudFull", sim.hudFull).commit();
@@ -434,7 +437,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     private Button bSound, bMsl, bBomb, bGuided, bRaid, bData;
-    private LinearLayout menuBox;
+    private View menuBox;
     private LinearLayout weapons;
 
     /** Popisky tlacitek vyzbroje (pocty). */
@@ -492,7 +495,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(13); b.setBackgroundColor(0x99101820);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             r.run();
-            if (menuBox != null && v.getParent() == menuBox) menuBox.setVisibility(View.GONE);   // volba v menu: sbalit
+            if (menuBox != null && (v.getParent() == menuBox || (v.getParent() != null && v.getParent().getParent() == menuBox))) menuBox.setVisibility(View.GONE);   // volba v menu: sbalit (tlačítka jsou ve scrollu)
         } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, (int) (42 * d));
         lp.setMargins(0, (int) (3 * d), 0, (int) (3 * d));

@@ -2973,14 +2973,14 @@ public class SimView extends View implements TileCache.Listener {
     /** Uloží aktuálně zaměřený bod do slotu placeType (poloha z aim, směr/výška/orientace z nastavení). */
     public boolean commitSlot() {
         double[] a = aimGround();
-        double la = lat0 + a[1] / 111320.0, lo = lon0 + a[0] / (111320.0 * Math.cos(lat0 * D2R));
-        slots().set(placeType, la, lo, placeHeadingDeg, placeHeightM, placeVertical);
+        slots().set(placeType, lat(a[1]), lon(a[0]), placeHeadingDeg, placeHeightM, placeVertical);   // lat()/lon(): shodné se zbytkem simu
         postInvalidate(); return true;
     }
 
     private void drawPlacement(Canvas c) {
         MissionSlots ms = slots();
         for (int i = 0; i < MissionSlots.N; i++) { MissionSlots.Slot s = ms.get(i); if (s.valid) drawSlotMarker(c, i, s); }
+        drawBaseLink(c);
         if (!placeActive) return;
         double[] a = aimGround(); double ae = a[0], an = a[1], ag = a[2];
         double hd = placeHeadingDeg * D2R, ahE = Math.sin(hd), ahN = Math.cos(hd), prE = Math.cos(hd), prN = -Math.sin(hd);
@@ -3011,8 +3011,35 @@ public class SimView extends View implements TileCache.Listener {
                 + " · v " + String.format(java.util.Locale.US, "%.1f m", placeHeightM) + " · " + (int) placeHeadingDeg + "°", 12 * d, H - 16 * d, plPaint);
     }
 
+    /** Level 1 krok 2: reálná poloha RTK base (z robota) jako plovoucí bod + šipka od pevného slotu base + odchylka [m]. */
+    private void drawBaseLink(Canvas c) {
+        double[] b = basePos; if (b == null) return;
+        MissionSlots.Slot s = slots().get(MissionSlots.BASE); if (!s.valid) return;
+        double[] ws = en(s.lat, s.lon); double se = ws[0], sn = ws[1], sg = ground(se, sn);
+        double[] wr = en(b[0], b[1]); double re = wr[0], rn = wr[1], rg = ground(re, rn);
+        float[] oS = new float[3], oR = new float[3];
+        boolean okS = proj(se, sn, sg + Math.max(0.1, s.heightM), oS);
+        boolean okR = proj(re, rn, rg + 1.8, oR);          // plovoucí bod nad reálnou base
+        double off = Math.hypot(re - se, rn - sn);
+        if (okS && okR) {
+            plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(0xFFFFC107);
+            c.drawLine(oS[0], oS[1], oR[0], oR[1], plPaint);
+            double ang = Math.atan2(oR[1] - oS[1], oR[0] - oS[0]); float ah = 11 * d;
+            c.drawLine(oR[0], oR[1], (float) (oR[0] - ah * Math.cos(ang - 0.4)), (float) (oR[1] - ah * Math.sin(ang - 0.4)), plPaint);
+            c.drawLine(oR[0], oR[1], (float) (oR[0] - ah * Math.cos(ang + 0.4)), (float) (oR[1] - ah * Math.sin(ang + 0.4)), plPaint);
+        }
+        if (okR) {
+            float r = 6 * d; Path dia = new Path();
+            dia.moveTo(oR[0], oR[1] - r); dia.lineTo(oR[0] + r, oR[1]); dia.lineTo(oR[0], oR[1] + r); dia.lineTo(oR[0] - r, oR[1]); dia.close();
+            plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFFEB3B); c.drawPath(dia, plPaint);
+            plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0xFF000000); plPaint.setStrokeWidth(1.5f * d); c.drawPath(dia, plPaint);
+            plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d);
+            c.drawText(String.format(java.util.Locale.US, "RTK base reál · Δ %.2f m", off), oR[0] + 9 * d, oR[1] - 6 * d, plPaint);
+        }
+    }
+
     private void drawSlotMarker(Canvas c, int type, MissionSlots.Slot s) {
-        double nn = (s.lat - lat0) * 111320.0, ee = (s.lon - lon0) * 111320.0 * Math.cos(lat0 * D2R), g = ground(ee, nn);
+        double[] w = en(s.lat, s.lon); double ee = w[0], nn = w[1], g = ground(ee, nn);
         float[] o = new float[3];
         if (!proj(ee, nn, g + s.heightM, o)) return;
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(MissionSlots.COLOR[type]); c.drawCircle(o[0], o[1], 6 * d, plPaint);
