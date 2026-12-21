@@ -194,6 +194,8 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         col.addView(btn("Diagnostika", new Runnable() { public void run() { diagPanel(); } }));
         col.addView(btn("Komunikace", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, RadioActivity.class)); } }));
         col.addView(btn("Komunikační centrum", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, MeshActivity.class)); } }));
+        col.addView(btn("Mesh BLE", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, MeshtasticActivity.class)); } }));
+        col.addView(btn("Meteobalóny", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SondeActivity.class)); } }));
         col.addView(btn("INAV", new Runnable() { public void run() { inavPanel(); } }));
         col.addView(btn("Lidary", new Runnable() { public void run() { sensorsPanel(); } }));
         col.addView(btn("Vize", new Runnable() { public void run() { visionPanel(); } }));

@@ -1255,6 +1255,14 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.93.0
+- **Přímý Meshtastic BLE klient (`MeshtasticActivity`):** připojení k DIY klientům (nRF52 i ESP32) přímo přes Bluetooth, bez base station; až dvě spojení současně. Vyhledání a výběr zařízení (spárovaná + LE sken), stav spojení, zprávy (příchozí i odeslané), seznam uzlů (jméno, SNR, skoky, poloha, naposledy) a kanály; odeslání do kanálu (broadcast) nebo přímo vybranému uzlu přes aktivní spojení.
+- **Transport `MeshtasticBle`:** GATT central klientského API Meshtastic (služba 6ba1b218…, FromRadio/ToRadio/FromNum), MTU 512, `want_config` → čtení do prázdna → notifikace FromNum; serializovaná fronta operací, API 18+ (na starších se panel nespustí). Zařízení šifruje kanál samo, takže v telefonu stačí čistý text — bez AES/PKI.
+- **Kodek `MeshProto`:** čistá Java (bez závislostí) pro protobuf klientského API — ToRadio (`want_config`, `heartbeat`, `disconnect`, textový paket) a FromRadio (MeshPacket, Data, User, NodeInfo, MyNodeInfo, Position, Channel); hosttest `MeshProtoTest` (round-trip).
+- **Panel Meteobalóny (`SondeActivity` + `SondeHub`):** online sledování radiosond přes SondeHub v2 (REST poll v okolí). Mapa s mojí polohou, kruhy vzdálenosti a sondami (zelená stoupá, oranžová klesá, šedá dosedá) + lokální odhad místa dopadu; seznam s výškou, stoupáním, vzdáleností, azimutem a frekvencí; odpočet příštích startů Praha-Libuš (RS41) a Prostějov. Poloha z GPS telefonu.
+- Vstupní tlačítka **Mesh BLE** a **Meteobalóny** v panelu operátora; z Komunikačního centra odkaz **Přímé BLE**.
+- Oprávnění Bluetooth (BLUETOOTH, BLUETOOTH_ADMIN, BLUETOOTH_SCAN, BLUETOOTH_CONNECT) v manifestu; běhová oprávnění se vyžádají při spuštění panelu.
+
 ## 1.92.0
 - **Panel Spektrum:** spektrum a vodopád ze spektrálního skeneru; nastavení rozsahu a kroku, vrchol signálu.
 - **Panel Drony (Remote ID):** seznam dronů (ID, typ, poloha, výška, rychlost, pilot, vzdálenost od base, signál) a mapka s dronem, pilotem a base.
