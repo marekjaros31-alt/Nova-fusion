@@ -10,15 +10,15 @@ import java.util.Locale;
  * a kontrola podle VO-R/10 (zjednodusene). Panel Komunikace z toho pocita nahled pred ulozenim. Ciste Java (host test RadioTest).
  */
 public final class RadioCfg {
-    public static final int SPI = 0, UART = 1, ESPNOW = 2, INTERN = 3, SX126X = 0, SX128X = 1, LR11XX = 2, U_NONE = 0, U_EBYTE = 1, U_AT = 2, LORA = 0, GFSK = 1, FLRC = 2;
-    public static final int R_OFF = 0, R_RTK_TX = 1, R_RTK_RX = 2, R_LINK = 3, R_RTK_LINK = 4, R_ELRS = 5, R_MESHT = 6, R_MESHC = 7, R_GPSLOG = 8, R_SCAN = 9, R_RID = 10, R_RF433 = 11, R_IR = 12;
-    public static final String[] ROLE = { "vypnuto", "RTK vysílač", "RTK přijímač", "spojení (povely + telemetrie)", "RTK + spojení (jeden modul)", "ExpressLRS vysílač", "Meshtastic", "MeshCore", "GPS logger", "spektrální skener", "Remote ID dronů", "433 OOK ovladače", "IR transceiver" };
+    public static final int SPI = 0, UART = 1, ESPNOW = 2, INTERN = 3, SX126X = 0, SX128X = 1, LR11XX = 2, U_NONE = 0, U_EBYTE = 1, U_AT = 2, U_E32 = 3, LORA = 0, GFSK = 1, FLRC = 2;
+    public static final int R_OFF = 0, R_RTK_TX = 1, R_RTK_RX = 2, R_LINK = 3, R_RTK_LINK = 4, R_ELRS = 5, R_MESHT = 6, R_MESHC = 7, R_GPSLOG = 8, R_SCAN = 9, R_RID = 10, R_RF433 = 11, R_IR = 12, R_OPENLRS = 13, R_GPSBCN = 14;
+    public static final String[] ROLE = { "vypnuto", "RTK vysílač", "RTK přijímač", "spojení (povely + telemetrie)", "RTK + spojení (jeden modul)", "ExpressLRS vysílač", "Meshtastic", "MeshCore", "GPS logger", "spektrální skener", "Remote ID dronů", "433 OOK ovladače", "IR transceiver", "OpenLRS vysílač", "GPS bakon příjem" };
     public static final String[] IFACE = { "SPI rádiový modul", "UART rádiový modul", "ESP-NOW (čip ESP32)", "interní (bez rádia)" };
     public static final String[] PIN_KEY = { "nss", "busy", "dio1", "rst", "txen", "rxen", "utx", "urx", "m0", "m1" };
     public static final String[] PIN_NAME = { "NSS", "BUSY", "DIO1", "NRST", "TXEN", "RXEN", "UART TX", "UART RX", "M0 / SET", "M1" };
     public static final String[] CHIP = { "SX126x (E22-M)", "SX128x (E28)", "LR11xx (E80)" };
     public static final String[] MOD = { "LoRa", "GFSK", "FLRC" };
-    public static final String[] UCFG = { "transparentní", "EByte registry (M0/M1)", "AT příkazy" };
+    public static final String[] UCFG = { "transparentní", "EByte registry (M0/M1)", "AT příkazy", "EByte E32 (M0/M1)" };
 
     public int role, iface, chip, ucfg, mod, sf = 7, cr = 5, sync = 0x12, pre = 8, dio2, baud = 9600;
     public double freq = 434.5, bw = 125, br = 9.6, fdev = 2.4, pwr = 10, pa = 0, gain = 2.15, duty = 10, tcxo = 1.8;
@@ -45,7 +45,16 @@ public final class RadioCfg {
             "MeshCore EU/UK Narrow 869,618 – E22-900M", "MeshCore EU/UK Narrow 869,618 – E80 (LR11xx)", "Meshtastic přes UART (Serial TEXTMSG 38400)", "ExpressLRS vysílač – CRSF UART 400000",
             "GPS logger – NMEA z UART 9600", "GPS logger – interní (všechny zdroje)", "ESP-NOW korekce RTK (0xE5)", "ESP-NOW tunel kokpitu (0xDE / 0xD7 / 0xE7)", "GPS logger – ESP-NOW telemetrie dronu",
             "Spektrum 433 MHz – E22-400M (SX126x)", "Spektrum 868 MHz – E22-900M (SX126x)", "Spektrum 2,4 GHz – E28 (SX128x)", "Spektrum sub-GHz – E80 (LR11xx)",
-            "Remote ID dronů – Wi-Fi + Bluetooth ESP32", "433 OOK ovladače (učení / přehrání)", "IR transceiver (učení / přehrání)" };
+            "Remote ID dronů – Wi-Fi + Bluetooth ESP32", "433 OOK ovladače (učení / přehrání)", "IR transceiver (učení / přehrání)",
+            // ---- slot 1: EByte E32-400 (UART)
+            "RTK E32-400 UART 434,125 MHz 2,4k (korekce)", "Spojení E32-400 UART 434,125 MHz 9,6k (telemetrie)", "RTK + spojení E32-400 UART 434,125 MHz 2,4k",
+            // ---- slot 2: EByte E80-400M2213S (SPI, LR1121)
+            "RTK E80-400 434,5 MHz GFSK 9,6k (korekce)", "Spojení E80-400 434,5 MHz LoRa SF7/125 (telemetrie)", "RTK E80-400 2,4 GHz LoRa SF7/812 (korekce)",
+            "OpenLRS E80-400 2,4 GHz LoRa SF6/812 (RC vysílač)", "GPS bakon příjem E80-400 869,525 LoRa SF9/125",
+            // ---- slot 3: EByte E22-900M22S (SPI, SX1262)
+            "RTK E22-900 869,525 MHz GFSK 50k (korekce)", "Spojení E22-900 869,525 MHz LoRa SF7/125 (telemetrie)", "RTK + spojení E22-900 869,525 MHz GFSK 50k",
+            "Meshtastic CZ LongFast 869,525 – E22-900M (veřejná)", "MeshCore CZ Public 869,618 – E22-900M (veřejná)",
+            "OpenLRS E22-900 869,525 LoRa SF6/125 (RC vysílač)", "GPS bakon příjem E22-900 869,525 LoRa SF9/125" };
     public static final String[] PRESET_NOTE = {
             "korekce: kanál do 25 kHz, 10 mW, bez omezení doby vysílání (~1,2 kB/s)", "jako výše, modul 1 W stažený na 10 mW (čip ~2 dBm)", "korekce: velká propustnost, 100 mW e.i.r.p. (17 dBm + 3 dBi)",
             "korekce: odolnější než FLRC, ~30 kb/s", "500 mW pásmo 869,4–869,65 (10 %), širší kanál: ověřit VO-R/10 odst. 6", "telemetrie / povely, dlouhý dosah, 10 %",
@@ -56,7 +65,13 @@ public final class RadioCfg {
             "modul ELRS TX (2,4 GHz nebo 868 MHz): RC kanály 50 Hz z telefonu, telemetrie zpět", "GPS modul nebo rádio s NMEA: GGA / RMC", "base GNSS, dron 0xE7, ELRS GPS, polohy z Meshtastic a MeshCore",
             "vestavěné ESP-NOW čipu ESP32: korekce do dronu (dosah Wi-Fi)", "povely kokpitu do rádiových slotů a telemetrie dronu zpět do ESP-NOW", "polohy z telemetrie 0xE7, která přijde přes ESP-NOW",
             "síla signálu 430–440 MHz po 25 kHz (jen příjem)", "863–870 MHz po 25 kHz (mesh, senzory, LoRaWAN)", "2400–2483,5 MHz po 500 kHz (Wi-Fi, ELRS, ovladače)", "863–870 MHz po 25 kHz (experimentální ovladač)",
-            "drony v okolí: ID, poloha, výška, rychlost, poloha pilota (EU 2019/945)", "čtení a přehrání vlastních OOK ovladačů s pevným kódem: OOK RX + TX modul na GPIO", "univerzální IR ovladač: IR přijímač + IR LED na GPIO, nosná 38 kHz" };
+            "drony v okolí: ID, poloha, výška, rychlost, poloha pilota (EU 2019/945)", "čtení a přehrání vlastních OOK ovladačů s pevným kódem: OOK RX + TX modul na GPIO", "univerzální IR ovladač: IR přijímač + IR LED na GPIO, nosná 38 kHz",
+            "slot 1: korekce RTK transparentním modulem E32, kanál do 25 kHz, 10 mW, bez omezení doby vysílání", "slot 1: obousměrné řízení a telemetrie modulem E32, vzduch 9,6 kb/s", "slot 1: korekce i telemetrie jedním modulem E32 (poloviční duplex)",
+            "slot 2: korekce RTK na 70cm, kanál do 25 kHz, 10 mW, bez omezení doby vysílání", "slot 2: řízení a telemetrie na 70cm, 10 mW, klíčovací poměr 10 %", "slot 2: korekce RTK na 2,4 GHz, velká propustnost, nízká latence",
+            "slot 2: RC povely po LoRa (vlastní modem), 2,4 GHz do 100 mW e.i.r.p., využití média 10 %", "slot 2: příjem polohových bakonů (telemetrie 0xE7) do loggeru, jen příjem",
+            "slot 3: korekce RTK na 868, 500 mW pásmo 869,4–869,65 (10 %), kanál nad 25 kHz – ověřit VO-R/10", "slot 3: řízení a telemetrie na 868, dlouhý dosah, 10 %", "slot 3: korekce i telemetrie jedním modulem (poloviční duplex)",
+            "slot 3: česká veřejná síť Meshtastic (LongFast), privátní kanál nastav klíčem PSK v nastavení slotu", "slot 3: česká veřejná síť MeshCore (Public), privátní kanály a kontakty v nastavení slotu",
+            "slot 3: RC povely po LoRa na 868 (vlastní modem), 500 mW pásmo, využití média 10 %", "slot 3: příjem polohových bakonů (telemetrie 0xE7) do loggeru, jen příjem" };
     public static RadioCfg preset(int i) {
         switch (i) {
             case 0: return mk(SPI, SX126X, GFSK, 434.5, 0, 7, 5, 9.6, 2.4, 10, 0, 100);
@@ -92,6 +107,21 @@ public final class RadioCfg {
             case 30: return fn(mk(SPI, LR11XX, LORA, 868.0, 62.5, 7, 5, 0, 0, 0, 0, 0), R_SCAN, 0x12, 0, 0);
             case 31: return fn(mk(INTERN, SX126X, LORA, 0, 0, 7, 5, 0, 0, 0, 0, 0), R_RID, 0x12, 0, 0);
             case 32: return fn(mk(INTERN, SX126X, LORA, 433.92, 0, 7, 5, 0, 0, 10, 0, 10), R_RF433, 0x12, 0, 8);
+            case 34: return fn(mk(UART, SX126X, LORA, 434.125, 0, 7, 5, 2.4, 0, 10, 0, 100, U_E32, 9600, null), R_RTK_TX, 0x12, 0, 0);
+            case 35: return fn(mk(UART, SX126X, LORA, 434.125, 0, 7, 5, 9.6, 0, 10, 0, 100, U_E32, 9600, null), R_LINK, 0x12, 0, 0);
+            case 36: return fn(mk(UART, SX126X, LORA, 434.125, 0, 7, 5, 2.4, 0, 10, 0, 100, U_E32, 9600, null), R_RTK_LINK, 0x12, 0, 0);
+            case 37: return fn(mk(SPI, LR11XX, GFSK, 434.5, 0, 7, 5, 9.6, 2.4, 10, 0, 100), R_RTK_TX, 0x12, 0, 0);
+            case 38: return fn(mk(SPI, LR11XX, LORA, 434.5, 125, 7, 5, 0, 0, 10, 0, 10), R_LINK, 0x12, 0, 0);
+            case 39: return fn(mk(SPI, LR11XX, LORA, 2440, 812.5, 7, 5, 0, 0, 13, 0, 10), R_RTK_TX, 0x12, 0, 0);
+            case 40: return fn(mk(SPI, LR11XX, LORA, 2440, 812.5, 6, 5, 0, 0, 10, 0, 100), R_OPENLRS, 0x12, 0, 0);
+            case 41: return fn(mk(SPI, LR11XX, LORA, 869.525, 125, 9, 5, 0, 0, 0, 0, 0), R_GPSBCN, 0x12, 0, 0);
+            case 42: return fn(mk(SPI, SX126X, GFSK, 869.525, 0, 7, 5, 50, 25, 22, 0, 10), R_RTK_TX, 0x12, 0, 0);
+            case 43: return fn(mk(SPI, SX126X, LORA, 869.525, 125, 7, 5, 0, 0, 22, 0, 10), R_LINK, 0x12, 0, 0);
+            case 44: return fn(mk(SPI, SX126X, GFSK, 869.525, 0, 7, 5, 50, 25, 22, 0, 10), R_RTK_LINK, 0x12, 0, 0);
+            case 45: return fn(mk(SPI, SX126X, LORA, 869.525, 250, 11, 5, 0, 0, 20, 0, 10), R_MESHT, 0x2B, 16, 0);
+            case 46: return fn(mk(SPI, SX126X, LORA, 869.618, 62.5, 8, 8, 0, 0, 20, 0, 10), R_MESHC, 0x12, 16, 0);
+            case 47: return fn(mk(SPI, SX126X, LORA, 869.525, 125, 6, 5, 0, 0, 20, 0, 100), R_OPENLRS, 0x12, 0, 0);
+            case 48: return fn(mk(SPI, SX126X, LORA, 869.525, 125, 9, 5, 0, 0, 0, 0, 0), R_GPSBCN, 0x12, 0, 0);
             default: return fn(mk(INTERN, SX126X, LORA, 0, 0, 7, 5, 0, 0, 0, 0, 0), R_IR, 0x12, 0, 38);
         }
     }
@@ -131,7 +161,7 @@ public final class RadioCfg {
         String s; double lv, d;
         if (role == R_RF433) { lv = 0; d = 10; s = "433,92 MHz OOK: jen vlastní zařízení s pevným kódem, 10 mW / 10 %"; }
         else if (role == R_IR) { lv = 0; d = 100; s = "optické (IR), bez rádia"; }
-        else if (role == R_SCAN || role == R_RID) { lv = 0; d = 100; s = "jen příjem"; }
+        else if (role == R_SCAN || role == R_RID || role == R_GPSBCN) { lv = 0; d = 100; s = "jen příjem"; }
         else if (iface == ESPNOW) { lv = 0; d = 100; s = "ESP-NOW: Wi-Fi rádio ESP32 (2,4 GHz, výkon podle Wi-Fi)"; }
         else if (iface == INTERN) { lv = 0; d = 100; s = "bez rádia (interní funkce)"; }
         else if (role == R_GPSLOG) { lv = 0; d = 100; s = "jen příjem (logger)"; }
@@ -169,6 +199,8 @@ public final class RadioCfg {
         if (iface == INTERN && r != R_GPSLOG && r != R_RID && r != R_RF433 && r != R_IR && r != R_OFF) return "interní slot: GPS logger, Remote ID, 433 OOK, IR";
         if ((r == R_RF433 || r == R_IR) && iface != INTERN) return "433 OOK / IR: interní (GPIO moduly)";
         if (r == R_SCAN && iface != SPI) return "spektrální skener: SPI modul";
+        if (r == R_OPENLRS && iface != SPI) return "OpenLRS vysílač: SPI modul (vlastní LoRa modem)";
+        if (r == R_GPSBCN && iface != SPI) return "GPS bakon příjem: SPI modul";
         if (iface == ESPNOW && !(r == R_RTK_TX || r == R_RTK_RX || r == R_LINK || r == R_GPSLOG || r == R_OFF)) return "ESP-NOW: jen korekce RTK, tunel kokpitu nebo GPS logger";
         if (r == R_ELRS && iface != UART) return "ExpressLRS jen přes UART (CRSF k modulu ELRS TX)";
         if (r == R_MESHC && iface != SPI) return "MeshCore jen přímo na SPI modulu (SX126x / LR11xx)";
@@ -179,7 +211,7 @@ public final class RadioCfg {
     /** Funkce, ktere transport umi (pro pruvodce novym slotem). */
     public static int[] rolesFor(int iface) {
         switch (iface) {
-            case SPI: return new int[] { R_RTK_TX, R_RTK_RX, R_LINK, R_RTK_LINK, R_MESHT, R_MESHC, R_SCAN };
+            case SPI: return new int[] { R_RTK_TX, R_RTK_RX, R_LINK, R_RTK_LINK, R_MESHT, R_MESHC, R_SCAN, R_OPENLRS, R_GPSBCN };
             case UART: return new int[] { R_RTK_TX, R_RTK_RX, R_LINK, R_RTK_LINK, R_ELRS, R_MESHT, R_GPSLOG };
             case ESPNOW: return new int[] { R_RTK_TX, R_RTK_RX, R_LINK, R_GPSLOG };
             default: return new int[] { R_GPSLOG, R_RID, R_RF433, R_IR };

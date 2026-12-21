@@ -1255,6 +1255,12 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
 - **Panel INAV**: ochrana při řízení z telefonu – pod stropem nestoupá, k překážce nejede (zap/vyp v Konfiguraci); strop, výška MTF, tok a nejbližší překážka v telemetrii a v obraze; „Senzory MSP (GPS, MTF-01P)“ nastaví `gps_provider`, `rangefinder_hardware`, `opflow_hardware` = MSP.
 - Modul: `GET /api/lidar/source?src=auto|bridge|drone`, `GET /api/navsens`; skeny lidaru podle zdroje (bajt 7 paketu MLD1). Potřebuje firmware 24.11.208.
 
+## 1.94.0
+- **Profily rádiových modulů base station:** 15 nových předvoleb (celkem 49) pro slot 1 EByte E32-400 (UART), slot 2 E80-400M2213S (SPI, 433/470 MHz + 2,4 GHz) a slot 3 E22-900M22S (SPI, 868 MHz) — pro každý RTK korekce, řízení a telemetrie, plus napojení na komunikační funkce.
+- **Správa modulu E32** (`U_E32` v `RadioCfg`): průvodce a předvolby nastaví registry E32 (přes M0/M1 na zařízení).
+- **Role OpenLRS vysílač a GPS bakon příjem** v průvodci slotem (SPI) a v kontrolách; česká veřejná síť Meshtastic / MeshCore jako předvolba (privátní kanál klíčem PSK v nastavení slotu).
+- **GUI vytížení a obousměrná diagnostika v panelu Komunikace:** barevný ukazatel vytížení kanálu (využito vs. zákonný limit), chybovost paketů (PER) a obousměrná kvalita (RSSI/SNR sem i k protějšku, ping RTT) u rádiových slotů. Opraveno zobrazení názvu role a typu UART konfigurace pro nové hodnoty.
+
 ## 1.93.0
 - **Přímý Meshtastic BLE klient (`MeshtasticActivity`):** připojení k DIY klientům (nRF52 i ESP32) přímo přes Bluetooth, bez base station; až dvě spojení současně. Vyhledání a výběr zařízení (spárovaná + LE sken), stav spojení, zprávy (příchozí i odeslané), seznam uzlů (jméno, SNR, skoky, poloha, naposledy) a kanály; odeslání do kanálu (broadcast) nebo přímo vybranému uzlu přes aktivní spojení.
 - **Transport `MeshtasticBle`:** GATT central klientského API Meshtastic (služba 6ba1b218…, FromRadio/ToRadio/FromNum), MTU 512, `want_config` → čtení do prázdna → notifikace FromNum; serializovaná fronta operací, API 18+ (na starších se panel nespustí). Zařízení šifruje kanál samo, takže v telefonu stačí čistý text — bez AES/PKI.

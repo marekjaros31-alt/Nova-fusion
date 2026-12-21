@@ -142,9 +142,9 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = (int) (8 * d);
         final RadioCfg rc = new RadioCfg(); rc.read(o);
         JSONObject st = o.optJSONObject("st"), ca = o.optJSONObject("calc"), fx = o.optJSONObject("fx");
-        c.addView(RadioNet.tv(this, "Slot " + (slot + 1) + " · " + RadioCfg.ROLE[Math.max(0, Math.min(8, rc.role))] + " · " + RadioCfg.IFACE[Math.max(0, Math.min(3, rc.iface))], Color.WHITE, 15, true));
+        c.addView(RadioNet.tv(this, "Slot " + (slot + 1) + " · " + RadioCfg.ROLE[Math.max(0, Math.min(RadioCfg.ROLE.length - 1, rc.role))] + " · " + RadioCfg.IFACE[Math.max(0, Math.min(3, rc.iface))], Color.WHITE, 15, true));
         if (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) {
-            String mod = rc.iface == RadioCfg.UART ? (rc.role == RadioCfg.R_ELRS ? "CRSF" : rc.role == RadioCfg.R_GPSLOG ? "NMEA" : rc.role == RadioCfg.R_MESHT ? "Meshtastic TEXTMSG" : RadioCfg.UCFG[Math.max(0, Math.min(2, rc.ucfg))]) + " · " + rc.baud + " Bd"
+            String mod = rc.iface == RadioCfg.UART ? (rc.role == RadioCfg.R_ELRS ? "CRSF" : rc.role == RadioCfg.R_GPSLOG ? "NMEA" : rc.role == RadioCfg.R_MESHT ? "Meshtastic TEXTMSG" : RadioCfg.UCFG[Math.max(0, Math.min(RadioCfg.UCFG.length - 1, rc.ucfg))]) + " · " + rc.baud + " Bd"
                     : RadioCfg.CHIP[Math.max(0, Math.min(2, rc.chip))] + " · " + RadioCfg.MOD[Math.max(0, Math.min(2, rc.mod))]
                       + (rc.mod == RadioCfg.LORA ? String.format(Locale.US, " SF%d / %.1f kHz / 4/%d", rc.sf, rc.bw, rc.cr) : String.format(Locale.US, " %.1f kb/s", rc.br));
             boolean air = rc.iface == RadioCfg.SPI || rc.role <= RadioCfg.R_RTK_LINK;
@@ -169,6 +169,21 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
             if (ago >= 0) stats += String.format(Locale.US, " · příjem před %.1f s%s", ago / 1000.0, rc.iface == RadioCfg.SPI ? String.format(Locale.US, ", RSSI %.0f dBm, SNR %.1f dB", st.optDouble("rssi"), st.optDouble("snr")) : "");
             c.addView(RadioNet.tv(this, stats, 0xFF90A4AE, 12, false));
             if (st.optInt("rtt", -1) >= 0) c.addView(RadioNet.tv(this, String.format(Locale.US, "ping: %s odpověděl za %d ms, u něj RSSI %.0f dBm, SNR %.1f dB", st.optString("peer"), st.optInt("rtt"), st.optDouble("pRssi"), st.optDouble("pSnr")), 0xFF80DEEA, 12, false));
+            // vytizeni komunikace + obousmerna kvalita (jen radiove sloty)
+            boolean radio = (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) && ok;
+            if (radio && ca != null) {
+                double used = st.optDouble("used"), limit = ca.optDouble("dutyEff");
+                long rxTot = rc.role <= RadioCfg.R_RTK_LINK ? (st.optLong("rxRtcm") + st.optLong("rxRelay") + st.optLong("rxPing")) : st.optLong("rx");
+                long crc = st.optLong("crc"); double per = (rxTot + crc) > 0 ? 100.0 * crc / (rxTot + crc) : 0;
+                c.addView(RadioNet.tv(this, String.format(Locale.US, "Vytížení kanálu %.1f %% (limit %.1f %%)%s", used, limit,
+                        rc.role == RadioCfg.R_GPSBCN ? "" : String.format(Locale.US, " · chybovost paketů %.1f %%", per)), 0xFFB0BEC5, 12, false));
+                c.addView(loadBar(used, limit), new LinearLayout.LayoutParams(-1, (int) (10 * d)));
+                if (rc.iface == RadioCfg.SPI && st.optLong("rxAgo", -1) >= 0) {
+                    String bi = String.format(Locale.US, "Obousměrně: sem RSSI %.0f dBm / SNR %.1f dB", st.optDouble("rssi"), st.optDouble("snr"));
+                    if (st.optInt("rtt", -1) >= 0) bi += String.format(Locale.US, "  ↔  k protějšku %.0f dBm / %.1f dB", st.optDouble("pRssi"), st.optDouble("pSnr"));
+                    c.addView(RadioNet.tv(this, bi, 0xFF80DEEA, 12, false));
+                }
+            }
         }
         if (fx != null) {
             String k = fx.optString("kind"), t = null;
@@ -176,6 +191,8 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
             else if ("mc".equals(k)) t = String.format(Locale.US, "MeshCore · kanálů %d · uzlů %d · zpráv %d · přijato %d (kanál %d, ohlášení %d, špatný MAC %d)", fx.optInt("chans"), fx.optInt("nodes"), fx.optInt("seq"), fx.optInt("rx"), fx.optInt("grp"), fx.optInt("adv"), fx.optInt("badMac"));
             else if ("elrs".equals(k)) t = String.format(Locale.US, "ExpressLRS %d Hz · %s · LQ %d %% · RSSI %d dBm · %s", fx.optInt("rate"), fx.optBoolean("link") ? "spojení OK" : "bez spojení", fx.optInt("lq"), fx.optInt("rssi"), fx.optString("note"));
             else if ("log".equals(k)) t = String.format(Locale.US, "GPS logger · ze slotu %d bodů · celkem %d · NMEA vět %d", fx.optInt("pts"), fx.optInt("total"), fx.optInt("nmea"));
+            else if ("openlrs".equals(k)) t = String.format(Locale.US, "OpenLRS vysílač · RC povely po LoRa · odesláno %d rámců", fx.optInt("tx"));
+            else if ("gpsbcn".equals(k)) t = String.format(Locale.US, "GPS bakon · přijato %d poloh · v loggeru celkem %d", fx.optInt("pts"), fx.optInt("total"));
             if (t != null) c.addView(RadioNet.tv(this, t, 0xFF80CBC4, 12, false));
         }
         LinearLayout r = new LinearLayout(this);
@@ -200,6 +217,16 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         c.addView(r2, new LinearLayout.LayoutParams(-1, (int) (46 * d)));
         body.addView(c, lp);
     }
+
+    /** Vodorovny pruh vytizeni kanalu: zelena do limitu, cervena nad limit, zbytek volny. */
+    private android.view.View loadBar(double used, double limit) {
+        used = Math.max(0, Math.min(100, used)); limit = Math.max(0, Math.min(100, limit));
+        double green = Math.min(used, limit), over = Math.max(0, used - limit), free = Math.max(0, 100 - used);
+        LinearLayout b = new LinearLayout(this); b.setOrientation(LinearLayout.HORIZONTAL); b.setBackgroundColor(0xFF263238);
+        addSeg(b, green, 0xFF43A047); addSeg(b, over, 0xFFEF5350); addSeg(b, free, 0x00000000);
+        return b;
+    }
+    private void addSeg(LinearLayout b, double w, int col) { if (w <= 0.01) return; android.view.View v = new android.view.View(this); v.setBackgroundColor(col); b.addView(v, new LinearLayout.LayoutParams(0, -1, (float) w)); }
 
     private static String pinText(RadioCfg c) {
         int[] ps = RadioCfg.pinsFor(c.iface, c.role); StringBuilder b = new StringBuilder();
