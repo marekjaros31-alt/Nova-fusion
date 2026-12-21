@@ -730,7 +730,7 @@ public class SimView extends View implements TileCache.Listener {
     private void wait(String s) { if (now() - msgUntil > -2500) msg(s); }
 
     private void camera(double dt) {
-        if (placeActive) { cx = instE; cy = instN; cz = instU(); if (instLevel) cpitch = 0; croll = 0; return; }   // pohled dalekohledem přístroje
+        if (placeActive) { if (instLevel) cpitch = 0; croll = 0; double fe = Math.sin(cyaw * D2R), fn = Math.cos(cyaw * D2R); cx = instE - fe * 0.6; cy = instN - fn * 0.6; cz = instU() + 0.12; return; }   // pohled těsně za přístrojem
         if (mode == OPCAM) {
             if (opValid) geoCam(opLat, opLon, 1.5, opYaw, opPitch, opRoll, dt); else wait("Čekám na GPS a orientaci telefonu");
             return;
@@ -2994,10 +2994,11 @@ public class SimView extends View implements TileCache.Listener {
     private int lzKind = -1;                          // -1 nic, 0 terén, 1 objekt/budova
     private long lzAt = -1;
 
-    /** Laser ze stanoviště ve směru dalekohledu: první zásah terénu nebo budovy/modelu (do 600 m). */
+    /** Paprsek: přístroj se natočí na místo pod středem kříže (první zásah terénu / budovy / modelu do 600 m).
+     *  lz = {e, n, u zásahu, vzdálenost OD HLAVY PŘÍSTROJE}. */
     private void laser() {
         if (lzAt == lastT) return; lzAt = lastT;
-        double oe = instE, on = instN, ou = instU();
+        double oe = instLevel ? instE : cx, on = instLevel ? instN : cy, ou = instLevel ? instU() : cz;   // nivelace: přesně vodorovně z hlavy přístroje
         double de = sY * cP, dn = cY * cP, du = sP;
         double t = 0.2, prev = 0; lzKind = -1;
         while (t < 600) {
@@ -3005,13 +3006,15 @@ public class SimView extends View implements TileCache.Listener {
             boolean terr = pu <= ground(pe, pn);
             boolean obj = !terr && t < 200 && hitsBuilding(pe, pn, pu - 0.03, pu + 0.03, 0.02);
             if (terr || obj) {
-                double a = prev, b = t;                    // zpřesnit hranu půlením
+                double a = prev, b = t;
                 for (int k = 0; k < 14; k++) {
                     double m = (a + b) / 2, me = oe + de * m, mn = on + dn * m, mu = ou + du * m;
                     boolean h = terr ? mu <= ground(me, mn) : hitsBuilding(me, mn, mu - 0.03, mu + 0.03, 0.02);
                     if (h) b = m; else a = m;
                 }
-                lz[0] = oe + de * b; lz[1] = on + dn * b; lz[2] = terr ? ground(lz[0], lz[1]) : ou + du * b; lz[3] = b;
+                lz[0] = oe + de * b; lz[1] = on + dn * b; lz[2] = terr ? ground(lz[0], lz[1]) : ou + du * b;
+                double ie = lz[0] - instE, in = lz[1] - instN, iu = lz[2] - instU();
+                lz[3] = Math.sqrt(ie * ie + in * in + iu * iu);
                 lzKind = terr ? 0 : 1; return;
             }
             prev = t; t += Math.max(0.05, Math.min(1.5, t * 0.008));
@@ -3048,6 +3051,16 @@ public class SimView extends View implements TileCache.Listener {
             double[] w = en(awaitDir.lat, awaitDir.lon);
             plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(0xFFFFEB3B);
             drapeSeg(c, w[0], w[1], lz[0], lz[1], 0.05);
+        }
+        // přístroj na stativu + viditelný laserový paprsek z jeho hlavy do bodu dopadu
+        { double iu = instU(), g0 = ground(instE, instN), hd = cyaw * D2R;
+          plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2 * d); plPaint.setColor(0xFFB0BEC5);
+          for (int k = 0; k < 3; k++) { double aa = hd + Math.PI + (k - 1) * 0.9; line3(c, instE + 0.35 * Math.sin(aa), instN + 0.35 * Math.cos(aa), g0, instE, instN, iu - 0.1); }
+          drawBox(c, instE, instN, iu - 0.1, 0.16, 0.14, 0.16, hd, 0xFFFFD54F, 0xFF37474F); }
+        float[] ia = new float[3], ib = new float[3];
+        if (lzKind >= 0 && proj(instE + Math.sin(cyaw * D2R) * 0.09, instN + Math.cos(cyaw * D2R) * 0.09, instU(), ia) && proj(lz[0], lz[1], lz[2], ib)) {
+            plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0x55FF1744); plPaint.setStrokeWidth(7 * d); c.drawLine(ia[0], ia[1], ib[0], ib[1], plPaint);
+            plPaint.setColor(0xFFFF1744); plPaint.setStrokeWidth(2 * d); c.drawLine(ia[0], ia[1], ib[0], ib[1], plPaint);
         }
         // laserová tečka v místě zásahu (ve světě) + kroužek 0,3 m na ploše
         float[] o = new float[3];

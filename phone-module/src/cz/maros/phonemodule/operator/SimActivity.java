@@ -481,7 +481,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         pMeasure = new Button(this); pMeasure.setText("MĚŘIT"); pMeasure.setTextColor(Color.WHITE); pMeasure.setTextSize(18);
         pMeasure.setBackgroundColor(0xDDD50000); pMeasure.setVisibility(View.GONE);
         pMeasure.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toast(sim.measure()); } });
-        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams((int) (120 * d), (int) (120 * d), Gravity.END | Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams((int) (120 * d), (int) (120 * d), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         mlp.setMargins(0, 0, (int) (16 * d), 0);
         root.addView(pMeasure, mlp);
     }
