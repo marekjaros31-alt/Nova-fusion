@@ -60,7 +60,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
         bar.addView(RadioNet.btn(this, "Zprávy / uzly", 0xFF37474F, new Runnable() { public void run() { showNodes = !showNodes; sig = ""; render(); } }), RadioNet.fixed(this, 100));
         bar.addView(RadioNet.btn(this, "Ohlásit", 0xFF00695C, new Runnable() { public void run() { announce(); } }), RadioNet.fixed(this, 70));
         bar.addView(RadioNet.btn(this, "Nastavení", 0xFF37474F, new Runnable() { public void run() { settings(); } }), RadioNet.fixed(this, 84));
-        bar.addView(RadioNet.btn(this, "Přímé BLE", 0xFF4527A0, new Runnable() { public void run() { startActivity(new android.content.Intent(MeshActivity.this, MeshtasticActivity.class)); } }), RadioNet.fixed(this, 84));
+        bar.addView(RadioNet.btn(this, "Přímé BLE", 0xFF4527A0, new Runnable() { public void run() { startActivity(new android.content.Intent(MeshActivity.this, cz.maros.phonemodule.compat.MeshtasticActivity.class)); } }), RadioNet.fixed(this, 84));
         bar.addView(RadioNet.btn(this, "Zpět", 0xFF1565C0, new Runnable() { public void run() { finish(); } }), RadioNet.fixed(this, 60));
         root.addView(bar);
         HorizontalScrollView hs = new HorizontalScrollView(this); tabs = new LinearLayout(this); hs.addView(tabs);

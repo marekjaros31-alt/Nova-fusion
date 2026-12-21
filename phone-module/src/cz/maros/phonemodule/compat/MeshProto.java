@@ -1,4 +1,4 @@
-package cz.maros.phonemodule.operator;
+package cz.maros.phonemodule.compat;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;

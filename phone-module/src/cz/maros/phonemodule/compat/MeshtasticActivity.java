@@ -1,4 +1,4 @@
-package cz.maros.phonemodule.operator;
+package cz.maros.phonemodule.compat;
 
 import android.annotation.TargetApi;
 import android.app.Activity;
@@ -69,7 +69,7 @@ public class MeshtasticActivity extends Activity implements MeshtasticBle.Listen
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0B1015);
 
         if (Build.VERSION.SDK_INT < 18) {
-            TextView t = RadioNet.tv(this, "Přímé Bluetooth spojení vyžaduje Android 4.3 (API 18) nebo novější.", 0xFFFFCDD2, 15, false);
+            TextView t = Ui.tv(this, "Přímé Bluetooth spojení vyžaduje Android 4.3 (API 18) nebo novější.", 0xFFFFCDD2, 15, false);
             t.setPadding((int) (12 * d), (int) (24 * d), (int) (12 * d), 0); root.addView(t); setContentView(root); return;
         }
         if (Build.VERSION.SDK_INT >= 18) {
@@ -79,27 +79,27 @@ public class MeshtasticActivity extends Activity implements MeshtasticBle.Listen
         if (ad == null) ad = BluetoothAdapter.getDefaultAdapter();
         reqPerms();
 
-        LinearLayout bar = RadioNet.bar(this, "Meshtastic (BLE)");
-        bar.addView(RadioNet.btn(this, "Hledat", 0xFF2E7D32, new Runnable() { public void run() { pickDevice(); } }), RadioNet.fixed(this, 72));
-        bar.addView(RadioNet.btn(this, "Zprávy", 0xFF37474F, new Runnable() { public void run() { view = 0; render(); } }), RadioNet.fixed(this, 66));
-        bar.addView(RadioNet.btn(this, "Uzly", 0xFF37474F, new Runnable() { public void run() { view = 1; render(); } }), RadioNet.fixed(this, 56));
-        bar.addView(RadioNet.btn(this, "Kanály", 0xFF37474F, new Runnable() { public void run() { view = 2; render(); } }), RadioNet.fixed(this, 66));
+        LinearLayout bar = Ui.bar(this, "Meshtastic (BLE)");
+        bar.addView(Ui.btn(this, "Hledat", 0xFF2E7D32, new Runnable() { public void run() { pickDevice(); } }), Ui.fixed(this, 72));
+        bar.addView(Ui.btn(this, "Zprávy", 0xFF37474F, new Runnable() { public void run() { view = 0; render(); } }), Ui.fixed(this, 66));
+        bar.addView(Ui.btn(this, "Uzly", 0xFF37474F, new Runnable() { public void run() { view = 1; render(); } }), Ui.fixed(this, 56));
+        bar.addView(Ui.btn(this, "Kanály", 0xFF37474F, new Runnable() { public void run() { view = 2; render(); } }), Ui.fixed(this, 66));
         root.addView(bar);
 
         connRow = new LinearLayout(this); connRow.setOrientation(LinearLayout.HORIZONTAL); connRow.setPadding((int) (4 * d), (int) (4 * d), (int) (4 * d), 0);
         HorizontalScrollView hs = new HorizontalScrollView(this); hs.addView(connRow); root.addView(hs);
 
-        head = RadioNet.tv(this, "", 0xFF90A4AE, 12, false); head.setPadding((int) (8 * d), (int) (4 * d), 0, (int) (2 * d)); root.addView(head);
+        head = Ui.tv(this, "", 0xFF90A4AE, 12, false); head.setPadding((int) (8 * d), (int) (4 * d), 0, (int) (2 * d)); root.addView(head);
 
         sv = new ScrollView(this); list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); list.setPadding((int) (8 * d), 0, (int) (8 * d), (int) (8 * d));
         sv.addView(list); root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout send = new LinearLayout(this); send.setOrientation(LinearLayout.HORIZONTAL); send.setPadding((int) (6 * d), (int) (4 * d), (int) (6 * d), (int) (6 * d)); send.setBackgroundColor(0xFF1B242C);
-        targetTv = RadioNet.btn(this, "Kanál 0", 0xFF455A64, new Runnable() { public void run() { toNode = MeshProto.BCAST; render(); Toast.makeText(MeshtasticActivity.this, "Cíl: kanál " + toCh, Toast.LENGTH_SHORT).show(); } });
-        send.addView(targetTv, RadioNet.fixed(this, 96));
+        targetTv = Ui.btn(this, "Kanál 0", 0xFF455A64, new Runnable() { public void run() { toNode = MeshProto.BCAST; render(); Toast.makeText(MeshtasticActivity.this, "Cíl: kanál " + toCh, Toast.LENGTH_SHORT).show(); } });
+        send.addView(targetTv, Ui.fixed(this, 96));
         input = new EditText(this); input.setHint("Zpráva…"); input.setTextColor(Color.WHITE); input.setHintTextColor(0xFF607D8B); input.setSingleLine(true);
         send.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
-        send.addView(RadioNet.btn(this, "Odeslat", 0xFF1565C0, new Runnable() { public void run() { doSend(); } }), RadioNet.fixed(this, 80));
+        send.addView(Ui.btn(this, "Odeslat", 0xFF1565C0, new Runnable() { public void run() { doSend(); } }), Ui.fixed(this, 80));
         root.addView(send);
 
         setContentView(root);
@@ -206,19 +206,19 @@ public class MeshtasticActivity extends Activity implements MeshtasticBle.Listen
     private void render() {
         // lišta spojení
         connRow.removeAllViews();
-        if (conns.isEmpty()) connRow.addView(RadioNet.tv(this, "  Nepřipojeno – stiskni Hledat", 0xFF607D8B, 12, false));
+        if (conns.isEmpty()) connRow.addView(Ui.tv(this, "  Nepřipojeno – stiskni Hledat", 0xFF607D8B, 12, false));
         for (Map.Entry<String, MeshtasticBle> e : conns.entrySet()) {
             final String a = e.getKey(); MeshtasticBle c = e.getValue();
             String s = connState.get(a); if (s == null) s = (c.ready() ? "● " : "○ ") + c.label();
             int bg = a.equals(activeAddr) ? 0xFF1565C0 : (c.ready() ? 0xFF2E7D32 : 0xFF455A64);
-            connRow.addView(RadioNet.btn(this, s, bg, new Runnable() { public void run() { activeAddr = a; render(); } }), RadioNet.fixed(this, 150));
-            connRow.addView(RadioNet.btn(this, "✕", 0xFF7F1D1D, new Runnable() { public void run() { MeshtasticBle x = conns.remove(a); if (x != null) x.close(); connState.remove(a); if (a.equals(activeAddr)) activeAddr = conns.isEmpty() ? "" : conns.keySet().iterator().next(); render(); } }), RadioNet.fixed(this, 34));
+            connRow.addView(Ui.btn(this, s, bg, new Runnable() { public void run() { activeAddr = a; render(); } }), Ui.fixed(this, 150));
+            connRow.addView(Ui.btn(this, "✕", 0xFF7F1D1D, new Runnable() { public void run() { MeshtasticBle x = conns.remove(a); if (x != null) x.close(); connState.remove(a); if (a.equals(activeAddr)) activeAddr = conns.isEmpty() ? "" : conns.keySet().iterator().next(); render(); } }), Ui.fixed(this, 34));
         }
         targetTv.setText(toNode == MeshProto.BCAST ? ("Kanál " + toCh) : ("→ " + nodeName(toNode)));
 
         list.removeAllViews();
         if (view == 1) {
-            list.addView(RadioNet.tv(this, "Uzly (" + nodes.size() + ") — ťukni pro přímou zprávu", 0xFF90A4AE, 12, true));
+            list.addView(Ui.tv(this, "Uzly (" + nodes.size() + ") — ťukni pro přímou zprávu", 0xFF90A4AE, 12, true));
             for (MeshProto.Node n : nodes.values()) {
                 final long num = n.num;
                 String nm = n.hasUser && n.user.longName.length() > 0 ? n.user.longName : MeshProto.nodeId(n.num);
@@ -227,25 +227,25 @@ public class MeshtasticActivity extends Activity implements MeshtasticBle.Listen
                 if (n.snr != 0) sb.append("  SNR ").append(String.format(Locale.US, "%.1f", n.snr));
                 if (n.hops >= 0) sb.append("  ").append(n.hops).append(" skoků");
                 if (n.hasPos && n.pos.valid) sb.append("  ").append(String.format(Locale.US, "%.5f,%.5f", n.pos.latI / 1e7, n.pos.lonI / 1e7));
-                if (n.lastHeard > 0) sb.append("  ").append(RadioNet.age((System.currentTimeMillis() / 1000) - n.lastHeard));
-                TextView t = RadioNet.tv(this, sb.toString(), num == myNum ? 0xFF80CBC4 : 0xFFCFD8DC, 13, false);
+                if (n.lastHeard > 0) sb.append("  ").append(Ui.age((System.currentTimeMillis() / 1000) - n.lastHeard));
+                TextView t = Ui.tv(this, sb.toString(), num == myNum ? 0xFF80CBC4 : 0xFFCFD8DC, 13, false);
                 t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toNode = num; render(); Toast.makeText(MeshtasticActivity.this, "Cíl: " + nodeName(num), Toast.LENGTH_SHORT).show(); } });
                 list.addView(t);
             }
         } else if (view == 2) {
-            list.addView(RadioNet.tv(this, "Kanály (" + channels.size() + ") — ťukni pro volbu cíle", 0xFF90A4AE, 12, true));
+            list.addView(Ui.tv(this, "Kanály (" + channels.size() + ") — ťukni pro volbu cíle", 0xFF90A4AE, 12, true));
             for (final MeshProto.Chan c : channels.values()) {
-                TextView t = RadioNet.tv(this, c.index + ": " + (c.name.length() > 0 ? c.name : "(bez názvu)"), toCh == c.index ? 0xFF80CBC4 : 0xFFCFD8DC, 14, false);
+                TextView t = Ui.tv(this, c.index + ": " + (c.name.length() > 0 ? c.name : "(bez názvu)"), toCh == c.index ? 0xFF80CBC4 : 0xFFCFD8DC, 14, false);
                 t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toCh = c.index; toNode = MeshProto.BCAST; render(); } });
                 list.addView(t);
             }
         } else {
-            list.addView(RadioNet.tv(this, "Zprávy", 0xFF90A4AE, 12, true));
+            list.addView(Ui.tv(this, "Zprávy", 0xFF90A4AE, 12, true));
             int from = Math.max(0, msgs.size() - 200);
             for (int i = from; i < msgs.size(); i++) {
                 Msg m = msgs.get(i);
                 String who = m.out ? "já" : nodeName(m.from);
-                TextView t = RadioNet.tv(this, tf.format(new Date(m.at)) + "  " + who + " [k" + m.ch + "]:  " + m.text, m.out ? 0xFF90CAF9 : 0xFFE0E0E0, 14, false);
+                TextView t = Ui.tv(this, tf.format(new Date(m.at)) + "  " + who + " [k" + m.ch + "]:  " + m.text, m.out ? 0xFF90CAF9 : 0xFFE0E0E0, 14, false);
                 list.addView(t);
             }
             h.post(new Runnable() { public void run() { sv.fullScroll(View.FOCUS_DOWN); } });

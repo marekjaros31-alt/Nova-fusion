@@ -226,7 +226,7 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
-            android:name=".operator.MeshtasticActivity"
+            android:name=".compat.MeshtasticActivity"
             android:label="Meshtastic BLE"
             android:exported="false"
             android:theme="@android:style/Theme.NoTitleBar"
