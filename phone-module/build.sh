@@ -27,13 +27,30 @@ echo "   platform:    $PLAT"
 
 rm -rf build && mkdir -p build/res build/gen build/classes build/dex dist
 
+# ARCore (3D sken jako VoxelMap, jen Android 7+ s Google Play Services for AR): AAR z Google Maven -> classes.jar, nativni knihovny, min_apk_version
+ARV=1.46.0
+AAR=tools/arcore-$ARV.aar
+if [ ! -s "$AAR" ]; then mkdir -p tools; curl -fsSL -o "$AAR" "https://dl.google.com/dl/android/maven2/com/google/ar/core/$ARV/core-$ARV.aar"; fi
+mkdir -p build/arcore && unzip -q -o "$AAR" -d build/arcore
+ARMIN=$(python3 -c "
+import re
+s=open('build/arcore/AndroidManifest.xml').read()
+m=re.search(r'min_apk_version\"[^>]*?android:value=\"(\d+)',s) or re.search(r'android:value=\"(\d+)\"[^>]*?min_apk_version',s)
+print(m.group(1) if m else '0')")
+echo "   ARCore:      $ARV (min_apk_version $ARMIN)"
+sed "s/ARCORE_MIN_APK/$ARMIN/" AndroidManifest.xml > build/AndroidManifest.xml
+
 "$BT/aapt2" compile --dir res -o build/res/res.zip
-"$BT/aapt2" link -o build/base.apk -I "$PLAT" \
-  --manifest AndroidManifest.xml -A assets \
+ARRES=""; EXTRA=""
+if [ -d build/arcore/res ] && [ -n "$(ls -A build/arcore/res 2>/dev/null)" ]; then
+  "$BT/aapt2" compile --dir build/arcore/res -o build/res/arcore.zip; ARRES=build/res/arcore.zip; EXTRA="--extra-packages com.google.ar.core"
+fi
+"$BT/aapt2" link -o build/base.apk -I "$PLAT" $EXTRA \
+  --manifest build/AndroidManifest.xml -A assets \
   --java build/gen \
   --min-sdk-version 10 --target-sdk-version 34 \
   --version-code "$CODE" --version-name "$VER" \
-  build/res/res.zip
+  build/res/res.zip $ARRES
 
 # 1) compat/ = Android 3.0+ code, compiled against the modern SDK
 mkdir -p build/compat
@@ -43,14 +60,25 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
 # 2) everything else against Android 2.3.3 - only compat/ may use newer APIs
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
   -bootclasspath "$API10" -cp build/compat -d build/classes \
-  $(find src build/gen -name '*.java' -not -path '*/compat/*')
+  $(find src build/gen -name '*.java' -not -path '*/compat/*' -not -path '*/phonemodule/ar/*')
 cp -r build/compat/. build/classes/
+# 3) ar/ = ARCore sken (Android 7+), proti modernimu SDK, jadru a ARCore
+mkdir -p build/ar
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
+  -bootclasspath "$PLAT" -cp build/classes:build/arcore/classes.jar -d build/ar \
+  $(find src -path '*/phonemodule/ar/*' -name '*.java')
+cp -r build/ar/. build/classes/
 
 "$BT/d8" --release --min-api 10 --lib "$PLAT" --output build/dex \
-  $(find build/classes -name '*.class')
+  $(find build/classes -name '*.class') build/arcore/classes.jar
 
 cp build/base.apk build/unsigned.apk
-(cd build/dex && zip -q -X ../unsigned.apk classes.dex)
+(cd build/dex && zip -q -X ../unsigned.apk classes*.dex)
+if [ -d build/arcore/jni ]; then                     # nativni knihovny ARCore (jen ARM telefony)
+  mkdir -p build/nl/lib
+  for abi in arm64-v8a armeabi-v7a; do [ -d "build/arcore/jni/$abi" ] && cp -r "build/arcore/jni/$abi" build/nl/lib/; done
+  (cd build/nl && zip -q -r -0 -X ../unsigned.apk lib)
+fi
 "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
 
 OUT="dist/MAROS_Phone_Module_$VER.apk"

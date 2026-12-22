@@ -50,6 +50,29 @@ public final class Tsdf {
         cKey = k; cBlk = b; return b;
     }
 
+    /** Volný prostor: paprsek z kamery o k povrchu p (bez pásu ±2·trunc u povrchu). Kostky, které tvrdí povrch tam, kde je vidět skrz,
+     *  ztrácejí váhu – chybné body (odlesky, špatná hloubka) z modelu postupně zmizí. Nové bloky nevytváří. */
+    public int carve(float ox, float oy, float oz, float px, float py, float pz) {
+        float dx = px - ox, dy = py - oy, dz = pz - oz, len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        float end = len - 2 * trunc; if (end <= vs) return 0;
+        float ux = dx / len, uy = dy / len, uz = dz / len; int hit = 0; long lastKey = Long.MIN_VALUE; int lastLi = -1;
+        for (float s = vs; s < end; s += vs) {
+            float sx = ox + ux * s, sy = oy + uy * s, sz = oz + uz * s;
+            int ix = (int) Math.floor(sx / vs), iy = (int) Math.floor(sy / vs), iz = (int) Math.floor(sz / vs);
+            int bx = fdiv(ix, B), by = fdiv(iy, B), bz = fdiv(iz, B);
+            Block bl = block(bx, by, bz, false);
+            if (bl == null) continue;
+            int li = (ix - bx * B) + B * ((iy - by * B) + B * (iz - bz * B));
+            long k = pack(bx, by, bz); if (k == lastKey && li == lastLi) continue; lastKey = k; lastLi = li;
+            int w = bl.w[li];
+            if (w > 0 && w <= 3 && bl.t[li] < 0.5f) {             // slabě potvrzený povrch, ale paprsek tudy prošel (silné stěny zůstávají)
+                w -= 1; bl.w[li] = (byte) w; if (w == 0) bl.t[li] = 1f; else bl.t[li] = Math.min(1f, bl.t[li] + 0.25f);
+                hit++;
+            }
+        }
+        return hit;
+    }
+
     /** Jedno měření: kamera v o, povrch v p, barva 0xRRGGBB (-1 = bez barvy), váha 1-3. */
     public void integrate(float ox, float oy, float oz, float px, float py, float pz, int rgb, int weight) {
         float dx = px - ox, dy = py - oy, dz = pz - oz, len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);

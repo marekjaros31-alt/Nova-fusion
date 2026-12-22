@@ -47,6 +47,11 @@
         </intent>
     </queries>
 
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
+    <queries>
+        <package android:name="com.google.ar.core" />
+    </queries>
+
     <application
         android:label="MAROS Phone"
         android:icon="@drawable/icon"
@@ -188,6 +193,16 @@
             android:label="MAROS Lidary a ToF"
             android:exported="false"
             android:theme="@android:style/Theme.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
+        <!-- ARCore (3D sken jako VoxelMap): volitelne, aplikace bezi i bez nej; min_apk_version doplni build.sh z AAR -->
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
+        <meta-data android:name="com.google.ar.core.min_apk_version" android:value="ARCORE_MIN_APK" />
+        <activity
+            android:name=".ar.ArScanActivity"
+            android:label="MAROS 3D sken ARCore"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity

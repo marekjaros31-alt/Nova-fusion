@@ -385,7 +385,7 @@ public class VisionActivity extends Activity {
         showLidar = prefs.getBoolean("lyLidar", true); showGps = prefs.getBoolean("lyGps", true);
         lidarH = prefs.getFloat("lidarH", 0.20f); camFwd = prefs.getFloat("camFwd", 0f);
         tapMode = prefs.getInt("tap", 2);                   // vychozi: klepnuti = jet sem
-        fuseSend = prefs.getBoolean("fuseSend", true); model3d = prefs.getBoolean("model3d", false); m3.url = prefs.getString("m3url", ""); m3.on = prefs.getBoolean("m3on", false) && m3.url.length() > 0;
+        fuseSend = prefs.getBoolean("fuseSend", true); model3d = prefs.getBoolean("model3d", false); meshView = prefs.getBoolean("meshView", true); m3.url = prefs.getString("m3url", ""); m3.on = prefs.getBoolean("m3on", false) && m3.url.length() > 0;
         follow.followDist = prefs.getFloat("fDist", 1.0f); follow.maxPow = prefs.getFloat("fPow", 0.55f); followNav = prefs.getBoolean("fNav", true);
         myPts = loadMyPts();
     }
@@ -556,7 +556,7 @@ public class VisionActivity extends Activity {
 
     // ---- 3D model z obrazu (TSDF a Surface Nets z VoxelMap): vlastní vlákno, bere vždy nejnovější snímek se známou polohou
     final Model3d model = new Model3d();
-    boolean model3d;
+    boolean model3d, meshView = true;        // meshView: síť přes obraz (jinak body)
     private volatile Object[] modelJob; private Thread modelTh; private volatile boolean modelAlive = true;
     @Override protected void onDestroy() { modelAlive = false; m3.stop(); super.onDestroy(); }
 
@@ -599,11 +599,31 @@ public class VisionActivity extends Activity {
         }
     }
 
+    /** 3D model: A = ARCore v tomto telefonu (hloubka a poloha ze ARCore, síť přes obraz jako VoxelMap), B = stereo z pohybu z tohoto zdroje. */
+    private void model3dModeDialog() {
+        String[] it = { "A – ARCore v tomto telefonu (jako VoxelMap: hloubka a poloha z ARCore, síť přes obraz)",
+                "B – z obrazu tohoto zdroje, síť přes obraz (kamera robota / modulu / ESP32-CAM / tento telefon)",
+                "B – z obrazu tohoto zdroje, jen body" };
+        new AlertDialog.Builder(this).setTitle("3D model z obrazu – režim").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            if (w == 0) { openArScan(); return; }
+            model3d = true; meshView = w == 1; prefs.edit().putBoolean("meshView", meshView).commit(); saveSettings();
+            toast("3D model B: jeď / choď pomalu (do 0,3 m/s), objížděj předměty z víc stran. Síť se ukáže po pár sekundách, Uložit = model.glb + model.ply");
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+    private void openArScan() {
+        if (CompatAccess.sdk() < 24) { toast("ARCore potřebuje Android 7 nebo novější – použij režim B"); return; }
+        try {
+            android.content.Intent i = new android.content.Intent(); i.setClassName(this, "cz.maros.phonemodule.ar.ArScanActivity");
+            if (localCam != null) stop();                       // kamera tohoto telefonu: ARCore ji potřebuje pro sebe
+            startActivity(i);
+        } catch (Throwable e) { toast("Skener ARCore nejde otevřít: " + e.getMessage()); }
+    }
+
     private void algoDialog() {
         final String[] it = { "Body obrazu (zobrazit)", "Optická odometrie", "Vizuální SLAM (klíčové snímky, smyčky)", "3D skenování z pohybu",
                 "Značky MAROS (číslo, vzdálenost)", "Barevný objekt (naučený klepnutím)", "Pohyb v obraze (kamera stojí)", "Sledování vybraného objektu",
                 "Obličeje (Android)", "Kurz z IMU robota (spojit s odometrií)", "Fúze s lidarovým SLAM modulu (pohyb z kamery ↔ poloha z lidaru)",
-                "3D model z obrazu (hloubka z pohybu → TSDF → síť, jako VoxelMap)", "3D model MASt3R-SLAM (server na PC s NVIDIA GPU)", "IMU tohoto telefonu (kurz, sklon a náklon jeho kamery – telefon v ruce / na robotu)" };
+                "3D model z obrazu – A: ARCore v tomto telefonu (jako VoxelMap) / B: stereo z pohybu…", "3D model MASt3R-SLAM (server na PC s NVIDIA GPU)", "IMU tohoto telefonu (kurz, sklon a náklon jeho kamery – telefon v ruce / na robotu)" };
         final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse, fuseSend, model3d, m3.on, phoneImuOn };
         new AlertDialog.Builder(this).setTitle("Algoritmy").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
@@ -612,9 +632,10 @@ public class VisionActivity extends Activity {
                 vision.showFeatures = on[0]; vision.odo = on[1]; vision.slam = on[2]; vision.scan3d = on[3]; vision.markers = on[4];
                 vision.color = on[5] && vision.colorModel != null; vision.motion = on[6]; vision.track = on[7] && vision.tpl != null; faces = on[8]; vision.vs.imuFuse = on[9]; fuseSend = on[10];
             }
-            if (on[11] && !model3d) toast("3D model: jeď nebo choď s kamerou pomalu (do 0,3 m/s), objížděj předměty z víc stran. Model roste v obraze i v mapě, Uložit = model.glb + model.ply");
-            if (on[11] && !on[1]) toast("3D model potřebuje polohu kamery – zapni Optickou odometrii (nebo fúzi s lidarovým SLAM)");
+            boolean ask3d = on[11] && !model3d;
+            if (on[11] && !on[1]) toast("3D model B potřebuje polohu kamery – zapni Optickou odometrii (nebo fúzi s lidarovým SLAM)");
             model3d = on[11];
+            if (ask3d) { model3d = false; h.post(new Runnable() { public void run() { model3dModeDialog(); } }); }
             if (on[13] && !phoneImuOn) {
                 if (isLocalSrc()) toast("IMU telefonu: kurz pro odometrii a sklon i náklon kamery se berou z telefonu (Kamera… je přepsáno živě). Nulování a sever: panel IMU → Já (telefon operátora)");
                 else h.post(new Runnable() { public void run() {
@@ -1141,6 +1162,35 @@ public class VisionActivity extends Activity {
         void line(Canvas c, double[] a, double[] b) { c.drawLine(ox + (float) a[0] * sc, oy + (float) a[1] * sc, ox + (float) b[0] * sc, oy + (float) b[1] * sc, p); }
 
         /** Lomena cara po zemi (svetove souradnice) promitnuta do obrazu; useky se vzorkuji po 10 cm, za kamerou se prerusi. */
+        private float[] mv = new float[0]; private int[] mc = new int[0]; private short[] mi = new short[0];
+        /** Síť 3D modelu promítnutá do obrazu: trojúhelníky poloprůhledně, barva z kamery stínovaná podle úhlu k pohledu. */
+        void drawMesh(Canvas c, Tsdf.Mesh m, CamModel cam, double[] me, float iw, float ih) {
+            int nv = Math.min(m.nv, 32000);
+            if (mv.length < nv * 2) { mv = new float[nv * 2]; mc = new int[nv]; }
+            boolean[] ok = new boolean[nv];
+            double ce = me[0], cn = me[1], cu = cam.heightM;
+            for (int i = 0; i < nv; i++) {
+                double E = m.pos[3 * i], N = m.pos[3 * i + 1], U = m.pos[3 * i + 2];
+                double[] q = cam.projectWorld(E, N, U, me[0], me[1], me[2]);
+                if (q == null || q[0] < -iw * 0.2 || q[1] < -ih * 0.2 || q[0] > iw * 1.2 || q[1] > ih * 1.2) continue;
+                ok[i] = true; mv[2 * i] = ox + (float) q[0] * sc; mv[2 * i + 1] = oy + (float) q[1] * sc;
+                double vx = E - ce, vy = N - cn, vz = U - cu, l = Math.sqrt(vx * vx + vy * vy + vz * vz) + 1e-6;
+                double sh = 0.35 + 0.65 * Math.abs((m.nrm[3 * i] * vx + m.nrm[3 * i + 1] * vy + m.nrm[3 * i + 2] * vz) / l);
+                int r = (int) ((m.col[3 * i] & 255) * sh), g = (int) ((m.col[3 * i + 1] & 255) * sh), b = (int) ((m.col[3 * i + 2] & 255) * sh);
+                mc[i] = 0xB4000000 | (r << 16) | (g << 8) | b;
+            }
+            if (mi.length < m.ni) mi = new short[m.ni];
+            int k = 0;
+            for (int t3 = 0; t3 + 2 < m.ni; t3 += 3) {
+                int a0 = m.idx[t3], a1 = m.idx[t3 + 1], a2 = m.idx[t3 + 2];
+                if (a0 >= nv || a1 >= nv || a2 >= nv || !ok[a0] || !ok[a1] || !ok[a2]) continue;
+                mi[k++] = (short) a0; mi[k++] = (short) a1; mi[k++] = (short) a2;
+            }
+            if (k == 0) return;
+            Paint pp = new Paint(); pp.setAntiAlias(false);
+            c.drawVertices(Canvas.VertexMode.TRIANGLES, nv * 2, mv, 0, null, 0, mc, 0, mi, 0, k, pp);
+        }
+
         void groundPath(Canvas c, CamModel cam, List<double[]> pts, double[] pose, int col, float wDp) {
             p.setColor(col); p.setStrokeWidth(wDp * d); p.setStyle(Paint.Style.STROKE);
             double[] prev = null;
@@ -1185,7 +1235,9 @@ public class VisionActivity extends Activity {
                 List<VSlam.Pose> pth = vision.vs.path;
                 for (int i = Math.max(0, pth.size() - 400); i < pth.size(); i += 3) mine.add(new double[] { pth.get(i).e, pth.get(i).n });
             }
-            for (int src3 = 0; src3 < 2; src3++) if (src3 == 0 ? model3d : m3.on && m3.aligned) {   // 3D model / MASt3R-SLAM: body povrchu promítnuté do obrazu
+            Tsdf.Mesh lm = model3d && meshView ? model.live : null;
+            if (lm != null && lm.ni > 0) drawMesh(c, lm, cam, me, iw, ih);       // 3D model: síť přes obraz (jako VoxelMap)
+            for (int src3 = 0; src3 < 2; src3++) if (src3 == 0 ? model3d && (lm == null || lm.ni == 0) : m3.on && m3.aligned) {   // body povrchu promítnuté do obrazu
                 float[] pv = src3 == 0 ? model.preview : m3.pts; Paint mp3 = t; int st = Math.max(1, pv.length / 4 / 3000);
                 for (int i = 0; i + 3 < pv.length; i += 4 * st) {
                     double[] q = cam.projectWorld(pv[i], pv[i + 1], pv[i + 2], me[0], me[1], me[2]);
