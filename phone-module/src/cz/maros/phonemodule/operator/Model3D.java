@@ -521,6 +521,72 @@ public final class Model3D {
         return OPFIG[ij][ia][ip] = b.mesh();
     }
 
+    // ============================================================ pozemní jednotky cvičného útoku (vlastní obecné tvary, ne konkrétní typy)
+    public static final Mesh M_TANK, M_TANK_WRECK, M_APC, M_APC_WRECK;
+    static {
+        M_TANK = tank(0xFF5B6B3A, 0xFF3E4A28); M_TANK_WRECK = tank(0xFF2B2B2B, 0xFF1A1A1A);
+        M_APC = apc(0xFF66704A, 0xFF454D31); M_APC_WRECK = apc(0xFF2E2E2E, 0xFF1C1C1C);
+    }
+    /** Tank: korba 6,8 m, pásy, věž, kanón 4,6 m (vpřed = x). */
+    private static Mesh tank(int c, int dk) {
+        Builder b = new Builder();
+        b.loft(-3.4, 0, 1.05, 3.3, 0.8, 2.9, 0, 1.0, 3.3, 0.7, c);
+        b.loft(2.9, 0, 1.0, 3.3, 0.7, 3.5, 0, 0.85, 3.1, 0.35, c);                    // šikmý příď
+        for (int sd = -1; sd <= 1; sd += 2) {
+            b.box(0, sd * 1.55, 0.5, 6.6, 0.62, 0.95, dk);                            // pásy
+            for (int k = 0; k < 6; k++) b.cylY(-2.6 + k * 1.04, 0.42, sd * 1.25, sd * 1.86, 0.34, 8, 0xFF2A2A2A, dk);
+        }
+        b.loft(-1.4, 0, 1.75, 2.4, 0.7, 1.3, 0, 1.8, 2.0, 0.6, c);                    // věž
+        b.loft(1.3, 0, 1.8, 2.0, 0.6, 1.6, 0, 1.8, 1.0, 0.45, c);
+        b.tubeX(1.5, 0.13, 1.85, 6.1, 0.09, 1.85, 0, 1, 8, dk, dk);                    // kanón
+        b.cylZ(-0.6, 0.55, 2.1, 2.35, 0.3, 8, dk);                                     // poklop
+        return b.mesh();
+    }
+    /** Bojové vozidlo pěchoty: korba 6,7 m s klínovou přídí, pásy, malá věž s automatickým kanónem. */
+    private static Mesh apc(int c, int dk) {
+        Builder b = new Builder();
+        b.loft(-3.3, 0, 1.25, 3.0, 1.2, 1.6, 0, 1.25, 3.0, 1.2, c);
+        b.loft(1.6, 0, 1.25, 3.0, 1.2, 3.4, 0, 0.95, 2.8, 0.45, c);
+        for (int sd = -1; sd <= 1; sd += 2) {
+            b.box(-0.2, sd * 1.45, 0.45, 6.2, 0.5, 0.85, dk);
+            for (int k = 0; k < 6; k++) b.cylY(-2.6 + k * 0.95, 0.38, sd * 1.2, sd * 1.72, 0.3, 8, 0xFF2A2A2A, dk);
+        }
+        b.cylZ(0.2, 0, 1.85, 2.35, 0.75, 10, c);                                       // věž
+        b.tubeX(0.7, 0.05, 2.15, 3.3, 0.04, 2.15, 0, 1, 6, dk, dk);                    // automatický kanón
+        return b.mesh();
+    }
+    private static final Mesh[][] SOLDIER = new Mesh[5][24];
+    /** Voják (olivová uniforma, přilba, puška v rukou): nohy jako chodec, fáze ph, amplituda a. */
+    public static Mesh soldier(double ph, double a) {
+        int ia = (int) Math.round(Math.max(0, Math.min(1, a)) * 4), ip = ((int) Math.round(ph / (2 * Math.PI) * 24) % 24 + 24) % 24;
+        Mesh m = SOLDIER[ia][ip];
+        if (m != null) return m;
+        int OL = 0xFF55603A, OD = 0xFF3F4829, BT = 0xFF2B2B2B;
+        Builder b = new Builder();
+        double phs = ip * 2 * Math.PI / 24, aa = ia / 4.0;
+        double hip = 0.93 - 0.04 * aa + 0.03 * aa * Math.abs(Math.cos(phs)), lean = 0.12 * aa;
+        for (int side = -1; side <= 1; side += 2) {
+            double sw = side < 0 ? Math.sin(phs) : -Math.sin(phs), sv = side < 0 ? Math.cos(phs) : -Math.cos(phs);
+            double th = 0.6 * aa * sw, kn = 1.1 * aa * Math.max(0, sv) + 0.05, y = side * 0.095;
+            double[] H = { 0, y, hip }, K = { Math.sin(th) * 0.46, y, hip - Math.cos(th) * 0.46 };
+            double[] A = { K[0] + Math.sin(th - kn) * 0.43, y, K[2] - Math.cos(th - kn) * 0.43 };
+            seg(b, H, K, 0.085, 0.065, OL); seg(b, K, A, 0.065, 0.05, OL);
+            b.limb(A[0] - 0.06, y, A[2] - 0.035, A[0] + 0.19, y, A[2] - 0.035, 0.05, 0.04, 8, BT);
+        }
+        b.limb(0, 0, hip - 0.08, lean * 0.3, 0, hip + 0.14, 0.165, 0.175, 10, OL);
+        b.limb(lean * 0.3, 0, hip + 0.14, lean, 0, hip + 0.5, 0.19, 0.21, 10, OD);    // vesta
+        double sz = hip + 0.5;
+        double[] gr = { lean + 0.3, 0.02, sz - 0.12 };                                 // puška v rukou
+        for (int side = -1; side <= 1; side += 2) {
+            double[] S = { lean, side * 0.225, sz }, Hd = { gr[0] - (side < 0 ? 0.05 : 0.3), side * 0.08, gr[2] + (side < 0 ? 0 : 0.02) };
+            double[] E = { lean + 0.1, side * 0.25, sz - 0.27 };
+            seg(b, S, E, 0.06, 0.05, OL); seg(b, E, Hd, 0.05, 0.04, OL);
+        }
+        b.beam(lean - 0.05, 0.02, sz - 0.05, lean + 0.75, 0.02, sz - 0.1, 0.04, 0.07, 0xFF1F1F1F);
+        head(b, lean * 1.1, hip + 0.56, true);
+        return SOLDIER[ia][ip] = b.mesh();
+    }
+
     /** Zavesy vyzbroje stihacky (x, y, z v tele): 4 rakety, 2 bomby. */
     public static final double[][] JET_MSL = { { 0.2, -4.3, 1.6 }, { 0.2, 4.3, 1.6 }, { 0.9, -3.3, 1.5 }, { 0.9, 3.3, 1.5 } };
     public static final double[][] JET_BOMB = { { 1.0, -2.25, 1.32 }, { 1.0, 2.25, 1.32 } };

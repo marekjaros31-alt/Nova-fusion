@@ -394,7 +394,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                     : "Řídíš prostředek – cílem náletu je on"); } });
         bJump = btn("Skok", new Runnable() { public void run() { sim.figJump(); } });
         bRun = btn("Běh", new Runnable() { public void run() { sim.figRun = !sim.figRun; } });
-        top.addView(bHand); top.addView(bHeli); top.addView(bFig); top.addView(bJump); top.addView(bRun);
+        bRifle = btn("Puška", new Runnable() { public void run() { sim.figFire(0); } });
+        bJav = btn("Javelin", new Runnable() { public void run() { sim.figFire(1); } });
+        bPvo = btn("PVO", new Runnable() { public void run() { sim.figFire(2); } });
+        top.addView(bHand); top.addView(bHeli); top.addView(bFig); top.addView(bJump); top.addView(bRun); top.addView(bRifle); top.addView(bJav); top.addView(bPvo);
         top.addView(btn("Kamera", new Runnable() { public void run() { cameraDialog(); } }));
         top.addView(btn("Reset", new Runnable() { public void run() { resetDialog(); } }));
         top.addView(btn("Vrstvy", new Runnable() { public void run() { layers(); } }));
@@ -403,9 +406,14 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             bSound.setText(audio.enabled ? "Zvuk ✓" : "Zvuk ✗");
         } });
         top.addView(bSound);
+        raidPrefs();
         bRaid = btn("Nálet", new Runnable() { public void run() {
-            sim.setRaid(!sim.raid);
-            bRaid.setBackgroundColor(sim.raid ? 0xCCC62828 : 0x99101820);
+            String[] it = { sim.raid ? "Ukončit útok" : "Spustit útok", "Nastavení útoku…" };
+            new AlertDialog.Builder(SimActivity.this).setTitle("Cvičný útok").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                if (w == 1) { raidSettings(); return; }
+                sim.setRaid(!sim.raid);
+                bRaid.setBackgroundColor(sim.raid ? 0xCCC62828 : 0x99101820);
+            } }).show();
         } });
         top.addView(bRaid);
         if (route != null) {
@@ -486,7 +494,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private Button bSound, bMsl, bBomb, bGuided, bRaid, bData;
     private View menuBox;
     private LinearLayout weapons;
-    private Button bDrone, bHand, bHeli, bFig, bJump, bRun;
+    private Button bDrone, bHand, bHeli, bFig, bJump, bRun, bRifle, bJav, bPvo;
 
     /** Popisky tlacitek vyzbroje (pocty). */
     private void arms() {
@@ -769,6 +777,34 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (sim.placeActive) { placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); }
         sim.postInvalidate();
     }
+    // ============================================================ nastavení cvičného útoku
+    private void raidPrefs() {
+        sim.rShahed = mp.getBoolean("raid.shahed", true); sim.rCruise = mp.getBoolean("raid.cruise", true); sim.rFpv = mp.getBoolean("raid.fpv", true);
+        sim.rInf = mp.getBoolean("raid.inf", false); sim.rArmor = mp.getBoolean("raid.armor", false); sim.unlimited = mp.getBoolean("raid.unlimited", true);
+        sim.raidTarget = mp.getInt("raid.target", 0); sim.raidLevel = mp.getInt("raid.level", 1);
+    }
+    private void raidSettings() {
+        final String[] it = { "Šáhidy (roje útočných dronů)", "Střely s plochými křídly", "FPV drony (loví cíl)", "Pěchota (skupiny vojáků s puškami)",
+                "Vojenská technika (tanky, BVP)", "Neomezená munice (operátor i vrtulník / stíhačka)" };
+        final boolean[] on = { sim.rShahed, sim.rCruise, sim.rFpv, sim.rInf, sim.rArmor, sim.unlimited };
+        new AlertDialog.Builder(this).setTitle("Útok – co útočí").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
+            public void onClick(DialogInterface di, int w, boolean v) { on[w] = v; }
+        }).setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            sim.rShahed = on[0]; sim.rCruise = on[1]; sim.rFpv = on[2]; sim.rInf = on[3]; sim.rArmor = on[4]; sim.unlimited = on[5];
+            final String[] tg = { "Co právě řídíš (prostředek, nebo operátor když ho řídíš)", "Vždy figurína operátora", "Vždy prostředek (vozidlo / model)" };
+            new AlertDialog.Builder(SimActivity.this).setTitle("Útok – cíl").setSingleChoiceItems(tg, sim.raidTarget, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int t) {
+                sim.raidTarget = t; d2.dismiss();
+                final String[] lv = { "Slabý", "Střední", "Silný" };
+                new AlertDialog.Builder(SimActivity.this).setTitle("Útok – intenzita").setSingleChoiceItems(lv, sim.raidLevel, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int l) {
+                    sim.raidLevel = l; d3.dismiss();
+                    mp.edit().putBoolean("raid.shahed", sim.rShahed).putBoolean("raid.cruise", sim.rCruise).putBoolean("raid.fpv", sim.rFpv).putBoolean("raid.inf", sim.rInf)
+                            .putBoolean("raid.armor", sim.rArmor).putBoolean("raid.unlimited", sim.unlimited).putInt("raid.target", sim.raidTarget).putInt("raid.level", sim.raidLevel).commit();
+                    toast(sim.raid ? "Uloženo – platí hned" : "Uloženo – spusť tlačítkem Nálet");
+                } }).show();
+            } }).show();
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+
     // ============================================================ virtuální robot: ovládání za běhu a panel operátora
     private LinearLayout vrBar;
     private Button vrSlamBtn;
@@ -1248,6 +1284,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             bFig.setVisibility(sim.fig ? View.VISIBLE : View.GONE); bFig.setText(sim.figCtl ? "Řídit model" : "Řídit operátora");
             bJump.setVisibility(sim.fig && sim.figCtl ? View.VISIBLE : View.GONE);
             bRun.setVisibility(sim.fig && sim.figCtl ? View.VISIBLE : View.GONE); bRun.setBackgroundColor(sim.figRun ? 0xCC2E7D32 : 0x99101820);
+            int wv = sim.fig && sim.figCtl ? View.VISIBLE : View.GONE;
+            bRifle.setVisibility(wv); bJav.setVisibility(wv); bPvo.setVisibility(wv);
         }
         if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
     }
