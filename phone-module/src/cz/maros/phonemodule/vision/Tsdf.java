@@ -276,6 +276,68 @@ public final class Tsdf {
         return bo.toByteArray();
     }
 
+    /** Uzavře díry: každá okrajová smyčka s nejvýš maxEdges hranami se zaplní vějířem ze středu (barva a normála = průměr okraje).
+     *  Vnější okraj skenu bývá dlouhý, takže zůstane otevřený. Vrací {mesh, počet uzavřených děr} přes holesFilled. */
+    public static int holesFilled;
+    public static Mesh fillHoles(Mesh m, int maxEdges) {
+        holesFilled = 0;
+        HashMap<Long, Integer> dir = new HashMap<Long, Integer>();
+        for (int t = 0; t + 2 < m.ni; t += 3) for (int e = 0; e < 3; e++) { int a = m.idx[t + e], b = m.idx[t + (e + 1) % 3]; dir.put(((long) a << 32) | (b & 0xFFFFFFFFL), 1); }
+        // okrajová hrana a→b = opačná b→a v síti není; z každého vrcholu nejvýš jedna (jinak je okraj nejednoznačný)
+        int[] next = new int[m.nv]; java.util.Arrays.fill(next, -1); boolean[] bad = new boolean[m.nv];
+        for (Long k : dir.keySet()) {
+            int a = (int) (k >> 32), b = (int) (long) k;
+            if (dir.containsKey(((long) b << 32) | (a & 0xFFFFFFFFL))) continue;
+            if (next[a] >= 0) bad[a] = true; else next[a] = b;
+        }
+        FL pos = new FL(), nrm = new FL(); BL col = new BL(); IL idx = new IL();
+        for (int i = 0; i < m.nv * 3; i++) { pos.add(m.pos[i]); nrm.add(m.nrm[i]); }
+        for (int i = 0; i < m.nv * 4; i++) col.add(m.col[i]);
+        for (int i = 0; i < m.ni; i++) idx.add(m.idx[i]);
+        boolean[] used = new boolean[m.nv]; int nv = m.nv; int[] loop = new int[maxEdges + 1];
+        for (int s0 = 0; s0 < m.nv; s0++) {
+            if (next[s0] < 0 || used[s0]) continue;
+            int n = 0, v = s0; boolean ok = true;
+            while (true) {
+                if (bad[v] || next[v] < 0 || n > maxEdges) { ok = false; break; }
+                loop[n++] = v; v = next[v];
+                if (v == s0) break;
+                if (used[v]) { ok = false; break; }
+                used[v] = true;
+            }
+            used[s0] = true;
+            if (!ok || n < 3 || n > maxEdges) { for (int i = 0; i < n; i++) used[loop[i]] = true; continue; }
+            float cx = 0, cy = 0, cz = 0, nx = 0, ny = 0, nz = 0; int r = 0, g = 0, bb = 0;
+            for (int i = 0; i < n; i++) { int q = loop[i]; cx += m.pos[q * 3]; cy += m.pos[q * 3 + 1]; cz += m.pos[q * 3 + 2];
+                nx += m.nrm[q * 3]; ny += m.nrm[q * 3 + 1]; nz += m.nrm[q * 3 + 2]; r += m.col[q * 4] & 255; g += m.col[q * 4 + 1] & 255; bb += m.col[q * 4 + 2] & 255; }
+            float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz); if (nl < 1e-6f) { nl = 1; nz = 1; }
+            pos.add(cx / n); pos.add(cy / n); pos.add(cz / n); nrm.add(nx / nl); nrm.add(ny / nl); nrm.add(nz / nl);
+            col.add((byte) (r / n)); col.add((byte) (g / n)); col.add((byte) (bb / n)); col.add((byte) 255);
+            int c = nv++;
+            for (int i = 0; i < n; i++) { int a = loop[i], b = loop[(i + 1) % n]; idx.add(b); idx.add(a); idx.add(c); }   // opačný směr než okrajová hrana = stejná orientace
+            holesFilled++;
+        }
+        return new Mesh(pos.a, nrm.a, col.a, nv, idx.a, idx.n);
+    }
+
+    /** Ponechá trojúhelníky, jejichž všechny vrcholy mají výšku (z, nahoru) v rozsahu z0..z1. */
+    public static Mesh cropZ(Mesh m, float z0, float z1) {
+        IL keep = new IL();
+        for (int t = 0; t + 2 < m.ni; t += 3) {
+            boolean in = true;
+            for (int e = 0; e < 3; e++) { float z = m.pos[m.idx[t + e] * 3 + 2]; if (z < z0 || z > z1) { in = false; break; } }
+            if (in) { keep.add(m.idx[t]); keep.add(m.idx[t + 1]); keep.add(m.idx[t + 2]); }
+        }
+        return new Mesh(m.pos, m.nrm, m.col, m.nv, keep.a, keep.n);
+    }
+
+    /** Výška (z) nejnižšího a nejvyššího použitého vrcholu. */
+    public static float[] zRange(Mesh m) {
+        float a = Float.MAX_VALUE, b = -Float.MAX_VALUE;
+        for (int i = 0; i < m.ni; i++) { float z = m.pos[m.idx[i] * 3 + 2]; if (z < a) a = z; if (z > b) b = z; }
+        return m.ni == 0 ? new float[] { 0, 0 } : new float[] { a, b };
+    }
+
     /** Načte PLY uložené funkcí {@link #ply} (binární, x y z nx ny nz r g b, trojúhelníky); null = jiný formát. */
     public static Mesh readPly(byte[] d) {
         try {

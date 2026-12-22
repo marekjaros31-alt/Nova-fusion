@@ -60,11 +60,24 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
         String open = getIntent().getStringExtra("open");
         Props.Prop p = open != null ? store.get(open) : null;
         if (p != null && p.model != null) openInterior(p); else showList();
-        if (!store.loaded) h.postDelayed(waitLoad, 300);
+        if (!store.loaded) h.postDelayed(waitLoad, 300); else importFromIntent();
     }
+
+    /** Sken z 3D skeneru (ARCore / Vize): importFile = cesta ke GLB, importUnit = délka jednotky v m, walk = rovnou chůze po modelu. */
+    private boolean imported;
+    private void importFromIntent() {
+        final String f = getIntent().getStringExtra("importFile");
+        if (f == null || imported) return;
+        imported = true;
+        String nm = getIntent().getStringExtra("importName");
+        importUnit = getIntent().getDoubleExtra("importUnit", 0); importWalk = getIntent().getBooleanExtra("walk", false);
+        importAsync(nm != null ? nm : new java.io.File(f).getName(), new Src() { public InputStream open() throws Exception { return new java.io.FileInputStream(f); } }, null);
+    }
+    private double importUnit; private boolean importWalk;
 
     private final Runnable waitLoad = new Runnable() { public void run() {
         if (!store.loaded) { h.postDelayed(this, 300); return; }
+        importFromIntent();
         String open = getIntent().getStringExtra("open");
         Props.Prop p = open != null ? store.get(open) : null;
         if (view == null && p != null && p.model != null) openInterior(p); else if (view == null) fill();
@@ -222,7 +235,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
                 InputStream in = src.open();
                 byte[] data;
                 try { data = PropModel.readAll(in, 300L << 20); } finally { in.close(); }
-                PropModel m = PropModel.load(fname, data, TEX, 0, true);
+                PropModel m = PropModel.load(fname, data, TEX, importUnit, true);
                 if (m.tris() > 200000) m = m.simplify(200000);
                 if (target != null) { store.replaceModel(target, fname, m); made = target; }
                 else made = store.add("", fname, m);
@@ -233,6 +246,12 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
                 if (e2 != null) { toast("Model se nepodařilo načíst: " + e2); return; }
                 fill();
                 toast(p2.model.info);
+                if (importWalk) {                                  // sken: rovnou procházet; umístit na mapu jde později v seznamu
+                    importWalk = false;
+                    openInterior(p2);
+                    h.postDelayed(new Runnable() { public void run() { if (view != null) { view.enterWalk(); toast("Procházení skenu: joystick = chůze, táhni = rozhlédnout. Umístění na mapu a simulace robota: v seznamu Nemovitostí."); } } }, 400);
+                    return;
+                }
                 if (!p2.placed()) placeMenu(p2);
             } });
         } }.start();

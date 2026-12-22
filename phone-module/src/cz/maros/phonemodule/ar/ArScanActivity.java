@@ -108,6 +108,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
         btn(bar, "Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } });
         runBtn = btn(bar, "⏸ Pauza", 0xFF2E7D32, new Runnable() { public void run() { setScanning(!scanning); } });
         viewBtn = btn(bar, "Pohled ▾", 0xFF1565C0, new Runnable() { public void run() { viewMenu(); } });
+        btn(bar, "Upravit ▾", 0xFF6D4C41, new Runnable() { public void run() { editMenu(); } });
         btn(bar, "Soubor ▾", 0xFF00897B, new Runnable() { public void run() { fileMenu(); } });
         root.addView(bar, new FrameLayout.LayoutParams(-1, (int) (48 * d), Gravity.TOP));
         status = new TextView(this); status.setTextColor(Color.WHITE); status.setTextSize(12); status.setBackgroundColor(0x88000000); status.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
@@ -136,7 +137,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
     private void setScanning(boolean on) {
-        if (on && loaded != null) { loaded = null; loadedName = null; uploaded = null; }   // skenovat dál = zpět ke skenu z kamery
+        if (on && loaded != null) { loaded = null; loadedName = null; uploaded = null; undo.clear(); }   // skenovat dál = zpět ke skenu z kamery
         scanning = on;
         runBtn.setText(on ? "⏸ Pauza" : "▶ Skenovat"); runBtn.setBackgroundColor(on ? 0xFF2E7D32 : 0xFF37474F);
     }
@@ -154,11 +155,12 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     private void fileMenu() {
-        String[] it = { "Uložit sken (model.glb + model.ply)", "Otevřít uložený sken…", "Nový sken (smazat model)" };
+        String[] it = { "Uložit sken (model.glb + model.ply)", "Otevřít uložený sken…", "Projít jako v simulaci (Nemovitosti: chůze, mapa, robot)…", "Nový sken (smazat model)" };
         new AlertDialog.Builder(this).setTitle("Soubor").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
-            if (w == 0) save();
+            if (w == 0) save(false);
             else if (w == 1) openDialog();
-            else { synchronized (tsdfLock) { tsdf.clear(); mesh = null; points = 0; } loaded = null; loadedName = null; uploaded = null; toast("Model vymazán"); }
+            else if (w == 2) save(true);
+            else { synchronized (tsdfLock) { tsdf.clear(); mesh = null; points = 0; } loaded = null; loadedName = null; uploaded = null; undo.clear(); toast("Model vymazán"); }
         } }).show();
     }
 
@@ -529,25 +531,89 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     // ------------------------------------------------------------ soubory
     static File visionDir() { return new File(Environment.getExternalStorageDirectory(), "MAROS/vision"); }
 
-    private void save() {
-        if (loaded != null) { toast("Otevřený sken je už uložený: " + loadedName); return; }
+    /** Aktuální síť k úpravám / uložení: otevřená (upravená) nebo z živého skenu (vyhlazená, bez drobných kousků). */
+    private Tsdf.Mesh current() {
+        Tsdf.Mesh l = loaded; if (l != null) return l;
+        Tsdf.Mesh m; synchronized (tsdfLock) { m = tsdf.extract(1); }
+        return Tsdf.smooth(Tsdf.dropSmall(m, 40), 2);
+    }
+
+    /** Uloží model.glb + model.ply; walk = potom otevřít v Nemovitostech (chůze po modelu jako v simulaci). */
+    private void save(final boolean walk) {
+        final boolean edited = loaded != null;
         new Thread(new Runnable() { public void run() {
-            String msg;
+            String msg; File glb = null;
             try {
-                Tsdf.Mesh m;
-                synchronized (tsdfLock) { m = tsdf.extract(1); }
-                m = Tsdf.dropSmall(m, 40); m = Tsdf.smooth(m, 2);
+                Tsdf.Mesh m = current();
                 if (m.triangles() == 0) msg = "Model je zatím prázdný";
                 else {
-                    File dir = new File(visionDir(), new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + "_arcore");
+                    File dir = new File(visionDir(), new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + (edited ? "_arcore_upraveno" : "_arcore"));
                     dir.mkdirs();
-                    FileOutputStream fo = new FileOutputStream(new File(dir, "model.glb")); fo.write(Tsdf.glb(m)); fo.close();
+                    glb = new File(dir, "model.glb");
+                    FileOutputStream fo = new FileOutputStream(glb); fo.write(Tsdf.glb(m)); fo.close();
                     fo = new FileOutputStream(new File(dir, "model.ply")); fo.write(Tsdf.ply(m)); fo.close();
                     msg = "Uloženo " + m.triangles() + " trojúhelníků: " + dir.getAbsolutePath() + " (model.glb, model.ply)";
                 }
-            } catch (Throwable e) { msg = "Uložení selhalo: " + e.getMessage(); }
-            final String m2 = msg;
-            h.post(new Runnable() { public void run() { toast(m2); } });
+            } catch (Throwable e) { msg = "Uložení selhalo: " + e.getMessage(); glb = null; }
+            final String m2 = msg; final File g2 = glb;
+            h.post(new Runnable() { public void run() {
+                toast(m2);
+                if (walk && g2 != null) {
+                    setScanning(false);
+                    android.content.Intent i = new android.content.Intent(ArScanActivity.this, cz.maros.phonemodule.operator.PropertyActivity.class);
+                    i.putExtra("importFile", g2.getAbsolutePath()); i.putExtra("importName", "Sken " + g2.getParentFile().getName() + ".glb");
+                    i.putExtra("importUnit", 1.0); i.putExtra("walk", true);
+                    startActivity(i);
+                }
+            } });
+        } }).start();
+    }
+
+    // ------------------------------------------------------------ úpravy
+    private final ArrayList<Tsdf.Mesh> undo = new ArrayList<Tsdf.Mesh>();
+
+    private void editMenu() {
+        String[] it = { "Uzavřít díry – malé (do ~30 cm)", "Uzavřít díry – i velké (do ~1 m)", "Odstranit malé kousky (odletlé body)",
+                "Oříznout výšku (podlaha / strop)…", "Vyhladit", "Zpět o krok" + (undo.isEmpty() ? " (není co)" : " (" + undo.size() + ")") };
+        new AlertDialog.Builder(this).setTitle("Upravit model").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) edit(0, 40, 0, 0); else if (w == 1) edit(0, 130, 0, 0); else if (w == 2) edit(1, 0, 0, 0);
+            else if (w == 3) cropDialog(); else if (w == 4) edit(3, 0, 0, 0);
+            else if (!undo.isEmpty()) { loaded = undo.remove(undo.size() - 1); uploaded = null; toast("Vráceno"); }
+        } }).show();
+    }
+
+    private void cropDialog() {
+        final Tsdf.Mesh m0 = current(); if (m0.triangles() == 0) { toast("Model je zatím prázdný"); return; }
+        final float[] zr = Tsdf.zRange(m0);
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
+        TextView t = new TextView(this); t.setText(String.format(Locale.US, "Výška modelu %.2f m (od nejnižšího bodu). Ponechat od – do [m]:", zr[1] - zr[0])); l.addView(t);
+        final android.widget.EditText a = new android.widget.EditText(this), b = new android.widget.EditText(this);
+        a.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        b.setInputType(a.getInputType()); a.setText("0"); b.setText(String.format(Locale.US, "%.2f", zr[1] - zr[0])); a.setHint("od (0 = podlaha)"); b.setHint("do (např. 2.4 = bez stropu)");
+        l.addView(a); l.addView(b);
+        new AlertDialog.Builder(this).setTitle("Oříznout výšku").setView(l).setPositiveButton("Oříznout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            try { edit(2, 0, zr[0] + Float.parseFloat(a.getText().toString().replace(',', '.')), zr[0] + Float.parseFloat(b.getText().toString().replace(',', '.'))); }
+            catch (Throwable e) { toast("Neplatné číslo"); }
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    /** op: 0 = uzavřít díry (n hran), 1 = malé kousky, 2 = ořez výšky z0..z1, 3 = vyhladit. Výsledek se zobrazí jako otevřený (upravený) model. */
+    private void edit(final int op, final int n, final float z0, final float z1) {
+        final boolean wasLive = loaded == null;
+        setScanning(false);
+        new Thread(new Runnable() { public void run() {
+            Tsdf.Mesh before = current(), r; String msg;
+            if (op == 0) { r = Tsdf.fillHoles(before, n); msg = "Uzavřeno děr: " + Tsdf.holesFilled; }
+            else if (op == 1) { r = Tsdf.dropSmall(before, 300); msg = "Odstraněno " + (before.triangles() - r.triangles()) + " trojúhelníků v malých kouscích"; }
+            else if (op == 2) { r = Tsdf.cropZ(before, z0, z1); msg = "Oříznuto " + (before.triangles() - r.triangles()) + " trojúhelníků"; }
+            else { r = Tsdf.smooth(before, 2); msg = "Vyhlazeno"; }
+            final Tsdf.Mesh b2 = before, r2 = r; final String m2 = msg;
+            h.post(new Runnable() { public void run() {
+                if (undo.size() >= 10) undo.remove(0);
+                undo.add(b2);
+                loaded = r2; if (wasLive || loadedName == null) loadedName = "upravený sken"; uploaded = null;
+                toast(m2 + " · Soubor ▾ → Uložit / Projít jako v simulaci");
+            } });
         } }).start();
     }
 
@@ -574,7 +640,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
             final Tsdf.Mesh mm = m;
             h.post(new Runnable() { public void run() {
                 if (mm == null || mm.ni == 0) { toast("Soubor nejde přečíst (jiný formát PLY?)"); return; }
-                setScanning(false);
+                setScanning(false); undo.clear();
                 loaded = mm; loadedName = f.getParentFile().getName(); uploaded = null;
                 setView(VIEW_3D); fitPending = true;
             } });
