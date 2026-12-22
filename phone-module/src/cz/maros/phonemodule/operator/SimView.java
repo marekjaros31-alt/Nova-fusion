@@ -2657,7 +2657,7 @@ public class SimView extends View implements TileCache.Listener {
                 }
                 if (s.t > (s.shell ? 6 : 3) || nu <= ground(ne, nn) || hitsBuilding(ne, nn, nu - 0.3, nu + 0.3, 0.3)) {
                     if (s.shell || nu <= ground(ne, nn) + 1) { Boom b = new Boom(); b.e = ne; b.n = nn; b.u = Math.max(nu, ground(ne, nn)); b.size = s.shell ? 7 : 1.2; booms.add(b); }
-                    if (s.shell) { if (audio != null) audio.bang++; double[] q = prey(); double dq = Math.sqrt((ne - q[0]) * (ne - q[0]) + (nn - q[1]) * (nn - q[1]) + (nu - q[2]) * (nu - q[2])); if (preyOn() && dq < 7) preyDamage(s.dmg * (1 - dq / 7), "Zasažen střepinami granátu"); }
+                    if (s.shell) { if (audio != null) audio.bang++; double dq = Math.sqrt((ne - q[0]) * (ne - q[0]) + (nn - q[1]) * (nn - q[1]) + (nu - q[2]) * (nu - q[2])); if (preyOn() && dq < 7) preyDamage(s.dmg * (1 - dq / 7), "Zasažen střepinami granátu"); }
                     shots.remove(i);
                     continue;
                 }
