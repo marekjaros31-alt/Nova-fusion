@@ -250,7 +250,8 @@ public class SimView extends View implements TileCache.Listener {
             }
             double lx = l[0] * ca - l[1] * sa, ly = l[0] * sa + l[1] * ca;
             if (gs != null && q.model != null) {                              // GPU: vsechny trojuhelniky, hloubka z grafickeho cipu
-                PropModel pm = near && q.inner != null ? q.rInner() : q.lod != null ? q.rLod() : q.rModel();
+                PropModel pm = near || q.lod == null ? q.rModel() : q.rLod();        // GPU ořízne a seřadí sama: plný model (ne rozdělený pro plátno – 7× méně trojúhelníků)
+                double[] fvG = q.fromEN(sY * cP, cY * cP);
                 Object[] cin2 = inProp(cx, cy, cz);
                 boolean camIn2 = cin2 != null && cin2[0] == q;
                 Object[] vin2 = vref != null ? inProp(vref[0], vref[1], vref[2]) : null;
@@ -268,7 +269,12 @@ public class SimView extends View implements TileCache.Listener {
                         double x = pm.v[o3 + k * 3], y = pm.v[o3 + k * 3 + 1];
                         ge3[k] = o[0] + x * ca + y * sa; gn3[k] = o[1] - x * sa + y * ca; gu3[k] = base + Math.min(pm.v[o3 + k * 3 + 2], Double.isNaN(cutG) ? 1e9 : cutG);
                     }
-                    gs.poly(ge3, gn3, gu3, 3, glass ? (pm.col[t] & 0x00FFFFFF) | 0x1E000000 : pm.col[t]);
+                    // stínování jako v interiéru: Slunce + "čelovka" (stěny proti pohledu světlejší, kouty čitelné)
+                    double ux = pm.v[o3 + 3] - pm.v[o3], uy = pm.v[o3 + 4] - pm.v[o3 + 1], uz = pm.v[o3 + 5] - pm.v[o3 + 2], wx = pm.v[o3 + 6] - pm.v[o3], wy = pm.v[o3 + 7] - pm.v[o3 + 1], wz = pm.v[o3 + 8] - pm.v[o3 + 2];
+                    double nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nzz = ux * wy - uy * wx, nl = Math.sqrt(nx * nx + ny * ny + nzz * nzz);
+                    double sh = nl < 1e-12 ? 0.8 : 0.5 + 0.3 * Math.abs((nx * lx + ny * ly + nzz * l[2]) / nl) + 0.28 * Math.abs((nx * fvG[0] + ny * fvG[1] + nzz * sP) / nl);
+                    int cc = Model3D.shade(pm.col[t], sh);
+                    gs.poly(ge3, gn3, gu3, 3, glass ? (pm.col[t] & 0x00FFFFFF) | 0x1E000000 : (cc & 0x00FFFFFF) | 0xFF000000);
                 }
                 gs.near = false;
                 return false;                                                    // postavu/vozidlo kresli drawVehicle (v interieru taky do vlastniho pruchodu)

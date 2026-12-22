@@ -95,8 +95,48 @@ public final class PropModel {
     public int tris() { return col.length; }
 
     /**
+     * Model bez označených oken a dveří (starší uložený model.bin, export bez názvů): rozpoznat je podle tvaru a barvy.
+     * Samostatná tenká svislá deska (do 9 cm): světle modrá = sklo; jinak vysoká 1,7–2,7 m a široká 0,55–2,8 m = dveře.
+     * Vrací true, když něco označil.
+     */
+    public boolean classifyOpenings() {
+        int n = tris(); if (n == 0) return false;
+        if (kind.length != n) kind = java.util.Arrays.copyOf(kind, n);
+        for (byte k : kind) if (k == K_GLASS || k == K_DOOR) return false;          // už označené (IFC, názvy v GLB)
+        int[] par = new int[n]; for (int i = 0; i < n; i++) par[i] = i;
+        java.util.HashMap<Long, Integer> vx = new java.util.HashMap<Long, Integer>();
+        for (int t = 0; t < n; t++) for (int k = 0; k < 3; k++) {
+            int o = t * 9 + k * 3;
+            long key = (Math.round(v[o] * 1000.0) * 73856093L) ^ (Math.round(v[o + 1] * 1000.0) * 19349663L) ^ (Math.round(v[o + 2] * 1000.0) * 83492791L) ^ (col[t] * 2654435761L);   // jen stejná barva (sklo vedle dveří zvlášť)
+            Integer p = vx.get(key);
+            if (p == null) vx.put(key, t); else { int a = t, b = p; while (par[a] != a) a = par[a] = par[par[a]]; while (par[b] != b) b = par[b] = par[par[b]]; if (a != b) par[a] = b; }
+        }
+        java.util.HashMap<Integer, double[]> cs = new java.util.HashMap<Integer, double[]>();   // x0 y0 z0 x1 y1 z1 r g b počet
+        int[] ro = new int[n];
+        for (int t = 0; t < n; t++) {
+            int r = t; while (par[r] != r) r = par[r]; ro[t] = r;
+            double[] c = cs.get(r); if (c == null) { c = new double[] { 1e9, 1e9, 1e9, -1e9, -1e9, -1e9, 0, 0, 0, 0 }; cs.put(r, c); }
+            for (int k = 0; k < 3; k++) for (int a = 0; a < 3; a++) { double q = v[t * 9 + k * 3 + a]; c[a] = Math.min(c[a], q); c[3 + a] = Math.max(c[3 + a], q); }
+            c[6] += (col[t] >> 16) & 255; c[7] += (col[t] >> 8) & 255; c[8] += col[t] & 255; c[9]++;
+        }
+        java.util.HashMap<Integer, Byte> kk = new java.util.HashMap<Integer, Byte>();
+        for (java.util.Map.Entry<Integer, double[]> e : cs.entrySet()) {
+            double[] c = e.getValue();
+            double wx = c[3] - c[0], wy = c[4] - c[1], h = c[5] - c[2], th = Math.min(wx, wy), w = Math.max(wx, wy);
+            if (th > 0.09 || h < 0.25 || w < 0.2) continue;                          // jen tenké svislé desky
+            double r = c[6] / c[9], g = c[7] / c[9], b = c[8] / c[9];
+            if (b >= 170 && b - r >= 40 && b >= g) kk.put(e.getKey(), K_GLASS);
+            else if (h >= 1.7 && h <= 2.7 && w >= 0.55 && w <= 2.8) kk.put(e.getKey(), K_DOOR);
+        }
+        if (kk.isEmpty()) return false;
+        for (int t = 0; t < n; t++) { Byte k = kk.get(ro[t]); if (k != null && kind[t] == K_SOLID) kind[t] = k; }
+        return true;
+    }
+
+    /**
      * Odstraní terén (pozemek, mesh terénu exportovaný s domem): souvislá, převážně vodorovná plocha u úrovně země,
-     * která přesahuje zdi domu aspoň na dvou stranách o víc než 1 m (nebo má 1,8× větší půdorys). Základová deska,
+     * která přesahuje zdi domu aspoň na dvou stranách o víc než 1 m (nebo má 1,8× větší půdorys), a tenké (do 10 cm)
+     * zpevněné plochy u země se středem mimo půdorys (chodník, cesta, parkování). Základová deska,
      * terasa ani střecha se neodstraní. Vrací počet odstraněných trojúhelníků.
      */
     public int removeTerrain() {
@@ -121,7 +161,7 @@ public final class PropModel {
         java.util.HashMap<Long, Integer> vx = new java.util.HashMap<Long, Integer>();
         for (int t = 0; t < n; t++) for (int k = 0; k < 3; k++) {
             int o = t * 9 + k * 3;
-            long key = (Math.round(v[o] * 500.0) * 73856093L) ^ (Math.round(v[o + 1] * 500.0) * 19349663L) ^ (Math.round(v[o + 2] * 500.0) * 83492791L);
+            long key = (Math.round(v[o] * 500.0) * 73856093L) ^ (Math.round(v[o + 1] * 500.0) * 19349663L) ^ (Math.round(v[o + 2] * 500.0) * 83492791L) ^ (col[t] * 2654435761L);   // jen stejná barva (zídka vedle chodníku zvlášť)
             Integer p = vx.get(key);
             if (p == null) vx.put(key, t); else { int a = t, b = p; while (par[a] != a) a = par[a] = par[par[a]]; while (par[b] != b) b = par[b] = par[par[b]]; if (a != b) par[a] = b; }
         }
@@ -129,9 +169,9 @@ public final class PropModel {
         int[] rootOf = new int[n];
         for (int t = 0; t < n; t++) {
             int r = t; while (par[r] != r) r = par[r]; rootOf[t] = r;
-            double[] c = cs.get(r); if (c == null) { c = new double[] { 1e9, 1e9, 1e9, -1e9, -1e9, 0, 0, 0 }; cs.put(r, c); }
+            double[] c = cs.get(r); if (c == null) { c = new double[] { 1e9, 1e9, 1e9, -1e9, -1e9, 0, 0, 0, -1e9 }; cs.put(r, c); }
             int o = t * 9;
-            for (int k = 0; k < 3; k++) { c[0] = Math.min(c[0], v[o + k * 3]); c[1] = Math.min(c[1], v[o + k * 3 + 1]); c[2] = Math.min(c[2], v[o + k * 3 + 2]); c[3] = Math.max(c[3], v[o + k * 3]); c[4] = Math.max(c[4], v[o + k * 3 + 1]); }
+            for (int k = 0; k < 3; k++) { c[0] = Math.min(c[0], v[o + k * 3]); c[1] = Math.min(c[1], v[o + k * 3 + 1]); c[2] = Math.min(c[2], v[o + k * 3 + 2]); c[3] = Math.max(c[3], v[o + k * 3]); c[4] = Math.max(c[4], v[o + k * 3 + 1]); c[8] = Math.max(c[8], v[o + k * 3 + 2]); }
             c[5] += ar[t]; if (nz[t] > 0.5) c[6] += ar[t];
             if (kind.length > t && kind[t] != K_SOLID) c[7] = 1;                  // obsahuje dveře / sklo / schody / střechu – není to terén
         }
@@ -141,7 +181,9 @@ public final class PropModel {
             double[] c = e.getValue();
             if (c[7] != 0 || c[5] <= 0 || c[6] / c[5] < 0.6 || c[2] > wz0 + 0.6) continue;
             int sides = (c[0] < wx0 - 1.0 ? 1 : 0) + (c[3] > wx1 + 1.0 ? 1 : 0) + (c[1] < wy0 - 1.0 ? 1 : 0) + (c[4] > wy1 + 1.0 ? 1 : 0);
-            if (sides >= 2 || (c[3] - c[0]) * (c[4] - c[1]) > 1.8 * wa) terr.add(e.getKey());
+            double mx = (c[0] + c[3]) / 2, my = (c[1] + c[4]) / 2;
+            boolean paving = c[8] - c[2] <= 0.10 && c[8] <= wz0 + 0.4 && !covered(mx, my, c[8] + 1.0, nz);   // chodník, zpevněná plocha, cesta, parkování: nad ní není dům
+            if (sides >= 2 || (c[3] - c[0]) * (c[4] - c[1]) > 1.8 * wa || paving) terr.add(e.getKey());
         }
         if (terr.isEmpty()) return 0;
         int keep = 0; for (int t = 0; t < n; t++) if (!terr.contains(rootOf[t])) keep++;
@@ -154,6 +196,20 @@ public final class PropModel {
         if (edges != null) featureEdges();
         bounds();
         return n - keep;
+    }
+
+    /** Je nad bodem (x, y) výš než zMin nějaká vodorovná / šikmá plocha (strop, podlaha patra, střecha)? = bod je pod domem. */
+    private boolean covered(double x, double y, double zMin, double[] nz) {
+        for (int t = 0; t < tris(); t++) {
+            if (nz[t] < 0.3) continue;
+            int o = t * 9;
+            if (Math.min(v[o + 2], Math.min(v[o + 5], v[o + 8])) < zMin) continue;
+            double ax = v[o], ay = v[o + 1], bx = v[o + 3], by = v[o + 4], cx = v[o + 6], cy = v[o + 7];
+            double d1 = (x - bx) * (ay - by) - (ax - bx) * (y - by), d2 = (x - cx) * (by - cy) - (bx - cx) * (y - cy), d3 = (x - ax) * (cy - ay) - (cx - ax) * (y - ay);
+            boolean neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+            if (!(neg && pos)) return true;
+        }
+        return false;
     }
 
     /** Kopie geometrie (vlastní pole vrcholů – otevřené dveře), patra, místnosti a meze sdílené. */
@@ -492,7 +548,7 @@ public final class PropModel {
             JSONArray rn = scenes.getJSONObject(g.optInt("scene", 0)).optJSONArray("nodes");
             for (int i = 0; rn != null && i < rn.length(); i++) roots.add(rn.getInt(i));
         } else if (nodes != null) for (int i = 0; i < nodes.length(); i++) roots.add(i);
-        if (nodes == null || roots.isEmpty()) { for (int i = 0; i < meshes.length(); i++) mesh(r, meshes.getJSONObject(i), ident(), acc, views, buf, mt); }
+        if (nodes == null || roots.isEmpty()) { for (int i = 0; i < meshes.length(); i++) mesh(r, meshes.getJSONObject(i), ident(), acc, views, buf, mt, meshes.getJSONObject(i).optString("name", "")); }
         else for (int ri : roots) node(r, nodes, ri, ident(), meshes, acc, views, buf, mt, 0);
         return r;
     }
@@ -501,12 +557,26 @@ public final class PropModel {
         if (depth > 64) return;
         JSONObject n = nodes.getJSONObject(i);
         double[] m = mulM(parent, local(n));
-        if (n.has("mesh")) mesh(r, meshes.getJSONObject(n.getInt("mesh")), m, acc, views, buf, mt);
+        if (n.has("mesh")) { JSONObject me = meshes.getJSONObject(n.getInt("mesh")); mesh(r, me, m, acc, views, buf, mt, n.optString("name", "") + " " + me.optString("name", "")); }
         JSONArray ch = n.optJSONArray("children");
         for (int k = 0; ch != null && k < ch.length(); k++) node(r, nodes, ch.getInt(k), m, meshes, acc, views, buf, mt, depth + 1);
     }
 
-    private static void mesh(Raw r, JSONObject mesh, double[] m, JSONArray acc, JSONArray views, byte[][] buf, Mat[] mt) throws Exception {
+    /** Druh podle názvu uzlu / sítě (export z IFC: IfcDoor_…, IfcWindow_…; ruční: dvere, sklo, teren…): NAME_* */
+    static final int NAME_NONE = 0, NAME_DOOR = 1, NAME_WINDOW = 2, NAME_TERRAIN = 3;
+    static int nameKind(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        if (n.contains("ifcsite") || n.contains("ifcgeographic") || n.contains("teren") || n.contains("terén") || n.contains("terrain") || n.contains("zpevn")
+            || n.contains("komunikac") || n.contains("parkov") || n.contains("chodník") || n.contains("chodnik") || n.contains("silnic") || n.contains("pozemek")
+            || n.contains("trávník") || n.contains("travnik") || n.contains("zahrad")) return NAME_TERRAIN;
+        if (n.contains("ifcdoor") || n.contains("dveř") || n.contains("dver") || n.contains("door") || n.contains("vrata")) return NAME_DOOR;
+        if (n.contains("ifcwindow") || n.contains("okno") || n.contains("okna") || n.contains("window") || n.contains("světlík") || n.contains("svetlik") || n.contains("sklo")) return NAME_WINDOW;
+        return NAME_NONE;
+    }
+
+    private static void mesh(Raw r, JSONObject mesh, double[] m, JSONArray acc, JSONArray views, byte[][] buf, Mat[] mt, String ctxName) throws Exception {
+        int nk = nameKind(ctxName);
+        if (nk == NAME_TERRAIN) return;                                     // terén / zpevněné plochy z exportu: dům stojí na terénu simulace
         JSONArray prims = mesh.optJSONArray("primitives");
         for (int p = 0; prims != null && p < prims.length(); p++) {
             JSONObject pr = prims.getJSONObject(p);
@@ -544,6 +614,8 @@ public final class PropModel {
                 if (uv != null && mat.px != null && a < nv && b < nv && c < nv) color = mat.sample((uv[a * 2] + uv[b * 2] + uv[c * 2]) / 3, (uv[a * 2 + 1] + uv[b * 2 + 1] + uv[c * 2 + 1]) / 3);
                 else if (vc != null && a < nv && b < nv && c < nv) color = 0xFF000000 | mul(rgb((vc[a * vcN] + vc[b * vcN] + vc[c * vcN]) / 3, (vc[a * vcN + 1] + vc[b * vcN + 1] + vc[c * vcN + 1]) / 3, (vc[a * vcN + 2] + vc[b * vcN + 2] + vc[c * vcN + 2]) / 3), color);
                 byte kk = mat.kind();
+                if (nk == NAME_DOOR && kk != K_GLASS) kk = K_DOOR;                  // IfcDoor_… (materiál bez jména)
+                else if (nk == NAME_WINDOW) kk = (kk == K_GLASS || mat.alpha < 0.9f || nameKind(mat.name) == NAME_WINDOW) ? K_GLASS : K_SOLID;   // okno: sklo ano, rám ne
                 if (det(m) < 0) r.add(q[0], q[2], q[1], color, kk); else r.add(q[0], q[1], q[2], color, kk);
             }
         }
