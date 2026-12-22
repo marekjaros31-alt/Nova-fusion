@@ -525,6 +525,7 @@ public class SimView extends View implements TileCache.Listener {
         }
         if (camMode(mode)) return;
         if (mode != FREE && followStep(dt)) return;                          // synchronizace s reálným prostředkem: poloha z robota / dronu
+        if (vrStep(dt)) return;                                              // virtuální robot: skutečný SLAM + navigace modulu
         if (route != null && routeAp && rf != null && mode != FREE) routeAutopilot();
         switch (mode) {
             case FREE: stepFree(dt); return;
@@ -3049,6 +3050,7 @@ public class SimView extends View implements TileCache.Listener {
         drawAlign(c);
         drawSync(c);
         drawRunway(c);
+        drawVR(c);
         if (!placeActive) return;
         laserGeom();
         double hr = lg[8] * D2R, fe = Math.sin(hr), fn = Math.cos(hr), re = Math.cos(hr), rn = -Math.sin(hr);
@@ -3364,13 +3366,15 @@ public class SimView extends View implements TileCache.Listener {
     }
 
     /** Mise: prostředek na bodu ve směru, na zemi, připraven ke startu (bez autopilota). */
-    public void prepareAt(int m, double rc, double la, double lo, double hdg) {
+    public void prepareAt(int m, double rc, double la, double lo, double hdg) { prepareAt(m, rc, la, lo, hdg, Double.NaN); }
+    public void prepareAt(int m, double rc, double la, double lo, double hdg, double alt) {
         rcK = rc;
         if (mode != m) setMode(m);
         double[] w = en(la, lo);
         e = w[0]; n = w[1]; yaw = Double.isNaN(hdg) ? yaw : hdg;
         place(false);
-        e = w[0]; n = w[1]; yaw = Double.isNaN(hdg) ? yaw : hdg; u = ground(e, n); onGround = true; roadPending = false; aimPending = false;
+        e = w[0]; n = w[1]; yaw = Double.isNaN(hdg) ? yaw : hdg; u = Double.isNaN(alt) ? ground(e, n) : floorAt(e, n, alt + 0.3); onGround = true; roadPending = false; aimPending = false;
+        vr = null;
         spd = 0; thr = 0; lever = 0; apOn = atOn = false; ve_ = vn_ = vu_ = 0;
         postInvalidate();
     }
@@ -3488,6 +3492,190 @@ public class SimView extends View implements TileCache.Listener {
         double g = ground(e, n); u = Double.isNaN(realAlt) ? g : g + Math.max(0, realAlt); onGround = Double.isNaN(realAlt) || realAlt < 0.2;
         spd = 0; ve_ = vn_ = vu_ = 0;
         return true;
+    }
+
+
+    // ============================================================ virtuální robot: skutečný SLAM (SlamCore) a navigace (NavCore) modulu, simulovaný lidar a podvozek
+    /** Plně virtuální robot jako ve skutečnosti: LiDAR Bridge (sken 360° 5 Hz) -> SLAM modulu -> NavCore -> povel drive(x, y) -> podvozek. */
+    public final class VRobot {
+        public final cz.maros.phonemodule.SlamCore slam = new cz.maros.phonemodule.SlamCore();
+        public final cz.maros.phonemodule.NavCore core = new cz.maros.phonemodule.NavCore();
+        final cz.maros.phonemodule.NavCore.MapSource map = new cz.maros.phonemodule.NavCore.MapSource() {
+            public double[] boundsM() { return slam.boundsM(); }
+            public byte[] sample(double x0, double y0, double cs, int w, int h) { return slam.sample(x0, y0, cs, w, h); }
+        };
+        public double e0, n0;                    // počátek SLAM ve světě (start)
+        public boolean lidarOn = true, chassisOn = true, moduleOn = true;
+        public String task = "stojí";
+        final int[] mm = new int[360]; final float[] of = new float[360], orr = new float[360];
+        double scanT, v, w, odoF, odoR, odoTh, lastYaw = Double.NaN; boolean poseOk; long lastScanMs;
+        final java.util.Random rnd = new java.util.Random(7);
+        // zobrazení mapy (obnova 1× za s)
+        float[] occX = new float[0], occY = new float[0], frX = new float[0], frY = new float[0]; int nOcc, nFr; long mapAt;
+        VRobot(double e0, double n0) {
+            this.e0 = e0; this.n0 = n0;
+            slam.sigma = 0.20; slam.fastTurn = 60;                       // jako SlamEngine modulu
+        }
+        public double[] pose() { return new double[] { slam.px, slam.py, slam.pth }; }
+        public void explore() { core.explore(); task = "automatické mapování (průzkum)"; }
+        public void goTo(double we, double wn) { core.goTo(we - e0, wn - n0); task = "na bod"; }
+        public void route(java.util.List<double[]> world, boolean loop) {
+            java.util.List<double[]> l = new java.util.ArrayList<double[]>();
+            for (double[] q : world) l.add(new double[] { q[0] - e0, q[1] - n0 });
+            core.follow(l, loop); task = loop ? "hlídka" : "trasa přes body";
+        }
+        public void home() { core.goTo(slam.homeX, slam.homeY); task = "domů"; }
+        public void stop(String why) { core.stop(why); task = "stojí"; }
+    }
+    public volatile VRobot vr;
+
+    /** Spustí virtuálního robota na aktuálním místě (SLAM začíná zde, sever nahoře jako kompas). */
+    public double[] world(double la, double lo) { return en(la, lo); }
+    public VRobot vrStart(boolean lidar, boolean module, boolean chassis) {
+        VRobot r = new VRobot(e, n); r.lidarOn = lidar; r.moduleOn = module; r.chassisOn = chassis; vr = r; return r;
+    }
+
+    /** Lidar: paprsky po 1° (0 = vpřed, po směru hodin) proti mřížce překážek domu a křídlům dveří; dosah 8 m, šum 1 cm. */
+    private void vrScan(VRobot r) {
+        java.util.Arrays.fill(r.mm, 0);
+        Object[] ip = inProp(e, n, u + 0.3);
+        Object[] pn = ip != null ? ip : propNear(e, n, 6);
+        if (pn == null) return;
+        Props.Prop q = (Props.Prop) pn[0];
+        double[] o = en(q.lat, q.lon);
+        double base = ground(o[0], o[1]) + q.alt - q.zGround();
+        double[] mr = q.fromEN(e - o[0], n - o[1]);
+        int st = q.storeyAt(u - base + 0.2);
+        Object[] g = q.grid(st); if (g == null) return;
+        boolean[] b = (boolean[]) g[0]; double[] mt = (double[]) g[1];
+        int gw = (int) mt[0], gh = (int) mt[1]; double gx0 = mt[2], gy0 = mt[3], res = mt[4];
+        // křídla dveří v aktuální poloze (úsečky v souřadnicích modelu)
+        java.util.List<double[]> leaves = new java.util.ArrayList<double[]>();
+        if (q.doors != null) for (PropDoors.Door d : q.doors.doors) {
+            double fz = q.model.storeys.isEmpty() ? 0 : q.model.storeys.get(Math.max(0, Math.min(q.model.storeys.size() - 1, st))).z;
+            if (fz + 0.3 < d.z0 - 0.4 || fz + 0.3 > d.z1) continue;
+            double[] h = d.hinge(); double ang = (d.alongX ? 0 : Math.PI / 2) + (d.hingeEnd == 0 ? 0 : Math.PI) + d.rot();
+            leaves.add(new double[] { h[0], h[1], h[0] + Math.cos(ang) * d.width(), h[1] + Math.sin(ang) * d.width() });
+        }
+        for (int i = 0; i < 360; i++) {
+            double az = (yaw + i) * D2R; double[] dm = q.fromEN(Math.sin(az), Math.cos(az));
+            double hit = Double.NaN;
+            for (double t = 0.05; t < 8.0; t += 0.04) {
+                double x = mr[0] + dm[0] * t, y = mr[1] + dm[1] * t;
+                int ix = (int) ((x - gx0) / res), iy = (int) ((y - gy0) / res);
+                if (ix < 0 || iy < 0 || ix >= gw || iy >= gh) break;
+                if (b[iy * gw + ix]) { hit = t; break; }
+            }
+            for (double[] lf : leaves) {                                          // průsečík paprsku s křídlem
+                double sx = lf[2] - lf[0], sy = lf[3] - lf[1], den = dm[0] * sy - dm[1] * sx;
+                if (Math.abs(den) < 1e-9) continue;
+                double ax = lf[0] - mr[0], ay = lf[1] - mr[1], tt = (ax * sy - ay * sx) / den, uu = (ax * dm[1] - ay * dm[0]) / den;
+                if (tt > 0.05 && uu >= 0 && uu <= 1 && (Double.isNaN(hit) || tt < hit)) hit = tt;
+            }
+            if (!Double.isNaN(hit) && hit < 8.0) r.mm[i] = (int) Math.round(hit * 1000 + r.rnd.nextGaussian() * 10);
+        }
+    }
+
+    /** Je místo pro podvozek (kruh 0,17 m) volné? Dům: mřížka patra + křídla dveří; venku budovy. */
+    private boolean vrFree(double x, double y) {
+        for (int k = 0; k < 5; k++) {
+            double a = k * Math.PI / 2, rr = k == 4 ? 0 : 0.17, px = x + rr * Math.cos(a), py = y + rr * Math.sin(a);
+            Object[] ip = inProp(px, py, u + 0.3);
+            if (ip != null) {
+                Props.Prop q = (Props.Prop) ip[0]; double[] m = (double[]) ip[1];
+                if (q.blocked(q.storeyAt(m[2]), m[0], m[1])) return false;
+            } else if (hitsBuilding(px, py, u + 0.05, u + 0.4, 0.05)) return false;
+        }
+        return true;
+    }
+
+    /** Krok virtuálního robota (místo ruční jízdy): sken 5 Hz -> SLAM -> NavCore, povel do podvozku, kinematika s kolizí. */
+    private boolean vrStep(double dt) {
+        VRobot r = vr;
+        if (r == null || mode != ROBOT) return false;
+        if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.25 && r.core.mode != cz.maros.phonemodule.NavCore.IDLE) r.stop("ukončeno ručním řízením");
+        if (r.core.mode == cz.maros.phonemodule.NavCore.IDLE && r.v == 0 && r.w == 0) { r.task = r.core.success ? "hotovo" : r.task.startsWith("hotovo") ? r.task : "stojí"; }
+        long now = SystemClock.uptimeMillis();
+        r.scanT += dt;
+        if (r.scanT >= 0.2) {                                                    // LiDAR Bridge: sken 5×/s
+            double sdt = r.scanT; r.scanT = 0;
+            if (r.lidarOn) vrScan(r); else java.util.Arrays.fill(r.mm, 0);
+            double gyro = Double.isNaN(r.lastYaw) ? Double.NaN : ((yaw - r.lastYaw + 540) % 360 - 180) * 1.02 + r.rnd.nextGaussian() * 0.15;
+            r.lastYaw = yaw;
+            double comp = r.chassisOn ? yaw + r.rnd.nextGaussian() * 1.5 : Double.NaN;       // kompas podvozku (kalibrovaný na sever z mapy) + šum
+            double[] odo = r.chassisOn ? new double[] { r.odoF * 1.01, r.odoR, r.odoTh } : null; // enkodéry + IMU
+            r.odoF = r.odoR = r.odoTh = 0;
+            r.poseOk = r.slam.process(r.mm, comp, gyro, sdt, odo);
+            r.lastScanMs = now;
+            if (r.moduleOn) {                                                     // navigace v modulu (telefon) – stejně jako Navigator
+                int nObs = 0;
+                for (int i = 0; i < 360; i++) { int v = r.mm[i]; if (v < 60 || v > 12000) continue; double a = Math.toRadians(i); r.of[nObs] = (float) (v / 1000.0 * Math.cos(a)); r.orr[nObs] = (float) (v / 1000.0 * Math.sin(a)); nObs++; }
+                r.core.step(now, r.map, r.pose(), r.poseOk, r.of, r.orr, r.lidarOn ? nObs : 0);
+            }
+        }
+        float[] cmd = r.moduleOn ? r.core.control(now, r.slam.pth, Double.NaN) : new float[] { 0, 0 };
+        // podvozek: povel x = zatáčení (+ vpravo), y = plyn; 1.0 = 0,5 m/s a 120 °/s, zpoždění 0,15 s
+        double vT = r.chassisOn ? cmd[1] * 0.5 : 0, wT = r.chassisOn ? cmd[0] * 120 : 0, a = 1 - Math.exp(-dt / 0.15);
+        r.v += (vT - r.v) * a; r.w += (wT - r.w) * a;
+        if (Math.abs(r.v) < 1e-3) r.v = 0; if (Math.abs(r.w) < 0.05) r.w = 0;
+        double dyaw = r.w * dt, ne = e + r.v * dt * Math.sin(yaw * D2R), nn = n + r.v * dt * Math.cos(yaw * D2R);
+        if (r.v == 0 || vrFree(ne, nn)) { e = ne; n = nn; r.odoF += r.v * dt; } else { r.v = 0; msg("Robot narazil"); }
+        yaw = (yaw + dyaw + 360) % 360; r.odoTh += dyaw;
+        u = floorAt(e, n, u + 0.3); spd = Math.abs(r.v); pitch = roll = 0; onGround = true;
+        return true;
+    }
+
+    /** SLAM mapa (stěny červeně, volno zeleně), trasa podle SLAM, plánovaná trasa, cíl, hranice průzkumu, odhad polohy. */
+    private void drawVR(Canvas c) {
+        VRobot r = vr; if (r == null || mode != ROBOT) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - r.mapAt > 1000) {
+            r.mapAt = now;
+            double[] bm = r.slam.boundsM();
+            if (bm != null) {
+                double cs = 0.1; int w = (int) Math.ceil((bm[2] - bm[0]) / cs), h = (int) Math.ceil((bm[3] - bm[1]) / cs);
+                if (w > 0 && h > 0 && w * h < 400000) {
+                    byte[] g = r.slam.sample(bm[0], bm[1], cs, w, h);
+                    int no = 0, nf = 0; for (byte bb : g) { if (bb == 2) no++; else if (bb == 1) nf++; }
+                    float[] ox = new float[no], oy = new float[no], fx = new float[(nf + 3) / 4], fy = new float[(nf + 3) / 4]; int io = 0, iff = 0, kf = 0;
+                    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { byte bb = g[j * w + i];
+                        if (bb == 2) { ox[io] = (float) (bm[0] + (i + 0.5) * cs); oy[io++] = (float) (bm[1] + (j + 0.5) * cs); }
+                        else if (bb == 1 && (kf++ & 3) == 0 && iff < fx.length) { fx[iff] = (float) (bm[0] + (i + 0.5) * cs); fy[iff++] = (float) (bm[1] + (j + 0.5) * cs); } }
+                    r.occX = ox; r.occY = oy; r.nOcc = io; r.frX = fx; r.frY = fy; r.nFr = iff;
+                }
+            }
+        }
+        float[] o = new float[3]; double fl = u;
+        plPaint.setStyle(Paint.Style.FILL);
+        float ps = Math.max(1.5f, 1.4f * d);
+        plPaint.setColor(0x5566BB6A);
+        for (int i = 0; i < r.nFr; i++) if (proj(r.e0 + r.frX[i], r.n0 + r.frY[i], fl + 0.02, o) && o[2] < 40) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
+        plPaint.setColor(0xFFFF5252);
+        for (int i = 0; i < r.nOcc; i++) if (proj(r.e0 + r.occX[i], r.n0 + r.occY[i], fl + 0.25, o) && o[2] < 40) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d);
+        plPaint.setColor(0xFF40C4FF);                                            // ujetá trasa podle SLAM
+        java.util.List<float[]> tr = r.slam.traj;
+        float[] a = new float[3], b = new float[3];
+        synchronized (r.slam) { for (int i = Math.max(1, tr.size() - 1500); i < tr.size(); i++) { float[] p0 = tr.get(i - 1), p1 = tr.get(i);
+            if (proj(r.e0 + p0[0], r.n0 + p0[1], fl + 0.05, a) && proj(r.e0 + p1[0], r.n0 + p1[1], fl + 0.05, b)) c.drawLine(a[0], a[1], b[0], b[1], plPaint); } }
+        plPaint.setColor(0xFFFFEB3B);                                            // plánovaná trasa NavCore
+        java.util.List<double[]> pth2 = new java.util.ArrayList<double[]>(r.core.path);
+        for (int i = 1; i < pth2.size(); i++) { double[] p0 = pth2.get(i - 1), p1 = pth2.get(i);
+            if (proj(r.e0 + p0[0], r.n0 + p0[1], fl + 0.08, a) && proj(r.e0 + p1[0], r.n0 + p1[1], fl + 0.08, b)) c.drawLine(a[0], a[1], b[0], b[1], plPaint); }
+        if (!pth2.isEmpty()) { double[] gl2 = pth2.get(pth2.size() - 1); if (proj(r.e0 + gl2[0], r.n0 + gl2[1], fl + 0.3, a)) { plPaint.setStyle(Paint.Style.STROKE); c.drawCircle(a[0], a[1], 9 * d, plPaint); c.drawLine(a[0] - 13 * d, a[1], a[0] + 13 * d, a[1], plPaint); c.drawLine(a[0], a[1] - 13 * d, a[0], a[1] + 13 * d, plPaint); } }
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFE040FB);       // hranice průzkumu
+        for (double[] f : new java.util.ArrayList<double[]>(r.core.frontiers)) if (proj(r.e0 + f[0], r.n0 + f[1], fl + 0.1, a)) c.drawCircle(a[0], a[1], 3 * d, plPaint);
+        double sx = r.e0 + r.slam.px, sy = r.n0 + r.slam.py, st = r.slam.pth * D2R;    // odhad polohy SLAM (šipka)
+        if (proj(sx, sy, fl + 0.35, a) && proj(sx + 0.4 * Math.sin(st), sy + 0.4 * Math.cos(st), fl + 0.35, b)) {
+            plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d); plPaint.setColor(r.poseOk ? 0xFF00E676 : 0xFFFF9100); c.drawLine(a[0], a[1], b[0], b[1], plPaint); c.drawCircle(a[0], a[1], 5 * d, plPaint);
+        }
+        String head = String.format(Locale.US, "Virtuální robot · %s · NavCore: %s · SLAM %d/%d skenů · chyba polohy %.2f m",
+            r.task, r.core.state, (int) r.slam.accepted, (int) r.slam.scans, Math.hypot(sx - e, sy - n));
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setTextSize(12.5f * d);
+        float tw = plPaint.measureText(head);
+        plPaint.setColor(0xAA000000); c.drawRect(4 * d, 84 * d, tw + 16 * d, 104 * d, plPaint);
+        plPaint.setColor(0xFFFFFFFF); c.drawText(head, 10 * d, 99 * d, plPaint);
+        postInvalidateDelayed(100);
     }
 
     /** Level 1 krok 2: reálná poloha RTK base (z robota) jako plovoucí bod + šipka od pevného slotu base + odchylka [m]. */
