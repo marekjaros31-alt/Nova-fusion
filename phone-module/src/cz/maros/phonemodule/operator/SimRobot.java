@@ -202,7 +202,7 @@ abstract class SimRobot extends SimPlace {
             if (now - r.bumpAt > 1500) { r.bumps++; r.bumpAt = now; msg("Robot se dotkl překážky (náraz " + r.bumps + ")"); }
         }
         yaw = (yaw + dyaw + 360) % 360; r.odoTh += dyaw;
-        u = floorAt(e, n, u + 0.3); spd = Math.abs(r.v); pitch = roll = 0; onGround = true;
+        u = surfaceAt(e, n, u + 0.3); spd = Math.abs(r.v); pitch = roll = 0; onGround = true;
         return true;
     }
 

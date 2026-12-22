@@ -247,7 +247,7 @@ abstract class SimFlight extends SimBase {
         s = Math.sin(yaw * D2R); c = Math.cos(yaw * D2R);
         double nve = vl * s + vt * c, nvn = vl * c - vt * s;
         double ne = e + nve * dt, nn = n + nvn * dt;
-        double g = floorAt(ne, nn, u);
+        double g = surfaceAt(ne, nn, u);
         if (hitsBuilding(ne, nn, g + 0.05, g + 1, rad)) {
             if (Math.abs(vl) > 8) msg("Náraz do budovy!"); else msg("Překážka");
             if (audio != null && Math.abs(vl) > 1) audio.bang++;
@@ -357,7 +357,7 @@ abstract class SimFlight extends SimBase {
         double[] w = en(la, lo);
         e = w[0]; n = w[1]; yaw = Double.isNaN(hdg) ? yaw : hdg;
         place(false);
-        e = w[0]; n = w[1]; yaw = Double.isNaN(hdg) ? yaw : hdg; u = Double.isNaN(alt) ? ground(e, n) : floorAt(e, n, alt + 0.3); onGround = true; roadPending = false; aimPending = false;
+        e = w[0]; n = w[1]; yaw = Double.isNaN(hdg) ? yaw : hdg; u = Double.isNaN(alt) ? surfaceAt(e, n, ground(e, n) + 0.3) : surfaceAt(e, n, alt + 0.3); onGround = true; roadPending = false; aimPending = false;
         vr = null;
         spd = 0; thr = 0; lever = 0; apOn = atOn = false; ve_ = vn_ = vu_ = 0;
         if (remoteVeh()) figPlace(); else { fig = false; figCtl = false; }      // operátor s mobilem stojí za prostředkem

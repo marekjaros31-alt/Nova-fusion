@@ -229,6 +229,15 @@ abstract class SimBase extends View implements TileCache.Listener {
     }
 
     /** Podlaha pod bodem: v dome patro pod vyskou hh (tolerance 0,6 m), jinak teren. */
+    /** Skutečný povrch podlahy pod bodem – plochy modelu jako u chodce (úroveň patra z IFC bývá o 5–35 cm jinde
+     *  než nášlapná vrstva, terasa nebo práh); jinde, nebo když povrch není, úroveň patra / terén. */
+    double surfaceAt(double ee, double nn, double hh) {
+        double f = floorAt(ee, nn, hh);
+        if (propNear(ee, nn, Walk.RAMP) == null) return f;
+        double w = walkerAt(ee, nn, Math.max(f, hh - 0.3) + 0.05);
+        return Double.isNaN(w) || Math.abs(w - f) > 0.6 ? f : w;
+    }
+
     double floorAt(double ee, double nn, double hh) {
         double g = ground(ee, nn);
         Object[] ip = inProp(ee, nn, hh);
