@@ -364,6 +364,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         menuScroll.addView(top);
         menuScroll.setVisibility(View.GONE);
         topBox.addView(btn("☰ Menu", new Runnable() { public void run() { menuScroll.setVisibility(menuScroll.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); } }));
+        bRealSw = btn("Robot: VIRTUÁLNÍ", new Runnable() { public void run() { toggleReal(); } });   // hlavní přepínač virtuální / reálný robot
+        topBox.addView(bRealSw);
         int menuMaxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.6);   // menu scrolluje, ať nepřeteče přes ovládání
         topBox.addView(menuScroll, new LinearLayout.LayoutParams(-1, menuMaxH));
         menuBox = menuScroll;
@@ -900,6 +902,31 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         root.addView(hscroll(realBar), lr);
     }
     private LinearLayout realBar; private int realWait;
+    private Button bRealSw;
+    private double anchLat = Double.NaN, anchLon, anchHdg;      // ukotvení SLAM při přepnutí na reálného robota bez mise (poloha a směr vozidla v simulaci)
+    private void realSwLabel() {
+        if (bRealSw == null || sim == null) return;
+        boolean real = sim.followReal && sim.realStatus != null;
+        bRealSw.setText(real ? "Robot: REÁLNÝ ●" : "Robot: VIRTUÁLNÍ");
+        bRealSw.setBackgroundColor(real ? 0xCCE65100 : 0xCC1565C0);
+    }
+    /** Hlavní přepínač: virtuální robot (simulace) ↔ reálný robot (SLAM, sken, odometrie a navigace z modulu). */
+    private void toggleReal() {
+        if (sim == null) return;
+        boolean real = sim.followReal && sim.realStatus != null;
+        if (real) {
+            realNav("stop", "1", "Reálný robot zastaven – simulace zpět na virtuálního robota");
+            sim.followReal = false; realManual = false; h.removeCallbacks(realDrive); realEnd(); realSwLabel(); return;
+        }
+        if (module == null || module.contains("127.0.0.1")) { toast("Reálný robot: v panelu operátora připoj reálný modul a otevři simulaci znovu"); return; }
+        if (sim.mode != SimView.ROBOT && sim.mode != SimView.RC) sim.setMode(SimView.ROBOT);
+        misVeh = sim.mode == SimView.RC ? 2 : 0; misReal = true;
+        if (sim.vr != null) { sim.vr = null; VirtualModule.get().stop(); if (vrBar != null) vrBar.setVisibility(View.GONE); }
+        if (misPt == null) { anchLat = sim.lat(sim.n); anchLon = sim.lon(sim.e); anchHdg = sim.yaw; } else anchLat = Double.NaN;
+        realBegin(); realManual = true; h.removeCallbacks(realDrive); h.post(realDrive);
+        realSwLabel();
+        toast("Reálný robot: poloha, sken, SLAM mapa a odometrie z modulu. Páčky řídí skutečný robot, autonomie v liště nahoře.");
+    }
     /** Povel navigaci reálného modulu (/api/nav). */
     private void realNav(String k, String v, final String ok) {
         realManual = false;
@@ -1341,15 +1368,17 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private double[] realGeo; private String realGeoSrc = ""; private boolean realSlamStarted;
     /** Start synchronizace s reálným robotem: živý sken lidaru v simulaci, georeference se najde sama (modul, jinak bod startu). */
     private void realBegin() {
+        realTrailsReset();
         sim.followReal = true; realGeo = null; realGeoSrc = ""; realSlamStarted = false;
         if (realBar != null) realBar.setVisibility(View.VISIBLE);
         sim.lidarShow = true; sim.realStatus = module != null && module.contains("127.0.0.1") ? "Simulace je připojená k VIRTUÁLNÍMU modulu – připoj panel operátora k reálnému modulu" : "Čekám na modul…";
         sim.setGeo(null);
     }
     private void realEnd() {
-        if (sim == null || sim.realStatus == null) return;
-        realMapSeq = -1; sim.realStatus = null; sim.lidarShow = false; realGeo = null; sim.loadGeo(); sim.setRealMap(new float[0], new float[0], new float[0], new float[0]); sim.setRealNav(new float[0], new float[0]);
+        if (sim == null || sim.realStatus == null) { realSwLabel(); return; }
+        realMapSeq = -1; sim.realStatus = null; sim.lidarShow = false; sim.setRealTrails(new float[0], new float[0]); sim.setRealInfo(new String[0]); realGeo = null; sim.loadGeo(); sim.setRealMap(new float[0], new float[0], new float[0], new float[0]); sim.setRealNav(new float[0], new float[0]);
         if (realBar != null) realBar.setVisibility(View.GONE);
+        realSwLabel();
     }
     private static double[] geoArr(org.json.JSONObject o) {
         if (o == null || !o.has("x0") || !o.has("rot")) return null;
@@ -1379,6 +1408,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         org.json.JSONObject pz = s != null ? s.optJSONObject("pose") : null;
         double[] mg = s != null ? geoArr(s.optJSONObject("geo")) : null;
         if (mg != null) { if (realGeo == null || !"podle SLAM sync".equals(realGeoSrc)) { realGeo = mg; realGeoSrc = "podle SLAM sync"; sim.setGeo(mg); } }
+        else if (realGeo == null && pz != null && misPt == null && !Double.isNaN(anchLat)) {     // přepínač bez mise: SLAM ukotvit v poloze vozidla v simulaci
+            realGeo = new double[] { pz.optDouble("x"), pz.optDouble("y"), anchLat, anchLon, ((anchHdg - pz.optDouble("th")) % 360 + 360) % 360 };
+            realGeoSrc = "ukotveno v poloze robota v simulaci"; sim.setGeo(realGeo);
+        }
         else if (realGeo == null && pz != null && misPt != null) {
             double hd = misPt.hasHdg() ? misPt.hdg : Double.NaN;
             if (Double.isNaN(hd) && st != null && st.optJSONObject("imu") != null) hd = st.optJSONObject("imu").optDouble("heading", Double.NaN);
@@ -1406,7 +1439,54 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             for (int i = 0; i < n; i++) { org.json.JSONArray q = sc.optJSONArray(i); if (q == null) continue; pts[k++] = (float) q.optDouble(0); pts[k++] = (float) q.optDouble(1); }
             sim.feedSlam(pz.optDouble("x"), pz.optDouble("y"), pz.optDouble("th"), pts, k);
         }
+        realTrailsAndInfo(s, st);
+        realSwLabel();
     }
+
+    // ---- reálný robot: stopa SLAM vs. odometrie podvozku (ukotvená v okamžiku prvního vzorku) a panel údajů
+    private final java.util.ArrayList<float[]> trS = new java.util.ArrayList<float[]>(), trO = new java.util.ArrayList<float[]>();
+    private double[] odoAnch, slamAnch;                          // {x, y, kurz} odometrie (x vpřed mm, y vlevo mm, th CCW) a SLAM v okamžiku ukotvení
+    private void realTrailsReset() { trS.clear(); trO.clear(); odoAnch = null; slamAnch = null; }
+    private void realTrailsAndInfo(org.json.JSONObject s, org.json.JSONObject st) {
+        org.json.JSONObject pz = s != null ? s.optJSONObject("pose") : null, ch = st != null ? st.optJSONObject("chassis") : null;
+        org.json.JSONArray od = ch != null ? ch.optJSONArray("odo") : null;
+        double sx = pz != null ? pz.optDouble("x") : Double.NaN, sy = pz != null ? pz.optDouble("y") : Double.NaN, sth = pz != null ? pz.optDouble("th") : Double.NaN;
+        double[] om = null;
+        if (od != null && od.length() >= 3 && pz != null) {
+            double ox = od.optDouble(0) / 1000.0, oy = od.optDouble(1) / 1000.0, oth = od.optDouble(2) / 10.0;
+            if (odoAnch == null || (trO.size() > 0 && Math.hypot(ox - odoAnch[0], oy - odoAnch[1]) > 500)) { odoAnch = new double[] { ox, oy, oth }; slamAnch = new double[] { sx, sy, sth }; trO.clear(); }
+            double fx = ox - odoAnch[0], fy = oy - odoAnch[1];
+            double r0 = Math.toRadians(odoAnch[2]), fwd = fx * Math.cos(r0) + fy * Math.sin(r0), left = -fx * Math.sin(r0) + fy * Math.cos(r0);   // pohyb v rámci robota při ukotvení
+            double h = Math.toRadians(slamAnch[2]);                                                                                                   // SLAM kurz po směru hodin
+            om = new double[] { slamAnch[0] + fwd * Math.sin(h) - left * Math.cos(h), slamAnch[1] + fwd * Math.cos(h) + left * Math.sin(h), slamAnch[2] - (oth - odoAnch[2]) };
+            addTr(trO, om[0], om[1]);
+        }
+        if (pz != null) addTr(trS, sx, sy);
+        sim.setRealTrails(flat(trS), flat(trO));
+        java.util.ArrayList<String> L = new java.util.ArrayList<String>();
+        java.util.Locale U = java.util.Locale.US;
+        if (s != null) {
+            L.add(String.format(U, "REÁLNÝ ROBOT · SLAM %s · shoda %.2f (Ø %.2f) · přijato %.0f %%", s.optBoolean("running", true) ? "běží" : "stojí", s.optDouble("score"), s.optDouble("avgScore"), s.optDouble("acceptPct")));
+            if (pz != null) L.add(String.format(U, "SLAM: x %.2f  y %.2f m · kurz %03.0f° · zmapováno %.1f m² · kurz z: %s", sx, sy, sth, s.optDouble("areaM2"), s.optString("headingSrc")));
+        }
+        if (od != null && od.length() >= 5) {
+            String dev = om != null ? String.format(U, " · rozdíl proti SLAM %.2f m, %+.0f°", Math.hypot(om[0] - sx, om[1] - sy), ((om[2] - sth + 540) % 360) - 180) : "";
+            L.add(String.format(U, "Odometrie: %.2f / %.2f m · %+.0f° · ujeto %.1f m · prokluz %d %%%s", od.optDouble(0) / 1000, od.optDouble(1) / 1000, od.optDouble(2) / 10, od.optDouble(3) / 1000, od.optInt(4), dev));
+        } else if (ch == null) L.add("Odometrie: podvozek neposílá stav do modulu");
+        if (ch != null) {
+            org.json.JSONArray dc = ch.optJSONArray("dcfg");
+            int used = dc != null && dc.length() > 18 ? dc.optInt(18) : -1;
+            L.add(String.format(U, "Podvozek: kurz %03.0f°%s · natočení odometrie z %s", ch.optDouble("hdg"), ch.optBoolean("imu") ? " (IMU)" : "", used == 0 ? "IMU podvozku" : used == 1 ? "enkodérů" : used == 2 ? "IMU telefonu modulu" : "IMU / enkodérů"));
+        }
+        L.add("Mapa SLAM = poloprůhledná překážka 30 cm (červeně) · stopa SLAM oranžově · odometrie tyrkysově");
+        sim.setRealInfo(L.toArray(new String[0]));
+    }
+    private static void addTr(java.util.ArrayList<float[]> t, double x, double y) {
+        if (Double.isNaN(x)) return;
+        if (!t.isEmpty()) { float[] l = t.get(t.size() - 1); if (Math.hypot(l[0] - x, l[1] - y) < 0.05) return; }
+        t.add(new float[] { (float) x, (float) y }); if (t.size() > 3000) t.remove(0);
+    }
+    private static float[] flat(java.util.ArrayList<float[]> t) { float[] o = new float[t.size() * 2]; for (int i = 0; i < t.size(); i++) { o[2 * i] = t.get(i)[0]; o[2 * i + 1] = t.get(i)[1]; } return o; }
     // ---- reálný prostředek: poloha do simulace, páčky do robota
     private boolean realManual;
     private final Runnable realDrive = new Runnable() { public void run() {

@@ -236,6 +236,11 @@ abstract class SimPlace extends SimFlight {
     volatile float[] rmOx = new float[0], rmOy = new float[0], rmFx = new float[0], rmFy = new float[0], rPath = new float[0], rFront = new float[0];
     public void setRealMap(float[] ox, float[] oy, float[] fx, float[] fy) { rmOx = ox; rmOy = oy; rmFx = fx; rmFy = fy; postInvalidate(); }
     public void setRealNav(float[] path, float[] front) { rPath = path; rFront = front; }
+    /** Reálný robot: stopa SLAM a stopa odometrie podvozku (obě v souřadnicích SLAM, odometrie ukotvená na start), údaje pro panel. */
+    volatile float[] rTrSlam = new float[0], rTrOdo = new float[0]; volatile String[] realInfo = new String[0];
+    public volatile double realWallH = 0.30;                 // výška zvýrazněné SLAM mapy nad podlahou [m]
+    public void setRealTrails(float[] slamXY, float[] odoXY) { rTrSlam = slamXY; rTrOdo = odoXY; }
+    public void setRealInfo(String[] lines) { realInfo = lines; }
     /** Georeference pro reálný robot: z modulu nebo automaticky z bodu startu (null = loadGeo z telefonu). */
     public synchronized void setGeo(double[] g) { geoSaved = g; postInvalidate(); }
     double[] geoSaved;                                   // {x0, y0, lat, lon, rot} z potvrzeného SLAM sync
@@ -275,17 +280,42 @@ abstract class SimPlace extends SimFlight {
         float tw = plPaint.measureText(head);
         plPaint.setColor(0xAA000000); c.drawRect(4 * d, 58 * d, tw + 16 * d, 80 * d, plPaint);
         plPaint.setColor(0xFF80D8FF); c.drawText(head, 10 * d, 74 * d, plPaint);
+        String[] ri = realInfo;
+        if (followReal && ri.length > 0) {                                          // panel reálných údajů (SLAM, odometrie, podvozek)
+            plPaint.setTextSize(12 * d); float mw = 0; for (String l : ri) mw = Math.max(mw, plPaint.measureText(l));
+            float y0 = 86 * d, lh = 16 * d;
+            plPaint.setColor(0xCC1A1206); c.drawRoundRect(new android.graphics.RectF(4 * d, y0, mw + 20 * d, y0 + ri.length * lh + 10 * d), 8 * d, 8 * d, plPaint);
+            plPaint.setColor(0xFFFFB300); c.drawRect(4 * d, y0, 7 * d, y0 + ri.length * lh + 10 * d, plPaint);
+            for (int i = 0; i < ri.length; i++) { plPaint.setColor(i == 0 ? 0xFFFFE0B2 : 0xFFE0E0E0); c.drawText(ri[i], 12 * d, y0 + 16 * d + i * lh, plPaint); }
+        }
         postInvalidateDelayed(150);
     }
 
-    /** SLAM mapa, plánovaná trasa a hranice průzkumu reálného robota (přes georeferenci). */
+    /** SLAM mapa reálného robota jako poloprůhledná překážka nad podlahou (výška realWallH), volno, stopy SLAM a odometrie,
+     *  plánovaná trasa a hranice průzkumu (přes georeferenci). Rozdíl proti geometrii simulace je vidět na první pohled. */
     void drawRealMap(Canvas c) {
         double[] w = new double[2]; float[] o = new float[3], b = new float[3]; float ps = Math.max(1.5f, 1.4f * d);
         float[] fx = rmFx, fy = rmFy, ox = rmOx, oy = rmOy, pa = rPath, fr = rFront;
-        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0x5566BB6A);
-        for (int i = 0; i < fx.length && i < fy.length; i++) if (lidar2w(fx[i], fy[i], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.02, o) && o[2] < 40) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
-        plPaint.setColor(0xFFFF5252);
-        for (int i = 0; i < ox.length && i < oy.length; i++) if (lidar2w(ox[i], oy[i], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.25, o) && o[2] < 40) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0x3366BB6A);
+        for (int i = 0; i < fx.length && i < fy.length; i++) if (lidar2w(fx[i], fy[i], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.01, o) && o[2] < 30) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
+        // stěny SLAM: svislý pás 10 cm široký od podlahy do realWallH (poloprůhledný), světlejší horní hrana
+        double hw = realWallH;
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeCap(Paint.Cap.BUTT);
+        for (int i = 0; i < ox.length && i < oy.length; i++) {
+            if (!lidar2w(ox[i], oy[i], w)) continue;
+            double g = floorAt(w[0], w[1]);
+            if (!proj(w[0], w[1], g, o) || o[2] > 40 || !proj(w[0], w[1], g + hw, b)) continue;
+            float sw = (float) Math.max(1.2 * d, F * 0.1 / o[2]);
+            plPaint.setStrokeWidth(sw); plPaint.setColor(0x55FF5252); c.drawLine(o[0], o[1], b[0], b[1], plPaint);
+            plPaint.setStrokeWidth(Math.max(1f, sw * 0.35f)); plPaint.setColor(0xCCFF8A80); c.drawLine(b[0] - sw * 0.5f, b[1], b[0] + sw * 0.5f, b[1], plPaint);
+        }
+        // stopy: SLAM (oranžová) a odometrie podvozku (tyrkysová) – rozdíl = ujíždění odometrie
+        trail(c, rTrSlam, 0xFFFFB300, 0.04, w, o, b);
+        float[] to = rTrOdo; trail(c, to, 0xFF00E5FF, 0.06, w, o, b);
+        if (to.length >= 2 && lidar2w(to[to.length - 2], to[to.length - 1], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.06, o)) {
+            plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(0xFF00E5FF); c.drawCircle(o[0], o[1], 8 * d, plPaint);
+            plPaint.setStyle(Paint.Style.FILL); plPaint.setTextSize(11 * d); c.drawText("odometrie", o[0] + 10 * d, o[1] - 4 * d, plPaint);
+        }
         plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(0xFFFFEB3B);
         for (int i = 2; i + 1 < pa.length; i += 2) {
             if (!lidar2w(pa[i - 2], pa[i - 1], w) || !proj(w[0], w[1], floorAt(w[0], w[1]) + 0.08, o)) continue;
@@ -293,6 +323,16 @@ abstract class SimPlace extends SimFlight {
         }
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFE040FB);
         for (int i = 0; i + 1 < fr.length; i += 2) if (lidar2w(fr[i], fr[i + 1], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.1, o)) c.drawCircle(o[0], o[1], 3 * d, plPaint);
+    }
+    private void trail(Canvas c, float[] t, int col, double h, double[] w, float[] o, float[] b) {
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.2f * d); plPaint.setColor(col); plPaint.setStrokeCap(Paint.Cap.ROUND);
+        boolean have = false;
+        for (int i = 0; i + 1 < t.length; i += 2) {
+            if (!lidar2w(t[i], t[i + 1], w) || !proj(w[0], w[1], floorAt(w[0], w[1]) + h, b)) { have = false; continue; }
+            if (have) c.drawLine(o[0], o[1], b[0], b[1], plPaint);
+            o[0] = b[0]; o[1] = b[1]; o[2] = b[2]; have = true;
+        }
+        plPaint.setStrokeCap(Paint.Cap.BUTT);
     }
 
     synchronized void drawAlign(Canvas c) {
