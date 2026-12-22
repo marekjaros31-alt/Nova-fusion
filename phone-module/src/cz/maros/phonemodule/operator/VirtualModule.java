@@ -98,7 +98,7 @@ public final class VirtualModule implements HttpServer.Handler {
                 JSONObject nv = r != null ? navJson(r) : new JSONObject().put("mode", "idle").put("state", "virtuální robot neběží – spusť misi robota");
                 navJ = nv.toString();
                 slamJ = (r != null ? slamJson(r, nv) : new JSONObject().put("running", false).put("nav", nv)).toString();
-                if (r != null && r.slam.mapSeq != pngSeq && n % 15 == 0) {                 // mapa 1× za 1,5 s (PNG je drahé) png = png(r.slam); pngSeq = r.slam.mapSeq; }
+                if (r != null && r.slam.mapSeq != pngSeq && n % 15 == 0) { png = png(r.slam); pngSeq = r.slam.mapSeq; }   // mapa 1× za 1,5 s (PNG je drahé)
                 if (Double.isNaN(tE) || Math.hypot(v[0] - tE, v[1] - tN) > 0.5) {     // stopa robota (lat, lon, čas)
                     tE = v[0]; tN = v[1];
                     track.add(new double[] { v[7], v[8], System.currentTimeMillis() });
