@@ -94,6 +94,15 @@ public final class PropModel {
 
     public int tris() { return col.length; }
 
+    /** Kopie geometrie (vlastní pole vrcholů – otevřené dveře), patra, místnosti a meze sdílené. */
+    public PropModel copyGeometry() {
+        PropModel m = new PropModel();
+        m.v = v.clone(); m.col = col; m.kind = kind; m.edges = edges == null ? null : edges.clone(); m.group = group;
+        m.storeys.addAll(storeys); m.rooms.addAll(rooms); m.address = address; m.title = title; m.info = info;
+        m.minX = minX; m.minY = minY; m.minZ = minZ; m.maxX = maxX; m.maxY = maxY; m.maxZ = maxZ;
+        return m;
+    }
+
     // ------------------------------------------------------------ nacteni
 
     /** Podle pripony; zip = OBJ/GLTF s texturami uvnitr. unit: delka jednotky v m (0 = odhad z rozmeru). */
@@ -221,7 +230,7 @@ public final class PropModel {
             else if (f[0].equals("mtllib") && files != null) {
                 byte[] m = find(files, base, l.substring(7).trim());
                 if (m != null) mtl(new String(m, "UTF-8"), mats, files, base, tex);
-            } else if (f[0].equals("usemtl")) { Mat m = mats.get(l.substring(6).trim()); cur = m != null ? m : new Mat(); }
+            } else if (f[0].equals("usemtl")) { Mat m = mats.get(l.substring(6).trim()); if (m == null) { m = new Mat(); m.name = l.substring(6).trim(); mats.put(m.name, m); } cur = m; }
             else if (f[0].equals("f") && f.length >= 4) {
                 int n = f.length - 1;
                 int[] vi = new int[n], ti = new int[n];
@@ -236,7 +245,7 @@ public final class PropModel {
                         float u = (vt.get(ti[0])[0] + vt.get(ti[i])[0] + vt.get(ti[i + 1])[0]) / 3, w = (vt.get(ti[0])[1] + vt.get(ti[i])[1] + vt.get(ti[i + 1])[1]) / 3;
                         color = cur.sample(u, 1 - w);
                     }
-                    r.add(vs.get(vi[0]), vs.get(vi[i]), vs.get(vi[i + 1]), color);
+                    r.add(vs.get(vi[0]), vs.get(vi[i]), vs.get(vi[i + 1]), color, cur.kind());
                 }
             }
         }
@@ -246,6 +255,18 @@ public final class PropModel {
     static final class Mat {
         int color = 0xFFBDBDBD;
         int[] px; int w, h;
+        String name = ""; float alpha = 1f; boolean transmit;
+        /** Druh plochy podle materialu: sklo (pruhledny / jmeno okna, skla), dvere (jmeno), jinak pevna. */
+        byte kind() {
+            String n = name.toLowerCase(Locale.ROOT);
+            boolean frame = n.contains("frame") || n.contains("ram") || n.contains("rám") || n.contains("zarub") || n.contains("zárub") || n.contains("parapet") || n.contains("sill");
+            boolean door = n.contains("door") || n.contains("dver") || n.contains("dveř") || n.contains("dvír") || n.contains("dvir") || n.contains("tür") || n.contains("tuer");
+            boolean glass = n.contains("glass") || n.contains("glas") || n.contains("sklo") || n.contains("sklen") || n.contains("window") || n.contains("okno") || n.contains("okna")
+                || n.contains("glazing") || n.contains("vitr");
+            if (door && !frame) return K_DOOR;
+            if (!frame && (glass || alpha < 0.9f || transmit)) return K_GLASS;
+            return K_SOLID;
+        }
         int sample(float u, float v) {
             if (px == null) return color;
             u -= Math.floor(u); v -= Math.floor(v);
@@ -265,7 +286,9 @@ public final class PropModel {
         for (String l0 : text.split("\n")) {
             String l = l0.trim();
             String[] f = l.split("\\s+");
-            if (f[0].equals("newmtl")) { m = new Mat(); mats.put(l.substring(6).trim(), m); }
+            if (f[0].equals("newmtl")) { m = new Mat(); m.name = l.substring(6).trim(); mats.put(m.name, m); }
+            else if (m != null && f[0].equals("d") && f.length >= 2) { try { m.alpha = Float.parseFloat(f[1]); } catch (Exception ignored) { } }
+            else if (m != null && f[0].equals("Tr") && f.length >= 2) { try { m.alpha = 1f - Float.parseFloat(f[1]); } catch (Exception ignored) { } }
             else if (m != null && f[0].equals("Kd") && f.length >= 4) m.color = rgb(Float.parseFloat(f[1]), Float.parseFloat(f[2]), Float.parseFloat(f[3]));
             else if (m != null && f[0].equals("map_Kd") && tex != null) {
                 byte[] img = find(files, base, f[f.length - 1]);
@@ -371,9 +394,14 @@ public final class PropModel {
         Map<Integer, Mat> imgCache = new HashMap<Integer, Mat>();
         for (int i = 0; i < mt.length; i++) {
             mt[i] = new Mat();
-            JSONObject pbr = mats.getJSONObject(i).optJSONObject("pbrMetallicRoughness");
+            JSONObject mj = mats.getJSONObject(i);
+            mt[i].name = mj.optString("name", "");
+            JSONObject mext = mj.optJSONObject("extensions");
+            if (mext != null && mext.optJSONObject("KHR_materials_transmission") != null && mext.optJSONObject("KHR_materials_transmission").optDouble("transmissionFactor", 0) > 0.3) mt[i].transmit = true;
+            JSONObject pbr = mj.optJSONObject("pbrMetallicRoughness");
             if (pbr == null) continue;
             JSONArray f = pbr.optJSONArray("baseColorFactor");
+            if (f != null && "BLEND".equals(mj.optString("alphaMode"))) mt[i].alpha = (float) f.optDouble(3, 1);
             if (f != null) mt[i].color = rgb(f.optDouble(0, 1), f.optDouble(1, 1), f.optDouble(2, 1));
             else mt[i].color = 0xFFFFFFFF;
             JSONObject bt = pbr.optJSONObject("baseColorTexture");
@@ -453,7 +481,8 @@ public final class PropModel {
                 int a = idx[i], b = idx[i + 1], c = idx[i + 2];
                 if (uv != null && mat.px != null && a < nv && b < nv && c < nv) color = mat.sample((uv[a * 2] + uv[b * 2] + uv[c * 2]) / 3, (uv[a * 2 + 1] + uv[b * 2 + 1] + uv[c * 2 + 1]) / 3);
                 else if (vc != null && a < nv && b < nv && c < nv) color = 0xFF000000 | mul(rgb((vc[a * vcN] + vc[b * vcN] + vc[c * vcN]) / 3, (vc[a * vcN + 1] + vc[b * vcN + 1] + vc[c * vcN + 1]) / 3, (vc[a * vcN + 2] + vc[b * vcN + 2] + vc[c * vcN + 2]) / 3), color);
-                if (det(m) < 0) r.add(q[0], q[2], q[1], color); else r.add(q[0], q[1], q[2], color);
+                byte kk = mat.kind();
+                if (det(m) < 0) r.add(q[0], q[2], q[1], color, kk); else r.add(q[0], q[1], q[2], color, kk);
             }
         }
     }

@@ -222,6 +222,7 @@ public class SimView extends View implements TileCache.Listener {
     private final double[] ge3 = new double[3], gn3 = new double[3], gu3 = new double[3];
 
     private boolean drawProp(Canvas c, final Props.Prop q) {
+        q.doors(getContext()); q.doorsChanged();
         double[] l = sunVec();
         double[] vref = mode == FREE || camMode(mode) ? null : new double[] { e, n, u };
         {
@@ -249,7 +250,7 @@ public class SimView extends View implements TileCache.Listener {
             }
             double lx = l[0] * ca - l[1] * sa, ly = l[0] * sa + l[1] * ca;
             if (gs != null && q.model != null) {                              // GPU: vsechny trojuhelniky, hloubka z grafickeho cipu
-                PropModel pm = near && q.inner != null ? q.inner : q.lod != null ? q.lod : q.model;
+                PropModel pm = near && q.inner != null ? q.rInner() : q.lod != null ? q.rLod() : q.rModel();
                 Object[] cin2 = inProp(cx, cy, cz);
                 boolean camIn2 = cin2 != null && cin2[0] == q;
                 Object[] vin2 = vref != null ? inProp(vref[0], vref[1], vref[2]) : null;
@@ -257,14 +258,17 @@ public class SimView extends View implements TileCache.Listener {
                 gs.near = interior;
                 double cutG = camIn2 ? Double.NaN : cut;
                 int nt = pm.tris();
+                for (int pass = 0; pass < 2; pass++)                              // 0 = pevné plochy, 1 = sklo (průhledně, nakonec – je vidět ven)
                 for (int t = 0; t < nt; t++) {
+                    boolean glass = pm.kind.length > t && pm.kind[t] == PropModel.K_GLASS;
+                    if (glass != (pass == 1)) continue;
                     int o3 = t * 9;
                     if (!Double.isNaN(cutG) && Math.min(pm.v[o3 + 2], Math.min(pm.v[o3 + 5], pm.v[o3 + 8])) > cutG) continue;
                     for (int k = 0; k < 3; k++) {
                         double x = pm.v[o3 + k * 3], y = pm.v[o3 + k * 3 + 1];
                         ge3[k] = o[0] + x * ca + y * sa; gn3[k] = o[1] - x * sa + y * ca; gu3[k] = base + Math.min(pm.v[o3 + k * 3 + 2], Double.isNaN(cutG) ? 1e9 : cutG);
                     }
-                    gs.poly(ge3, gn3, gu3, 3, pm.col[t]);
+                    gs.poly(ge3, gn3, gu3, 3, glass ? (pm.col[t] & 0x00FFFFFF) | 0x38000000 : pm.col[t]);
                 }
                 gs.near = false;
                 return false;                                                    // postavu/vozidlo kresli drawVehicle (v interieru taky do vlastniho pruchodu)
@@ -283,14 +287,14 @@ public class SimView extends View implements TileCache.Listener {
                 double[] fv = q.fromEN(sY * cP, cY * cP);
                 float sc = (float) Math.min(1, Math.sqrt(zPx / ((double) W * H)));
                 zr.begin(W, H, sc, true);
-                zr.model(q.model, cp, lx, ly, l[2], fv[0], fv[1], sP, camIn ? Double.NaN : cut, 0);
+                zr.model(q.rModel(), cp, lx, ly, l[2], fv[0], fv[1], sP, camIn ? Double.NaN : cut, 0);
                 boolean withWalker = wn != null && wn[0] == q && view != 1;
                 if (withWalker) zr.model(meshToModel(model(), q, o, base), cp, lx, ly, l[2], fv[0], fv[1], sP, Double.NaN, 1 << 24);
                 zr.end(c, W, H, 0x66263238);
                 if (zr.ms > 60) zPx = Math.max(100000, zPx * 0.85); else if (zr.ms < 25) zPx = Math.min(900000, zPx * 1.1);
                 return withWalker || wn != null && wn[0] == q;
             }
-            propRend.draw(c, p, pth, near && q.inner != null ? q.inner : q.lod, mp, lx, ly, l[2], cut, Double.NaN, 1f, false);
+            propRend.draw(c, p, pth, near && q.inner != null ? q.rInner() : q.rLod(), mp, lx, ly, l[2], cut, Double.NaN, 1f, false);
         }
         return false;
     }
@@ -934,6 +938,7 @@ public class SimView extends View implements TileCache.Listener {
     public boolean onTouchEvent(MotionEvent ev) {
         int a = ev.getAction() & MotionEvent.ACTION_MASK;
         if (camMode(mode)) return true;                              // kamerove rezimy rizeni dat (letadlo, telefon, modul)
+        doorTouch(ev, a);
         if (ev.getPointerCount() >= 2) {
             double dd = Math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1));
             if (pd0 > 0 && dd > 10) {
@@ -2863,6 +2868,7 @@ public class SimView extends View implements TileCache.Listener {
             Walk w = walkOf(q);
             if (w == null) return ground(x, y);
             double feet = uu - base, g;
+            if (q.doors != null && q.doors.blocks(m[0], m[1], feet + 0.5, 0.12)) return Double.NaN;     // křídlo dveří (zavřené / pootevřené)
             if (q.inside(m[0], m[1])) {
                 g = w.ground(m[0], m[1], feet);
                 if (Double.isNaN(g)) g = w.ground(m[0], m[1], feet + 0.35);       // prah dveri nad terenem
@@ -3265,6 +3271,40 @@ public class SimView extends View implements TileCache.Listener {
     private void line3c(Canvas c, double e1, double n1, double u1, double e2, double n2, double u2, int col) {
         plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(1.5f * d); plPaint.setColor(col & 0x99FFFFFF); line3(c, e1, n1, u1, e2, n2, u2);
     }
+
+
+    // ============================================================ dveře: klepnutí = otevřít / zavřít, podržení = nastavení
+    public interface DoorUi { void door(Props.Prop p, PropDoors.Door d, boolean longPress, double viewX, double viewY); }
+    public DoorUi doorUi;
+    private float dtx, dty; private long dtAt; private boolean dtMoved, dtLong;
+    private final Runnable doorLong = new Runnable() { public void run() { if (!dtMoved) { dtLong = true; doorAt(dtx, dty, true); } } };
+    private void doorTouch(MotionEvent ev, int a) {
+        if (doorUi == null) return;
+        if (a == MotionEvent.ACTION_DOWN) { dtx = ev.getX(); dty = ev.getY(); dtAt = SystemClock.uptimeMillis(); dtMoved = false; dtLong = false; postDelayed(doorLong, 650); }
+        else if (a == MotionEvent.ACTION_MOVE) { if (Math.hypot(ev.getX() - dtx, ev.getY() - dty) > 14 * d) { dtMoved = true; removeCallbacks(doorLong); } }
+        else if (a == MotionEvent.ACTION_POINTER_DOWN) { dtMoved = true; removeCallbacks(doorLong); }
+        else if (a == MotionEvent.ACTION_UP) { removeCallbacks(doorLong); if (!dtMoved && !dtLong && SystemClock.uptimeMillis() - dtAt < 450) doorAt(dtx, dty, false); }
+    }
+    /** Paprsek z kamery přes bod obrazovky -> nejbližší dveře v modelech domů (do 25 m). */
+    private void doorAt(float sx, float sy, boolean longPress) {
+        double X = sx - W / 2.0, Y = H / 2.0 - sy, xr = X * cR + Y * sR, yr = -X * sR + Y * cR;
+        double de = xr * cY + yr * (-sY * sP) + F * (sY * cP), dn = xr * (-sY) + yr * (-cY * sP) + F * (cY * cP), du = yr * cP + F * sP;
+        double l = Math.sqrt(de * de + dn * dn + du * du); de /= l; dn /= l; du /= l;
+        Props.Prop bq = null; PropDoors.Door bd = null; double bt = 25; double[] tt = new double[1]; double[] bview = null;
+        for (Props.Prop q : propList()) {
+            if (q.model == null) continue;
+            PropDoors pd = q.doors(getContext()); if (pd == null || pd.doors.isEmpty()) continue;
+            double[] o = en(q.lat, q.lon); double base = ground(o[0], o[1]) + q.alt - q.zGround();
+            if (Math.hypot(o[0] - cx, o[1] - cy) > 80) continue;
+            double[] mo = q.fromEN(cx - o[0], cy - o[1]), mv = q.fromEN(de, dn);
+            PropDoors.Door dd = pd.hit(new double[] { mo[0], mo[1], cz - base }, new double[] { mv[0], mv[1], du }, bt, tt);
+            if (dd != null && tt[0] < bt) { bt = tt[0]; bd = dd; bq = q; bview = mo; }
+        }
+        if (bd != null) doorUi.door(bq, bd, longPress, bview[0], bview[1]);
+    }
+    /** Otevřít / zavřít (po nastavení pantu). */
+    public void doorToggle(Props.Prop q, PropDoors.Door d) { d.angle = Math.abs(d.angle) > 0.5 ? 0 : d.openDeg; q.doors.save(getContext(), q.id); postInvalidate(); }
+    public void doorSet(Props.Prop q, PropDoors.Door d, double angle) { d.angle = angle; q.doors.save(getContext(), q.id); postInvalidate(); }
 
     /** Level 1 krok 2: reálná poloha RTK base (z robota) jako plovoucí bod + šipka od pevného slotu base + odchylka [m]. */
     private void drawBaseLink(Canvas c) {

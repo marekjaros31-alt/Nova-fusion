@@ -33,6 +33,20 @@ public final class Props {
         // SLAM robota -> model: model = R(rot) * slam + (ox, oy), patro
         public double slamOx, slamOy, slamRot; public int slamStorey = -1; public boolean slamSet;
         public PropModel model, lod, inner;        // plny, zjednoduseny (mapa) a rozdeleny (interier)
+        // otevírací dveře: stav + modely s otočenými křídly (null = zavřeno, kreslí se původní)
+        public PropDoors doors; public PropModel dModel, dLod, dInner; private int dVer = -1;
+        public PropDoors doors(android.content.Context c) {
+            if (doors == null && model != null) { doors = PropDoors.find(model); if (c != null) doors.load(c, id); }
+            return doors;
+        }
+        /** Po změně dveří přepočítat kreslené modely. */
+        public void doorsChanged() {
+            if (doors == null || dVer == doors.version) return;
+            dVer = doors.version; dModel = doors.apply(model); dLod = doors.apply(lod); dInner = doors.apply(inner);
+        }
+        public PropModel rModel() { return dModel != null ? dModel : model; }
+        public PropModel rLod() { return dLod != null ? dLod : lod; }
+        public PropModel rInner() { return dInner != null ? dInner : inner; }
         public double[] foot = new double[0];       // obrys v m modelu
         File dir;
 
@@ -114,6 +128,10 @@ public final class Props {
         public boolean blocked(int storey, double x, double y) { return blocked(storey, x, y, false); }
 
         public boolean blocked(int storey, double x, double y, boolean drone) {
+            if (doors != null && !doors.doors.isEmpty() && model != null) {
+                double fz = model.storeys.isEmpty() ? model.minZ : model.storeys.get(Math.max(0, Math.min(model.storeys.size() - 1, storey))).z;
+                if (doors.blocks(x, y, fz + 0.5, 0.02)) return true;
+            }
             Object[] g = grid(storey, drone);
             if (g == null) return false;
             boolean[] b = (boolean[]) g[0]; double[] m = (double[]) g[1];

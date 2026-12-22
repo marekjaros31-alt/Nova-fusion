@@ -381,6 +381,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         buildPlaceBar(root);
         buildAlignBar(root);
         buildSyncBar(root);
+        doorUiInit();
 
         LinearLayout ud = new LinearLayout(this);
         ud.setOrientation(LinearLayout.VERTICAL);
@@ -753,6 +754,25 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 if (c != null && sync != null) sync.feedChassis(module, c);
             } });
         } });
+    }
+    // ---- dveře v modelu domu: klepnutí = otevřít / zavřít, podržení = nastavení (pant, směr, úhel)
+    private void doorUiInit() {
+        sim.doorUi = new SimView.DoorUi() { public void door(final Props.Prop q, final PropDoors.Door d, boolean longPress, final double vx, final double vy) {
+            if (!longPress && d.set) { sim.doorToggle(q, d); toast(Math.abs(d.angle) > 0.5 ? String.format(java.util.Locale.US, "Dveře otevřeny na %.0f°", Math.abs(d.angle)) : "Dveře zavřeny"); return; }
+            doorDialog(q, d, vx, vy);
+        } };
+    }
+    private void doorDialog(final Props.Prop q, final PropDoors.Door d, final double vx, final double vy) {
+        String[] it = { "Pravé – otvírat od sebe", "Pravé – otvírat k sobě", "Levé – otvírat od sebe", "Levé – otvírat k sobě",
+            String.format(java.util.Locale.US, "Úhel otevření… (teď %.0f°)", d.openDeg), Math.abs(d.angle) > 0.5 ? "Zavřít" : "Otevřít" };
+        new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "Dveře %.2f × %.2f m", d.width(), d.z1 - d.z0)).setItems(it, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface di, int w) {
+                if (w <= 3) { PropDoors.configure(d, w <= 1, w % 2 == 0, vx, vy); sim.doorSet(q, d, d.openDeg); toast("Nastaveno – klepnutím na dveře otevřeš / zavřeš"); }
+                else if (w == 4) floatDialog("Úhel otevření [°] (0 = zavřeno, max 180)", d.openDeg, new FSet() { public void set(double v) {
+                    d.openDeg = clampD(v, 0, 180); if (!d.set) PropDoors.configure(d, true, true, vx, vy); sim.doorSet(q, d, d.openDeg); } });
+                else { if (!d.set) PropDoors.configure(d, true, true, vx, vy); sim.doorToggle(q, d); }
+            }
+        }).show();
     }
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
 
