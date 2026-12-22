@@ -152,7 +152,7 @@ public class VisionActivity extends Activity {
         addBtn(bar, "Algoritmy…", 0xFF1565C0, new Runnable() { public void run() { algoDialog(); } });
         addBtn(bar, "Kamera…", 0xFF263340, new Runnable() { public void run() { camDialog(); } });
         addBtn(bar, "Klepnutí…", 0xFF263340, new Runnable() { public void run() { tapDialog(); } });
-        addBtn(bar, "Reset", 0xFF6D4C41, new Runnable() { public void run() { vision.reset(); model.reset(); aligned = false; toast("Mapa, trasa a 3D model vymazány"); } });
+        addBtn(bar, "Reset", 0xFF6D4C41, new Runnable() { public void run() { vision.reset(); model.reset(); if (m3.on) new Thread(new Runnable() { public void run() { m3.reset(); } }).start(); aligned = false; toast("Mapa, trasa a 3D model vymazány"); } });
         addBtn(bar, "Uložit", 0xFF2E7D32, new Runnable() { public void run() { export(); } });
         addBtn(bar, "Značky", 0xFF263340, new Runnable() { public void run() { markerSheets(); } });
         root.addView(bar);
@@ -384,7 +384,7 @@ public class VisionActivity extends Activity {
         showLidar = prefs.getBoolean("lyLidar", true); showGps = prefs.getBoolean("lyGps", true);
         lidarH = prefs.getFloat("lidarH", 0.20f); camFwd = prefs.getFloat("camFwd", 0f);
         tapMode = prefs.getInt("tap", 2);                   // vychozi: klepnuti = jet sem
-        fuseSend = prefs.getBoolean("fuseSend", true); model3d = prefs.getBoolean("model3d", false);
+        fuseSend = prefs.getBoolean("fuseSend", true); model3d = prefs.getBoolean("model3d", false); m3.url = prefs.getString("m3url", ""); m3.on = prefs.getBoolean("m3on", false) && m3.url.length() > 0;
         follow.followDist = prefs.getFloat("fDist", 1.0f); follow.maxPow = prefs.getFloat("fPow", 0.55f); followNav = prefs.getBoolean("fNav", true);
         myPts = loadMyPts();
     }
@@ -396,7 +396,7 @@ public class VisionActivity extends Activity {
                 .putBoolean("odo", vision.odo).putBoolean("slam", vision.slam).putBoolean("scan3d", vision.scan3d).putBoolean("markers", vision.markers)
                 .putBoolean("motion", vision.motion).putBoolean("feat", vision.showFeatures).putBoolean("imu", vision.vs.imuFuse).putBoolean("faces", faces)
                 .putFloat("markerSize", (float) vision.markerSizeM).putInt("procW", vision.procWidth)
-                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).putBoolean("fuseSend", fuseSend).putBoolean("model3d", model3d).commit();
+                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).putBoolean("fuseSend", fuseSend).putBoolean("model3d", model3d).putBoolean("m3on", m3.on).putString("m3url", m3.url).commit();
     }
 
     private String sourceUrl() {
@@ -441,7 +441,27 @@ public class VisionActivity extends Activity {
     final Model3d model = new Model3d();
     boolean model3d;
     private volatile Object[] modelJob; private Thread modelTh; private volatile boolean modelAlive = true;
-    @Override protected void onDestroy() { modelAlive = false; super.onDestroy(); }
+    @Override protected void onDestroy() { modelAlive = false; m3.stop(); super.onDestroy(); }
+
+    // ---- 3D model MASt3R-SLAM: snímky jdou na server na PC s GPU (pc-tools/mast3r), zpět husté mračno zarovnané do souřadnic MAROS
+    final Mast3rLink m3 = new Mast3rLink();
+    private void m3Submit(byte[] jpeg, long at) {
+        double[] c = null, R = null;
+        synchronized (vision) {
+            CamModel s0 = vision.vs.cam;
+            if (vision.odo && vision.vs.frames > 2 && vision.vs.lostFrames <= 2) { c = new double[] { vision.vs.e, vision.vs.n, s0.heightM }; R = s0.camToWorld(vision.vs.hdg); }
+        }
+        m3.offer(jpeg, at, c, R);
+    }
+    private void m3Dialog(final Runnable done) {
+        final EditText ed = new EditText(this); ed.setText(m3.url.length() > 0 ? m3.url : "http://192.168.1.10:8787"); ed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this).setTitle("MASt3R-SLAM – adresa serveru").setMessage("PC s NVIDIA GPU (Linux), v MASt3R-SLAM spuštěný maros_mast3r_server.py (návod pc-tools/mast3r/README-CZ.md). Zarovnání do mapy MAROS potřebuje Optickou odometrii nebo fúzi s lidarovým SLAM a pohyb aspoň 25 cm.")
+            .setView(ed).setPositiveButton("Připojit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                String u = ed.getText().toString().trim(); while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+                if (u.length() > 0 && !u.startsWith("http")) u = "http://" + u;
+                m3.url = u; m3.on = u.length() > 0; saveSettings(); if (done != null) done.run();
+            } }).setNegativeButton("Zrušit", null).show();
+    }
     private void modelSubmit(Img im, long at) {
         CamModel c = new CamModel(); double e, n, hh;
         synchronized (vision) {
@@ -466,8 +486,8 @@ public class VisionActivity extends Activity {
         final String[] it = { "Body obrazu (zobrazit)", "Optická odometrie", "Vizuální SLAM (klíčové snímky, smyčky)", "3D skenování z pohybu",
                 "Značky MAROS (číslo, vzdálenost)", "Barevný objekt (naučený klepnutím)", "Pohyb v obraze (kamera stojí)", "Sledování vybraného objektu",
                 "Obličeje (Android)", "Kurz z IMU robota (spojit s odometrií)", "Fúze s lidarovým SLAM modulu (pohyb z kamery ↔ poloha z lidaru)",
-                "3D model z obrazu (hloubka z pohybu → TSDF → síť, jako VoxelMap)" };
-        final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse, fuseSend, model3d };
+                "3D model z obrazu (hloubka z pohybu → TSDF → síť, jako VoxelMap)", "3D model MASt3R-SLAM (server na PC s NVIDIA GPU)" };
+        final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse, fuseSend, model3d, m3.on };
         new AlertDialog.Builder(this).setTitle("Algoritmy").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("Použít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
@@ -478,6 +498,8 @@ public class VisionActivity extends Activity {
             if (on[11] && !model3d) toast("3D model: jeď nebo choď s kamerou pomalu (do 0,3 m/s), objížděj předměty z víc stran. Model roste v obraze i v mapě, Uložit = model.glb + model.ply");
             if (on[11] && !on[1]) toast("3D model potřebuje polohu kamery – zapni Optickou odometrii (nebo fúzi s lidarovým SLAM)");
             model3d = on[11];
+            if (on[12] && !m3.on) m3Dialog(new Runnable() { public void run() { toast("MASt3R-SLAM: snímky jdou na " + m3.url + " – mračno se ukáže v obraze i mapě, Uložit = mast3r.ply + mast3r.glb"); } });
+            else if (!on[12]) m3.on = false;
             if (on[5] && vision.colorModel == null) { tapMode = 0; toast("Klepni do obrazu na barevný objekt, který se má hledat"); }
             if (on[7] && vision.tpl == null) { tapMode = 1; toast("Klepni do obrazu na objekt, který se má sledovat"); }
             saveSettings();
@@ -645,6 +667,7 @@ public class VisionActivity extends Activity {
                 }
                 vision.process(im, at, vision.vs.imuFuse ? imuHdg : null, extra);
                 if (model3d) modelSubmit(im, at);
+                if (m3.on) m3Submit(j, at);
                 if (go.active) synchronized (vision) {                 // jizda na bod: poloha z odometrie, cil zpresnuje sledovac
                     Detect.Template tp = vision.tpl; double[] meas = null;
                     if (vision.track && tp != null && !tp.lost) meas = vision.vs.cam.ground(tp.x, tp.y, 15);
@@ -867,6 +890,7 @@ public class VisionActivity extends Activity {
         String s = srcErr.length() > 0 ? srcErr + " · " : "";
         s += vision.status();
         if (model3d) s += " · " + model.summary();
+        if (m3.on) s += " · " + m3.status;
         if (modPose != null) s += String.format(Locale.US, " · SLAM modulu %.2f, %.2f m, %03.0f°", modPose[0], modPose[1], modPose[2]);
         if (liveHeight > 0 && vision.vs.cam.pitchDeg >= 60) s += String.format(Locale.US, " · výška z MTF-01P %.2f m", liveHeight);
         status.setText(s);
@@ -914,6 +938,12 @@ public class VisionActivity extends Activity {
                         mdl = String.format(Locale.US, ", model.glb + model.ply = 3D model (%d trojúhelníků)", me.triangles());
                     } else mdl = ", 3D model zatím prázdný (málo hloubky – víc pohybu a textury)";
                 }
+                if (m3.on) try {                                   // MASt3R-SLAM: celé mračno ze serveru + síť z klíčových snímků
+                    write3(new File(d0, "mast3r.ply"), m3.ply());
+                    Tsdf.Mesh mm = m3.mesh();
+                    if (mm != null && mm.triangles() > 0) { write3(new File(d0, "mast3r.glb"), Tsdf.glb(mm)); mdl += String.format(Locale.US, ", mast3r.ply + mast3r.glb (MASt3R-SLAM, %d trojúhelníků)", mm.triangles()); }
+                    else mdl += ", mast3r.ply (MASt3R-SLAM, zatím nezarovnáno – síť až po zarovnání)";
+                } catch (Exception ex) { mdl += ", MASt3R-SLAM server neodpověděl (" + ex.getMessage() + ")"; }
                 final String p = d0.getAbsolutePath(), m2 = mdl;
                 h.post(new Runnable() { public void run() { toast("Uloženo: " + p + " (sken.ply = mračno bodů, trajektorie.csv, objekty.csv" + m2 + ")"); } });
             } catch (final Exception e) { h.post(new Runnable() { public void run() { toast("Uložení selhalo: " + e.getMessage()); } }); }
@@ -998,8 +1028,8 @@ public class VisionActivity extends Activity {
                 List<VSlam.Pose> pth = vision.vs.path;
                 for (int i = Math.max(0, pth.size() - 400); i < pth.size(); i += 3) mine.add(new double[] { pth.get(i).e, pth.get(i).n });
             }
-            if (model3d) {                                             // 3D model: body povrchu promítnuté do obrazu (barva z kamery)
-                float[] pv = model.preview; Paint mp3 = t; int st = Math.max(1, pv.length / 4 / 3000);
+            for (int src3 = 0; src3 < 2; src3++) if (src3 == 0 ? model3d : m3.on && m3.aligned) {   // 3D model / MASt3R-SLAM: body povrchu promítnuté do obrazu
+                float[] pv = src3 == 0 ? model.preview : m3.pts; Paint mp3 = t; int st = Math.max(1, pv.length / 4 / 3000);
                 for (int i = 0; i + 3 < pv.length; i += 4 * st) {
                     double[] q = cam.projectWorld(pv[i], pv[i + 1], pv[i + 2], me[0], me[1], me[2]);
                     if (q == null || q[0] < 0 || q[1] < 0 || q[0] >= iw || q[1] >= ih) continue;
@@ -1247,8 +1277,8 @@ public class VisionActivity extends Activity {
                 p.setColor(col);
                 c.drawCircle(cx + (float) ((q[0] - ce) * zoom), cy - (float) ((q[1] - cn) * zoom), 1.6f * d, p);
             }
-            if (model3d) {                                             // 3D model shora: povrchy do 2 m, barva z kamery
-                float[] pv = model.preview;
+            for (int src3 = 0; src3 < 2; src3++) if (src3 == 0 ? model3d : m3.on && m3.aligned) {   // 3D model / MASt3R-SLAM shora: povrchy do 2 m
+                float[] pv = src3 == 0 ? model.preview : m3.pts;
                 for (int i = 0; i + 3 < pv.length; i += 4) { if (pv[i + 2] > 2.0f) continue; p.setColor(0xFF000000 | Float.floatToRawIntBits(pv[i + 3]));
                     c.drawRect(cx + (float) ((pv[i] - ce) * zoom) - 1.2f * d, cy - (float) ((pv[i + 1] - cn) * zoom) - 1.2f * d, cx + (float) ((pv[i] - ce) * zoom) + 1.2f * d, cy - (float) ((pv[i + 1] - cn) * zoom) + 1.2f * d, p); }
             }
@@ -1286,4 +1316,6 @@ public class VisionActivity extends Activity {
             return true;
         }
     }
+
+    private static void write3(File f, byte[] b) throws java.io.IOException { FileOutputStream fo = new FileOutputStream(f); try { fo.write(b); } finally { fo.close(); } }
 }

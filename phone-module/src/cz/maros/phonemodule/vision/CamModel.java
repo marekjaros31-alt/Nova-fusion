@@ -67,6 +67,16 @@ public final class CamModel {
         return new double[] { e, n, heightM, r[0] * s + r[1] * c, r[0] * c - r[1] * s, -r[2] };
     }
 
+    /** Rotace kamery (osy OpenCV: x vpravo, y dolů, z vpřed) -> svět {východ, sever, nahoru} po sloupcích, 9 čísel po řádcích (MASt3R-SLAM). */
+    public double[] camToWorld(double hdgDeg) {
+        double[] r0 = ray(cx, cy), rx = ray(cx + fx, cy), ry = ray(cx, cy + fy);
+        double h = Math.toRadians(hdgDeg), s = Math.sin(h), c = Math.cos(h);
+        double[][] col = { { rx[0] - r0[0], rx[1] - r0[1], rx[2] - r0[2] }, { ry[0] - r0[0], ry[1] - r0[1], ry[2] - r0[2] }, r0 };
+        double[] m = new double[9];
+        for (int k = 0; k < 3; k++) { double F = col[k][0], R = col[k][1], D = col[k][2]; m[k] = F * s + R * c; m[3 + k] = F * c - R * s; m[6 + k] = -D; }
+        return m;
+    }
+
     /** Radek horizontu (y pixelu) pro stred obrazu; body pod nim mohou lezet na zemi. */
     public double horizonV() { return cy - fy * Math.tan(Math.toRadians(pitchDeg)); }
 }
