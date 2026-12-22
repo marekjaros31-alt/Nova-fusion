@@ -2,11 +2,11 @@ package cz.maros.phonemodule.ar;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.Intent;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.Image;
-import android.net.Uri;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
@@ -15,6 +15,8 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -23,7 +25,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
-
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Camera;
 import com.google.ar.core.CameraIntrinsics;
@@ -33,50 +34,61 @@ import com.google.ar.core.Frame;
 import com.google.ar.core.Pose;
 import com.google.ar.core.Session;
 import com.google.ar.core.TrackingState;
-
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.ShortBuffer;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.Locale;
-
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
-
 import cz.maros.phonemodule.vision.Tsdf;
 
 /**
- * 3D sken jako ve VoxelMap: ARCore v tomto telefonu dává polohu kamery v šesti osách a hloubku (Raw Depth API),
- * hloubka se slévá do TSDF (kostky 3 cm, vyřezávání volného prostoru) a síť (Surface Nets) se kreslí přímo přes obraz kamery.
- * Uložit = model.glb + model.ply do MAROS/vision/&lt;čas&gt;_arcore. Souřadnice: svět ARCore (Y nahoru) = v TSDF (E = x, N = −z, U = y).
+ * 3D sken stejně jako VoxelMap: ARCore v tomto telefonu dává polohu kamery v šesti osách a Raw Depth se spolehlivostí,
+ * hloubka se slévá do TSDF (kostky 3 cm) a síť (Surface Nets) se kreslí přes obraz kamery.
+ * Zpracování hloubky odpovídá VoxelMap (Mapper.integrateModel): spolehlivost ≥ 128, 0,2–3 m, každý 2. pixel na 160 px šířky,
+ * váha 1–3, rozmazané snímky (rychlý pohyb) se přeskočí, žádné vyřezávání; síť ze všech změřených kostek, vyhlazená.
+ * Pohled „3D“ = prohlížení modelu prstem (otáčení, přiblížení, posun), lze otevřít i dřív uložené skeny z MAROS/vision.
+ * Souřadnice: svět ARCore (Y nahoru) = v TSDF (E = x, N = −z, U = y).
  */
 public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
+    static final float MIN_RANGE = 0.20f, MAX_RANGE = 3.0f;           // m, jako VoxelMap MODEL_MAX_RANGE
+    static final int CONF_MIN = 128;                                    // 0..255, jako VoxelMap
+    static final long PERIOD_MS = 200;                                  // integrace nejvýš 5× za s (nebo 2× doba zpracování)
+    static final float MAX_ANG = 1.0f, MAX_LIN = 0.8f;                  // rad/s, m/s – rychleji = rozmazaný snímek
+
+    static final int VIEW_AR_MESH = 0, VIEW_AR_ONLY = 1, VIEW_3D = 2;
+
     private GLSurfaceView gl;
     private Session session;
     private final Handler h = new Handler();
     private TextView status;
     private Button runBtn, viewBtn;
-    private volatile boolean scanning = true, showMesh = true, depthOk;
+    private volatile boolean scanning = true, depthOk, sharp = true;
+    private volatile int viewMode = VIEW_AR_MESH;
     private volatile String state = "spouštím ARCore…";
     private float d;
 
-    // TSDF a síť
     private volatile Tsdf tsdf = new Tsdf(0.03f, 20000);
     private volatile Tsdf.Mesh mesh;
-    private volatile boolean meshDirty;
-    private long frames, depthFrames, points; private long lastDepthTs, lastMeshAt;
+    private volatile Tsdf.Mesh loaded; private volatile String loadedName;   // otevřený uložený sken (sken z kamery se pak nekreslí)
+    private long depthFrames, points, skipped; private long lastDepthTs, lastMeshAt, lastJobAt; private volatile long jobMs;
     private final Object tsdfLock = new Object();
     private Thread worker; private volatile boolean alive = true;
     private volatile DepthJob job;
     private boolean installAsked;
+    private final float[] lastQ = new float[4], lastP = new float[3]; private long lastPoseNs; private float angSpeed, linSpeed;
 
     static final class DepthJob {
-        short[] depth; byte[] conf; int dw, dh; float fx, fy, cx, cy; float[] pose16 = new float[16]; float ox, oy, oz;
-        byte[] yPlane, uPlane, vPlane; int cw, ch, yStride, uvStride, uvPix;
+        short[] depth; byte[] conf; int dw, dh; float fx, fy, cx, cy; final float[] m = new float[16];
+        byte[] yPlane, uPlane, vPlane; int cw, ch, yStride, yPix, uStride, uPix, vStride, vPix; float cfx, cfy, ccx, ccy;
     }
 
     @Override protected void onCreate(Bundle b) {
@@ -94,14 +106,14 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
         root.addView(gl);
         LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setBackgroundColor(0x99000000);
         btn(bar, "Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } });
-        runBtn = btn(bar, "⏸ Pauza", 0xFF2E7D32, new Runnable() { public void run() { scanning = !scanning; runBtn.setText(scanning ? "⏸ Pauza" : "▶ Skenovat"); runBtn.setBackgroundColor(scanning ? 0xFF2E7D32 : 0xFF37474F); } });
-        viewBtn = btn(bar, "Síť ✓", 0xFF1565C0, new Runnable() { public void run() { showMesh = !showMesh; viewBtn.setText(showMesh ? "Síť ✓" : "Síť ✗"); } });
-        btn(bar, "Reset", 0xFF6D4C41, new Runnable() { public void run() { synchronized (tsdfLock) { tsdf.clear(); mesh = null; meshDirty = true; points = 0; } toast("Model vymazán"); } });
-        btn(bar, "Uložit", 0xFF00897B, new Runnable() { public void run() { save(); } });
+        runBtn = btn(bar, "⏸ Pauza", 0xFF2E7D32, new Runnable() { public void run() { setScanning(!scanning); } });
+        viewBtn = btn(bar, "Pohled ▾", 0xFF1565C0, new Runnable() { public void run() { viewMenu(); } });
+        btn(bar, "Soubor ▾", 0xFF00897B, new Runnable() { public void run() { fileMenu(); } });
         root.addView(bar, new FrameLayout.LayoutParams(-1, (int) (48 * d), Gravity.TOP));
         status = new TextView(this); status.setTextColor(Color.WHITE); status.setTextSize(12); status.setBackgroundColor(0x88000000); status.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
         root.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         setContentView(root);
+        initTouch();
         worker = new Thread(new Runnable() { public void run() { workLoop(); } }, "ar-tsdf"); worker.start();
         h.post(tick);
     }
@@ -123,11 +135,40 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     }
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
+    private void setScanning(boolean on) {
+        if (on && loaded != null) { loaded = null; loadedName = null; uploaded = null; }   // skenovat dál = zpět ke skenu z kamery
+        scanning = on;
+        runBtn.setText(on ? "⏸ Pauza" : "▶ Skenovat"); runBtn.setBackgroundColor(on ? 0xFF2E7D32 : 0xFF37474F);
+    }
+
+    private void viewMenu() {
+        String[] it = { (viewMode == VIEW_AR_MESH ? "✓ " : "") + "Síť přes obraz kamery",
+                (viewMode == VIEW_AR_ONLY ? "✓ " : "") + "Jen obraz kamery",
+                (viewMode == VIEW_3D ? "✓ " : "") + "3D prohlížení – 1 prst otáčí, 2 prsty přiblíží a posunou, dvojklik = celý model" };
+        new AlertDialog.Builder(this).setTitle("Pohled").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { setView(w); } }).show();
+    }
+    private void setView(int w) {
+        if (w == VIEW_3D && viewMode != VIEW_3D) fitPending = true;
+        viewMode = w;
+        viewBtn.setText(w == VIEW_3D ? "3D ▾" : w == VIEW_AR_ONLY ? "Obraz ▾" : "Pohled ▾");
+    }
+
+    private void fileMenu() {
+        String[] it = { "Uložit sken (model.glb + model.ply)", "Otevřít uložený sken…", "Nový sken (smazat model)" };
+        new AlertDialog.Builder(this).setTitle("Soubor").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) save();
+            else if (w == 1) openDialog();
+            else { synchronized (tsdfLock) { tsdf.clear(); mesh = null; points = 0; } loaded = null; loadedName = null; uploaded = null; toast("Model vymazán"); }
+        } }).show();
+    }
+
     private final Runnable tick = new Runnable() { public void run() {
         if (!alive) return;
-        Tsdf.Mesh m = mesh;
-        status.setText(state + String.format(Locale.US, " · hloubka %s · snímků s hloubkou %d · měření %d · bloků %d · síť %d trojúhelníků%s",
-                depthOk ? "ARCore" : "není", depthFrames, points, tsdf.blockCount(), m != null ? m.triangles() : 0, tsdf.full() ? " · PAMĚŤ PLNÁ" : ""));
+        Tsdf.Mesh m = loaded != null ? loaded : mesh;
+        String s = loaded != null ? "OTEVŘENO: " + loadedName + " · síť " + m.triangles() + " trojúhelníků"
+                : state + String.format(Locale.US, " · hloubka %s · snímků %d (rozmazaných %d) · měření %d · bloků %d · síť %d trojúhelníků%s",
+                    depthOk ? "ARCore" : "není", depthFrames, skipped, points, tsdf.blockCount(), m != null ? m.triangles() : 0, tsdf.full() ? " · PAMĚŤ PLNÁ" : "");
+        status.setText(s);
         h.postDelayed(this, 500);
     } };
 
@@ -145,8 +186,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
                 session = new Session(this);
                 Config c = new Config(session);
                 if (session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)) { c.setDepthMode(Config.DepthMode.RAW_DEPTH_ONLY); depthOk = true; }
-                else if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) { c.setDepthMode(Config.DepthMode.AUTOMATIC); depthOk = true; }
-                else { c.setDepthMode(Config.DepthMode.DISABLED); depthOk = false; toast("Telefon nemá hloubku ARCore (Depth API) – model se nevytvoří"); }
+                else { c.setDepthMode(Config.DepthMode.DISABLED); depthOk = false; toast("Telefon nemá Raw Depth ARCore – model se nevytvoří"); }
                 c.setFocusMode(Config.FocusMode.AUTO);
                 c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
                 session.configure(c);
@@ -166,7 +206,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     @Override protected void onDestroy() {
-        alive = false; if (worker != null) worker.interrupt();
+        alive = false; h.removeCallbacks(tick); if (worker != null) worker.interrupt();
         if (session != null) { session.close(); session = null; }
         super.onDestroy();
     }
@@ -175,7 +215,9 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     private int camTex, bgProg, meshProg;
     private FloatBuffer quad, quadUv; private int vw, vh;
     private final float[] proj = new float[16], view = new float[16], vp = new float[16];
-    private FloatBuffer mPos, mNrm, mCol; private ShortBuffer mIdx; private int mCount; private Tsdf.Mesh uploaded;
+    private FloatBuffer mPos, mNrm, mCol; private ShortBuffer mIdx; private int mCount; private volatile Tsdf.Mesh uploaded;
+    private final float[] bbox = new float[6];                          // min/max v GL (x, y, z) nahrané sítě
+    private FloatBuffer grid; private int gridN;
 
     static int shader(int type, String src) { int s = GLES20.glCreateShader(type); GLES20.glShaderSource(s, src); GLES20.glCompileShader(s); return s; }
     static int program(String vs, String fs) { int p = GLES20.glCreateProgram(); GLES20.glAttachShader(p, shader(GLES20.GL_VERTEX_SHADER, vs)); GLES20.glAttachShader(p, shader(GLES20.GL_FRAGMENT_SHADER, fs)); GLES20.glLinkProgram(p); return p; }
@@ -191,6 +233,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
                         + " void main(){ gl_Position = m * vec4(p, 1.0); vc = c; sh = 0.45 + 0.55 * abs(dot(normalize(n), normalize(vec3(0.3, 1.0, 0.4)))); }",
                 "precision mediump float; varying vec3 vc; varying float sh; uniform float a; void main(){ gl_FragColor = vec4(vc * sh, a); }");
         quad = fb(new float[] { -1, -1, 1, -1, -1, 1, 1, 1 }); quadUv = fb(new float[8]);
+        uploaded = null;                                                   // nový GL kontext: síť nahrát znovu
     }
     static FloatBuffer fb(float[] a) { FloatBuffer b = ByteBuffer.allocateDirect(a.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer(); b.put(a).position(0); return b; }
 
@@ -200,24 +243,42 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     @Override public void onDrawFrame(GL10 g) {
+        boolean v3 = viewMode == VIEW_3D;
+        if (v3) GLES20.glClearColor(0.07f, 0.09f, 0.12f, 1f); else GLES20.glClearColor(0, 0, 0, 1);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
-        Session s = session; if (s == null) return;
-        try {
-            s.setCameraTextureName(camTex);
-            Frame f = s.update();
-            if (f.hasDisplayGeometryChanged()) { quad.position(0); quadUv.position(0); f.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, quad, Coordinates2d.TEXTURE_NORMALIZED, quadUv); }
-            drawBackground();
-            Camera cam = f.getCamera();
-            if (cam.getTrackingState() != TrackingState.TRACKING) {
-                state = "ARCore hledá polohu: " + cam.getTrackingFailureReason() + " – pohni telefonem pomalu, víc světla a textury";
-                return;
-            }
-            state = scanning ? "SKENUJE – pomalu obcházej předměty" : "pozastaveno";
-            frames++;
-            cam.getProjectionMatrix(proj, 0, 0.05f, 30f); cam.getViewMatrix(view, 0); Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
-            if (scanning && depthOk) takeDepth(f, cam);
-            if (showMesh) drawMesh();
-        } catch (Throwable e) { state = "ARCore: " + e.getClass().getSimpleName(); }
+        Session s = session;
+        if (s != null) {
+            try {
+                s.setCameraTextureName(camTex);
+                Frame f = s.update();
+                if (f.hasDisplayGeometryChanged()) { quad.position(0); quadUv.position(0); f.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, quad, Coordinates2d.TEXTURE_NORMALIZED, quadUv); }
+                if (!v3) drawBackground();
+                Camera cam = f.getCamera();
+                if (cam.getTrackingState() != TrackingState.TRACKING) {
+                    state = "ARCore hledá polohu: " + cam.getTrackingFailureReason() + " – pohni telefonem pomalu, víc světla a textury";
+                } else {
+                    trackSpeed(cam.getPose(), f.getTimestamp());
+                    state = !scanning ? "pozastaveno" : sharp ? "SKENUJE – pomalu obcházej předměty" : "MOC RYCHLE – zpomal (rozmazané snímky se přeskakují)";
+                    cam.getProjectionMatrix(proj, 0, 0.05f, 30f); cam.getViewMatrix(view, 0); Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
+                    if (scanning && depthOk && loaded == null) takeDepth(f, cam);
+                    if (viewMode == VIEW_AR_MESH && loaded == null) drawMesh(vp, 0.72f);
+                }
+            } catch (Throwable e) { state = "ARCore: " + e.getClass().getSimpleName(); }
+        }
+        if (v3) draw3d();
+    }
+
+    private void trackSpeed(Pose p, long ns) {
+        float[] q = new float[4]; p.getRotationQuaternion(q, 0);
+        if (lastPoseNs != 0 && ns > lastPoseNs) {
+            float dt = (ns - lastPoseNs) / 1e9f;
+            float dot = Math.abs(q[0] * lastQ[0] + q[1] * lastQ[1] + q[2] * lastQ[2] + q[3] * lastQ[3]);
+            float ang = 2f * (float) Math.acos(Math.min(1f, dot));
+            float dx = p.tx() - lastP[0], dy = p.ty() - lastP[1], dz = p.tz() - lastP[2];
+            angSpeed = angSpeed * 0.6f + ang / dt * 0.4f; linSpeed = linSpeed * 0.6f + (float) Math.sqrt(dx * dx + dy * dy + dz * dz) / dt * 0.4f;
+            sharp = angSpeed < MAX_ANG && linSpeed < MAX_LIN;
+        }
+        System.arraycopy(q, 0, lastQ, 0, 4); lastP[0] = p.tx(); lastP[1] = p.ty(); lastP[2] = p.tz(); lastPoseNs = ns;
     }
 
     private void drawBackground() {
@@ -233,32 +294,43 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
         GLES20.glDepthMask(true);
     }
 
-    /** Síť z TSDF: (E, N, U) -> svět ARCore (x = E, y = U, z = −N); po částech do 32 000 vrcholů (indexy short). */
-    private void drawMesh() {
-        Tsdf.Mesh m = mesh; if (m == null || m.ni == 0) return;
-        if (m != uploaded) {
-            uploaded = m;
-            float[] p = new float[m.nv * 3], n = new float[m.nv * 3], c = new float[m.nv * 3];
-            for (int i = 0; i < m.nv; i++) {
-                p[3 * i] = m.pos[3 * i]; p[3 * i + 1] = m.pos[3 * i + 2]; p[3 * i + 2] = -m.pos[3 * i + 1];
-                n[3 * i] = m.nrm[3 * i]; n[3 * i + 1] = m.nrm[3 * i + 2]; n[3 * i + 2] = -m.nrm[3 * i + 1];
-                c[3 * i] = (m.col[3 * i] & 255) / 255f; c[3 * i + 1] = (m.col[3 * i + 1] & 255) / 255f; c[3 * i + 2] = (m.col[3 * i + 2] & 255) / 255f;
-            }
-            mPos = fb(p); mNrm = fb(n); mCol = fb(c);
-            // indexy po trojúhelnících; vrcholy nad 32 767 se kreslí glDrawArrays-free cestou: rozdělit na části přeindexováním
-            short[] idx = new short[m.ni]; int k = 0; boolean small = m.nv < 32767;
-            if (small) for (int i = 0; i < m.ni; i++) idx[k++] = (short) m.idx[i];
-            mIdx = ShortBuffer.wrap(idx, 0, k); mCount = small ? k : 0;
-            if (!small) {                                                    // velká síť: rozbalit trojúhelníky (bez indexů)
-                float[] p2 = new float[m.ni * 3], n2 = new float[m.ni * 3], c2 = new float[m.ni * 3];
-                for (int i = 0; i < m.ni; i++) { int v = m.idx[i]; System.arraycopy(p, 3 * v, p2, 3 * i, 3); System.arraycopy(n, 3 * v, n2, 3 * i, 3); System.arraycopy(c, 3 * v, c2, 3 * i, 3); }
-                mPos = fb(p2); mNrm = fb(n2); mCol = fb(c2); mCount = -m.ni;
-            }
+    /** Nahraje síť (E, N, U) do GL jako svět ARCore (x = E, y = U, z = −N); nad 32 767 vrcholů bez indexů. */
+    private boolean upload() {
+        Tsdf.Mesh m = loaded != null ? loaded : mesh; if (m == null || m.ni == 0) return false;
+        if (m == uploaded) return true;
+        uploaded = m;
+        float[] p = new float[m.nv * 3], n = new float[m.nv * 3], c = new float[m.nv * 3];
+        float x0 = 1e9f, y0 = 1e9f, z0 = 1e9f, x1 = -1e9f, y1 = -1e9f, z1 = -1e9f;
+        for (int i = 0; i < m.nv; i++) {
+            float x = m.pos[3 * i], y = m.pos[3 * i + 2], z = -m.pos[3 * i + 1];
+            p[3 * i] = x; p[3 * i + 1] = y; p[3 * i + 2] = z;
+            n[3 * i] = m.nrm[3 * i]; n[3 * i + 1] = m.nrm[3 * i + 2]; n[3 * i + 2] = -m.nrm[3 * i + 1];
+            int r = m.col[4 * i] & 255, g = m.col[4 * i + 1] & 255, b = m.col[4 * i + 2] & 255;   // barva RGBA (4 bajty na vrchol)
+            if (r == 0 && g == 0 && b == 0) { r = g = b = 170; }                                    // bez barvy = šedá
+            c[3 * i] = r / 255f; c[3 * i + 1] = g / 255f; c[3 * i + 2] = b / 255f;
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
         }
-        GLES20.glEnable(GLES20.GL_DEPTH_TEST); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        bbox[0] = x0; bbox[1] = y0; bbox[2] = z0; bbox[3] = x1; bbox[4] = y1; bbox[5] = z1;
+        boolean small = m.nv < 32767;
+        if (small) {
+            short[] idx = new short[m.ni]; for (int i = 0; i < m.ni; i++) idx[i] = (short) m.idx[i];
+            mPos = fb(p); mNrm = fb(n); mCol = fb(c); mIdx = ShortBuffer.wrap(idx); mCount = m.ni;
+        } else {
+            float[] p2 = new float[m.ni * 3], n2 = new float[m.ni * 3], c2 = new float[m.ni * 3];
+            for (int i = 0; i < m.ni; i++) { int v = m.idx[i]; System.arraycopy(p, 3 * v, p2, 3 * i, 3); System.arraycopy(n, 3 * v, n2, 3 * i, 3); System.arraycopy(c, 3 * v, c2, 3 * i, 3); }
+            mPos = fb(p2); mNrm = fb(n2); mCol = fb(c2); mCount = -m.ni;
+        }
+        buildGrid();
+        return true;
+    }
+
+    private void drawMesh(float[] mvp, float alpha) {
+        if (!upload()) return;
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+        if (alpha < 1f) { GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA); }
         GLES20.glUseProgram(meshProg);
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(meshProg, "m"), 1, false, vp, 0);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(meshProg, "a"), 0.72f);
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(meshProg, "m"), 1, false, mvp, 0);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(meshProg, "a"), alpha);
         int ap = GLES20.glGetAttribLocation(meshProg, "p"), an = GLES20.glGetAttribLocation(meshProg, "n"), ac = GLES20.glGetAttribLocation(meshProg, "c");
         mPos.position(0); mNrm.position(0); mCol.position(0);
         GLES20.glVertexAttribPointer(ap, 3, GLES20.GL_FLOAT, false, 0, mPos); GLES20.glVertexAttribPointer(an, 3, GLES20.GL_FLOAT, false, 0, mNrm); GLES20.glVertexAttribPointer(ac, 3, GLES20.GL_FLOAT, false, 0, mCol);
@@ -269,80 +341,176 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
         GLES20.glDisable(GLES20.GL_BLEND);
     }
 
-    // ------------------------------------------------------------ hloubka -> TSDF
+    // ------------------------------------------------------------ 3D prohlížení
+    private volatile float yaw = 35, pitch = 30, dist = 3, tx, ty, tz; private volatile boolean fitPending = true;
+    private final float[] pr3 = new float[16], vw3 = new float[16], vp3 = new float[16];
+
+    private void fit() {
+        tx = (bbox[0] + bbox[3]) / 2; ty = (bbox[1] + bbox[4]) / 2; tz = (bbox[2] + bbox[5]) / 2;
+        float dx = bbox[3] - bbox[0], dy = bbox[4] - bbox[1], dz = bbox[5] - bbox[2];
+        dist = Math.max(0.5f, (float) Math.sqrt(dx * dx + dy * dy + dz * dz) * 1.1f);
+        yaw = 35; pitch = 30;
+    }
+
+    /** Podlahová mřížka 0,5 m pod modelem (na nejnižším bodě), přes celý model + 1 m. */
+    private void buildGrid() {
+        float st = 0.5f, y = bbox[1];
+        float x0 = (float) Math.floor((bbox[0] - 1) / st) * st, x1 = (float) Math.ceil((bbox[3] + 1) / st) * st;
+        float z0 = (float) Math.floor((bbox[2] - 1) / st) * st, z1 = (float) Math.ceil((bbox[5] + 1) / st) * st;
+        int nx = Math.min(200, Math.round((x1 - x0) / st) + 1), nz = Math.min(200, Math.round((z1 - z0) / st) + 1);
+        float[] a = new float[(nx + nz) * 6]; int k = 0;
+        for (int i = 0; i < nx; i++) { float x = x0 + i * st; a[k++] = x; a[k++] = y; a[k++] = z0; a[k++] = x; a[k++] = y; a[k++] = z1; }
+        for (int i = 0; i < nz; i++) { float z = z0 + i * st; a[k++] = x0; a[k++] = y; a[k++] = z; a[k++] = x1; a[k++] = y; a[k++] = z; }
+        grid = fb(a); gridN = k / 3;
+    }
+
+    private void draw3d() {
+        if (!upload()) return;
+        if (fitPending) { fit(); fitPending = false; }
+        float asp = vh > 0 ? vw / (float) vh : 1f;
+        Matrix.perspectiveM(pr3, 0, 60f, asp, Math.max(0.01f, dist * 0.01f), dist * 20 + 50);
+        double yr = Math.toRadians(yaw), pr = Math.toRadians(pitch);
+        float ex = tx + dist * (float) (Math.cos(pr) * Math.sin(yr)), ey = ty + dist * (float) Math.sin(pr), ez = tz + dist * (float) (Math.cos(pr) * Math.cos(yr));
+        Matrix.setLookAtM(vw3, 0, ex, ey, ez, tx, ty, tz, 0, 1, 0);
+        Matrix.multiplyMM(vp3, 0, pr3, 0, vw3, 0);
+        // mřížka
+        if (grid != null) {
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+            GLES20.glUseProgram(meshProg);
+            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(meshProg, "m"), 1, false, vp3, 0);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(meshProg, "a"), 1f);
+            int ap = GLES20.glGetAttribLocation(meshProg, "p"), an = GLES20.glGetAttribLocation(meshProg, "n"), ac = GLES20.glGetAttribLocation(meshProg, "c");
+            GLES20.glDisableVertexAttribArray(an); GLES20.glDisableVertexAttribArray(ac);
+            GLES20.glVertexAttrib3f(an, 0, 1, 0); GLES20.glVertexAttrib3f(ac, 0.30f, 0.36f, 0.42f);
+            grid.position(0); GLES20.glVertexAttribPointer(ap, 3, GLES20.GL_FLOAT, false, 0, grid); GLES20.glEnableVertexAttribArray(ap);
+            GLES20.glLineWidth(1.5f * d); GLES20.glDrawArrays(GLES20.GL_LINES, 0, gridN);
+            GLES20.glDisableVertexAttribArray(ap);
+        }
+        drawMesh(vp3, 1f);
+    }
+
+    private ScaleGestureDetector scaleDet; private float lx, ly, lmx, lmy; private int lastCount; private long lastTap;
+    private void initTouch() {
+        scaleDet = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScale(ScaleGestureDetector g) { dist = Math.max(0.1f, Math.min(200f, dist / g.getScaleFactor())); return true; }
+        });
+        gl.setOnTouchListener(new View.OnTouchListener() { @Override public boolean onTouch(View v, MotionEvent e) {
+            if (viewMode != VIEW_3D) return false;
+            scaleDet.onTouchEvent(e);
+            int n = e.getPointerCount(); float mx = 0, my = 0;
+            for (int i = 0; i < n; i++) { mx += e.getX(i); my += e.getY(i); } mx /= n; my /= n;
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                long now = System.currentTimeMillis(); if (now - lastTap < 300) fitPending = true; lastTap = now;
+            }
+            if (a == MotionEvent.ACTION_MOVE && n == lastCount) {
+                if (n == 1) {
+                    yaw -= (mx - lx) * 0.35f; pitch = Math.max(-89f, Math.min(89f, pitch + (my - ly) * 0.35f));
+                } else {                                                     // posun cíle v rovině obrazovky
+                    float k = dist / Math.max(1, vh) * 1.2f, dx = (mx - lmx) * k, dy = (my - lmy) * k;
+                    double yr = Math.toRadians(yaw), pr = Math.toRadians(pitch);
+                    float rx = (float) Math.cos(yr), rz = (float) -Math.sin(yr);                         // vpravo
+                    float ux = (float) (-Math.sin(pr) * Math.sin(yr)), uy = (float) Math.cos(pr), uz = (float) (-Math.sin(pr) * Math.cos(yr));   // nahoru
+                    tx += -dx * rx + dy * ux; ty += dy * uy; tz += -dx * rz + dy * uz;
+                }
+            }
+            lx = mx; ly = my; lmx = mx; lmy = my; lastCount = (a == MotionEvent.ACTION_POINTER_UP || a == MotionEvent.ACTION_UP) ? -1 : n;
+            return true;
+        } });
+    }
+
+    // ------------------------------------------------------------ hloubka -> TSDF (jako VoxelMap)
+    /** Intrinsika pro obraz w×h: vybere texturu nebo CPU obraz podle poměru stran (jako VoxelMap.intrinsicsFor). */
+    static float[] intrinsicsFor(Camera cam, int w, int hh) {
+        CameraIntrinsics tex = cam.getTextureIntrinsics(), img = cam.getImageIntrinsics();
+        float asp = w / (float) hh;
+        int[] td = tex.getImageDimensions(), id = img.getImageDimensions();
+        CameraIntrinsics in = Math.abs(td[0] / (float) td[1] - asp) <= Math.abs(id[0] / (float) id[1] - asp) ? tex : img;
+        float[] f = in.getFocalLength(), c = in.getPrincipalPoint(); int[] dm = in.getImageDimensions();
+        float sx = w / (float) dm[0], sy = hh / (float) dm[1];
+        return new float[] { f[0] * sx, f[1] * sy, c[0] * sx, c[1] * sy };
+    }
+
     private void takeDepth(Frame f, Camera cam) {
-        if (job != null) return;                                         // pracovní vlákno ještě nedokončilo předchozí
+        long now = System.currentTimeMillis();
+        if (job != null || now - lastJobAt < Math.max(PERIOD_MS, jobMs * 2)) return;   // pracovní vlákno nestíhá → méně často
         Image di = null, ci = null, ii = null;
         try {
-            try { di = f.acquireRawDepthImage16Bits(); } catch (Throwable e) { di = f.acquireDepthImage16Bits(); }
+            di = f.acquireRawDepthImage16Bits();
             long ts = di.getTimestamp(); if (ts == lastDepthTs) return; lastDepthTs = ts;
+            if (!sharp) { skipped++; return; }
             try { ci = f.acquireRawDepthConfidenceImage(); } catch (Throwable e) { ci = null; }
             try { ii = f.acquireCameraImage(); } catch (Throwable e) { ii = null; }
             DepthJob j = new DepthJob();
             j.dw = di.getWidth(); j.dh = di.getHeight();
-            Image.Plane dp = di.getPlanes()[0]; ByteBuffer db = dp.getBuffer().order(ByteOrder.nativeOrder()); int rs = dp.getRowStride();
+            Image.Plane dp = di.getPlanes()[0]; ByteBuffer db = dp.getBuffer().order(ByteOrder.LITTLE_ENDIAN); int rs = dp.getRowStride(), ps = dp.getPixelStride();
             j.depth = new short[j.dw * j.dh];
-            for (int y = 0; y < j.dh; y++) for (int x = 0; x < j.dw; x++) j.depth[y * j.dw + x] = db.getShort(y * rs + x * 2);
-            if (ci != null) { Image.Plane cp = ci.getPlanes()[0]; ByteBuffer cb = cp.getBuffer(); int crs = cp.getRowStride(); j.conf = new byte[j.dw * j.dh];
-                for (int y = 0; y < j.dh; y++) for (int x = 0; x < j.dw; x++) j.conf[y * j.dw + x] = cb.get(y * crs + x); }
-            CameraIntrinsics in = cam.getImageIntrinsics(); float[] fl = in.getFocalLength(), pp = in.getPrincipalPoint(); int[] dim = in.getImageDimensions();
-            float sx = j.dw / (float) dim[0], sy = j.dh / (float) dim[1];
-            j.fx = fl[0] * sx; j.fy = fl[1] * sy; j.cx = pp[0] * sx; j.cy = pp[1] * sy;
-            Pose p = cam.getPose(); float[] o = p.transformPoint(new float[] { 0, 0, 0 }); j.ox = o[0]; j.oy = o[1]; j.oz = o[2];
-            float[] ax = p.transformPoint(new float[] { 1, 0, 0 }), ay = p.transformPoint(new float[] { 0, 1, 0 }), az = p.transformPoint(new float[] { 0, 0, 1 });
-            j.pose16[0] = ax[0] - o[0]; j.pose16[1] = ax[1] - o[1]; j.pose16[2] = ax[2] - o[2];
-            j.pose16[3] = ay[0] - o[0]; j.pose16[4] = ay[1] - o[1]; j.pose16[5] = ay[2] - o[2];
-            j.pose16[6] = az[0] - o[0]; j.pose16[7] = az[1] - o[1]; j.pose16[8] = az[2] - o[2];
-            if (ii != null) {                                                // barva: YUV_420_888 obrazu kamery (stejný záběr jako hloubka)
+            for (int y = 0; y < j.dh; y++) for (int x = 0; x < j.dw; x++) j.depth[y * j.dw + x] = db.getShort(y * rs + x * ps);
+            if (ci != null) { Image.Plane cp = ci.getPlanes()[0]; ByteBuffer cb = cp.getBuffer(); int crs = cp.getRowStride(), cps = cp.getPixelStride(); j.conf = new byte[j.dw * j.dh];
+                for (int y = 0; y < j.dh; y++) for (int x = 0; x < j.dw; x++) j.conf[y * j.dw + x] = cb.get(y * crs + x * cps); }
+            float[] k = intrinsicsFor(cam, j.dw, j.dh); j.fx = k[0]; j.fy = k[1]; j.cx = k[2]; j.cy = k[3];
+            cam.getPose().toMatrix(j.m, 0);
+            if (ii != null) {                                                // barva: YUV_420_888, bod se promítá intrinsikou CPU obrazu
                 Image.Plane[] pl = ii.getPlanes(); j.cw = ii.getWidth(); j.ch = ii.getHeight();
-                j.yStride = pl[0].getRowStride(); j.uvStride = pl[1].getRowStride(); j.uvPix = pl[1].getPixelStride();
-                j.yPlane = new byte[pl[0].getBuffer().remaining()]; pl[0].getBuffer().get(j.yPlane);
-                j.uPlane = new byte[pl[1].getBuffer().remaining()]; pl[1].getBuffer().get(j.uPlane);
-                j.vPlane = new byte[pl[2].getBuffer().remaining()]; pl[2].getBuffer().get(j.vPlane);
+                j.yStride = pl[0].getRowStride(); j.yPix = pl[0].getPixelStride();
+                j.uStride = pl[1].getRowStride(); j.uPix = pl[1].getPixelStride(); j.vStride = pl[2].getRowStride(); j.vPix = pl[2].getPixelStride();
+                j.yPlane = bytes(pl[0].getBuffer()); j.uPlane = bytes(pl[1].getBuffer()); j.vPlane = bytes(pl[2].getBuffer());
+                CameraIntrinsics in = cam.getImageIntrinsics(); float[] fl = in.getFocalLength(), pp = in.getPrincipalPoint(); int[] dim = in.getImageDimensions();
+                float sx = j.cw / (float) dim[0], sy = j.ch / (float) dim[1];
+                j.cfx = fl[0] * sx; j.cfy = fl[1] * sy; j.ccx = pp[0] * sx; j.ccy = pp[1] * sy;
             }
-            depthFrames++;
+            depthFrames++; lastJobAt = now;
             job = j;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) {                                        // NotYetAvailable – hloubka ještě není
         } finally { if (di != null) di.close(); if (ci != null) ci.close(); if (ii != null) ii.close(); }
     }
+    static byte[] bytes(ByteBuffer b) { byte[] a = new byte[b.remaining()]; b.get(a); return a; }
 
     private void workLoop() {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);   // nebrat výkon ARCore a kreslení
         while (alive) {
             DepthJob j = job;
             if (j == null) { try { Thread.sleep(10); } catch (InterruptedException e) { return; } continue; }
+            long t0 = System.currentTimeMillis();
             try { integrate(j); } catch (Throwable ignored) { }
+            jobMs = System.currentTimeMillis() - t0;
             job = null;
             long now = System.currentTimeMillis();
-            if (now - lastMeshAt > 1000) {
-                lastMeshAt = now;
-                synchronized (tsdfLock) { Tsdf.Mesh m = tsdf.extract(2); mesh = Tsdf.dropSmall(m, 20); }
+            if (now - lastMeshAt > 1500) {
+                Tsdf.Mesh m;
+                synchronized (tsdfLock) { m = tsdf.extract(1); }
+                mesh = Tsdf.smooth(m, 2);
+                lastMeshAt = System.currentTimeMillis();
             }
         }
     }
 
     private void integrate(DepthJob j) {
-        int step = 2, n = 0;
+        int step = 2 * Math.max(1, j.dw / 160), n = 0; float[] m = j.m;
+        float ox = m[12], oy = m[13], oz = m[14];
         synchronized (tsdfLock) {
             for (int v = 0; v < j.dh; v += step) for (int u = 0; u < j.dw; u += step) {
-                int dmm = j.depth[v * j.dw + u] & 0xFFFF; if (dmm < 150 || dmm > 5000) continue;
-                int cf = j.conf != null ? j.conf[v * j.dw + u] & 0xFF : 255; if (cf < 64) continue;
-                float z = dmm / 1000f, xc = (u + 0.5f - j.cx) / j.fx * z, yc = -(v + 0.5f - j.cy) / j.fy * z, zc = -z;   // kamera ARCore: x vpravo, y nahoru, −z dopředu
-                float wx = j.ox + j.pose16[0] * xc + j.pose16[3] * yc + j.pose16[6] * zc;
-                float wy = j.oy + j.pose16[1] * xc + j.pose16[4] * yc + j.pose16[7] * zc;
-                float wz = j.oz + j.pose16[2] * xc + j.pose16[5] * yc + j.pose16[8] * zc;
+                int i = v * j.dw + u;
+                int mm = j.depth[i] & 0xFFFF; if (mm == 0) continue;
+                int cf = j.conf != null ? j.conf[i] & 0xFF : 255; if (cf < CONF_MIN) continue;
+                float dist = mm / 1000f; if (dist < MIN_RANGE || dist > MAX_RANGE) continue;
+                float xc = dist * (u - j.cx) / j.fx, yc = dist * (j.cy - v) / j.fy, zc = -dist;          // kamera ARCore: x vpravo, y nahoru, −z dopředu
+                float wx = m[0] * xc + m[4] * yc + m[8] * zc + m[12];
+                float wy = m[1] * xc + m[5] * yc + m[9] * zc + m[13];
+                float wz = m[2] * xc + m[6] * yc + m[10] * zc + m[14];
                 int rgb = -1;
                 if (j.yPlane != null) {
-                    int cx = Math.min(j.cw - 1, (int) ((u + 0.5f) * j.cw / j.dw)), cy = Math.min(j.ch - 1, (int) ((v + 0.5f) * j.ch / j.dh));
-                    int Y = j.yPlane[cy * j.yStride + cx] & 255, ui = (cy / 2) * j.uvStride + (cx / 2) * j.uvPix;
-                    if (ui < j.uPlane.length && ui < j.vPlane.length) {
-                        int U = (j.uPlane[ui] & 255) - 128, V = (j.vPlane[ui] & 255) - 128;
-                        int r = clamp(Y + (int) (1.402f * V)), g = clamp(Y - (int) (0.344f * U + 0.714f * V)), bb = clamp(Y + (int) (1.772f * U));
-                        rgb = (r << 16) | (g << 8) | bb;
+                    int pu = (int) (j.ccx + j.cfx * xc / dist + 0.5f), pv = (int) (j.ccy - j.cfy * yc / dist + 0.5f);
+                    if (pu >= 0 && pv >= 0 && pu < j.cw && pv < j.ch) {
+                        int yi = pv * j.yStride + pu * j.yPix, ui = (pv / 2) * j.uStride + (pu / 2) * j.uPix, vi = (pv / 2) * j.vStride + (pu / 2) * j.vPix;
+                        if (yi < j.yPlane.length && ui < j.uPlane.length && vi < j.vPlane.length) {
+                            int Y = j.yPlane[yi] & 255, U = (j.uPlane[ui] & 255) - 128, V = (j.vPlane[vi] & 255) - 128;
+                            rgb = (clamp(Y + (int) (1.402f * V)) << 16) | (clamp(Y - (int) (0.344f * U + 0.714f * V)) << 8) | clamp(Y + (int) (1.772f * U));
+                        }
                     }
                 }
-                // TSDF v (E, N, U) = (x, −z, y)
-                tsdf.carve(j.ox, -j.oz, j.oy, wx, -wz, wy);
-                tsdf.integrate(j.ox, -j.oz, j.oy, wx, -wz, wy, rgb, cf >= 160 ? 2 : 1);
+                int w = 1 + (dist < 1.0f ? 1 : 0) + (cf >= 220 ? 1 : 0);
+                tsdf.integrate(ox, -oz, oy, wx, -wz, wy, rgb, w);              // TSDF v (E, N, U) = (x, −z, y)
                 n++;
             }
         }
@@ -350,16 +518,20 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     }
     static int clamp(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
+    // ------------------------------------------------------------ soubory
+    static File visionDir() { return new File(Environment.getExternalStorageDirectory(), "MAROS/vision"); }
+
     private void save() {
+        if (loaded != null) { toast("Otevřený sken je už uložený: " + loadedName); return; }
         new Thread(new Runnable() { public void run() {
             String msg;
             try {
                 Tsdf.Mesh m;
-                synchronized (tsdfLock) { m = tsdf.extract(2); }
+                synchronized (tsdfLock) { m = tsdf.extract(1); }
                 m = Tsdf.dropSmall(m, 40); m = Tsdf.smooth(m, 2);
                 if (m.triangles() == 0) msg = "Model je zatím prázdný";
                 else {
-                    File dir = new File(Environment.getExternalStorageDirectory(), "MAROS/vision/" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + "_arcore");
+                    File dir = new File(visionDir(), new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + "_arcore");
                     dir.mkdirs();
                     FileOutputStream fo = new FileOutputStream(new File(dir, "model.glb")); fo.write(Tsdf.glb(m)); fo.close();
                     fo = new FileOutputStream(new File(dir, "model.ply")); fo.write(Tsdf.ply(m)); fo.close();
@@ -368,6 +540,36 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
             } catch (Throwable e) { msg = "Uložení selhalo: " + e.getMessage(); }
             final String m2 = msg;
             h.post(new Runnable() { public void run() { toast(m2); } });
+        } }).start();
+    }
+
+    /** Seznam uložených modelů (MAROS/vision/<složka>/model.ply), nejnovější první – ARCore i 3D model z obrazu (B). */
+    private void openDialog() {
+        File[] ds = visionDir().listFiles();
+        final ArrayList<File> fs = new ArrayList<File>();
+        if (ds != null) { Arrays.sort(ds); for (int i = ds.length - 1; i >= 0; i--) { File p = new File(ds[i], "model.ply"); if (ds[i].isDirectory() && p.isFile()) fs.add(p); } }
+        if (fs.isEmpty()) { toast("V MAROS/vision zatím není žádný uložený model"); return; }
+        String[] it = new String[fs.size()];
+        for (int i = 0; i < it.length; i++) { File p = fs.get(i); it[i] = p.getParentFile().getName() + "  (" + p.length() / 1024 + " kB)"; }
+        new AlertDialog.Builder(this).setTitle("Otevřít uložený sken").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { load(fs.get(w)); } }).show();
+    }
+
+    private void load(final File f) {
+        toast("Načítám " + f.getParentFile().getName() + "…");
+        new Thread(new Runnable() { public void run() {
+            Tsdf.Mesh m = null;
+            try {
+                byte[] b = new byte[(int) f.length()]; FileInputStream in = new FileInputStream(f);
+                int o = 0; while (o < b.length) { int r = in.read(b, o, b.length - o); if (r < 0) break; o += r; } in.close();
+                m = Tsdf.readPly(b);
+            } catch (Throwable ignored) { }
+            final Tsdf.Mesh mm = m;
+            h.post(new Runnable() { public void run() {
+                if (mm == null || mm.ni == 0) { toast("Soubor nejde přečíst (jiný formát PLY?)"); return; }
+                setScanning(false);
+                loaded = mm; loadedName = f.getParentFile().getName(); uploaded = null;
+                setView(VIEW_3D); fitPending = true;
+            } });
         } }).start();
     }
 }

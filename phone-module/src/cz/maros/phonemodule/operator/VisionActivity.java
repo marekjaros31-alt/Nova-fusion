@@ -1189,7 +1189,7 @@ public class VisionActivity extends Activity {
                 ok[i] = true; mv[2 * i] = ox + (float) q[0] * sc; mv[2 * i + 1] = oy + (float) q[1] * sc;
                 double vx = E - ce, vy = N - cn, vz = U - cu, l = Math.sqrt(vx * vx + vy * vy + vz * vz) + 1e-6;
                 double sh = 0.35 + 0.65 * Math.abs((m.nrm[3 * i] * vx + m.nrm[3 * i + 1] * vy + m.nrm[3 * i + 2] * vz) / l);
-                int r = (int) ((m.col[3 * i] & 255) * sh), g = (int) ((m.col[3 * i + 1] & 255) * sh), b = (int) ((m.col[3 * i + 2] & 255) * sh);
+                int r = (int) ((m.col[4 * i] & 255) * sh), g = (int) ((m.col[4 * i + 1] & 255) * sh), b = (int) ((m.col[4 * i + 2] & 255) * sh);   // barva RGBA = 4 bajty
                 mc[i] = 0xB4000000 | (r << 16) | (g << 8) | b;
             }
             if (mi.length < m.ni) mi = new short[m.ni];

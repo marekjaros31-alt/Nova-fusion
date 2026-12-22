@@ -276,6 +276,27 @@ public final class Tsdf {
         return bo.toByteArray();
     }
 
+    /** Načte PLY uložené funkcí {@link #ply} (binární, x y z nx ny nz r g b, trojúhelníky); null = jiný formát. */
+    public static Mesh readPly(byte[] d) {
+        try {
+            int he = -1; for (int i = 0; i + 10 < d.length && i < 4096; i++) if (d[i] == 'e' && new String(d, i, 11, "US-ASCII").equals("end_header\n")) { he = i + 11; break; }
+            if (he < 0) return null;
+            String head = new String(d, 0, he, "US-ASCII");
+            if (!head.contains("binary_little_endian") || !head.contains("property uchar red")) return null;
+            int nv = Integer.parseInt(head.split("element vertex ")[1].split("\n")[0].trim()), nf = Integer.parseInt(head.split("element face ")[1].split("\n")[0].trim());
+            ByteBuffer b = ByteBuffer.wrap(d, he, d.length - he).order(ByteOrder.LITTLE_ENDIAN);
+            float[] p = new float[nv * 3], n = new float[nv * 3]; byte[] c = new byte[nv * 4];
+            for (int i = 0; i < nv; i++) {
+                for (int k = 0; k < 3; k++) p[i * 3 + k] = b.getFloat();
+                for (int k = 0; k < 3; k++) n[i * 3 + k] = b.getFloat();
+                c[i * 4] = b.get(); c[i * 4 + 1] = b.get(); c[i * 4 + 2] = b.get(); c[i * 4 + 3] = (byte) 255;
+            }
+            int[] idx = new int[nf * 3]; int k = 0;
+            for (int t = 0; t < nf; t++) { int cnt = b.get() & 255; for (int q = 0; q < cnt; q++) { int v = b.getInt(); if (q < 3) idx[k++] = v; } if (cnt < 3) k -= Math.min(cnt, 3); }
+            return new Mesh(p, n, c, nv, idx, k);
+        } catch (Throwable e) { return null; }
+    }
+
     // ---- kolekce bez boxingu
     static final class FL { float[] a = new float[1 << 14]; int n; void add(float v) { if (n == a.length) a = java.util.Arrays.copyOf(a, n * 2); a[n++] = v; } }
     static final class IL { int[] a = new int[1 << 14]; int n; void add(int v) { if (n == a.length) a = java.util.Arrays.copyOf(a, n * 2); a[n++] = v; } }
