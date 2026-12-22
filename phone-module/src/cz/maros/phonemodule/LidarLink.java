@@ -98,6 +98,10 @@ public class LidarLink implements Runnable {
             if (n == PKT_AT_LEN && d[750] == 'A' && d[751] == 'T') {
                 for (int k = 0; k < 5; k++) meta[9 + k] = (short) ((d[752 + 2 * k] & 0xff) | ((d[753 + 2 * k] & 0xff) << 8));
                 meta[14] = d[762] & 0xff;
+                if (meta.length > 16) {                          // poloha krokoveho motoru krku [kroky] a jeji zmena behem otacky
+                    meta[15] = (d[763] & 0xff) | ((d[764] & 0xff) << 8) | ((d[765] & 0xff) << 16) | ((d[766] & 0xff) << 24);
+                    meta[16] = (short) ((d[767] & 0xff) | ((d[768] & 0xff) << 8));
+                }
             } else meta[14] = 0;
         }
         return true;
@@ -117,7 +121,7 @@ public class LidarLink implements Runnable {
     public void run() {
         byte[] buf = new byte[1500];
         int[] tmp = new int[BINS];
-        int[] meta = new int[15];
+        int[] meta = new int[17];
         while (running) {
             try {
                 DatagramSocket s = new DatagramSocket(null);
@@ -135,7 +139,7 @@ public class LidarLink implements Runnable {
                         ScanSink sk = sink;
                         if (sk != null) {
                             double[] im = meta[6] != 0 ? new double[] { meta[4] / 100.0, meta[5] / 100.0, meta[6] } : null;
-                            double[] at3 = meta[14] != 0 ? new double[] { meta[9] / 100.0, meta[10] / 100.0, meta[11] / 100.0, meta[12] / 100.0, meta[13] / 100.0, meta[14] } : null;
+                            double[] at3 = meta[14] != 0 ? new double[] { meta[9] / 100.0, meta[10] / 100.0, meta[11] / 100.0, meta[12] / 100.0, meta[13] / 100.0, meta[14], meta[15], meta[16] } : null;
                             try { sk.scan(src, tmp, SystemClock.uptimeMillis(), im, at3); } catch (RuntimeException ignored) { }
                         }
                         synchronized (lock) {
@@ -177,6 +181,8 @@ public class LidarLink implements Runnable {
     }
 
     public long counter() { synchronized (lock) { return counter; } }
+    /** IP adresa, ze ktere naposled posilal zdroj src ("" = zatim nic). */
+    public String fromOf(int src) { synchronized (lock) { return src >= 0 && src < SRC_N ? srcFrom[src] : ""; } }
     /** Cas posledniho skenu (uptime ms telefonu): konec otacky podle hodin bridge (synchronizovano), jinak cas prijeti. */
     public long lastAt() { synchronized (lock) { return scanEnd != 0 ? scanEnd : at; } }
     /** Delka posledni otacky [ms] (0 = neznama). */

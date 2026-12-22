@@ -128,6 +128,7 @@ public final class GnssNodes implements Runnable {
             String node = o.optString("node", "?");
             try { o.put("ip", ip != null ? ip : ""); o.put("rxAt", now); } catch (Exception ignored) { }
             nav.put(node, o); navPackets++;
+            NavSink ns = navSink; if (ns != null) try { ns.nav(node, o, now); } catch (RuntimeException ignored) { }
             return true;
         }
         if (!"gnss".equals(o.optString("maros", ""))) { badPackets++; return false; }
@@ -144,6 +145,10 @@ public final class GnssNodes implements Runnable {
         packets++;
         return true;
     }
+
+    /** Kazdy rychly paket navigacnich senzoru (strop, lidar, MTF-01P optický tok) – 3D sken z optickeho toku. */
+    public interface NavSink { void nav(String node, JSONObject o, long now); }
+    public volatile NavSink navSink;
 
     /** Nejlepsi cerstvy fix ze vsech uzlu (RTK pred obycejnym): {lat, lon, alt, presnost [m]} nebo null. */
     public synchronized double[] bestFix(long now) {

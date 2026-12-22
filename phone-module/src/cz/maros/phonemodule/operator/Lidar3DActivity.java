@@ -76,6 +76,7 @@ public class Lidar3DActivity extends Activity {
         addBtn(bar, "Konfigurace…", 0xFF1565C0, new Runnable() { public void run() { configWizard(); } });
         runBtn = addBtn(bar, "Start", 0xFF2E7D32, new Runnable() { public void run() { toggleRun(); } });
         addBtn(bar, "Reset", 0xFF6D4C41, new Runnable() { public void run() { post("reset=1", "Mračno vymazáno"); clearLocal(); } });
+        addBtn(bar, "Motor…", 0xFF455A64, new Runnable() { public void run() { motorDialog(); } });
         addBtn(bar, "Zpracování…", 0xFF5E35B1, new Runnable() { public void run() { processDialog(); } });
         addBtn(bar, "Uložit", 0xFF00897B, new Runnable() { public void run() { save(); } });
         root.addView(bar);
@@ -168,8 +169,12 @@ public class Lidar3DActivity extends Activity {
         if (o == null) { status.setText(urls.length == 0 ? "Není připojený modul" : "Modul neodpovídá na /api/lidar3d – aktualizuj aplikaci na telefonu modulu"); return; }
         boolean run = o.optBoolean("running");
         runBtn.setText(run ? "Stop" : "Start"); runBtn.setBackgroundColor(run ? 0xFFC62828 : 0xFF2E7D32);
-        String cfg = o.optInt("lidars") == 2 ? (o.optBoolean("rotating") ? "2 lidary: vodorovný SLAM + svislý na krku" : "2 lidary: vodorovný SLAM + svislý pevně")
-                : "1 lidar z ruky (IMU" + (o.optInt("posSrc") == 3 ? ")" : " + GPS)");
+        int ps = o.optInt("posSrc");
+        String pos = ps == 4 ? "optický tok" : ps == 3 ? "pevné místo" : ps == 2 ? "GPS" : ps == 1 ? "SLAM" : o.optInt("lidars") == 2 ? "SLAM / GPS" : "GPS / stojí";
+        String cfg = (o.optInt("lidars") == 2 ? (o.optBoolean("rotating") ? "2 lidary: vodorovný SLAM + svislý na motoru" : "2 lidary: vodorovný SLAM + svislý pevně")
+                : o.optBoolean("rotating") ? "1 lidar na motoru" : "1 lidar (IMU)") + " · poloha " + pos;
+        if (o.optBoolean("rotating")) cfg += (o.optBoolean("neckSteps") ? " · úhel z kroků" : " · úhel z IMU") + (o.has("neckDeg") ? String.format(Locale.US, " %.0f°", o.optDouble("neckDeg")) : "")
+                + (o.optBoolean("neckOn") ? String.format(Locale.US, " · motor %.0f °/s", o.optDouble("neckDps")) : " · motor stojí");
         String src = o.optInt("scanSrc") == 1 ? "STL-27L" : "LDS (LiDAR Bridge)";
         long age = o.optLong("scanAgeMs", -1);
         StringBuilder s = new StringBuilder();
@@ -187,30 +192,40 @@ public class Lidar3DActivity extends Activity {
         JSONObject o = st;
         boolean run = o != null && o.optBoolean("running");
         if (!run && !prefs.getBoolean("configured", false)) { configWizard(); return; }
-        post(run ? "run=0" : "run=1" + cfgQuery(), run ? "Sken zastaven" : "Sken spuštěn");
+        post((run ? "run=0" : "run=1" + cfgQuery()) + neckQuery(!run), run ? "Sken zastaven" : "Sken spuštěn");
     }
 
     private String cfgQuery() {
         StringBuilder q = new StringBuilder();
-        String[] k = { "lidars", "scanSrc", "rotating", "mountRoll", "mountPitch", "mountYaw", "height", "fwd", "posSrc", "voxel", "maxR" };
-        String[] def = { "1", "0", "0", "0", "0", "0", "1.2", "0", "0", "0.05", "12" };
+        String[] k = { "lidars", "scanSrc", "rotating", "mountRoll", "mountPitch", "mountYaw", "height", "fwd", "posSrc", "voxel", "maxR", "neckSteps", "spr", "flowRot", "flowMirror" };
+        String[] def = { "1", "0", "0", "0", "0", "0", "1.2", "0", "0", "0.05", "12", "0", "3200", "0", "0" };
         for (int i = 0; i < k.length; i++) q.append('&').append(k[i]).append('=').append(prefs.getString(k[i], def[i]));
         return q.toString();
     }
 
     // ------------------------------------------------------------ konfigurace
+    // režimy: 0 jeden z ruky, 1 jeden svisle pevně, 2 jeden na krokovém motoru, 3 dva (svislý pevně), 4 dva (svislý na motoru)
     private void configWizard() {
-        final String[] m = { "Jeden lidar – sken z ruky / dron (náklon a kurz z IMU, poloha z GPS)",
+        final String[] m = { "Jeden lidar – z ruky / na dronu (náklon a kurz z IMU)",
+                "Jeden lidar – svisle pevně na robotu / dronu (IMU)",
+                "Jeden lidar – svisle na krokovém motoru (otáčí se dokola)",
                 "Dva lidary – vodorovný pro SLAM + svislý pevně (sken při jízdě)",
-                "Dva lidary – vodorovný pro SLAM + svislý na otočném krku (sken dokola)" };
+                "Dva lidary – vodorovný pro SLAM + svislý na krokovém motoru" };
         new AlertDialog.Builder(this).setTitle("3D sken – kolik lidarů a jak").setItems(m, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
             final String[] sl = { "LiDAR Bridge (LDS, ~8 m)", "STL-27L na Sensor Hub Drone (25 m)" };
-            new AlertDialog.Builder(Lidar3DActivity.this).setTitle(w == 0 ? "Kterým lidarem skenuješ" : "Který lidar je SVISLÝ (skenovací)").setItems(sl, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int s) {
-                SharedPreferences.Editor e = prefs.edit();
-                e.putString("lidars", w == 0 ? "1" : "2").putString("scanSrc", String.valueOf(s)).putString("rotating", w == 2 ? "1" : "0");
-                e.commit();
-                mountDialog(w);
+            new AlertDialog.Builder(Lidar3DActivity.this).setTitle(w <= 2 ? "Kterým lidarem skenuješ" : "Který lidar je SVISLÝ (skenovací)").setItems(sl, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int s) {
+                prefs.edit().putInt("mode", w).putString("lidars", w <= 2 ? "1" : "2").putString("scanSrc", String.valueOf(s)).putString("rotating", w == 2 || w == 4 ? "1" : "0").commit();
+                if (w == 2 || w == 4) angleDialog(w); else { prefs.edit().putString("neckSteps", "0").commit(); mountDialog(w); }
             } }).show();
+        } }).show();
+    }
+
+    private void angleDialog(final int w) {
+        final String[] a = w == 2 ? new String[] { "Úhel z kroků motoru (IMU je na pevné základně)", "Úhel z IMU na otočné části s lidarem (jako krk LiDAR Bridge)" }
+                : new String[] { "Úhel z kroků motoru (doporučeno, kompas ruší motor)", "Úhel z rozdílu kurzů IMU obou lidarů" };
+        new AlertDialog.Builder(this).setTitle("Odkud brát úhel otáčení").setItems(a, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int k) {
+            prefs.edit().putString("neckSteps", k == 0 ? "1" : "0").commit();
+            mountDialog(w);
         } }).show();
     }
 
@@ -219,7 +234,7 @@ public class Lidar3DActivity extends Activity {
         if (w == 0) {
             lab = new String[] { "Rovina lidaru vodorovně vůči desce s IMU (naklápíš celé zařízení)", "Rovina svisle, podél osy zařízení", "Rovina svisle, napříč" };
             mt = new double[][] { { 0, 0, 0 }, { 0, 90, 0 }, { 0, 90, 90 } };
-        } else if (w == 1) {
+        } else if (w == 1 || w == 3) {
             lab = new String[] { "Svisle napříč jízdou (pruhy přes chodbu, nejčastější)", "Svisle podél jízdy", "Šikmo 45° dopředu dolů" };
             mt = new double[][] { { 0, 90, 90 }, { 0, 90, 0 }, { 0, 45, 0 } };
         } else {
@@ -232,42 +247,74 @@ public class Lidar3DActivity extends Activity {
         } }).show();
     }
 
+    private EditText num(LinearLayout l, String label, String val) {
+        TextView t = new TextView(this); t.setText(label); l.addView(t);
+        EditText e = new EditText(this); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED); e.setText(val); l.addView(e);
+        return e;
+    }
+    private static double pd(EditText e, double def) { try { return Double.parseDouble(e.getText().toString().replace(',', '.')); } catch (Exception x) { return def; } }
+
     private void numbersDialog(final int w) {
-        final String[] lab = { w == 0 ? "Výška lidaru nad zemí při skenování [m]" : "Výška svislého lidaru nad zemí [m]", "Svislý lidar před středem robota [m] (za ním záporně)",
-                "Velikost voxelu [cm] (jeden bod na kostku)", "Největší vzdálenost [m]" };
-        final String[] key = { "height", "fwd", "voxel", "maxR" };
-        final String[] val = { prefs.getString("height", w == 0 ? "1.2" : "0.3"), prefs.getString("fwd", "0"), fmt(Double.parseDouble(prefs.getString("voxel", "0.05")) * 100), prefs.getString("maxR", "12") };
+        final boolean one = w <= 2, rot = w == 2 || w == 4;
         final LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
-        final EditText[] ed = new EditText[lab.length];
-        for (int i = 0; i < lab.length; i++) {
-            if (w == 0 && i == 1) continue;
-            TextView t = new TextView(this); t.setText(lab[i]); l.addView(t);
-            ed[i] = new EditText(this); ed[i].setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED); ed[i].setText(val[i]); l.addView(ed[i]);
-        }
-        final String[] ps = w == 0 ? new String[] { "Poloha: GPS, když je fix (RTK nejlépe), jinak stojí", "Poloha: jen GPS (bez fixu se neskenuje)", "Bez polohy – skenuji z jednoho místa" }
-                : new String[] { "Poloha: SLAM (vnitřek)", "Poloha: GPS (venku, RTK)", "Poloha: SLAM, bez SLAM GPS" };
-        final int[] psv = w == 0 ? new int[] { 0, 2, 3 } : new int[] { 1, 2, 0 };
+        final EditText eh = num(l, one ? "Výška lidaru nad zemí [m] (u optického toku: nad čidlem toku)" : "Výška svislého lidaru nad zemí [m]", prefs.getString("height", one ? "1.2" : "0.3"));
+        final EditText ef = one ? null : num(l, "Svislý lidar před středem robota [m] (za ním záporně)", prefs.getString("fwd", "0"));
+        final EditText ev = num(l, "Velikost voxelu [cm] (jeden bod na kostku)", fmt(Double.parseDouble(prefs.getString("voxel", "0.05")) * 100));
+        final EditText er = num(l, "Největší vzdálenost [m]", prefs.getString("maxR", "12"));
+        final EditText es = rot ? num(l, "Krokový motor: kroků na otáčku (200 × mikrokrok × převod; DRV8825 1/16 = 3200)", prefs.getString("spr", "3200")) : null;
+        final EditText ed = rot ? num(l, "Rychlost otáčení [°/s] (pomalu = hustší sken; 20 °/s = otáčka za 18 s)", prefs.getString("neckDps", "20")) : null;
+        final android.widget.CheckBox cw = rot ? new android.widget.CheckBox(this) : null;
+        if (cw != null) { cw.setText("Po směru hodin (shora)"); cw.setChecked(!"0".equals(prefs.getString("neckCw", "1"))); l.addView(cw); }
+        final android.widget.CheckBox auto = rot ? new android.widget.CheckBox(this) : null;
+        if (auto != null) { auto.setText("Motor spouštět a zastavovat se skenem (LiDAR Bridge přes Wi-Fi)"); auto.setChecked(prefs.getBoolean("neckAuto", true)); l.addView(auto); }
+        final String[] ps = one ? new String[] { "Poloha: GPS, když je fix (RTK nejlépe), jinak stojí", "Poloha: jen GPS (bez fixu se neskenuje)", "Poloha: optický tok MTF-01P (dron, bez SLAM)", "Bez polohy – skenuji z pevného místa" }
+                : new String[] { "Poloha: SLAM (vnitřek)", "Poloha: GPS (venku, RTK)", "Poloha: SLAM, bez SLAM GPS", "Poloha: optický tok MTF-01P (bez SLAM)" };
+        final int[] psv = one ? new int[] { 0, 2, 4, 3 } : new int[] { 1, 2, 0, 4 };
         TextView t = new TextView(this); t.setText("Zdroj polohy"); l.addView(t);
         final android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
         int cur = Integer.parseInt(prefs.getString("posSrc", String.valueOf(psv[0])));
         for (int i = 0; i < ps.length; i++) { android.widget.RadioButton rb = new android.widget.RadioButton(this); rb.setText(ps[i]); rb.setId(100 + i); rg.addView(rb); if (psv[i] == cur) rb.setChecked(true); }
         if (rg.getCheckedRadioButtonId() < 0) rg.check(100);
         l.addView(rg);
+        final EditText eo = num(l, "Optický tok: otočení čidla [°] (0 / 90 / 180 / 270; zkontroluj směr krátkou chůzí dopředu)", prefs.getString("flowRot", "0"));
+        final android.widget.CheckBox fm = new android.widget.CheckBox(this); fm.setText("Optický tok: zrcadlit osu do strany"); fm.setChecked("1".equals(prefs.getString("flowMirror", "0"))); l.addView(fm);
         ScrollView sv = new ScrollView(this); sv.addView(l);
-        new AlertDialog.Builder(this).setTitle("Rozměry a poloha").setView(sv).setPositiveButton("Uložit a spustit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int x) {
+        new AlertDialog.Builder(this).setTitle("Rozměry, motor a poloha").setView(sv).setPositiveButton("Uložit a spustit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int x) {
             SharedPreferences.Editor e = prefs.edit();
-            for (int i = 0; i < key.length; i++) {
-                if (ed[i] == null) { if (i == 1) e.putString("fwd", "0"); continue; }
-                try {
-                    double v = Double.parseDouble(ed[i].getText().toString().replace(',', '.'));
-                    if (i == 2) v = Math.max(1, Math.min(50, v)) / 100.0;
-                    e.putString(key[i], fmt(v));
-                } catch (NumberFormatException ignored) { }
-            }
+            e.putString("height", fmt(pd(eh, 0.3))).putString("fwd", ef != null ? fmt(pd(ef, 0)) : "0").putString("voxel", fmt(Math.max(1, Math.min(50, pd(ev, 5))) / 100.0)).putString("maxR", fmt(pd(er, 12)));
+            if (rot) { e.putString("spr", String.valueOf((int) Math.max(4, pd(es, 3200)))).putString("neckDps", fmt(Math.max(0.5, Math.min(180, pd(ed, 20))))).putString("neckCw", cw.isChecked() ? "1" : "0").putBoolean("neckAuto", auto.isChecked()); }
+            e.putString("flowRot", String.valueOf(((int) Math.round(pd(eo, 0) / 90) % 4 + 4) % 4 * 90)).putString("flowMirror", fm.isChecked() ? "1" : "0");
             e.putString("posSrc", String.valueOf(psv[Math.max(0, rg.getCheckedRadioButtonId() - 100)])).putBoolean("configured", true).commit();
-            post("reset=1&run=1" + cfgQuery(), w == 0 ? "Skenuj: pomalu naklápěj a otáčej lidarem, ať rovina projde všechny směry" : w == 1 ? "Jeď pomalu (do 0,3 m/s) – sken roste za robotem" : "Krk se musí otáčet (kokpit / panel Lidary) – sken roste dokola");
+            post("reset=1&run=1" + cfgQuery() + neckQuery(true), w == 0 ? "Skenuj: pomalu naklápěj a otáčej lidarem, ať rovina projde všechny směry"
+                    : rot ? "Motor otáčí lidarem – sken roste dokola (stav ukazuje úhel motoru)" : "Jeď / leť pomalu (do 0,3 m/s) – sken roste za tebou");
             clearLocal();
         } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    /** Motor krku: zapnout se skenem, když je otočný režim a automatika (nebo vypnout). */
+    private String neckQuery(boolean run) {
+        boolean rot = "1".equals(prefs.getString("rotating", "0"));
+        boolean auto = rot && prefs.getBoolean("neckAuto", true);
+        return (auto ? "&neckOn=" + (run ? 1 : 0) : "") + "&neckCw=" + prefs.getString("neckCw", "1") + "&neckDps=" + prefs.getString("neckDps", "20") + "&spr=" + prefs.getString("spr", "3200");
+    }
+
+    private void motorDialog() {
+        final LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
+        TextView info = new TextView(this);
+        JSONObject o = st;
+        info.setText("Krokový motor krku LiDAR Bridge (DRV8825) přes Wi-Fi. Motor se drží, jen dokud panel posílá povel (vypne se sám do 1,5 s po ztrátě spojení)."
+                + (o != null && o.has("neckDeg") ? String.format(Locale.US, "\nÚhel z kroků: %.0f°", o.optDouble("neckDeg")) : ""));
+        l.addView(info);
+        final EditText es = num(l, "Kroků na otáčku (200 × mikrokrok × převod)", prefs.getString("spr", "3200"));
+        final EditText ed = num(l, "Rychlost [°/s]", prefs.getString("neckDps", "20"));
+        final android.widget.CheckBox cw = new android.widget.CheckBox(this); cw.setText("Po směru hodin (shora)"); cw.setChecked(!"0".equals(prefs.getString("neckCw", "1"))); l.addView(cw);
+        final android.widget.CheckBox auto = new android.widget.CheckBox(this); auto.setText("Spouštět a zastavovat se skenem"); auto.setChecked(prefs.getBoolean("neckAuto", true)); l.addView(auto);
+        DialogInterface.OnClickListener apply = new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int which) {
+            boolean on = which == DialogInterface.BUTTON_POSITIVE;
+            prefs.edit().putString("spr", String.valueOf((int) Math.max(4, pd(es, 3200)))).putString("neckDps", fmt(Math.max(0.5, Math.min(180, pd(ed, 20))))).putString("neckCw", cw.isChecked() ? "1" : "0").putBoolean("neckAuto", auto.isChecked()).commit();
+            post("neckOn=" + (on ? 1 : 0) + "&neckCw=" + (cw.isChecked() ? 1 : 0) + "&neckDps=" + prefs.getString("neckDps", "20") + "&spr=" + prefs.getString("spr", "3200"), on ? "Motor se otáčí" : "Motor zastaven");
+        } };
+        new AlertDialog.Builder(this).setTitle("Krokový motor").setView(l).setPositiveButton("Otáčet", apply).setNegativeButton("Zastavit", apply).setNeutralButton("Zavřít", null).show();
     }
 
     static String fmt(double v) { return String.format(Locale.US, "%.3f", v).replaceAll("0+$", "").replaceAll("\\.$", ""); }

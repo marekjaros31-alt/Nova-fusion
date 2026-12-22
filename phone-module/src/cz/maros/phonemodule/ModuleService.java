@@ -138,6 +138,8 @@ public class ModuleService extends Service {
             }
         });
         lidar.sink = new LidarLink.ScanSink() { public void scan(int src, int[] mm, long now, double[] imu, double[] att) { lidar3d.onScan(src, mm, now, imu, att); } };
+        gnodes.navSink = new GnssNodes.NavSink() { public void nav(String node, org.json.JSONObject o, long now) { lidar3d.onFlow(o, android.os.SystemClock.uptimeMillis()); } };
+        startNeckSender();
         try { cz.maros.phonemodule.operator.RadioLogSync.get(this).start(); } catch (Throwable t) { Log.w(TAG, "radio log sync", t); }   // GPS logger base -> CSV na pozadi
         http = new HttpServer(HTTP_PORT, router);
         startHttp();
@@ -233,6 +235,27 @@ public class ModuleService extends Service {
     }
 
     /** Vlákno, které z D800Link bere hotové otáčky a plní je do nového D800 SLAMu. Bez odometrie (zatím) – spoléhá na scan-matching. */
+    /** Řízení krokového motoru krku LiDAR Bridge z panelu 3D lidar: povel každých 500 ms (bridge drží pronájem 1,5 s), po vypnutí 3× stop. */
+    private void startNeckSender() {
+        Thread t = new Thread(new Runnable() { public void run() {
+            java.net.DatagramSocket ds = null; int seq = 0, stops = 0;
+            while (true) {
+                try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+                try {
+                    Lidar3D l = lidar3d; if (l == null) continue;
+                    if (!l.neckOn && stops <= 0) continue;
+                    String ip = lidar.fromOf(0);
+                    if (ip == null || ip.length() == 0) continue;
+                    if (ds == null) ds = new java.net.DatagramSocket();
+                    byte[] b = l.neckJson(++seq).getBytes("UTF-8");
+                    ds.send(new java.net.DatagramPacket(b, b.length, java.net.InetAddress.getByName(ip), 4210));
+                    stops = l.neckOn ? 3 : stops - 1;
+                } catch (Throwable e) { if (ds != null) { ds.close(); ds = null; } }
+            }
+        } }, "neck-cmd");
+        t.setDaemon(true); t.start();
+    }
+
     private void startD800Feeder() {
         d800Run = true;
         Thread t = new Thread(new Runnable() {

@@ -34,7 +34,13 @@ public final class Lidar3D {
     public volatile double mountRoll = 0, mountPitch = 90, mountYaw = 90;   // rovina lidaru vůči IMU / robotu (výchozí svislá napříč)
     public volatile double height = 0.30;      // výška středu skenovacího lidaru nad zemí [m]
     public volatile double fwd = 0;            // skenovací lidar před středem robota [m]
-    public volatile int posSrc = 0;            // 0 automaticky, 1 SLAM, 2 GPS, 3 bez polohy (stojí)
+    public volatile int posSrc = 0;            // 0 automaticky, 1 SLAM, 2 GPS, 3 bez polohy (stojí), 4 optický tok (MTF-01P) + IMU, bez SLAM
+    // otáčení skenovacího lidaru krokovým motorem (krk LiDAR Bridge, DRV8825)
+    public volatile boolean neckSteps;         // úhel otáčení z kroků motoru (jinak z IMU na otočné části / rozdílu kurzů)
+    public volatile int spr = 3200;            // kroků (mikrokroků) na otáčku včetně převodu
+    public volatile boolean neckOn, neckCw = true; public volatile double neckDps = 20;   // řízení motoru z panelu
+    // optický tok: osy a měřítko
+    public volatile int flowRot = 0; public volatile boolean flowMirror; public volatile double flowScale = 1.0; public volatile int flowMinQ = 30;
     public volatile double voxel = 0.05, minR = 0.12, maxR = 12;
     public volatile int binStep = 1;           // každý n-tý bin otáčky
 
@@ -51,10 +57,37 @@ public final class Lidar3D {
     private double hdgA = Double.NaN; private long hdgAAt;   // kurz IMU vodorovného lidaru
     private final Pose pose;
     public String lastPos = "";
+    private long neck0; private boolean neck0Set; public volatile double neckDeg = Double.NaN;
+    // optický tok
+    private double fx, fy, flowH = Double.NaN, lastHdg = Double.NaN; private long flowAt, flowT; public volatile long flowPackets;
+    private final Object flowLock = new Object();
 
     public Lidar3D(Pose pose) { this.pose = pose; }
 
-    public synchronized void reset() { n = 0; vox.clear(); scans = binsUsed = skipImu = skipPose = 0; lat0 = Double.NaN; }
+    public synchronized void reset() { n = 0; vox.clear(); scans = binsUsed = skipImu = skipPose = 0; lat0 = Double.NaN; neck0Set = false; synchronized (flowLock) { fx = fy = 0; flowT = 0; } }
+
+    /** Rychlý paket senzorů dronu (MTF-01P přes FC, 10×/s): fx, fy = tok [°/s], bx, by = rotace těla [°/s], rf = výška [cm], fq = kvalita. */
+    public void onFlow(JSONObject o, long now) {
+        if (!o.has("fx")) return;
+        int rf = o.optInt("rf", -1), q = o.optInt("fq", -1);
+        synchronized (flowLock) {
+            flowPackets++;
+            double dt = flowT == 0 ? 0 : (now - flowT) / 1000.0; flowT = now;
+            if (rf <= 0 || q < flowMinQ || dt <= 0 || dt > 0.5 || lastHdg != lastHdg) { if (rf > 0) flowH = rf / 100.0; return; }
+            double h = rf / 100.0; flowH = h;
+            double vx = Math.toRadians(o.optInt("fx") - o.optInt("bx")) * h * flowScale, vy = Math.toRadians(o.optInt("fy") - o.optInt("by")) * h * flowScale;
+            double[] v = flowAxes(vx, vy, flowRot, flowMirror);                   // {vpravo, vpřed} [m/s]
+            double hd = Math.toRadians(lastHdg);
+            fx += (v[0] * Math.cos(hd) + v[1] * Math.sin(hd)) * dt; fy += (-v[0] * Math.sin(hd) + v[1] * Math.cos(hd)) * dt; flowAt = now;
+        }
+    }
+    /** Osy toku senzoru -> {vpravo, vpřed}: výchozí X = vpřed, Y = vpravo (INAV), otočení po 90° a zrcadlení podle montáže. */
+    static double[] flowAxes(double x, double y, int rot, boolean mirror) {
+        double r = y, f = x;
+        if (mirror) r = -r;
+        for (int k = ((rot / 90) % 4 + 4) % 4; k > 0; k--) { double t = r; r = -f; f = t; }
+        return new double[] { r, f };
+    }
     public synchronized int count() { return n; }
 
     /**
@@ -79,22 +112,41 @@ public final class Lidar3D {
         double[] sl = lidars == 2 || posSrc == 1 ? pose.slam() : null;
         double[] g = posSrc == 2 || posSrc == 0 ? pose.gps() : null;
         if (lidars == 2 && now - lastSlamAt > 1500) { skipPose++; return; }   // vodorovný lidar pro SLAM neposílá
+        boolean stepOk = attOk && att.length > 7 && ((int) att[5] & 4) != 0;
+        double stepDeg = 0, dStep = 0;
+        if (stepOk) {
+            long pos = (long) att[6];
+            if (!neck0Set) { neck0 = pos; neck0Set = true; }
+            stepDeg = (pos - neck0) * 360.0 / Math.max(1, spr); dStep = att[7] * 360.0 / Math.max(1, spr);
+            neckDeg = ((stepDeg % 360) + 360) % 360;
+        }
+        if (imuOk) lastHdg = imu[0];
+        if (neckSteps && rotating && !stepOk) { skipImu++; return; }
         if (lidars == 1) {
             if (!imuOk || !attOk) { skipImu++; return; }
             roll = att[0]; pitch = att[1]; yaw = imu[0]; dR = att[2]; dP = att[3]; dY = att[4];
+            if (rotating && neckSteps) { yaw = imu[0] + stepDeg; dY = att[4] + dStep; }   // IMU na pevné základně, úhel z kroků motoru
         } else {
             if (sl == null) { skipPose++; return; }
             roll = attOk ? att[0] : 0; pitch = attOk ? att[1] : 0; dR = attOk ? att[2] : 0; dP = attOk ? att[3] : 0;
-            if (rotating) {                                               // krk: úhel = kurz skenovacího lidaru proti kurzu robota
-                if (!imuOk) { skipImu++; return; }
-                double neck = hdgA == hdgA && now - hdgAAt < 1500 ? wrap180(imu[0] - hdgA) : wrap180(imu[0] - sl[2]);
-                yaw = sl[2] + neck; dY = attOk ? att[4] : 0;
+            if (rotating) {                                               // krk: úhel = kurz skenovacího lidaru proti kurzu robota, nebo z kroků motoru
+                if (!imuOk && !neckSteps) { skipImu++; return; }
+                if (neckSteps) { yaw = sl[2] + stepDeg; dY = dStep; }
+                else {
+                    double neck = hdgA == hdgA && now - hdgAAt < 1500 ? wrap180(imu[0] - hdgA) : wrap180(imu[0] - sl[2]);
+                    yaw = sl[2] + neck; dY = attOk ? att[4] : 0;
+                }
             } else yaw = sl[2];
         }
         // poloha
         boolean useGps = g != null && (posSrc == 2 || (posSrc == 0 && (lidars == 1 || sl == null)));
         if (posSrc == 2 && g == null) { skipPose++; return; }
-        if (useGps) {
+        double[] fl = null;
+        if (posSrc == 4) { synchronized (flowLock) { if (flowAt != 0 && now - flowAt < 1000) fl = new double[] { fx, fy, flowH }; } if (fl == null) { skipPose++; return; } }
+        if (fl != null) {
+            ox = fl[0]; oy = fl[1]; oz = fl[2] == fl[2] ? fl[2] + height : height; useGps = false;
+            lastPos = String.format(Locale.US, "optický tok %.2f, %.2f m, výška %.2f m", fl[0], fl[1], oz);
+        } else if (useGps) {
             if (lat0 != lat0) { lat0 = g[0]; lon0 = g[1]; alt0 = g[2]; }
             ox = (g[1] - lon0) * Math.cos(Math.toRadians(lat0)) * 111320.0; oy = (g[0] - lat0) * 110540.0; oz = height;
             lastPos = String.format(Locale.US, "GPS ±%.1f m", g[3]);
@@ -175,7 +227,9 @@ public final class Lidar3D {
         o.put("height", height); o.put("fwd", fwd); o.put("posSrc", posSrc); o.put("voxel", voxel); o.put("minR", minR); o.put("maxR", maxR); o.put("binStep", binStep);
         o.put("points", n); o.put("max", MAX); o.put("scans", scans); o.put("skipImu", skipImu); o.put("skipPose", skipPose);
         o.put("scanAgeMs", lastScanAt == 0 ? -1 : now - lastScanAt); o.put("slamAgeMs", lastSlamAt == 0 ? -1 : now - lastSlamAt);
-        o.put("pos", lastPos);
+        o.put("pos", lastPos); o.put("neckSteps", neckSteps); o.put("spr", spr); o.put("neckOn", neckOn); o.put("neckCw", neckCw); o.put("neckDps", neckDps);
+        if (neckDeg == neckDeg) o.put("neckDeg", r1(neckDeg));
+        o.put("flowRot", flowRot); o.put("flowMirror", flowMirror); o.put("flowScale", flowScale); o.put("flowPackets", flowPackets);
         if (lastAtt[3] > 0) { o.put("roll", r1(lastAtt[0])); o.put("pitch", r1(lastAtt[1])); o.put("yaw", r1(lastAtt[2])); }
         return o;
     }
@@ -192,14 +246,29 @@ public final class Lidar3D {
             else if (k.equals("mountYaw")) mountYaw = Double.parseDouble(v);
             else if (k.equals("height")) height = Double.parseDouble(v);
             else if (k.equals("fwd")) fwd = Double.parseDouble(v);
-            else if (k.equals("posSrc")) posSrc = Math.max(0, Math.min(3, Integer.parseInt(v)));
+            else if (k.equals("posSrc")) posSrc = Math.max(0, Math.min(4, Integer.parseInt(v)));
+            else if (k.equals("neckSteps")) neckSteps = "1".equals(v) || "true".equals(v);
+            else if (k.equals("spr")) spr = Math.max(4, Math.min(1000000, Integer.parseInt(v)));
+            else if (k.equals("neckOn")) neckOn = "1".equals(v) || "true".equals(v);
+            else if (k.equals("neckCw")) neckCw = "1".equals(v) || "true".equals(v);
+            else if (k.equals("neckDps")) neckDps = Math.max(0.5, Math.min(360, Double.parseDouble(v)));
+            else if (k.equals("flowRot")) flowRot = ((Integer.parseInt(v) / 90) % 4 + 4) % 4 * 90;
+            else if (k.equals("flowMirror")) flowMirror = "1".equals(v) || "true".equals(v);
+            else if (k.equals("flowScale")) flowScale = Math.max(0.1, Math.min(10, Double.parseDouble(v)));
             else if (k.equals("voxel")) voxel = Math.max(0.01, Math.min(0.5, Double.parseDouble(v)));
             else if (k.equals("minR")) minR = Math.max(0.02, Double.parseDouble(v));
             else if (k.equals("maxR")) maxR = Math.max(0.5, Double.parseDouble(v));
             else if (k.equals("binStep")) binStep = Math.max(1, Math.min(10, Integer.parseInt(v)));
         } catch (NumberFormatException ignored) { }
     }
-    public static final String[] KEYS = { "lidars", "scanSrc", "rotating", "mountRoll", "mountPitch", "mountYaw", "height", "fwd", "posSrc", "voxel", "minR", "maxR", "binStep" };
+    public static final String[] KEYS = { "lidars", "scanSrc", "rotating", "mountRoll", "mountPitch", "mountYaw", "height", "fwd", "posSrc", "voxel", "minR", "maxR", "binStep",
+            "neckSteps", "spr", "neckOn", "neckCw", "neckDps", "flowRot", "flowMirror", "flowScale" };
+
+    /** Povel krku pro LiDAR Bridge (UDP 4210, opakovat po 500 ms): rychlost ve krocích/s z °/s a kroků na otáčku. */
+    public String neckJson(int seq) {
+        int sps = (int) Math.round(neckDps / 360.0 * spr); sps = Math.max(25, Math.min(1600, sps));
+        return "{\"maros\":\"neck\",\"seq\":" + (seq & 0xff) + ",\"en\":" + (neckOn ? 1 : 0) + ",\"run\":" + (neckOn ? 1 : 0) + ",\"cw\":" + (neckCw ? 1 : 0) + ",\"sps\":" + sps + "}";
+    }
 
     static double r1(double v) { return Math.round(v * 10) / 10.0; }
 
