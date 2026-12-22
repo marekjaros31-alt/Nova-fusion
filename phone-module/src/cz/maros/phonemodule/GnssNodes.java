@@ -145,6 +145,18 @@ public final class GnssNodes implements Runnable {
         return true;
     }
 
+    /** Nejlepsi cerstvy fix ze vsech uzlu (RTK pred obycejnym): {lat, lon, alt, presnost [m]} nebo null. */
+    public synchronized double[] bestFix(long now) {
+        double[] best = null; int bq = -1;
+        for (Rx r : rx.values()) {
+            if (r.last == null || now - r.at > 2000 || !r.last.optBoolean("fix") || !r.last.has("lat")) continue;
+            int q = r.last.optInt("q", r.last.optInt("fixType", 1));
+            double acc = r.last.optDouble("hacc", r.last.optDouble("acc", q >= 4 ? 0.05 : q == 5 ? 0.5 : 3));
+            if (q > bq) { bq = q; best = new double[] { r.last.optDouble("lat"), r.last.optDouble("lon"), r.last.optDouble("alt", 0), acc }; }
+        }
+        return best;
+    }
+
     /** Poloha pro asistenci a jeji puvod. */
     double[] aidPos(Rx r, String[] src) {
         double[] m = pos != null ? pos.module() : null, op = pos != null ? pos.operator() : null;

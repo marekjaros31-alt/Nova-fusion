@@ -120,6 +120,13 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/events")) { events(res); return; }
             if (p.equals("/api/roots")) { res.sendJson(svc.files.rootsJson().toString()); return; }
             if (p.equals("/api/list")) { list(req, res); return; }
+            if (p.equals("/api/lidar3d") && !post) { res.sendJson(svc.lidar3d.json(SystemClock.uptimeMillis()).toString()); return; }
+            if (p.equals("/api/lidar3d/points")) {   // since=index&max=: binarni body (viz Lidar3D.points)
+                Map<String, String> hh = new HashMap<String, String>(); hh.put("Cache-Control", "no-store");
+                res.send(200, "application/octet-stream", svc.lidar3d.points(req.qi("since", 0), Math.max(1, Math.min(60000, req.qi("max", 30000)))), hh);
+                return;
+            }
+            if (p.equals("/api/lidar3d/ply")) { res.send(200, "application/octet-stream", svc.lidar3d.ply()); return; }
             if (p.equals("/api/lidar")) {
                 JSONObject l = svc.lidar.scan();
                 if (l == null) res.sendError(404, "zadny sken z LiDAR Bridge (lidar_wifi_enabled v lidarbridge.yaml, stejna Wi-Fi)");
@@ -131,6 +138,17 @@ public class ApiRouter implements HttpServer.Handler {
 
             if (p.startsWith("/api/") && !post) { res.sendError(405, "use POST"); return; }
 
+            if (p.equals("/api/lidar3d")) {          // POST: konfigurace (Lidar3D.KEYS), run=1/0, reset=1
+                Lidar3D l3 = svc.lidar3d;
+                for (String k : Lidar3D.KEYS) l3.configure(k, req.q(k, null));
+                if (req.qb("reset")) l3.reset();
+                if (req.query.containsKey("run")) {
+                    l3.running = req.qb("run");
+                    if (l3.running && l3.lidars == 2) svc.lidar.setPreferred(1 - l3.scanSrc);   // SLAM jen z vodorovneho lidaru
+                }
+                res.sendJson(l3.json(SystemClock.uptimeMillis()).toString());
+                return;
+            }
             if (p.equals("/api/camera")) { camera(req, res); return; }
             if (p.equals("/api/photo")) { photo(res); return; }
             if (p.equals("/api/phone")) { phone(req, res); return; }

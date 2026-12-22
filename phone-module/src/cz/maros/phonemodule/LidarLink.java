@@ -26,6 +26,11 @@ public class LidarLink implements Runnable {
     static final int PKT_LEN = 10 + BINS * 2;
     static final int PKT_IMU_LEN = PKT_LEN + 10;       // novy LiDAR Bridge: + IMU (kurz, spojity kurz, priznaky)
     static final int PKT_TS_LEN = PKT_IMU_LEN + 10;    // + cas bridge na konci otacky a delka otacky (synchronizace, narovnani skenu)
+    static final int PKT_AT_LEN = PKT_TS_LEN + 20;     // + naklon lidaru (roll, pitch) a jeho zmena behem otacky (3D sken, Lidar3D)
+
+    /** Kazda prijata otacka ze vsech zdroju (pred vyberem pro SLAM): 3D sken. */
+    public interface ScanSink { void scan(int src, int[] mm, long now, double[] imu, double[] att); }
+    public volatile ScanSink sink;
     /** Hodiny LiDAR Bridge -> cas telefonu. */
     public final ClockSync clock = new ClockSync();
     private long scanEnd; private int scanDur;
@@ -69,7 +74,7 @@ public class LidarLink implements Runnable {
 
     /** Rozbor paketu (staticky kvuli testu na PC). Vraci false u cizich / poskozenych dat. */
     static boolean decode(byte[] d, int n, int[] out, int[] meta) {
-        if ((n != PKT_LEN && n != PKT_IMU_LEN && n != PKT_TS_LEN) || d[0] != 'M' || d[1] != 'L' || d[2] != 'D' || d[3] != '1') return false;
+        if ((n != PKT_LEN && n != PKT_IMU_LEN && n != PKT_TS_LEN && n != PKT_AT_LEN) || d[0] != 'M' || d[1] != 'L' || d[2] != 'D' || d[3] != '1') return false;
         if (((d[8] & 0xff) | ((d[9] & 0xff) << 8)) != BINS) return false;
         meta[0] = d[4] & 0xff;            // seq
         meta[1] = (d[5] & 0xff) * 2;      // rpm
@@ -84,10 +89,16 @@ public class LidarLink implements Runnable {
             } else meta[6] = 0;
         }
         if (meta.length > 8) {                                   // cas konce otacky [ms bridge], delka [ms] (0 = neni)
-            if (n == PKT_TS_LEN && d[740] == 'T' && d[741] == 'S') {
+            if (n >= PKT_TS_LEN && d[740] == 'T' && d[741] == 'S') {
                 meta[7] = (d[742] & 0xff) | ((d[743] & 0xff) << 8) | ((d[744] & 0xff) << 16) | ((d[745] & 0xff) << 24);
                 meta[8] = (d[746] & 0xff) | ((d[747] & 0xff) << 8);
             } else { meta[7] = 0; meta[8] = 0; }
+        }
+        if (meta.length > 14) {                                  // naklon lidaru *100: roll, pitch, zmena roll, pitch, kurzu za otacku; priznaky
+            if (n == PKT_AT_LEN && d[750] == 'A' && d[751] == 'T') {
+                for (int k = 0; k < 5; k++) meta[9 + k] = (short) ((d[752 + 2 * k] & 0xff) | ((d[753 + 2 * k] & 0xff) << 8));
+                meta[14] = d[762] & 0xff;
+            } else meta[14] = 0;
         }
         return true;
     }
@@ -106,7 +117,7 @@ public class LidarLink implements Runnable {
     public void run() {
         byte[] buf = new byte[1500];
         int[] tmp = new int[BINS];
-        int[] meta = new int[9];
+        int[] meta = new int[15];
         while (running) {
             try {
                 DatagramSocket s = new DatagramSocket(null);
@@ -121,6 +132,12 @@ public class LidarLink implements Runnable {
                         if (!decode(p.getData(), p.getLength(), tmp, meta)) { bad++; continue; }
                         long now = SystemClock.uptimeMillis();
                         int src = meta[3] < SRC_N ? meta[3] : 0;
+                        ScanSink sk = sink;
+                        if (sk != null) {
+                            double[] im = meta[6] != 0 ? new double[] { meta[4] / 100.0, meta[5] / 100.0, meta[6] } : null;
+                            double[] at3 = meta[14] != 0 ? new double[] { meta[9] / 100.0, meta[10] / 100.0, meta[11] / 100.0, meta[12] / 100.0, meta[13] / 100.0, meta[14] } : null;
+                            try { sk.scan(src, tmp, SystemClock.uptimeMillis(), im, at3); } catch (RuntimeException ignored) { }
+                        }
                         synchronized (lock) {
                             srcAt[src] = now; srcFrames[src]++; srcRpm[src] = meta[1];
                             srcFrom[src] = p.getAddress() != null ? p.getAddress().getHostAddress() : "";

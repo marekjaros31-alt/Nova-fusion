@@ -45,6 +45,7 @@ public class ModuleService extends Service {
     Navigator nav;
     UdpLink udp;
     LidarLink lidar;
+    Lidar3D lidar3d;
     PanTiltLink head;
     GnssNodes gnodes;                 // uzly GNSS na ESP32 (telemetrie UDP 4216, A-GNSS prikazy 4217)
     private WifiManager.MulticastLock bcastLock;
@@ -124,6 +125,19 @@ public class ModuleService extends Service {
             }
         }, new java.io.File(getFilesDir(), "agnss.json"));
         gnodes.start();
+        lidar3d = new Lidar3D(new Lidar3D.Pose() {        // panel 3D lidar: prostorovy sken z jednoho / dvou lidaru
+            public double[] slam() { try { double[] p = slam.pose(); return p != null && p[6] < 10 ? new double[] { p[0], p[1], p[2] } : null; } catch (Throwable e) { return null; } }
+            public double[] gps() {
+                try {
+                    double[] r = gnodes.bestFix(gnodes.now());
+                    if (r != null) return r;
+                    org.json.JSONObject g = sensors.gpsJson();
+                    if (!g.optBoolean("fix") || g.optLong("locAge", 99) > 3) return null;
+                    return new double[] { g.optDouble("lat"), g.optDouble("lon"), g.optDouble("alt", 0), g.optDouble("acc", 10) };
+                } catch (Throwable e) { return null; }
+            }
+        });
+        lidar.sink = new LidarLink.ScanSink() { public void scan(int src, int[] mm, long now, double[] imu, double[] att) { lidar3d.onScan(src, mm, now, imu, att); } };
         try { cz.maros.phonemodule.operator.RadioLogSync.get(this).start(); } catch (Throwable t) { Log.w(TAG, "radio log sync", t); }   // GPS logger base -> CSV na pozadi
         http = new HttpServer(HTTP_PORT, router);
         startHttp();

@@ -199,6 +199,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         col.addView(btn("Meteobalóny", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SondeActivity.class)); } }));
         col.addView(btn("INAV", new Runnable() { public void run() { inavPanel(); } }));
         col.addView(btn("Lidary", new Runnable() { public void run() { sensorsPanel(); } }));
+        col.addView(btn("3D lidar", new Runnable() { public void run() { String[][] dn = deviceLists(); Intent li = new Intent(OperatorActivity.this, Lidar3DActivity.class); li.putExtra("urls", dn[0]); li.putExtra("names", dn[1]); startActivity(li); } }));
         col.addView(btn("Vize", new Runnable() { public void run() { visionPanel(); } }));
         col.addView(btn("Stereo", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, StereoActivity.class)); } }));
         col.addView(btn("NAV PROG", new Runnable() { public void run() { String[][] dn = deviceLists(); Intent bi = new Intent(OperatorActivity.this, BlockProgActivity.class); bi.putExtra("urls", dn[0]); bi.putExtra("names", dn[1]); startActivity(bi); } }));
