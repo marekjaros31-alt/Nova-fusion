@@ -436,7 +436,7 @@ public final class Model3D {
         b.wing(2.2, 0.55, 1.05, 2.5, 2.25, 1.55, 0, -17, 0.32, CB).wing(2.2, -0.55, 1.05, 2.5, 2.25, -1.55, 0, -17, 0.32, CB);
         b.wing(2.2, 2.1, 0.58, 2.25, 1.05, 3.4, 4, 9, 0.24, CB).wing(2.2, -2.1, 0.58, 2.25, 1.05, -3.4, 4, 9, 0.24, CB);
         for (int sd = -1; sd <= 1; sd += 2) {
-            b.cylY(0.9, 1.25, sd * 3.6, sd * 3.62, 0.32, 12, 0xFF1565C0, EW_STAR);    // výsostný znak
+            b.cylY(0.9, 1.25, sd * 3.6, sd * 3.62, 0.32, 12, 0xFF1565C0, 0xFFF5F5F5);    // výsostný znak
             b.beam(1.6, sd * 2.1, 0.55, 1.75, sd * 2.1, 0.3, 0.1, 0.1, 0xFF90A4AE);
             b.cylY(1.75, 0.3, sd * 1.98, sd * 2.22, 0.3, 12, TIRE, DGRAY);
         }
@@ -447,7 +447,6 @@ public final class Model3D {
         M_TREX450 = trex(1.0, 0xFFFF8F00);
         M_TREX250 = trex(0.65, 0xFF43A047);
     }
-    private static final int EW_STAR = 0xFFF5F5F5;
     /** Align T-Rex (450: délka 0,64 m, rotor 0,71 m; 250: ×0,65): kabina, rám, ocasní trubka, ližiny, stabilizátory. */
     private static Mesh trex(double k, int canopy) {
         Builder b = new Builder();
