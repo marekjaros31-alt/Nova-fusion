@@ -127,7 +127,7 @@ public class VisionActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle b) {
-        super.onCreate(b);
+        super.onCreate(b); phoneImu = new PhoneImu(this);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         d = getResources().getDisplayMetrics().density;
@@ -379,7 +379,7 @@ public class VisionActivity extends Activity {
         c.yawDeg = prefs.getFloat("yaw", 0); c.rollDeg = prefs.getFloat("roll", 0); c.update();
         vision.odo = prefs.getBoolean("odo", true); vision.slam = prefs.getBoolean("slam", true); vision.scan3d = prefs.getBoolean("scan3d", true);
         vision.markers = prefs.getBoolean("markers", true); vision.motion = prefs.getBoolean("motion", false); vision.showFeatures = prefs.getBoolean("feat", true);
-        vision.vs.imuFuse = prefs.getBoolean("imu", true); faces = prefs.getBoolean("faces", false);
+        vision.vs.imuFuse = prefs.getBoolean("imu", true); phoneImuOn = prefs.getBoolean("phoneImu", false); faces = prefs.getBoolean("faces", false);
         vision.markerSizeM = prefs.getFloat("markerSize", 0.15f);
         vision.procWidth = prefs.getInt("procW", 320);
         showLidar = prefs.getBoolean("lyLidar", true); showGps = prefs.getBoolean("lyGps", true);
@@ -395,7 +395,7 @@ public class VisionActivity extends Activity {
         prefs.edit().putFloat("hfov", (float) c.hfovDeg).putFloat("height", (float) c.heightM).putFloat("pitch", (float) c.pitchDeg)
                 .putFloat("yaw", (float) c.yawDeg).putFloat("roll", (float) c.rollDeg)
                 .putBoolean("odo", vision.odo).putBoolean("slam", vision.slam).putBoolean("scan3d", vision.scan3d).putBoolean("markers", vision.markers)
-                .putBoolean("motion", vision.motion).putBoolean("feat", vision.showFeatures).putBoolean("imu", vision.vs.imuFuse).putBoolean("faces", faces)
+                .putBoolean("motion", vision.motion).putBoolean("feat", vision.showFeatures).putBoolean("imu", vision.vs.imuFuse).putBoolean("phoneImu", phoneImuOn).putBoolean("faces", faces)
                 .putFloat("markerSize", (float) vision.markerSizeM).putInt("procW", vision.procWidth)
                 .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).putBoolean("fuseSend", fuseSend).putBoolean("model3d", model3d).putBoolean("m3on", m3.on).putString("m3url", m3.url).commit();
     }
@@ -470,7 +470,8 @@ public class VisionActivity extends Activity {
             new AlertDialog.Builder(VisionActivity.this).setTitle("Jak je telefon držený / upevněný?").setItems(new String[] { "Na šířku (obraz beze změny)", "Na výšku (otočit o 90°)", "Na výšku obráceně (270°)", "Vzhůru nohama (180°)" },
                 new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int r) {
                     int rot = r == 1 ? 90 : r == 2 ? 270 : r == 3 ? 180 : 0;
-                    prefs.edit().putString("src", "@local:" + o.optString("key")).putInt("localRot", rot).commit();
+                    prefs.edit().putString("src", "@local:" + o.optString("key")).putInt("localRot", rot).putInt("localSo", o.optInt("so", 90)).putBoolean("localFront", "front".equals(o.optString("facing"))).commit();
+                    if (!phoneImuOn && phoneImu.available()) { phoneImuOn = true; saveSettings(); toast("Zapnuto IMU tohoto telefonu (kurz, sklon a náklon kamery) – vypnout v Algoritmy…"); }
                     applyLensFov(o, rot == 90 || rot == 270);
                     restart();
                 } }).show();
@@ -567,8 +568,8 @@ public class VisionActivity extends Activity {
         final String[] it = { "Body obrazu (zobrazit)", "Optická odometrie", "Vizuální SLAM (klíčové snímky, smyčky)", "3D skenování z pohybu",
                 "Značky MAROS (číslo, vzdálenost)", "Barevný objekt (naučený klepnutím)", "Pohyb v obraze (kamera stojí)", "Sledování vybraného objektu",
                 "Obličeje (Android)", "Kurz z IMU robota (spojit s odometrií)", "Fúze s lidarovým SLAM modulu (pohyb z kamery ↔ poloha z lidaru)",
-                "3D model z obrazu (hloubka z pohybu → TSDF → síť, jako VoxelMap)", "3D model MASt3R-SLAM (server na PC s NVIDIA GPU)" };
-        final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse, fuseSend, model3d, m3.on };
+                "3D model z obrazu (hloubka z pohybu → TSDF → síť, jako VoxelMap)", "3D model MASt3R-SLAM (server na PC s NVIDIA GPU)", "IMU tohoto telefonu (kurz, sklon a náklon jeho kamery – telefon v ruce / na robotu)" };
+        final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse, fuseSend, model3d, m3.on, phoneImuOn };
         new AlertDialog.Builder(this).setTitle("Algoritmy").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("Použít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
@@ -579,6 +580,8 @@ public class VisionActivity extends Activity {
             if (on[11] && !model3d) toast("3D model: jeď nebo choď s kamerou pomalu (do 0,3 m/s), objížděj předměty z víc stran. Model roste v obraze i v mapě, Uložit = model.glb + model.ply");
             if (on[11] && !on[1]) toast("3D model potřebuje polohu kamery – zapni Optickou odometrii (nebo fúzi s lidarovým SLAM)");
             model3d = on[11];
+            if (on[13] && !phoneImuOn) toast(isLocalSrc() ? "IMU telefonu: kurz pro odometrii a sklon i náklon kamery se berou z telefonu (Kamera… je přepsáno živě)" : "IMU telefonu se použije, až bude zdrojem kamera tohoto telefonu (Zdroj…)");
+            phoneImuOn = on[13]; phoneImuApply();
             if (on[12] && !m3.on) m3Dialog(new Runnable() { public void run() { toast("MASt3R-SLAM: snímky jdou na " + m3.url + " – mračno se ukáže v obraze i mapě, Uložit = mast3r.ply + mast3r.glb"); } });
             else if (!on[12]) m3.on = false;
             if (on[5] && vision.colorModel == null) { tapMode = 0; toast("Klepni do obrazu na barevný objekt, který se má hledat"); }
@@ -681,7 +684,7 @@ public class VisionActivity extends Activity {
                 public void jpeg(byte[] j) { synchronized (frameLock) { latestJpeg = j; latestAt = SystemClock.uptimeMillis(); frameLock.notifyAll(); } }
                 public void state(String err) { srcErr = err; }
             });
-            localCam.start();
+            localCam.start(); phoneImuApply();
             worker = new Thread(new Runnable() { public void run() { workLoop(); } }, "vision-work"); worker.start();
             return;
         }
@@ -691,10 +694,20 @@ public class VisionActivity extends Activity {
     }
 
     private LocalCam localCam;
+    // ---- IMU tohoto telefonu (když je zdrojem jeho kamera): kurz do odometrie, sklon a náklon do modelu kamery
+    private PhoneImu phoneImu; boolean phoneImuOn; private boolean phoneImuRun;
+    private boolean isLocalSrc() { return prefs.getString("src", "").startsWith("@local:"); }
+    private boolean phoneImuActive() { return phoneImuOn && phoneImuRun && phoneImu.fresh(); }
+    private void phoneImuApply() {
+        boolean want = phoneImuOn && running && isLocalSrc() && phoneImu.available();
+        if (want && !phoneImuRun) { phoneImu.setCamera(prefs.getInt("localSo", 90), prefs.getInt("localRot", 0), prefs.getBoolean("localFront", false)); phoneImu.start(); phoneImuRun = true; }
+        else if (!want && phoneImuRun) { phoneImu.stop(); phoneImuRun = false; }
+    }
 
     private void stop() {
         running = false;
         if (localCam != null) { localCam.stop(); localCam = null; }
+        if (phoneImuRun) { phoneImu.stop(); phoneImuRun = false; }
         if (reader != null) reader.interrupt();
         if (worker != null) { synchronized (frameLock) { frameLock.notifyAll(); } }
         final HttpURLConnection c = conn; conn = null;
@@ -759,6 +772,10 @@ public class VisionActivity extends Activity {
                 double lh = liveHeight;
                 if (lh > 0.05 && vision.vs.cam.pitchDeg >= 60) synchronized (vision) {          // vyska dronu se meni: meritko odometrie z MTF-01P
                     CamModel cm = vision.vs.cam; cm.heightM = cm.heightM * 0.7 + lh * 0.3; cm.update();
+                }
+                if (phoneImuActive()) {                                // telefon v ruce: kurz, sklon a náklon kamery živě z jeho IMU
+                    imuHdg = phoneImu.hdg;
+                    synchronized (vision) { CamModel cm = vision.vs.cam; cm.pitchDeg = phoneImu.pitchDown; cm.rollDeg = phoneImu.roll; cm.yawDeg = 0; cm.update(); }
                 }
                 vision.process(im, at, vision.vs.imuFuse ? imuHdg : null, extra);
                 if (model3d) modelSubmit(im, at);
@@ -842,6 +859,7 @@ public class VisionActivity extends Activity {
             modBusy = false;
             if (o == null) return;
             JSONObject ch = o.optJSONObject("chassis"), im = o.optJSONObject("imu");
+            if (phoneImuActive()) return;                       // kurz z IMU tohoto telefonu (jeho kamera je zdrojem)
             if (ch != null && ch.has("hdg") && ch.optLong("ageMs", 9999) < 2000) imuHdg = ch.optDouble("hdg");
             else if (im != null && im.has("heading")) imuHdg = im.optDouble("heading");
         } });
@@ -986,6 +1004,8 @@ public class VisionActivity extends Activity {
         s += vision.status();
         if (model3d) s += " · " + model.summary();
         if (m3.on) s += " · " + m3.status;
+        if (phoneImuActive()) s += String.format(Locale.US, " · IMU telefonu: kurz %03.0f°, sklon %.0f°, náklon %.0f°", phoneImu.hdg, phoneImu.pitchDown, phoneImu.roll);
+        else if (phoneImuOn && isLocalSrc()) s += " · IMU telefonu: čekám na data";
         if (modPose != null) s += String.format(Locale.US, " · SLAM modulu %.2f, %.2f m, %03.0f°", modPose[0], modPose[1], modPose[2]);
         if (liveHeight > 0 && vision.vs.cam.pitchDeg >= 60) s += String.format(Locale.US, " · výška z MTF-01P %.2f m", liveHeight);
         status.setText(s);

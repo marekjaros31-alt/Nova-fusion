@@ -119,6 +119,8 @@ public class Cam2 implements CamBackend {
         o.put("facing", facing == null ? "?" : facing == CameraCharacteristics.LENS_FACING_FRONT ? "front" : facing == CameraCharacteristics.LENS_FACING_BACK ? "back" : "external");
         if (f35 > 0) o.put("mm", Math.round(f35));
         o.put("api", 2);
+        Integer so = c.get(CameraCharacteristics.SENSOR_ORIENTATION);
+        o.put("so", so != null ? so : 90);
         return o;
     }
 
