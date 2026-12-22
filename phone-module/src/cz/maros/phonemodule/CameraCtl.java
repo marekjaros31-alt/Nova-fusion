@@ -57,7 +57,7 @@ public class CameraCtl implements SurfaceHolder.Callback, Camera.PreviewCallback
     // vyber kamery a stav startu
     private volatile String camKey;                 // "c1:<id>" = Camera1, jinak klic Cam2
     private volatile String camLabel = "";
-    private volatile JSONArray camList;
+    private volatile JSONArray camList; private long camListAt;
     private cz.maros.phonemodule.compat.CamBackend cam2;
     private volatile boolean usingCam2, cam2Broken;
     private int attempts, cam2Fails;
@@ -125,26 +125,33 @@ public class CameraCtl implements SurfaceHolder.Callback, Camera.PreviewCallback
 
     /** Kamery telefonu: [{key, label, facing, mm, api}] + "selected". */
     public synchronized JSONArray cameras() {
-        if (camList != null) return camList;
+        long now = SystemClock.uptimeMillis();
+        // seznam se drzi 60 s; kdyz je v nem jen jedna kamera, zkousi se znovu po 5 s (po startu telefonu HAL nemusi hlasit vsechny)
+        if (camList != null && now - camListAt < (camList.length() < 2 ? 5000 : 60000)) return camList;
         JSONArray a = new JSONArray();
         if (Compat.SDK >= 21) a = cz.maros.phonemodule.compat.Cam2.list(ctx);
-        if (a.length() == 0) {
-            try {
-                int n = Camera.getNumberOfCameras();
-                for (int i = 0; i < n; i++) {
-                    Camera.CameraInfo ci = new Camera.CameraInfo();
-                    Camera.getCameraInfo(i, ci);
-                    JSONObject o = new JSONObject();
-                    boolean front = ci.facing == Camera.CameraInfo.CAMERA_FACING_FRONT;
-                    o.put("key", "c1:" + i);
-                    o.put("label", (front ? "Přední" : "Zadní") + " (kamera " + i + ")");
-                    o.put("facing", front ? "front" : "back");
-                    o.put("api", 1);
-                    a.put(o);
-                }
-            } catch (Throwable ignored) { }
-        }
-        camList = a;
+        // Camera1: kamery, ktere Camera2 nehlasi (nektere telefony – vivo, OPPO, MediaTek – skryvaji pres Camera2 prední nebo dalsi cipy)
+        try {
+            int n = Camera.getNumberOfCameras();
+            boolean[] frontIn2 = { false }, backIn2 = { false };
+            for (int j = 0; j < a.length(); j++) { String fc = a.optJSONObject(j).optString("facing"); if ("front".equals(fc)) frontIn2[0] = true; if ("back".equals(fc)) backIn2[0] = true; }
+            int n2 = a.length();
+            for (int i = 0; i < n; i++) {
+                Camera.CameraInfo ci = new Camera.CameraInfo();
+                Camera.getCameraInfo(i, ci);
+                boolean front = ci.facing == Camera.CameraInfo.CAMERA_FACING_FRONT;
+                boolean dup = false;
+                for (int j = 0; j < n2; j++) if (String.valueOf(i).equals(a.optJSONObject(j).optString("key"))) dup = true;
+                if (n2 > 0 && (dup || (front ? frontIn2[0] : backIn2[0]) && i < 2)) continue;
+                JSONObject o = new JSONObject();
+                o.put("key", "c1:" + i);
+                o.put("label", (front ? "Přední" : "Zadní") + " (kamera " + i + (n2 > 0 ? ", starší rozhraní" : "") + ")");
+                o.put("facing", front ? "front" : "back");
+                o.put("api", 1);
+                a.put(o);
+            }
+        } catch (Throwable ignored) { }
+        camList = a; camListAt = now;
         return a;
     }
 

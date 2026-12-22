@@ -128,7 +128,7 @@ public class Cam2 implements CamBackend {
         try {
             CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
             List<String> ids = Arrays.asList(cm.getCameraIdList());
-            for (String id : ids) {
+            for (String id : ids) try {                        // chyba jedne kamery nesmi schovat ostatni
                 CameraCharacteristics c = cm.getCameraCharacteristics(id);
                 if (!hasYuv(c)) continue;                      // napr. jen hloubkova kamera
                 float f = f35(c);
@@ -153,7 +153,7 @@ public class Cam2 implements CamBackend {
                         a.put(o);
                     }
                 }
-            }
+            } catch (Throwable ignored) { }
         } catch (Throwable ignored) { }
         return a;
     }
