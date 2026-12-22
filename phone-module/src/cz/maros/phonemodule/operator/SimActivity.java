@@ -106,6 +106,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private boolean hasGps, hasRot, online;
     private int recDetail;
     private int selMode;
+    private int placePickIdx = -1;
     private LinearLayout optCol;
     private android.widget.RadioGroup gView, gStart, gPlace, gTarget, gDet;
     private android.widget.CheckBox cA, cR, cB, cT, cJ, cS, cTL, cTS, cGL;
@@ -251,7 +252,9 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             java.util.List<String> pl = new java.util.ArrayList<String>();
             pl.add(hasMap ? "Střed mapy operátora" : "Poslední místo mapy");
             if (hasGps) pl.add("Moje poloha (GPS telefonu)");
-            gPlace = radios(optCol, "Místo", pl.toArray(new String[0]), Math.min(pl.size() - 1, mp.getInt("sim.place", 0)));
+            pl.add("Bod zájmu / bod na mapě / adresa – vybrat po spuštění");
+            placePickIdx = pl.size() - 1;
+            gPlace = radios(optCol, "Místo", pl.toArray(new String[0]), Math.min(pl.size() - 1, mp.getBoolean("sim.placePick", false) ? placePickIdx : mp.getInt("sim.place", 0)));
         }
         if (m == SimView.AIRVIEW) gTarget = radios(optCol, "Dívat se na", module != null ? new String[] { "Modul", "Operátor (tento telefon)" } : new String[] { "Operátor (tento telefon)" },
                 module != null ? mp.getInt("sim.target", 0) : 0);
@@ -286,7 +289,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (m == SimView.DRONE) start = sel(gStart, 0) == 1 ? 1 : 0;
         int target = gTarget == null ? mp.getInt("sim.target", 0) : module != null ? sel(gTarget, 0) : 1;
         mp.edit().putInt("sim.mode", m).putInt("sim.view", sel(gView, mp.getInt("sim.view", 0))).putInt("sim.start", start)
-                .putInt("sim.place", sel(gPlace, 0)).putInt("sim.target", target).putInt("sim.detail", sel(gDet, 0) - 1)
+                .putInt("sim.place", sel(gPlace, 0) == placePickIdx ? 0 : sel(gPlace, 0)).putBoolean("sim.placePick", gPlace != null && sel(gPlace, 0) == placePickIdx).putInt("sim.target", target).putInt("sim.detail", sel(gDet, 0) - 1)
                 .putBoolean("sim.aerial", cA.isChecked()).putBoolean("sim.roads", cR.isChecked()).putBoolean("sim.bld", cB.isChecked())
                 .putBoolean("sim.terrain", cT.isChecked()).putBoolean("sim.air", cJ.isChecked() || SimView.camMode(m) && m <= SimView.AIRVIEW)
                 .putBoolean("transit", cTL.isChecked()).putBoolean("sim.transitSynth", cTS.isChecked())
@@ -355,6 +358,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         } });
         top.addView(bData);
         top.addView(btn("Režim", new Runnable() { public void run() { modeDialog(); } }));
+        top.addView(btn("Místo", new Runnable() { public void run() { placeDialog(false, moveHere); } }));
+        top.addView(btn("Mise", new Runnable() { public void run() { missionWizard(); } }));
         top.addView(btn("Kamera", new Runnable() { public void run() { cameraDialog(); } }));
         top.addView(btn("Reset", new Runnable() { public void run() { resetDialog(); } }));
         top.addView(btn("Vrstvy", new Runnable() { public void run() { layers(); } }));
@@ -436,6 +441,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         pip.setVisibility(View.GONE);
         setContentView(root);
         started = true;
+        if (mp.getBoolean("sim.placePick", false)) h.postDelayed(new Runnable() { public void run() { placeDialog(false, moveHere); } }, 600);
         tick.run();
         help();
         audio.start();
@@ -774,6 +780,252 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             }
         }).show();
     }
+    // ============================================================ místo startu / přesunu: bod zájmu, mapa, adresa, GPS
+    private interface LL { void at(double lat, double lon, double hdg); }
+    /** Výběr místa; po výběru se zavolá cb (lat, lon, směr nebo NaN). keepHere = nabídnout „pokračovat zde“. */
+    private void placeDialog(final boolean keepHere, final LL cb) {
+        final java.util.List<String> it = new java.util.ArrayList<String>();
+        if (keepHere) it.add("Pokračovat ve stejné pozici");
+        it.add("Uložený bod zájmu…"); it.add("Vybrat bod na mapě"); it.add("Hledat ulici / adresu…");
+        if (hasGps) it.add("Moje poloha (GPS telefonu)");
+        it.add("Uložit toto místo jako bod zájmu");
+        new AlertDialog.Builder(this).setTitle("Místo").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            String s = it.get(w);
+            if (s.startsWith("Pokračovat")) { cb.at(Double.NaN, Double.NaN, Double.NaN); return; }
+            if (s.startsWith("Uložený")) poiDialog(cb);
+            else if (s.startsWith("Vybrat")) sim.pickStart(new SimView.PickUi() { public void picked(double la, double lo) { cb.at(la, lo, Double.NaN); } });
+            else if (s.startsWith("Hledat")) addressDialog(cb);
+            else if (s.startsWith("Moje")) {
+                android.location.Location l = null;
+                try { l = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER); } catch (Throwable ignored) { }
+                try { if (l == null) l = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER); } catch (Throwable ignored) { }
+                if (l == null) toast("Poloha telefonu zatím není"); else cb.at(l.getLatitude(), l.getLongitude(), Double.NaN);
+            } else {
+                final EditText e = new EditText(SimActivity.this); e.setHint("název bodu");
+                new AlertDialog.Builder(SimActivity.this).setTitle("Uložit bod zájmu").setView(e).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                    MissionPoints.P p = sim.points().add(0, sim.posLat(), sim.posLon(), 0, 0, 0);
+                    p.name = e.getText().toString().trim(); sim.points().setHeading(p, sim.posHdg(), sim.slots());
+                    toast("Uloženo P" + p.id + (p.name.length() > 0 ? " " + p.name : ""));
+                } }).setNegativeButton("Zrušit", null).show();
+            }
+        } }).show();
+    }
+    /** Body zájmu: body mise (laser, uložená místa) a body v modelech domů. */
+    private void poiDialog(final LL cb) {
+        final java.util.List<double[]> ll = new java.util.ArrayList<double[]>(); final java.util.List<String> nm = new java.util.ArrayList<String>();
+        for (MissionPoints.P p : sim.points().all()) { ll.add(new double[] { p.lat, p.lon, p.hasHdg() ? p.hdg : Double.NaN }); nm.add("P" + p.id + " " + MissionPoints.TYPE[p.type] + (p.name.length() > 0 ? " – " + p.name : "")); }
+        try {
+            for (Props.Prop q : sim.props()) {
+                if (!q.placed()) continue;
+                ll.add(new double[] { q.lat, q.lon, Double.NaN }); nm.add("Dům: " + q.name);
+                for (Props.Poi pi : q.pois) { double[] g = q.toLL(pi.x, pi.y); ll.add(new double[] { g[0], g[1], Double.NaN }); nm.add("  " + q.name + ": " + pi.name); }
+            }
+        } catch (Throwable ignored) { }
+        if (ll.isEmpty()) { toast("Zatím žádné body zájmu – ulož místo nebo bod laserem"); return; }
+        new AlertDialog.Builder(this).setTitle("Bod zájmu").setItems(nm.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            double[] q = ll.get(w); cb.at(q[0], q[1], q[2]);
+        } }).show();
+    }
+    private void addressDialog(final LL cb) {
+        final EditText e = new EditText(this); e.setHint("ulice, číslo, obec"); e.setText(mp.getString("sim.lastAddr", ""));
+        new AlertDialog.Builder(this).setTitle("Hledat ulici / adresu").setView(e).setPositiveButton("Hledat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            String q = e.getText().toString().trim(); if (q.length() == 0) return;
+            mp.edit().putString("sim.lastAddr", q).apply();
+            toast("Hledám…");
+            Router.search(q, sim.posLat(), sim.posLon(), new Router.Found() { public void found(final java.util.List<Router.Place> l, final String err) {
+                runOnUiThread(new Runnable() { public void run() {
+                    if (l == null || l.isEmpty()) { toast(err != null ? "Hledání: " + err + " (potřebuje internet)" : "Nic nenalezeno"); return; }
+                    String[] it = new String[l.size()];
+                    for (int i = 0; i < it.length; i++) it[i] = l.get(i).name + (l.get(i).detail != null && l.get(i).detail.length() > 0 ? "\n" + l.get(i).detail : "");
+                    new AlertDialog.Builder(SimActivity.this).setTitle("Nalezeno").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                        cb.at(l.get(k).lat, l.get(k).lon, Double.NaN);
+                    } }).show();
+                } });
+            } });
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+    private final LL moveHere = new LL() { public void at(double la, double lo, double h) { if (!Double.isNaN(la)) { sim.moveTo(la, lo, h); toast("Přesunuto"); } } };
+
+    // ============================================================ Level 3: průvodce startem mise
+    private static final String[] VEH = { "Robot", "Dron", "RC auto", "RC letadlo", "RC vrtulník" };
+    private static final int[] VEH_MODE = { SimView.ROBOT, SimView.DRONE, SimView.RC, SimView.PLANE, SimView.HELI };
+    private static final double[] VEH_RC = { 1, 1, 1, 0.14, 0.12 };
+    private static final String[] COMPS = { "LiDAR Bridge", "Phone modul", "Podvozek (chassis)" };
+    private MissionPoints.P misPt; private int misVeh; private boolean[] misComp = { true, true, true }; private boolean misReal;
+
+    private void missionWizard() {
+        final java.util.List<MissionPoints.P> l = new java.util.ArrayList<MissionPoints.P>();
+        for (MissionPoints.P p : sim.points().all()) if (p.type == 3 || p.type == 4) l.add(p);
+        if (l.isEmpty()) { toast("Nejdřív laserem ulož bod Synchronizace nebo Start mise"); return; }
+        String[] it = new String[l.size()];
+        for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
+        new AlertDialog.Builder(this).setTitle("Mise 1/5 – bod startu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            misPt = l.get(w); missionVehicle();
+        } }).show();
+    }
+    private void missionVehicle() {
+        int def = misPt.type == 4 ? Math.max(0, java.util.Arrays.asList(SimView.VEH_NAME).indexOf(SimView.VEH_NAME[misPt.vehicle])) : 0;
+        // VEH_NAME z bodu: Robot, RC auto, RC letadlo, RC vrtulník, Dron -> pořadí průvodce
+        int[] map = { 0, 2, 3, 4, 1 };
+        final int pre = misPt.type == 4 && misPt.vehicle >= 0 && misPt.vehicle < map.length ? map[misPt.vehicle] : 0;
+        new AlertDialog.Builder(this).setTitle("Mise 2/5 – prostředek (bod: " + VEH[pre] + ")").setSingleChoiceItems(VEH, pre, null)
+            .setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                misVeh = ((AlertDialog) di).getListView().getCheckedItemPosition(); if (misVeh < 0) misVeh = pre;
+                if (misVeh == 0) missionComponents(); else missionPrepare();
+            } }).setNegativeButton("Zrušit", null).show();
+    }
+    private void missionComponents() {
+        new AlertDialog.Builder(this).setTitle("Mise 3/5 – komponenty robota").setMultiChoiceItems(COMPS, misComp, new DialogInterface.OnMultiChoiceClickListener() {
+            public void onClick(DialogInterface di, int w, boolean v) { misComp[w] = v; }
+        }).setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { missionPrepare(); } }).setNegativeButton("Zrušit", null).show();
+    }
+    /** Model na bod ve směru bodu, na zemi; letadlo: dráha / z ruky. */
+    private void missionPrepare() {
+        if (sim.placeActive) { sim.placeActive = false; placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); }
+        sim.followReal = false; realManual = false;
+        sim.prepareAt(VEH_MODE[misVeh], VEH_RC[misVeh], misPt.lat, misPt.lon, misPt.hasHdg() ? misPt.hdg : Double.NaN);
+        if (weapons != null) weapons.setVisibility(View.GONE);
+        if (misVeh == 3) {
+            new AlertDialog.Builder(this).setTitle("RC letadlo – start").setItems(new String[] { "Ze startovací dráhy (vypočítat v terénu)", "Z ruky" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                if (w == 0) {
+                    double[] rw = sim.planRunway(sim.posLonE(), sim.posLatN(), misPt.hasHdg() ? misPt.hdg : Double.NaN);
+                    if (rw == null) { toast("Dráhu se nepodařilo spočítat"); missionMode(); return; }
+                    sim.runwayStart(rw);
+                    toast(String.format(java.util.Locale.US, rw[5] > 0 ? "Dráha %.0f m ve směru %.0f° je volná" : "Volná dráha není – nejlepší směr %.0f°… volných jen %.0f m", rw[5] > 0 ? rw[3] : rw[2], rw[5] > 0 ? rw[2] : rw[6]));
+                } else sim.runway = null;
+                pendingHand = w == 1;
+                missionMode();
+            } }).show();
+            return;
+        }
+        missionMode();
+    }
+    private boolean pendingHand;
+    private void missionMode() {
+        String[] it = { "Jen simulace – plně virtuální, podle skutečného algoritmu", "Synchronizace s reálným prostředkem v reálném čase" };
+        new AlertDialog.Builder(this).setTitle("Mise 4/5 – " + VEH[misVeh] + " připraven na P" + misPt.id).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            misReal = w == 1;
+            if (misReal && module == null) { toast("Modul není připojen – synchronizace s reálným prostředkem nejde, pokračuji virtuálně"); misReal = false; }
+            missionRun();
+        } }).show();
+    }
+    private void missionRun() {
+        String[] it = { "Spustit misi / algoritmus (trasa přes body)", "Ruční řízení" };
+        new AlertDialog.Builder(this).setTitle("Mise 5/5 – spuštění").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (w == 1) startManual(); else missionTargets();
+        } }).show();
+    }
+    private void startManual() {
+        if (misReal) { sim.followReal = true; realManual = true; h.post(realDrive); toast(VEH[misVeh] + ": ruční řízení reálného prostředku – páčky jedou s ním, simulace ukazuje jeho skutečnou polohu"); }
+        else { if (pendingHand) sim.handLaunch(misPt.hasHdg() ? misPt.hdg : Double.NaN); toast(VEH[misVeh] + ": ruční řízení v simulaci"); }
+        pendingHand = false;
+    }
+    /** Mise = trasa přes vybrané body (v pořadí). Virtuálně: autopilot simulace s RouteFollower (sledování trasy jako v modulu); reálně: navigace modulu. */
+    private void missionTargets() {
+        final java.util.List<MissionPoints.P> l = new java.util.ArrayList<MissionPoints.P>();
+        for (MissionPoints.P p : sim.points().all()) if (p != misPt) l.add(p);
+        if (l.isEmpty()) { toast("Pro misi ulož další body (cíle) – zatím ruční řízení"); startManual(); return; }
+        String[] it = new String[l.size()]; final boolean[] on = new boolean[l.size()];
+        for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
+        new AlertDialog.Builder(this).setTitle("Mise – body trasy (v pořadí seznamu)").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
+            public void onClick(DialogInterface di, int w, boolean v) { on[w] = v; }
+        }).setPositiveButton("Spustit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            java.util.List<double[]> pts = new java.util.ArrayList<double[]>();
+            pts.add(new double[] { misPt.lat, misPt.lon });
+            for (int i = 0; i < on.length; i++) if (on[i]) pts.add(new double[] { l.get(i).lat, l.get(i).lon });
+            if (pts.size() < 2) { toast("Vyber aspoň jeden cíl"); return; }
+            if (misReal) realMission(pts); else virtualMission(pts);
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+    private void virtualMission(java.util.List<double[]> pts) {
+        boolean air = misVeh == 1 || misVeh == 3 || misVeh == 4;
+        cz.maros.phonemodule.RoutePlan r = new cz.maros.phonemodule.RoutePlan();
+        r.mode = air ? cz.maros.phonemodule.RoutePlan.AIR : cz.maros.phonemodule.RoutePlan.ROAD; r.profile = "foot";
+        r.cruise = misVeh == 0 ? 0.5 : misVeh == 2 ? 4 : misVeh == 3 ? 14 : misVeh == 4 ? 6 : 5;
+        double alt = misVeh == 3 ? 40 : air ? 20 : Double.NaN;
+        int n = (pts.size() - 1) * 20 + 1;
+        double[] la = new double[n], lo = new double[n], al = new double[n]; int k = 0;
+        for (int i = 0; i + 1 < pts.size(); i++) for (int j = 0; j < 20; j++) { double t = j / 20.0; la[k] = pts.get(i)[0] + (pts.get(i + 1)[0] - pts.get(i)[0]) * t; lo[k] = pts.get(i)[1] + (pts.get(i + 1)[1] - pts.get(i)[1]) * t; al[k++] = alt; }
+        la[k] = pts.get(pts.size() - 1)[0]; lo[k] = pts.get(pts.size() - 1)[1]; al[k] = alt;
+        for (double[] q : pts) r.wps.add(new cz.maros.phonemodule.RoutePlan.Wp(q[0], q[1], Double.isNaN(alt) ? 0 : alt));
+        r.setGeometry(la, lo, al);
+        if (pendingHand) sim.handLaunch(misPt.hasHdg() ? misPt.hdg : Double.NaN);
+        pendingHand = false;
+        sim.setRoute(r, true);
+        toast(String.format(java.util.Locale.US, "Mise: %d bodů, %.0f m – autopilot (páčky ho přeruší)", pts.size(), r.dist));
+    }
+    /** Reálný robot: body přes georeferenci SLAM (SLAM sync) do souřadnic SLAM a navigace modulu (/api/nav route); simulace ukazuje skutečnou polohu. */
+    private void realMission(java.util.List<double[]> pts) {
+        String g = getSharedPreferences("maros", 0).getString("slamGeo", null);
+        if (g == null || misVeh != 0) { toast(misVeh != 0 ? "Reálná mise zatím jen pro robota – ruční řízení" : "Nejdřív SLAM sync v bodu (srovnání SLAM s mapou)"); startManual(); return; }
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(g);
+            double x0 = o.getDouble("x0"), y0 = o.getDouble("y0"), la0 = o.getDouble("lat"), lo0 = o.getDouble("lon"), rot = Math.toRadians(o.getDouble("rot"));
+            StringBuilder b = new StringBuilder();
+            for (int i = 1; i < pts.size(); i++) {
+                double de = (pts.get(i)[1] - lo0) * 111320 * Math.cos(Math.toRadians(la0)), dn = (pts.get(i)[0] - la0) * 111320;
+                double vx = de * Math.cos(rot) - dn * Math.sin(rot), vy = de * Math.sin(rot) + dn * Math.cos(rot);     // inverze SLAM -> svět
+                if (b.length() > 0) b.append(';');
+                b.append(String.format(java.util.Locale.US, "%.2f,%.2f", x0 + vx, y0 + vy));
+            }
+            java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("route", b.toString()); q.put("name", "Mise P" + misPt.id);
+            api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String err) { toast(r != null ? "Mise odeslána robotu – jede navigace modulu" : "Odeslání mise selhalo: " + err); } });
+            sim.followReal = true; realManual = false;
+        } catch (Exception e) { toast("Georeference SLAM je poškozená – udělej znovu SLAM sync"); }
+    }
+    // ---- reálný prostředek: poloha do simulace, páčky do robota
+    private boolean realManual;
+    private final Runnable realDrive = new Runnable() { public void run() {
+        if (!realManual || sim == null) return;
+        if (misVeh == 0 || misVeh == 2) api.drive(sim.stickRX() != 0 ? sim.stickRX() : sim.stickLX(), sim.stickLY());
+        h.postDelayed(this, 100);
+    } };
+    private boolean realPolling;
+    private void pollReal() {
+        if (sim == null || !sim.followReal || module == null || realPolling) return;
+        realPolling = true;
+        if (misVeh == 0 || misVeh == 2) {                                          // robot / RC auto přes modul: SLAM + georeference, jinak GPS + kurz
+            api.get("/api/slam", new RemoteApi.Result() { public void done(final org.json.JSONObject s, String err) {
+                api.get("/api/status", new RemoteApi.Result() { public void done(org.json.JSONObject st, String e2) {
+                    realPolling = false;
+                    double[] r = realPose(s, st);
+                    if (r != null) sim.feedReal(r[0], r[1], r[2], Double.NaN);
+                } });
+            } });
+        } else {                                                                     // dron / RC letadlo / vrtulník: GNSS uzel s polohou
+            api.get("/api/gnss/nodes", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+                realPolling = false;
+                if (o == null) return;
+                String key = misVeh == 1 ? "dron" : misVeh == 3 ? "plane" : "heli";
+                for (Rovers.R r : Rovers.find(o, 5000)) if (r.node.toLowerCase(java.util.Locale.ROOT).contains(key) || misVeh == 1 && r.node.toLowerCase(java.util.Locale.ROOT).contains("drone")) {
+                    double agl = Double.NaN;
+                    sim.feedReal(r.lat, r.lon, r.hdg, agl); break;
+                }
+            } });
+        }
+    }
+    /** Poloha robota: SLAM přes georeferenci (přesné, i uvnitř), jinak GPS modulu + kurz podvozku / modulu. */
+    private double[] realPose(org.json.JSONObject s, org.json.JSONObject st) {
+        try {
+            String g = getSharedPreferences("maros", 0).getString("slamGeo", null);
+            org.json.JSONObject pz = s != null ? s.optJSONObject("pose") : null;
+            if (g != null && pz != null) {
+                org.json.JSONObject o = new org.json.JSONObject(g);
+                double x0 = o.getDouble("x0"), y0 = o.getDouble("y0"), la0 = o.getDouble("lat"), lo0 = o.getDouble("lon"), rot = o.getDouble("rot"), r = Math.toRadians(rot);
+                double vx = pz.optDouble("x") - x0, vy = pz.optDouble("y") - y0;
+                double de = vx * Math.cos(r) + vy * Math.sin(r), dn = -vx * Math.sin(r) + vy * Math.cos(r);
+                return new double[] { la0 + dn / 111320.0, lo0 + de / (111320.0 * Math.cos(Math.toRadians(la0))), (pz.optDouble("th") + rot + 360) % 360 };
+            }
+            if (st != null) {
+                org.json.JSONObject gp = st.optJSONObject("gps"), im = st.optJSONObject("imu"), ch = st.optJSONObject("chassis");
+                if (gp != null && gp.optBoolean("fix")) {
+                    double hd = ch != null && ch.optBoolean("imu") ? HeadingCal.apply(HeadingCal.chassisKey(ch), ch.optDouble("hdg")) : im != null ? im.optDouble("heading", Double.NaN) : Double.NaN;
+                    return new double[] { gp.optDouble("lat"), gp.optDouble("lon"), hd };
+                }
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
 
     private Button btn(String s, final Runnable r) {
@@ -804,7 +1056,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     private final android.os.Handler h = new android.os.Handler();
-    private final Runnable tick = new Runnable() { public void run() { if (!started) return; try { colors(); arms(); pollModule(); pollSlam(); pollSync(); } catch (Throwable ignored) { } h.postDelayed(this, 500); } };
+    private final Runnable tick = new Runnable() { public void run() { if (!started) return; try { colors(); arms(); pollModule(); pollSlam(); pollSync(); pollReal(); } catch (Throwable ignored) { } h.postDelayed(this, 500); } };
     private boolean polling;
     private int tickN;
 
@@ -855,7 +1107,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void help() {
         sensors();
         boolean free = sim.mode == SimView.FREE, plane = sim.mode == SimView.PLANE || sim.mode == SimView.JET, cam = SimView.camMode(sim.mode);
-        if (weapons != null) weapons.setVisibility(sim.mode == SimView.JET || sim.mode == SimView.HELI ? View.VISIBLE : View.GONE);
+        if (weapons != null) weapons.setVisibility((sim.mode == SimView.JET || sim.mode == SimView.HELI) && sim.rcK >= 0.99 ? View.VISIBLE : View.GONE);
         arms();
         joyL.setVisibility(cam ? View.GONE : View.VISIBLE); joyR.setVisibility(cam ? View.GONE : View.VISIBLE);
         boolean planeCam = sim.mode == SimView.SPOT || sim.mode == SimView.CHASE || sim.mode == SimView.AIRVIEW;
@@ -920,7 +1172,11 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         String[] it = new String[SimView.MENU.length];
         for (int i = 0; i < it.length; i++) it[i] = SimView.MODE_NAME[SimView.MENU[i]];
         new AlertDialog.Builder(this).setTitle("Režim simulace").setItems(it, new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface dl, int w) { sim.setMode(SimView.MENU[w]); sim.savePrefs(); help(); }
+            public void onClick(DialogInterface dl, int w) {
+                sim.rcK = 1; sim.followReal = false; realManual = false; sim.runway = null;
+                sim.setMode(SimView.MENU[w]); sim.savePrefs(); help();
+                placeDialog(true, moveHere);                                          // pokračovat ve stejné pozici, nebo nový bod
+            }
         }).show();
     }
 
