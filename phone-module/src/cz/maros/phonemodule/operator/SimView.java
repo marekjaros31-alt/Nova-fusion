@@ -276,6 +276,23 @@ public class SimView extends View implements TileCache.Listener {
                     int cc = Model3D.shade(pm.col[t], sh);
                     gs.poly(ge3, gn3, gu3, 3, glass ? (pm.col[t] & 0x00FFFFFF) | 0x1E000000 : (cc & 0x00FFFFFF) | 0xFF000000);
                 }
+                Walk wk = walks.get(q);                                           // svah (rampa) k venkovním dveřím nad terénem: kudy chodec jde
+                if (wk != null) for (double[] ex : wk.exits) {
+                    if (ex.length < 6) continue;
+                    double hw = ex[5], rx = -ex[4], ry = ex[3];
+                    double[] e4 = new double[4], n4 = new double[4], u4 = new double[4];
+                    double[][] pt = { { ex[0] - rx * hw, ex[1] - ry * hw, 0 }, { ex[0] + rx * hw, ex[1] + ry * hw, 0 },
+                        { ex[0] + rx * hw + ex[3] * Walk.RAMP, ex[1] + ry * hw + ex[4] * Walk.RAMP, 1 }, { ex[0] - rx * hw + ex[3] * Walk.RAMP, ex[1] - ry * hw + ex[4] * Walk.RAMP, 1 } };
+                    double gE0 = ground(o[0] + ex[0] * ca + ex[1] * sa, o[1] - ex[0] * sa + ex[1] * ca) - base;
+                    if (ex[2] - gE0 < 0.25) continue;                                // práh u terénu: rampa netřeba
+                    for (int k = 0; k < 4; k++) {
+                        double x = pt[k][0], y = pt[k][1];
+                        e4[k] = o[0] + x * ca + y * sa; n4[k] = o[1] - x * sa + y * ca;
+                        double dem = ground(e4[k], n4[k]);
+                        u4[k] = pt[k][2] == 0 ? base + ex[2] : dem + 0.02;
+                    }
+                    gs.poly(e4, n4, u4, 4, 0xFF8A8F6A);
+                }
                 gs.near = false;
                 return false;                                                    // postavu/vozidlo kresli drawVehicle (v interieru taky do vlastniho pruchodu)
             }
@@ -2847,7 +2864,7 @@ public class SimView extends View implements TileCache.Listener {
 
     private Walk walkOf(Props.Prop q) {
         Walk w = walks.get(q);
-        if (w == null && q.model != null) { w = new Walk(q); walks.put(q, w); }
+        if (w == null && q.model != null) { w = new Walk(q); w.doorExits(q.doors(getContext())); walks.put(q, w); }
         return w;
     }
 
@@ -2866,7 +2883,7 @@ public class SimView extends View implements TileCache.Listener {
 
     /** Vyska nohou chodce po kroku do (x, y) z vysky uu; NaN = nejde (stena, budova, dira). */
     private double walkerAt(double x, double y, double uu) {
-        Object[] pn = propNear(x, y, 0.6);
+        Object[] pn = propNear(x, y, Walk.RAMP);                              // i svah k dveřím kolem domu
         if (pn != null) {
             Props.Prop q = (Props.Prop) pn[0];
             double[] m = (double[]) pn[1];
@@ -2875,14 +2892,18 @@ public class SimView extends View implements TileCache.Listener {
             if (w == null) return ground(x, y);
             double feet = uu - base, g;
             if (q.doors != null && q.doors.blocks(m[0], m[1], feet + 0.5, 0.12)) return Double.NaN;     // křídlo dveří (zavřené / pootevřené)
-            if (q.inside(m[0], m[1])) {
+            double dem = ground(x, y) - base;
+            boolean in = q.inside(m[0], m[1]);
+            g = Double.NaN;
+            if (in) {
                 g = w.ground(m[0], m[1], feet);
                 if (Double.isNaN(g)) g = w.ground(m[0], m[1], feet + 0.35);       // prah dveri nad terenem
-                if (Double.isNaN(g)) return Double.NaN;
-            } else {
-                double gm = w.ground(m[0], m[1], feet);                           // terasa, schody u domu
-                double dem = ground(x, y) - base;
-                g = Double.isNaN(gm) || gm < dem ? dem : gm;
+                if (Double.isNaN(g) && w.hole(m[0], m[1], feet)) return Double.NaN;      // díra v podlaze (schodiště); pod přesahem střechy venku se jde po terénu
+            }
+            if (Double.isNaN(g)) {                                                // venku (i dvůr / pod balkonem uvnitř obrysu): terén se svahem k dveřím
+                double r = w.rampAt(m[0], m[1], dem);
+                double gm = w.surface(m[0], m[1], Math.max(feet, r));            // terasa, schody, chodník u domu
+                g = Double.isNaN(gm) || gm < r ? r : gm;
             }
             if (w.wall(m[0], m[1], g)) return Double.NaN;
             return base + g;

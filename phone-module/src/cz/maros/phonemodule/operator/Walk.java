@@ -213,6 +213,74 @@ final class Walk {
         return best;
     }
 
+    /** Nejvyšší pochozí plocha MODELU do feet + STEP (bez terénu venku); NaN = žádná. */
+    double surface(double x, double y, double feet) {
+        if (!inBox(x, y)) return Double.NaN;
+        double best = Double.NaN;
+        float[] v = m.v;
+        for (int t : cells[cy(y) * gw + cx(x)]) {
+            if (nzn[t] < 0.6 || tz0[t] > feet + STEP) continue;
+            if (m.kind.length > t && m.kind[t] == PropModel.K_ROOF) continue;
+            double z = zAt(v, t * 9, x, y);
+            if (Double.isNaN(z) || z > feet + STEP || z < feet - DROP) continue;
+            if (Double.isNaN(best) || z > best) best = z;
+        }
+        return best;
+    }
+
+    /** Je nad bodem strop tohoto patra (vodorovná plocha z+1,9 až z+3,5 m)? Střecha vysoko nad domem / přesah se nepočítá. */
+    boolean ceiling(double x, double y, double z) {
+        if (!inBox(x, y)) return false;
+        for (int t : cells[cy(y) * gw + cx(x)]) {
+            if (nzn[t] < 0.6 || tz1[t] < z + 1.9 || tz0[t] > z + 3.5) continue;
+            double q = zAt(m.v, t * 9, x, y);
+            if (!Double.isNaN(q) && q > z + 1.9 && q < z + 3.5) return true;
+        }
+        return false;
+    }
+
+    /** Díra v podlaze uvnitř (schodiště): podlaha je kolem na obou protilehlých stranách (venku pod přesahem střechy jen na jedné). */
+    boolean hole(double x, double y, double feet) {
+        boolean xp = !Double.isNaN(surface(x + 1.2, y, feet)), xm = !Double.isNaN(surface(x - 1.2, y, feet));
+        boolean yp = !Double.isNaN(surface(x, y + 1.2, feet)), ym = !Double.isNaN(surface(x, y - 1.2, feet));
+        return covered(x, y, feet) && (xp && xm || yp && ym);
+    }
+
+    /** Venkovní dveře z modelu: uvnitř strop patra, venku 1,5 m od dveří ne -> východ (venku 1,5 m od dveří, výška prahu). */
+    void doorExits(PropDoors pd) {
+        if (pd == null) return;
+        for (PropDoors.Door d : pd.doors) {
+            double cx = (d.fx0 + d.fx1) / 2, cy = (d.fy0 + d.fy1) / 2, nx = d.alongX ? 0 : 1, ny = d.alongX ? 1 : 0, z = d.z0;
+            for (int sgn = -1; sgn <= 1; sgn += 2) {
+                double ox = cx + nx * 1.5 * sgn, oy = cy + ny * 1.5 * sgn, ix = cx - nx * 0.8 * sgn, iy = cy - ny * 0.8 * sgn;
+                double px = cx + nx * 0.6 * sgn, py = cy + ny * 0.6 * sgn;          // balkon / terasa hned za dveřmi = ne vstup ze země
+                if (!ceiling(ox, oy, z) && ceiling(ix, iy, z) && Double.isNaN(surface(ox, oy, z + 0.05)) && Double.isNaN(surface(px, py, z + 0.05))) {
+                    double g = surface(ix, iy, z + 0.2);
+                    exits.add(new double[] { cx + nx * 0.1 * sgn, cy + ny * 0.1 * sgn, Double.isNaN(g) ? z : g, nx * sgn, ny * sgn, d.width() / 2 + 0.3 });   // práh (svah až k němu), půlšířka rampy
+                    doorExit = true;
+                }
+            }
+        }
+    }
+
+    private boolean doorExit;      // jsou venkovní dveře z modelu (pak se svahy berou jen od nich, ne z obálky)
+
+    static final double RAMP = 8;   // svah k prahu venkovních dveří [m] (dům ve svahu na rovném terénu simulace)
+
+    /** Terén venku u domu: terén simulace dem, který do RAMP m plynule stoupá (klesá) k prahu nejbližších venkovních dveří. */
+    double rampAt(double x, double y, double dem) {
+        double sw = 0, sf = 0;
+        for (double[] e : exits) {
+            if (doorExit && e.length <= 4) continue;
+            double d = Math.hypot(x - e[0], y - e[1]);
+            if (d >= RAMP) continue;
+            if (e.length > 4 && (x - e[0]) * e[3] + (y - e[1]) * e[4] < -0.3) continue;   // svah jen na straně dveří (ven)
+            double wgt = 1 / (d * d + 0.01);                                     // nejbližší dveře převládají (vrata garáže vedle vstupu o patro výš)
+            sw += wgt; sf += wgt * (e[2] - dem) * (1 - d / RAMP);
+        }
+        return sw == 0 ? dem : dem + sf / sw;                                    // spojité: na okraji svahu příspěvek klesne na 0
+    }
+
     /** Narazi chodec stojici na g v (x, y) do steny, stropu nebo nabytku? */
     boolean wall(double x, double y, double g) {
         double b0 = g + STEP, b1 = g + HEAD;
