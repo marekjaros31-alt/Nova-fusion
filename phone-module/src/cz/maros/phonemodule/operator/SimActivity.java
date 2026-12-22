@@ -783,7 +783,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final String[] it = { "Postavit věžičku s kanónem (" + sim.defCount(0) + ")", "Postavit laser (" + sim.defCount(1) + ")",
                 "Roj interceptorů na vzdušné cíle: " + (sim.swarmCount(0) > 0 ? "odvolat" : "vypustit 6"),
                 "Úderný roj dronů na pěchotu a techniku: " + (sim.swarmCount(1) > 0 ? "odvolat" : "vypustit 6"),
-                "Rušička (EW): " + (sim.jammer ? "vypnout" : "zapnout"), "Hodit dýmovnici (clona 40 s)", "Odstranit věžičky a lasery" };
+                "Rušička (EW): " + (sim.jammer ? "vypnout" : "zapnout"), "Hodit dýmovnici (clona 40 s)", "Odstranit věžičky a lasery",
+                "Pozorovací dron (krouží a hledá cíle): " + (sim.uavCount(0) > 0 ? "přistát" : "vzlétnout"),
+                "Bojový dron (krouží a útočí): " + (sim.uavCount(1) > 0 ? "přistát" : "vzlétnout"),
+                "Kamera pozorovacího dronu: " + (sim.reconCam ? "vypnout" : "zapnout") };
         new AlertDialog.Builder(this).setTitle("Obrana a přežití").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             switch (w) {
                 case 0: sim.defPlace(0); break;
@@ -792,7 +795,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 case 3: sim.setSwarm(1, sim.swarmCount(1) == 0); break;
                 case 4: sim.setJammer(!sim.jammer); break;
                 case 5: sim.throwSmoke(); break;
-                default: sim.defClear();
+                case 6: sim.defClear(); break;
+                case 7: sim.setUav(0, sim.uavCount(0) == 0); break;
+                case 8: sim.setUav(1, sim.uavCount(1) == 0); break;
+                default: if (sim.uavCount(0) == 0) toast("Nejdřív vypusť pozorovací dron"); else sim.reconCam = !sim.reconCam;
             }
         } }).show();
     }

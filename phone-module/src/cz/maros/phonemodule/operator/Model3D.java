@@ -612,6 +612,22 @@ public final class Model3D {
         M_INTERCEPTOR = b.mesh();
     }
 
+    /** Bezpilotní letoun (pozorovací / bojový): rozpětí 3 m, trup 1,8 m, tlačná vrtule, V-ocas. */
+    public static final Mesh M_UAV, M_UAV_ARMED;
+    static { M_UAV = uav(0xFFECEFF1, false); M_UAV_ARMED = uav(0xFF78909C, true); }
+    private static Mesh uav(int c, boolean armed) {
+        Builder b = new Builder();
+        b.tubeX(-0.9, 0.12, 0, 0.75, 0.13, 0, 0, 1, 10, c, 0);
+        b.tubeX(0.75, 0.13, 0, 0.95, 0.03, 0, 0, 1, 10, c, 0);
+        b.box(0.62, 0, -0.12, 0.16, 0.12, 0.1, 0xFF263238);                             // kamera (gimbal)
+        b.cylZ(0.62, 0, -0.2, -0.12, 0.06, 8, 0xFF1A237E);
+        b.wing(0.2, 0.1, 0.08, 0.38, 0.24, 1.45, 3, 2, 0.05, c).wing(0.2, -0.1, 0.08, 0.38, 0.24, -1.45, 3, 2, 0.05, c);
+        b.wing(-0.75, 0.05, 0.05, 0.28, 0.18, 0.55, 15, 35, 0.03, c).wing(-0.75, -0.05, 0.05, 0.28, 0.18, -0.55, 15, 35, 0.03, c);   // V-ocas
+        b.tubeX(-0.95, 0.4, 0, -0.97, 0.4, 0, 0, 1, 14, 0x5590A4AE, 0x5590A4AE);
+        if (armed) for (int sd = -1; sd <= 1; sd += 2) b.tubeX(-0.1, 0.035, -0.06, 0.5, 0.03, -0.06, sd * 0.6, 1, 6, 0xFF37474F, 0xFFB71C1C);   // rakety pod křídlem
+        return b.mesh();
+    }
+
     /** Zavesy vyzbroje stihacky (x, y, z v tele): 4 rakety, 2 bomby. */
     public static final double[][] JET_MSL = { { 0.2, -4.3, 1.6 }, { 0.2, 4.3, 1.6 }, { 0.9, -3.3, 1.5 }, { 0.9, 3.3, 1.5 } };
     public static final double[][] JET_BOMB = { { 1.0, -2.25, 1.32 }, { 1.0, 2.25, 1.32 } };

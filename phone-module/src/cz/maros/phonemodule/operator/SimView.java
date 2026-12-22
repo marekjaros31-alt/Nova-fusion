@@ -951,6 +951,7 @@ public class SimView extends View implements TileCache.Listener {
             return;
         }
         if (mode == FREE) return;
+        if (reconCamera()) return;
         if (fig && figCtl) {                                                  // kamera za operátorem (dívá se přes něj, prostředek na očích)
             if (Double.isNaN(figCamYaw)) figCamYaw = figYaw;
             figCamYaw = (figCamYaw + (((figYaw - figCamYaw + 540) % 360) - 180) * (1 - Math.exp(-dt / 0.2)) + 360) % 360;
@@ -2620,6 +2621,7 @@ public class SimView extends View implements TileCache.Listener {
         if (figBurst > 0) { figBurstT += dt; while (figBurstT > 1 / 11.0 && figBurst > 0) { figBurstT -= 1 / 11.0; figBurst--; figRound(); } } else figBurstT = 0;
         stepUnits(dt);
         stepDefense(dt);
+        stepUavs(dt);
         if (mode == JET && onGround && Math.abs(spd) < 3 && (count(mslOn) < 4 || count(bombOn) < 2)) { rearm(); msg("Výzbroj doplněna"); }
         if (mode == HELI && onGround && spd < 1 && rotorRps < 3.3 && (rockets < ROCKETS || ammo < AMMO)) { rearm(); msg("Výzbroj doplněna"); }
         if (mode == HELI && burst > 0) {
@@ -2708,7 +2710,7 @@ public class SimView extends View implements TileCache.Listener {
         double e, n, u, hdg, v, pitch, tE, tN, alt, oE, oN;                // oE, oN: odchylka zásahu od cíle
         boolean dive;
         boolean hunt; double life, wpE, wpN, wpAlt, lostT; // FPV: lov hrace, vydrz baterie, bod hledani
-        boolean jam;                                       // šáhid zmaten rušičkou
+        boolean jam, spotted;                              // šáhid zmaten rušičkou; spotted = našel pozorovací dron
 
         String name() { return kind == K_CRUISE ? "střela" : kind == K_FPV ? "FPV" : "šáhid"; }
         String name4() { return kind == K_CRUISE ? "střelu" : kind == K_FPV ? "FPV dron" : "šáhid"; }
@@ -2918,6 +2920,7 @@ public class SimView extends View implements TileCache.Listener {
     private void drawRaid(Canvas c) {
         drawUnits(c);
         drawDefs(c);
+        drawUavs(c);
         if (threats.isEmpty()) return;
         double[] l = sunVec();
         txt.setTextSize(11 * d);
@@ -2959,7 +2962,8 @@ public class SimView extends View implements TileCache.Listener {
         }
         int ua = 0; for (Unit t : units) if (!t.dead) ua++;
         String gnd = rInf || rArmor ? String.format(Locale.US, " · na zemi %d · vyřazeno %d", ua, unitsKilled) : "";
-        String df = defs.isEmpty() && swarm.isEmpty() && !jammer ? "" : String.format(Locale.US, " · obrana: věž %d, laser %d, interceptory %d, úderný roj %d%s, zničila %d", defCount(0), defCount(1), swarmCount(0), swarmCount(1), jammer ? ", rušička" : "", defKills);
+        String df = defs.isEmpty() && swarm.isEmpty() && !jammer && uavs.isEmpty() ? "" : String.format(Locale.US, " · obrana: věž %d, laser %d, interceptory %d, úderný roj %d%s%s%s, zničila %d", defCount(0), defCount(1), swarmCount(0), swarmCount(1), jammer ? ", rušička" : "",
+                uavCount(0) > 0 ? String.format(Locale.US, ", pozorovací dron (nalezeno %d)", spotted) : "", uavCount(1) > 0 ? ", bojový dron" : "", defKills);
         String hp = df + String.format(Locale.US, " · %s %.0f %%%s", preyIsFig() ? "operátor" : "prostředek", preyIsFig() ? figHp : vehHp, immortal ? " (nesmrtelný)" : "");
         return String.format(Locale.US, "ÚTOK (cvičení): ve vzduchu %d · sestřeleno %d · dopadů %d%s%s%s", threats.size(), raidDown, raidHit, gnd, hp, near);
     }
@@ -3798,7 +3802,7 @@ public class SimView extends View implements TileCache.Listener {
 
     // ============================================================ cvičný pozemní útok: pěchota a technika (jen efekt v simulaci)
     private static final class Unit {
-        int kind; double e, n, u, hdg, hp, fireT, ph, amp, deadT; boolean dead; int burst; double burstT;
+        int kind; double e, n, u, hdg, hp, fireT, ph, amp, deadT; boolean dead, spotted; int burst; double burstT;
     }
     static final int U_SOLDIER = 0, U_TANK = 1, U_APC = 2;
     private final List<Unit> units = new ArrayList<Unit>();
@@ -3913,6 +3917,12 @@ public class SimView extends View implements TileCache.Listener {
         double[] l = sunVec();
         for (Unit t : units) {
             double dd = Math.hypot(t.e - cx, t.n - cy);
+            if (t.spotted && !t.dead && dd > 300 && proj(t.e, t.n, t.u + 4, pt)) {      // nalezeno pozorovacím dronem: žlutý kosočtverec i z dálky
+                float r = 6 * d; p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFFFFD600);
+                pth.reset(); pth.moveTo(pt[0], pt[1] - r); pth.lineTo(pt[0] + r, pt[1]); pth.lineTo(pt[0], pt[1] + r); pth.lineTo(pt[0] - r, pt[1]); pth.close(); c.drawPath(pth, p);
+                p.setStyle(Paint.Style.FILL); txt.setTextSize(10 * d);
+                c.drawText(String.format(Locale.US, "%s %.0f m", t.kind == U_SOLDIER ? "pěchota" : t.kind == U_TANK ? "tank" : "BVP", Math.hypot(t.e - prey()[0], t.n - prey()[1])), pt[0] + r + 2 * d, pt[1] + 3 * d, txt);
+            }
             if (dd > 2500) continue;
             if (t.kind == U_SOLDIER) {
                 if (t.dead) Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.soldier(0, 0), t.e, t.n, t.u + 0.15, t.hdg, -88, 0, 1, l[0], l[1], l[2]);
@@ -4049,7 +4059,7 @@ public class SimView extends View implements TileCache.Listener {
             if (c.tgt == null) {
                 c.chaseT = 0;
                 if (c.role == 0) { Threat t = nearThreat(c.e, c.n, c.u, 3000, null); boolean taken = false; for (Ic o : swarm) if (o != c && o.tgt == t) taken = true; if (t != null && (!taken || t.cruise)) c.tgt = t; }
-                else { Unit best = null; double bd = 1500; for (Unit t : units) { if (t.dead) continue; int n2 = 0; for (Ic o : swarm) if (o.tgt == t) n2++; double dd = Math.hypot(t.e - c.e, t.n - c.n); if (dd < bd && n2 < (t.kind == U_SOLDIER ? 1 : 3)) { bd = dd; best = t; } } c.tgt = best; }
+                else { Unit best = null; double bd = 1e18; for (Unit t : units) { if (t.dead) continue; int n2 = 0; for (Ic o : swarm) if (o.tgt == t) n2++; double dd = Math.hypot(t.e - c.e, t.n - c.n); if (dd < (t.spotted ? 4000 : 1500) && dd < bd && n2 < (t.kind == U_SOLDIER ? 1 : 3)) { bd = dd; best = t; } } c.tgt = best; }
             }
             double ax, ay, az, vmax;
             if (c.tgt != null) {
@@ -4108,6 +4118,103 @@ public class SimView extends View implements TileCache.Listener {
         }
     }
     private float d0() { return d; }
+
+    // ============================================================ bezpilotní letouny obrany: pozorovací (hledá cíle) a bojový (krouží a útočí)
+    private static final class Uav { int kind; double e, n, u, yaw, roll, ph, fireT, rktT, breakT, scanT; Object tgt; }   // kind 0 pozorovací, 1 bojový
+    private final List<Uav> uavs = new ArrayList<Uav>();
+    public boolean reconCam;
+    public int spotted;
+    public int uavCount(int kind) { int k = 0; for (Uav a : uavs) if (a.kind == kind) k++; return k; }
+    public void setUav(int kind, boolean on) {
+        for (int i = uavs.size() - 1; i >= 0; i--) if (uavs.get(i).kind == kind) uavs.remove(i);
+        if (on) { double[] q = prey(); Uav a = new Uav(); a.kind = kind; a.e = q[0]; a.n = q[1]; a.u = ground(q[0], q[1]) + 30; a.yaw = yaw; uavs.add(a); }
+        if (!on && kind == 0) reconCam = false;
+        msg(on ? (kind == 0 ? "Pozorovací dron vzlétl – krouží 120 m nad okolím (poloměr 350 m) a hledá cíle do 1,5 km" : "Bojový dron vzlétl – krouží nad tebou a útočí kanónem a raketami na nepřítele")
+                : (kind == 0 ? "Pozorovací dron přistál" : "Bojový dron přistál"));
+    }
+    private boolean isSpotted(Object o) { return o instanceof Unit ? ((Unit) o).spotted : o instanceof Threat && ((Threat) o).spotted; }
+    private void stepUavs(double dt) {
+        if (uavs.isEmpty()) return;
+        double[] q = prey();
+        for (Uav a : uavs) {
+            double ce = q[0], cn = q[1], R = a.kind == 0 ? 350 : 140, alt = a.kind == 0 ? 120 : 60, v = a.kind == 0 ? 24 : 32;
+            double wantE, wantN, wantU;
+            if (a.kind == 1 && a.tgt != null && !tgtAlive(a.tgt)) a.tgt = null;
+            if (a.kind == 1 && a.tgt == null) {                                     // bojový: nejbližší nepřítel (pozorovací dron prodlužuje dosah na 3 km)
+                double bd = 1e18;
+                for (Unit t : units) { if (t.dead) continue; double dd = Math.hypot(t.e - ce, t.n - cn); if (dd < (t.spotted ? 3000 : 1500) && dd < bd) { bd = dd; a.tgt = t; } }
+                for (Threat t : threats) { if (t.kind == K_CRUISE) continue; double dd = Math.hypot(t.e - ce, t.n - cn); if (dd < (t.spotted ? 3000 : 1200) && dd < bd && t.u - ground(t.e, t.n) < 400) { bd = dd; a.tgt = t; } }
+            }
+            if (a.kind == 1 && a.tgt != null) {
+                double[] tp = tgtPos(a.tgt);
+                double dx = tp[0] - a.e, dy = tp[1] - a.n, hd = Math.hypot(dx, dy), dz = tp[2] - a.u, dd = Math.sqrt(hd * hd + dz * dz);
+                a.breakT -= dt;
+                if (a.breakT > 0) { wantE = a.e + Math.sin((a.yaw) * D2R) * 200; wantN = a.n + Math.cos(a.yaw * D2R) * 200; wantU = ground(a.e, a.n) + alt; }   // odlet po náletu
+                else {
+                    wantE = tp[0]; wantN = tp[1]; wantU = Math.max(ground(a.e, a.n) + 25, tp[2] + Math.min(alt, hd * 0.12)); v = 40;
+                    double ax = dx, ay = dy, az = dz;
+                    if (dd < 700 && (dx * Math.sin(a.yaw * D2R) + dy * Math.cos(a.yaw * D2R)) / Math.max(1, hd) > 0.94) {   // na cíli: palba
+                        double tgo = dd / 1000; ax += tp[3] * tgo; ay += tp[4] * tgo; az += tp[5] * tgo + 0.5 * G * tgo * tgo;
+                        double al = Math.sqrt(ax * ax + ay * ay + az * az);
+                        a.fireT -= dt;
+                        while (a.fireT <= 0) {
+                            a.fireT += 0.1;
+                            Shot s = new Shot(); s.gun = true; s.dmg = 60; s.e = a.e; s.n = a.n; s.u = a.u - 0.2; double sp = 0.4 * D2R * 1000;
+                            s.ve = ax / al * 1000 + rnd.nextGaussian() * sp; s.vn = ay / al * 1000 + rnd.nextGaussian() * sp; s.vu = az / al * 1000 + rnd.nextGaussian() * sp;
+                            shots.add(s);
+                        }
+                        a.rktT -= dt;
+                        if (a.rktT <= 0 && a.tgt instanceof Unit && ((Unit) a.tgt).kind != U_SOLDIER) {     // na techniku raketa
+                            a.rktT = 3;
+                            Shot s = new Shot(); s.e = a.e; s.n = a.n; s.u = a.u - 0.3; s.v0 = 60; s.ve = ax / al * 60; s.vn = ay / al * 60; s.vu = az / al * 60;
+                            shots.add(s); if (audio != null) audio.bang++;
+                        }
+                    } else a.fireT = 0;
+                    if (dd < 120) { a.breakT = 5; }                                  // přelet nad cílem a nový nálet
+                }
+            } else {                                                                 // kroužení nad chráněným
+                a.ph += v / R * dt;
+                wantE = ce + Math.cos(a.ph) * R; wantN = cn + Math.sin(a.ph) * R; wantU = ground(ce, cn) + alt;
+            }
+            double want = Math.atan2(wantE - a.e, wantN - a.n) / D2R, dh = ((want - a.yaw + 540) % 360) - 180, rate = clamp(dh * 1.5, -40, 40);
+            a.yaw = (a.yaw + rate * dt + 360) % 360; a.roll = clamp(rate * 0.9, -40, 40);
+            a.e += Math.sin(a.yaw * D2R) * v * dt; a.n += Math.cos(a.yaw * D2R) * v * dt;
+            a.u += clamp(wantU - a.u, -6 * dt, 5 * dt); a.u = Math.max(a.u, ground(a.e, a.n) + 15);
+            if (a.kind == 0) {                                                       // pozorování: senzory do 1,5 km
+                a.scanT -= dt;
+                if (a.scanT <= 0) {
+                    a.scanT = 1;
+                    int ns = 0, nv = 0, na = 0;
+                    for (Unit t : units) { if (t.dead || t.spotted) continue; if (Math.hypot(t.e - a.e, t.n - a.n) < 1500 && los(a.e, a.n, a.u, t.e, t.n, t.u + 1)) { t.spotted = true; if (t.kind == U_SOLDIER) ns++; else nv++; } }
+                    for (Threat t : threats) { if (t.spotted) continue; if (Math.sqrt((t.e - a.e) * (t.e - a.e) + (t.n - a.n) * (t.n - a.n) + (t.u - a.u) * (t.u - a.u)) < 2500) { t.spotted = true; na++; } }
+                    if (ns + nv + na > 0) { spotted += ns + nv + na; msg("Pozorovací dron: nové cíle – " + (ns > 0 ? ns + "× pěchota " : "") + (nv > 0 ? nv + "× technika " : "") + (na > 0 ? na + "× ve vzduchu" : "")); if (audio != null) audio.bang++; }
+                }
+            }
+        }
+    }
+    private void drawUavs(Canvas c) {
+        double[] l = sunVec();
+        for (Uav a : uavs) {
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, a.kind == 0 ? Model3D.M_UAV : Model3D.M_UAV_ARMED, a.e, a.n, a.u, a.yaw, 0, a.roll, 1, l[0], l[1], l[2]);
+            double dd = Math.sqrt((a.e - cx) * (a.e - cx) + (a.n - cy) * (a.n - cy) + (a.u - cz) * (a.u - cz));
+            if (dd > 60 && proj(a.e, a.n, a.u, pt)) {
+                p.setStyle(Paint.Style.FILL); p.setColor(a.kind == 0 ? 0xFF80DEEA : 0xFF81C784); c.drawCircle(pt[0], pt[1], 3 * d, p);
+                txt.setTextSize(10 * d); c.drawText(a.kind == 0 ? "pozorovací" : "bojový", pt[0] + 5 * d, pt[1] - 4 * d, txt);
+            }
+        }
+    }
+    /** Kamera pozorovacího dronu: z dronu na nejbližší nalezený cíl, jinak šikmo dolů ve směru letu. */
+    private boolean reconCamera() {
+        if (!reconCam) return false;
+        Uav a = null; for (Uav q : uavs) if (q.kind == 0) a = q;
+        if (a == null) { reconCam = false; return false; }
+        cx = a.e; cy = a.n; cz = a.u - 0.3;
+        Object best = null; double bd = 1e18;
+        for (Unit t : units) if (!t.dead && t.spotted) { double dd = Math.hypot(t.e - a.e, t.n - a.n); if (dd < bd) { bd = dd; best = t; } }
+        if (best != null) { double[] tp = tgtPos(best); lookAt(tp[0], tp[1], tp[2]); }
+        else lookAt(a.e + Math.sin(a.yaw * D2R) * 150, a.n + Math.cos(a.yaw * D2R) * 150, ground(a.e, a.n));
+        return true;
+    }
 
     // ============================================================ zbraně operátora: puška, Javelin, PVO z ramene (neomezeně)
     private int figBurst; private double figBurstT;
