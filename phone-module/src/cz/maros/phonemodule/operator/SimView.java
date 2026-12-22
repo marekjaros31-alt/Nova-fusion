@@ -2619,6 +2619,7 @@ public class SimView extends View implements TileCache.Listener {
         if (unlimited && (mode == JET || mode == HELI)) { java.util.Arrays.fill(mslOn, true); java.util.Arrays.fill(bombOn, true); rockets = ROCKETS; ammo = AMMO; guided = GUIDED; }   // neomezená munice
         if (figBurst > 0) { figBurstT += dt; while (figBurstT > 1 / 11.0 && figBurst > 0) { figBurstT -= 1 / 11.0; figBurst--; figRound(); } } else figBurstT = 0;
         stepUnits(dt);
+        stepDefense(dt);
         if (mode == JET && onGround && Math.abs(spd) < 3 && (count(mslOn) < 4 || count(bombOn) < 2)) { rearm(); msg("Výzbroj doplněna"); }
         if (mode == HELI && onGround && spd < 1 && rotorRps < 3.3 && (rockets < ROCKETS || ammo < AMMO)) { rearm(); msg("Výzbroj doplněna"); }
         if (mode == HELI && burst > 0) {
@@ -2707,6 +2708,7 @@ public class SimView extends View implements TileCache.Listener {
         double e, n, u, hdg, v, pitch, tE, tN, alt, oE, oN;                // oE, oN: odchylka zásahu od cíle
         boolean dive;
         boolean hunt; double life, wpE, wpN, wpAlt, lostT; // FPV: lov hrace, vydrz baterie, bod hledani
+        boolean jam;                                       // šáhid zmaten rušičkou
 
         String name() { return kind == K_CRUISE ? "střela" : kind == K_FPV ? "FPV" : "šáhid"; }
         String name4() { return kind == K_CRUISE ? "střelu" : kind == K_FPV ? "FPV dron" : "šáhid"; }
@@ -2915,6 +2917,7 @@ public class SimView extends View implements TileCache.Listener {
     /** Cile naletu: model, blizko i znacka se vzdalenosti (vzdy viditelna, i za kopcem polopruhledne). */
     private void drawRaid(Canvas c) {
         drawUnits(c);
+        drawDefs(c);
         if (threats.isEmpty()) return;
         double[] l = sunVec();
         txt.setTextSize(11 * d);
@@ -2956,7 +2959,8 @@ public class SimView extends View implements TileCache.Listener {
         }
         int ua = 0; for (Unit t : units) if (!t.dead) ua++;
         String gnd = rInf || rArmor ? String.format(Locale.US, " · na zemi %d · vyřazeno %d", ua, unitsKilled) : "";
-        String hp = String.format(Locale.US, " · %s %.0f %%%s", preyIsFig() ? "operátor" : "prostředek", preyIsFig() ? figHp : vehHp, immortal ? " (nesmrtelný)" : "");
+        String df = defs.isEmpty() && swarm.isEmpty() && !jammer ? "" : String.format(Locale.US, " · obrana: věž %d, laser %d, interceptory %d, úderný roj %d%s, zničila %d", defCount(0), defCount(1), swarmCount(0), swarmCount(1), jammer ? ", rušička" : "", defKills);
+        String hp = df + String.format(Locale.US, " · %s %.0f %%%s", preyIsFig() ? "operátor" : "prostředek", preyIsFig() ? figHp : vehHp, immortal ? " (nesmrtelný)" : "");
         return String.format(Locale.US, "ÚTOK (cvičení): ve vzduchu %d · sestřeleno %d · dopadů %d%s%s%s", threats.size(), raidDown, raidHit, gnd, hp, near);
     }
 
@@ -3829,7 +3833,7 @@ public class SimView extends View implements TileCache.Listener {
             if (t.dead) { t.deadT += dt; if (t.deadT > (t.kind == U_SOLDIER ? 15 : 40)) units.remove(i); continue; }
             double dx = q[0] - t.e, dy = q[1] - t.n, dz = q[2] + q[3] * 0.4 - (t.u + (t.kind == U_SOLDIER ? 1.4 : 1.9)), d = Math.sqrt(dx * dx + dy * dy + dz * dz);
             double range = t.kind == U_SOLDIER ? 160 : t.kind == U_APC ? 600 : 1300, sp = t.kind == U_SOLDIER ? 2.8 : t.kind == U_APC ? 9 : 7, turn = t.kind == U_SOLDIER ? 220 : 35;
-            boolean los = on && d < range && los(t.e, t.n, t.u + 1.6, q[0], q[1], q[2] + q[3] * 0.4);
+            boolean los = on && d < range && los(t.e, t.n, t.u + 1.6, q[0], q[1], q[2] + q[3] * 0.4) && !smoked(t.e, t.n, t.u + 1.6, q[0], q[1], q[2] + q[3] * 0.4);
             double want = Math.atan2(dx, dy) / D2R, dh = ((want - t.hdg + 540) % 360) - 180;
             double v = 0;
             if (on && (!los || d > range * 0.7)) v = sp;                         // přiblížit se na dostřel / do výhledu
@@ -3924,6 +3928,186 @@ public class SimView extends View implements TileCache.Listener {
             }
         }
     }
+
+    // ============================================================ obrana a taktika přežití: věžička, laser, roje dronů, rušička, dýmovnice (jen v simulaci)
+    private static final class Def { int kind; double e, n, u, yaw, pitch, fireT, dwell, need; Object tgt; }      // kind 0 věžička, 1 laser
+    private static final class Ic { int role; double e, n, u, ve, vn, vu, ph, respawn, chaseT; Object tgt; boolean alive = true; }   // role 0 interceptor (vzduch), 1 úderný (zem)
+    private static final class Smoke { double e, n, u, t; }
+    private final List<Def> defs = new ArrayList<Def>();
+    private final List<Ic> swarm = new ArrayList<Ic>();
+    private final List<Smoke> smokes = new ArrayList<Smoke>();
+    public boolean jammer;
+    public int defKills;
+
+    /** Postaví věžičku (0) nebo laser (1) 3 m vpravo od chráněného (operátor / prostředek). */
+    public void defPlace(int kind) {
+        double[] q = prey(); double a = (preyIsFig() ? figYaw : yaw) + 90;
+        Def d = new Def(); d.kind = kind; d.e = q[0] + Math.sin(a * D2R) * 3; d.n = q[1] + Math.cos(a * D2R) * 3;
+        double g = walkerAt(d.e, d.n, q[2] + 0.3); d.u = Double.isNaN(g) ? ground(d.e, d.n) : g; d.yaw = preyIsFig() ? figYaw : yaw;
+        defs.add(d);
+        msg(kind == 0 ? "Věžička s kanónem postavena – sama střílí na drony, střely i pěchotu (1,5 km)" : "Laser postaven – pálí na vzdušné cíle do 3 km a na pěchotu do 1 km");
+    }
+    public void defClear() { defs.clear(); msg("Věžičky a lasery odstraněny"); }
+    public int defCount(int kind) { int k = 0; for (Def d : defs) if (d.kind == kind) k++; return k; }
+    public int swarmCount(int role) { int k = 0; for (Ic c : swarm) if (c.role == role) k++; return k; }
+    /** Roj: 6 dronů kolem chráněného; role 0 = interceptory na vzdušné cíle, 1 = úderný roj na pěchotu a techniku. */
+    public void setSwarm(int role, boolean on) {
+        for (int i = swarm.size() - 1; i >= 0; i--) if (swarm.get(i).role == role) swarm.remove(i);
+        if (on) { double[] q = prey(); for (int k = 0; k < 6; k++) { Ic c = new Ic(); c.role = role; c.ph = k * Math.PI / 3; c.e = q[0]; c.n = q[1]; c.u = q[2] + 2; swarm.add(c); } }
+        msg(on ? (role == 0 ? "Roj 6 interceptorů – chytá šáhidy, střely a FPV" : "Úderný roj 6 dronů – útočí na pěchotu a techniku") : "Roj odvolán");
+    }
+    public void setJammer(boolean on) { jammer = on; msg(on ? "Rušička zapnuta – FPV do 800 m ztratí spojení, šáhidům se v 1,5 km zmate navigace" : "Rušička vypnuta"); }
+    public void throwSmoke() {
+        double[] q = prey(); double a = preyIsFig() ? figYaw : yaw;
+        for (int k = 0; k < 3; k++) { Smoke m = new Smoke(); double o = (k - 1) * 8; m.e = q[0] + Math.sin((a + 90) * D2R) * o + Math.sin(a * D2R) * 6; m.n = q[1] + Math.cos((a + 90) * D2R) * o + Math.cos(a * D2R) * 6; m.u = ground(m.e, m.n); smokes.add(m); }
+        msg("Dýmovnice – clona 40 s: pěchota a technika přes ni nevidí, FPV ztratí cíl");
+    }
+    private double smokeR(Smoke m) { return Math.min(14, 3 + m.t * 3); }
+    /** Prochází úsečka dýmem? */
+    private boolean smoked(double ae, double an, double au, double be, double bn, double bu) {
+        for (Smoke m : smokes) { if (m.t > 40) continue; double r = smokeR(m); if (segPoint(ae, an, au, be, bn, bu, m.e, m.n, m.u + r * 0.4) < r) return true; }
+        return false;
+    }
+    private boolean inSmoke(double pe, double pn) { for (Smoke m : smokes) if (m.t < 40 && Math.hypot(pe - m.e, pn - m.n) < smokeR(m)) return true; return false; }
+
+    private Threat nearThreat(double pe, double pn, double pu, double range, Object skip) {
+        Threat best = null; double bd = range;
+        for (Threat t : threats) {
+            if (t == skip) continue;
+            double dd = Math.sqrt((t.e - pe) * (t.e - pe) + (t.n - pn) * (t.n - pn) + (t.u - pu) * (t.u - pu));
+            if (dd < bd && los(pe, pn, pu, t.e, t.n, t.u)) { bd = dd; best = t; }
+        }
+        return best;
+    }
+    private Unit nearUnit(double pe, double pn, double pu, double range, boolean infOnly) {
+        Unit best = null; double bd = range;
+        for (Unit t : units) {
+            if (t.dead || infOnly && t.kind != U_SOLDIER) continue;
+            double dd = Math.hypot(t.e - pe, t.n - pn);
+            if (dd < bd && los(pe, pn, pu, t.e, t.n, t.u + 1)) { bd = dd; best = t; }
+        }
+        return best;
+    }
+    private double[] tgtPos(Object o) {
+        if (o instanceof Threat) { Threat t = (Threat) o; return new double[] { t.e, t.n, t.u, t.v * Math.cos(t.pitch * D2R) * Math.sin(t.hdg * D2R), t.v * Math.cos(t.pitch * D2R) * Math.cos(t.hdg * D2R), t.v * Math.sin(t.pitch * D2R) }; }
+        Unit t = (Unit) o; double v = t.amp * (t.kind == U_SOLDIER ? 2.8 : 7);
+        return new double[] { t.e, t.n, t.u + (t.kind == U_SOLDIER ? 1.0 : 1.3), v * Math.sin(t.hdg * D2R), v * Math.cos(t.hdg * D2R), 0 };
+    }
+    private boolean tgtAlive(Object o) { return o instanceof Threat ? threats.contains(o) : o instanceof Unit && !((Unit) o).dead && units.contains(o); }
+
+    private void stepDefense(double dt) {
+        for (int i = smokes.size() - 1; i >= 0; i--) { Smoke m = smokes.get(i); m.t += dt; if (m.t > 45) smokes.remove(i); }
+        double[] q = prey();
+        // rušička: FPV ztratí spojení (pád), šáhidům se posune cíl
+        if (jammer) for (Threat t : threats) {
+            double dd = Math.hypot(t.e - q[0], t.n - q[1]);
+            if (t.kind == K_FPV && dd < 800 && t.life > 0) { t.life = 0; t.hunt = false; msg("FPV dron ztratil spojení (rušička) – padá"); }
+            else if (t.kind == K_SHAHED && dd < 1500 && !t.jam) { t.jam = true; double a = rnd.nextDouble() * 2 * Math.PI, r = 250 + rnd.nextDouble() * 300; t.oE += Math.sin(a) * r; t.oN += Math.cos(a) * r; }
+        }
+        // FPV v dýmu ztratí cíl
+        for (Threat t : threats) if (t.kind == K_FPV && t.hunt && inSmoke(q[0], q[1]) && Math.hypot(t.e - q[0], t.n - q[1]) > 40) { t.hunt = false; fpvWaypoint(t); }
+        for (Def d : defs) {
+            double pu = d.u + (d.kind == 0 ? 1.25 : 1.3);
+            if (d.tgt != null && !tgtAlive(d.tgt)) { d.tgt = null; d.dwell = 0; }
+            if (d.tgt == null) {
+                Object t = nearThreat(d.e, d.n, pu, d.kind == 0 ? 1500 : 3000, null);
+                if (t == null) t = nearUnit(d.e, d.n, pu, d.kind == 0 ? 1200 : 1000, d.kind == 1);
+                d.tgt = t; d.dwell = 0;
+                d.need = t instanceof Threat ? (((Threat) t).kind == K_FPV ? 1.0 : ((Threat) t).cruise ? 3.5 : 2.5) : 1.5;
+            }
+            if (d.tgt == null) continue;
+            double[] tp = tgtPos(d.tgt);
+            double dx = tp[0] - d.e, dy = tp[1] - d.n, dz = tp[2] - pu, dd = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (d.kind == 0) { double tgo = dd / 1100; dx += tp[3] * tgo; dy += tp[4] * tgo; dz += tp[5] * tgo + 0.5 * G * tgo * tgo; }
+            double wy = Math.atan2(dx, dy) / D2R, wp = Math.atan2(dz, Math.hypot(dx, dy)) / D2R, sl = (d.kind == 0 ? 150 : 90) * dt;
+            double ey = ((wy - d.yaw + 540) % 360) - 180, ep = wp - d.pitch;
+            d.yaw = (d.yaw + clamp(ey, -sl, sl) + 360) % 360; d.pitch += clamp(ep, -sl, sl);
+            boolean on = Math.abs(ey) < 2 && Math.abs(ep) < 2;
+            if (d.kind == 0) {                                                       // kanón: 20 ran/s, stopovky
+                d.fireT -= dt;
+                while (on && d.fireT <= 0) {
+                    d.fireT += 0.05;
+                    double cp = Math.cos(d.pitch * D2R), ux = cp * Math.sin(d.yaw * D2R), uy = cp * Math.cos(d.yaw * D2R), uz = Math.sin(d.pitch * D2R), v = 1100, sp = 0.3 * D2R * v;
+                    Shot s = new Shot(); s.gun = true; s.dmg = 60; s.e = d.e + ux * 2.3; s.n = d.n + uy * 2.3; s.u = pu + uz * 2.3;
+                    s.ve = ux * v + rnd.nextGaussian() * sp; s.vn = uy * v + rnd.nextGaussian() * sp; s.vu = uz * v + rnd.nextGaussian() * sp;
+                    shots.add(s);
+                    if (audio != null && rnd.nextInt(4) == 0) audio.bang++;
+                }
+                if (!on) d.fireT = Math.max(d.fireT, 0);
+            } else if (on) {                                                         // laser: ohřev cíle, po době působení zničen
+                d.dwell += dt;
+                if (d.dwell >= d.need) {
+                    defKills++;
+                    if (d.tgt instanceof Threat) killThreat((Threat) d.tgt, "laserem"); else damageUnit((Unit) d.tgt, 500, "laserem");
+                    d.tgt = null; d.dwell = 0;
+                }
+            }
+        }
+        for (Ic c : swarm) {
+            if (!c.alive) { c.respawn -= dt; if (c.respawn <= 0) { c.alive = true; c.e = q[0]; c.n = q[1]; c.u = q[2] + 2; c.ve = c.vn = c.vu = 0; c.tgt = null; } continue; }
+            if (c.tgt != null && (!tgtAlive(c.tgt) || c.chaseT > 45)) c.tgt = null;
+            if (c.tgt == null) {
+                c.chaseT = 0;
+                if (c.role == 0) { Threat t = nearThreat(c.e, c.n, c.u, 3000, null); boolean taken = false; for (Ic o : swarm) if (o != c && o.tgt == t) taken = true; if (t != null && (!taken || t.cruise)) c.tgt = t; }
+                else { Unit best = null; double bd = 1500; for (Unit t : units) { if (t.dead) continue; int n2 = 0; for (Ic o : swarm) if (o.tgt == t) n2++; double dd = Math.hypot(t.e - c.e, t.n - c.n); if (dd < bd && n2 < (t.kind == U_SOLDIER ? 1 : 3)) { bd = dd; best = t; } } c.tgt = best; }
+            }
+            double ax, ay, az, vmax;
+            if (c.tgt != null) {
+                c.chaseT += dt;
+                double[] tp = tgtPos(c.tgt);
+                double dx = tp[0] - c.e, dy = tp[1] - c.n, dz = tp[2] - c.u, dd = Math.sqrt(dx * dx + dy * dy + dz * dz), tgo = dd / 55;
+                if (dd < (c.role == 0 ? 3 : 2.2)) {                                  // zásah: obranný dron se obětuje
+                    c.alive = false; c.respawn = 6; c.tgt = null; defKills++;
+                    Boom b = new Boom(); b.e = c.e; b.n = c.n; b.u = c.u; b.size = 3; booms.add(b); if (audio != null) audio.bang++;
+                    if (c.role == 0) { Threat t = nearThreat(c.e, c.n, c.u, 6, null); if (t != null) killThreat(t, "interceptorem"); }
+                    else { Unit u2 = null; double bd = 4; for (Unit t : units) { if (t.dead) continue; double d2 = Math.hypot(t.e - c.e, t.n - c.n); if (d2 < bd) { bd = d2; u2 = t; } } if (u2 != null) damageUnit(u2, u2.kind == U_SOLDIER ? 200 : 260, "úderným dronem"); splash(c.e, c.n, c.u, 5, 120, u2); }
+                    continue;
+                }
+                ax = dx + tp[3] * tgo; ay = dy + tp[4] * tgo; az = dz + tp[5] * tgo; vmax = c.role == 0 ? 60 : 35;
+            } else {                                                                 // hlídka: kroužit nad chráněným
+                c.ph += dt * 0.6;
+                ax = q[0] + Math.cos(c.ph) * 7 - c.e; ay = q[1] + Math.sin(c.ph) * 7 - c.n; az = q[2] + 8 + Math.sin(c.ph * 2) - c.u; vmax = 8;
+            }
+            double al = Math.sqrt(ax * ax + ay * ay + az * az);
+            if (al > 1e-3) { double vt = Math.min(vmax, al * 1.5); c.ve += (ax / al * vt - c.ve) * Math.min(1, dt * 3); c.vn += (ay / al * vt - c.vn) * Math.min(1, dt * 3); c.vu += (az / al * vt - c.vu) * Math.min(1, dt * 3); }
+            c.e += c.ve * dt; c.n += c.vn * dt; c.u += c.vu * dt;
+            double g = ground(c.e, c.n); if (c.u < g + 0.5 && c.tgt == null) c.u = g + 0.5;
+        }
+    }
+    private void drawDefs(Canvas c) {
+        double[] l = sunVec();
+        for (Def d : defs) {
+            if (Math.hypot(d.e - cx, d.n - cy) > 3000) continue;
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_TURRET_BASE, d.e, d.n, d.u, d.yaw, 0, 0, 1, l[0], l[1], l[2]);
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, d.kind == 0 ? Model3D.M_TURRET_HEAD : Model3D.M_LASER_HEAD, d.e, d.n, d.u + (d.kind == 0 ? 1.25 : 1.3), d.yaw, d.pitch, 0, 1, l[0], l[1], l[2]);
+            if (d.kind == 1 && d.tgt != null && d.dwell > 0 && proj(d.e, d.n, d.u + 1.3, pt)) {          // paprsek a žhnoucí bod
+                float ax = pt[0], ay = pt[1]; double[] tp = tgtPos(d.tgt);
+                if (proj(tp[0], tp[1], tp[2], pt)) {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
+                    p.setStrokeWidth(5 * d0()); p.setColor(0x55FF1744); c.drawLine(ax, ay, pt[0], pt[1], p);
+                    p.setStrokeWidth(1.6f * d0()); p.setColor(0xFFFFCDD2); c.drawLine(ax, ay, pt[0], pt[1], p);
+                    p.setStyle(Paint.Style.FILL); p.setColor(0xCCFFEB3B); c.drawCircle(pt[0], pt[1], (float) (3 + 6 * d.dwell / d.need) * d0(), p);
+                }
+            }
+        }
+        for (Ic q : swarm) {
+            if (!q.alive) continue;
+            double yw = Math.atan2(q.ve, q.vn) / D2R;
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_INTERCEPTOR, q.e, q.n, q.u, yw, 0, 0, 1, l[0], l[1], l[2]);
+            if (Math.hypot(q.e - cx, q.n - cy) > 40 && proj(q.e, q.n, q.u, pt)) { p.setStyle(Paint.Style.FILL); p.setColor(q.role == 0 ? 0xFF4FC3F7 : 0xFF69F0AE); c.drawCircle(pt[0], pt[1], 2.5f * d0(), p); }
+        }
+        for (Smoke m : smokes) {
+            float a = (float) Math.max(0, Math.min(1, (45 - m.t) / 8));
+            double r = smokeR(m);
+            for (int k = 0; k < 3; k++) {
+                if (!proj(m.e, m.n, m.u + r * (0.3 + k * 0.35), pt)) continue;
+                float x0 = pt[0], y0 = pt[1];
+                if (!proj(m.e, m.n, m.u + r * (0.3 + k * 0.35) + r, pt)) continue;
+                p.setStyle(Paint.Style.FILL); p.setColor(((int) (0x88 * a) << 24) | 0xB0B6BA); c.drawCircle(x0, y0, Math.abs(pt[1] - y0) * (1.1f - k * 0.2f), p);
+            }
+        }
+    }
+    private float d0() { return d; }
 
     // ============================================================ zbraně operátora: puška, Javelin, PVO z ramene (neomezeně)
     private int figBurst; private double figBurstT;

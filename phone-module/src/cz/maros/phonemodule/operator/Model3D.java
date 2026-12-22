@@ -587,6 +587,31 @@ public final class Model3D {
         return SOLDIER[ia][ip] = b.mesh();
     }
 
+    // ============================================================ obrana: věžička s kanónem, laser (podstavec + hlava otáčená kolem čepu)
+    public static final Mesh M_TURRET_BASE, M_TURRET_HEAD, M_LASER_HEAD, M_INTERCEPTOR;
+    static {
+        Builder b = new Builder();
+        b.cylZ(0, 0, 0, 0.25, 0.9, 10, 0xFF4E5B49).cylZ(0, 0, 0.25, 1.05, 0.35, 8, 0xFF39433A);
+        M_TURRET_BASE = b.mesh();
+        b = new Builder();
+        b.box(0, 0, 0, 1.0, 0.95, 0.6, 0xFF5B6B3A);
+        b.tubeX(0.4, 0.07, 0.05, 2.3, 0.06, 0.05, 0.18, 1, 8, 0xFF212121, 0xFF111111).tubeX(0.4, 0.07, 0.05, 2.3, 0.06, 0.05, -0.18, 1, 8, 0xFF212121, 0xFF111111);
+        b.box(-0.35, 0.55, 0.05, 0.6, 0.2, 0.4, 0xFF39433A);                           // zásobník
+        b.box(0.2, 0, 0.42, 0.3, 0.3, 0.25, 0xFF263238);                               // radar / kamera
+        M_TURRET_HEAD = b.mesh();
+        b = new Builder();
+        b.box(0, 0, 0, 0.9, 0.75, 0.75, 0xFFCFD8DC);
+        b.tubeX(0.45, 0.28, 0, 0.75, 0.28, 0, 0, 1, 14, 0xFF37474F, 0xFF1A237E);      // čočka
+        b.box(-0.2, 0, 0.5, 0.35, 0.35, 0.25, 0xFF263238);
+        M_LASER_HEAD = b.mesh();
+        b = new Builder();                                                              // obranný dron (malý kvadrokoptéra 0,35 m)
+        b.box(0, 0, 0, 0.16, 0.1, 0.05, 0xFF263238);
+        b.beam(-0.13, -0.13, 0, 0.13, 0.13, 0, 0.025, 0.02, 0xFF37474F).beam(-0.13, 0.13, 0, 0.13, -0.13, 0, 0.025, 0.02, 0xFF37474F);
+        for (int k = 0; k < 4; k++) { double a = Math.PI / 4 + k * Math.PI / 2; b.cylZ(Math.cos(a) * 0.17, Math.sin(a) * 0.17, 0.02, 0.03, 0.08, 8, 0x5590A4AE); }
+        b.box(0.09, 0, -0.01, 0.03, 0.04, 0.03, 0xFF4FC3F7);
+        M_INTERCEPTOR = b.mesh();
+    }
+
     /** Zavesy vyzbroje stihacky (x, y, z v tele): 4 rakety, 2 bomby. */
     public static final double[][] JET_MSL = { { 0.2, -4.3, 1.6 }, { 0.2, 4.3, 1.6 }, { 0.9, -3.3, 1.5 }, { 0.9, 3.3, 1.5 } };
     public static final double[][] JET_BOMB = { { 1.0, -2.25, 1.32 }, { 1.0, 2.25, 1.32 } };

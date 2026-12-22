@@ -416,6 +416,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             } }).show();
         } });
         top.addView(bRaid);
+        top.addView(btn("Obrana", new Runnable() { public void run() { defenseDialog(); } }));
         if (route != null) {
             bRouteAp = btn("Trasa AP", new Runnable() { public void run() { sim.toggleRouteAp(); bRouteAp.setBackgroundColor(sim.routeAp ? 0xCC6A1B9A : 0x99101820); } });
             bRouteAp.setBackgroundColor(rAp ? 0xCC6A1B9A : 0x99101820);
@@ -777,6 +778,25 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (sim.placeActive) { placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); }
         sim.postInvalidate();
     }
+    /** Obrana a taktika přežití (staví se u chráněného: operátor nebo prostředek podle cíle útoku). */
+    private void defenseDialog() {
+        final String[] it = { "Postavit věžičku s kanónem (" + sim.defCount(0) + ")", "Postavit laser (" + sim.defCount(1) + ")",
+                "Roj interceptorů na vzdušné cíle: " + (sim.swarmCount(0) > 0 ? "odvolat" : "vypustit 6"),
+                "Úderný roj dronů na pěchotu a techniku: " + (sim.swarmCount(1) > 0 ? "odvolat" : "vypustit 6"),
+                "Rušička (EW): " + (sim.jammer ? "vypnout" : "zapnout"), "Hodit dýmovnici (clona 40 s)", "Odstranit věžičky a lasery" };
+        new AlertDialog.Builder(this).setTitle("Obrana a přežití").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            switch (w) {
+                case 0: sim.defPlace(0); break;
+                case 1: sim.defPlace(1); break;
+                case 2: sim.setSwarm(0, sim.swarmCount(0) == 0); break;
+                case 3: sim.setSwarm(1, sim.swarmCount(1) == 0); break;
+                case 4: sim.setJammer(!sim.jammer); break;
+                case 5: sim.throwSmoke(); break;
+                default: sim.defClear();
+            }
+        } }).show();
+    }
+
     // ============================================================ nastavení cvičného útoku
     private void raidPrefs() {
         sim.rShahed = mp.getBoolean("raid.shahed", true); sim.rCruise = mp.getBoolean("raid.cruise", true); sim.rFpv = mp.getBoolean("raid.fpv", true);
