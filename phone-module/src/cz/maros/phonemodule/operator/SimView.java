@@ -3010,6 +3010,7 @@ public class SimView extends View implements TileCache.Listener {
         for (MissionPoints.P p : points().all()) drawPoint(c, p);
         drawBaseLink(c);
         drawAlign(c);
+        drawSync(c);
         if (!placeActive) return;
         laserGeom();
         double hr = lg[8] * D2R, fe = Math.sin(hr), fn = Math.cos(hr), re = Math.cos(hr), rn = -Math.sin(hr);
@@ -3204,6 +3205,65 @@ public class SimView extends View implements TileCache.Listener {
         plPaint.setColor(0xAA000000); c.drawRect(4 * d, 58 * d, tw + 16 * d, 80 * d, plPaint);
         plPaint.setColor(0xFFFF80AB); c.drawText(head, 10 * d, 74 * d, plPaint);
         postInvalidateDelayed(100);
+    }
+
+
+    // ============================================================ synchronizace komponent v bodu: GPS → šipka od bodu, kurz, odometrie
+    public SyncSession sync;
+    private static final int[] SYNC_COL = { 0xFF4FC3F7, 0xFFFFB74D, 0xFFBA68C8, 0xFFFFF176, 0xFFFFC107 };
+    private void drawSync(Canvas c) {
+        SyncSession ss = sync; if (ss == null || !ss.active) return;
+        MissionPoints.P p = ss.point; if (p == null) return;
+        long now = SystemClock.uptimeMillis();
+        double[] pw = en(p.lat, p.lon); double pe = pw[0], pn = pw[1], pg = floorAt(pe, pn);
+        float[] oP = new float[3], oR = new float[3];
+        java.util.Locale L = java.util.Locale.US;
+        int i = 0;
+        for (SyncSession.Comp k : ss.chosen()) {
+            int col = SYNC_COL[k.kind % SYNC_COL.length];
+            double fl = 1.2 + 0.25 * (i++ % 5);                                     // výšky značek, aby se nepřekrývaly
+            if (k.hdg(now) && p.hasHdg()) {                                          // měřený kurz komponenty v bodu (šipka 1,5 m)
+                double h = k.hdgTrue() * D2R;
+                plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(col);
+                floorSeg(c, pe, pn, pe + 1.5 * Math.sin(h), pn + 1.5 * Math.cos(h));
+            }
+            if (!k.pos(now)) continue;
+            double[] rw = en(k.lat, k.lon); double re = rw[0], rn = rw[1], rg = floorAt(re, rn);
+            boolean okP = proj(pe, pn, pg + fl, oP), okR = proj(re, rn, rg + fl, oR);
+            if (okP && okR) {                                                       // šipka od bodu k reálné GPS poloze
+                plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(col);
+                c.drawLine(oP[0], oP[1], oR[0], oR[1], plPaint);
+                double ang = Math.atan2(oR[1] - oP[1], oR[0] - oP[0]); float ah = 10 * d;
+                c.drawLine(oR[0], oR[1], (float) (oR[0] - ah * Math.cos(ang - 0.4)), (float) (oR[1] - ah * Math.sin(ang - 0.4)), plPaint);
+                c.drawLine(oR[0], oR[1], (float) (oR[0] - ah * Math.cos(ang + 0.4)), (float) (oR[1] - ah * Math.sin(ang + 0.4)), plPaint);
+            }
+            if (okR) {
+                float r = 6 * d; Path dia = new Path();
+                dia.moveTo(oR[0], oR[1] - r); dia.lineTo(oR[0] + r, oR[1]); dia.lineTo(oR[0], oR[1] + r); dia.lineTo(oR[0] - r, oR[1]); dia.close();
+                plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(col); c.drawPath(dia, plPaint);
+                plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0xFF000000); plPaint.setStrokeWidth(1.5f * d); c.drawPath(dia, plPaint);
+                line3c(c, re, rn, rg, re, rn, rg + fl, col);                       // svislice ke skutečné poloze na zemi
+                double[] dp = ss.dPos(k); double dh = k.hdg(now) ? ss.dHdg(k) : Double.NaN;
+                plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d);
+                c.drawText(k.title + String.format(L, " · Δ %.2f m", dp == null ? 0 : dp[2]) + (Double.isNaN(dh) ? "" : String.format(L, " · Δkurz %+.1f°", dh))
+                    + " · " + ss.qText(k.q), oR[0] + 9 * d, oR[1] - 6 * d, plPaint);
+            }
+        }
+        // podvozek podle odometrie ukotvené v bodu: x vpřed, y vlevo, th proti směru hodin od směru bodu
+        if (ss.odoAnch && ss.odoKey != null && p.hasHdg()) {
+            for (SyncSession.Comp k : ss.all()) {
+                if (!k.key.equals(ss.odoKey) || !k.odo(now)) continue;
+                double h = p.hdg * D2R, fe = Math.sin(h), fn = Math.cos(h), le = -Math.cos(h), ln = Math.sin(h);
+                double oe = pe + k.odoX * fe + k.odoY * le, on = pn + k.odoX * fn + k.odoY * ln;
+                drawVehicle(c, oe, on, floorAt(oe, on), (p.hdg - k.odoTh) * D2R, 0);
+                if (proj(oe, on, floorAt(oe, on) + 0.6, oR)) { plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFF80CBC4); plPaint.setTextSize(12 * d);
+                    c.drawText(String.format(L, "odometrie %.2f / %.2f m · %+.0f°", k.odoX, k.odoY, k.odoTh), oR[0] + 8 * d, oR[1], plPaint); }
+            }
+        }
+        postInvalidateDelayed(250);
+    }
+    private void line3c(Canvas c, double e1, double n1, double u1, double e2, double n2, double u2, int col) {
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(1.5f * d); plPaint.setColor(col & 0x99FFFFFF); line3(c, e1, n1, u1, e2, n2, u2);
     }
 
     /** Level 1 krok 2: reálná poloha RTK base (z robota) jako plovoucí bod + šipka od pevného slotu base + odchylka [m]. */

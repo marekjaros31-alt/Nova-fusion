@@ -380,6 +380,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         root.addView(topBox, tl);
         buildPlaceBar(root);
         buildAlignBar(root);
+        buildSyncBar(root);
 
         LinearLayout ud = new LinearLayout(this);
         ud.setOrientation(LinearLayout.VERTICAL);
@@ -478,7 +479,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         pWall = pbtn("Stěny", new Runnable() { public void run() { sim.wallLine = !sim.wallLine; } });
         placeBar.addView(pWall);
         placeBar.addView(pbtn("Body", new Runnable() { public void run() { pointsDialog(); } }));
-        placeBar.addView(pbtn("SLAM sync", new Runnable() { public void run() { alignPick(); } }));
+        placeBar.addView(pbtn("Synchronizace", new Runnable() { public void run() { syncStart(); } }));
         pLidar = pbtn("Lidar ✗", new Runnable() { public void run() {
             if (module == null) { toast("Modul není připojen – spusť simulaci z Operátora"); return; }
             sim.lidarShow = !sim.lidarShow; sim.loadGeo(); } });
@@ -556,7 +557,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         return sv;
     }
     private void updateAlignLabels() { if (aStep != null) aStep.setText(aStepM < 0.03 ? "1 cm/0,1°" : aStepM > 0.15 ? "20 cm/2°" : "5 cm/0,5°"); }
-    private void alignClose() { sim.alignStop(); alignBar.setVisibility(View.GONE); if (sim.placeActive) { placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); } }
+    private void alignClose() { sim.alignStop(); alignBar.setVisibility(View.GONE); if (sync != null && sync.active) { syncBar.setVisibility(View.VISIBLE); return; } if (sim.placeActive) { placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); } }
     private void alignConfirm() {
         String g = sim.geoJson();
         if (g == null) { toast("Zatím žádná data SLAM z modulu"); return; }
@@ -622,6 +623,137 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); sim.postInvalidate();
         toast("Figura drží laser: dojdi na místo a natoč se, obdélník se promítne na podlahu. ULOŽIT = střed kříže + směr.");
     }
+    // ============================================================ synchronizace reálných komponent v bodu
+    private SyncSession sync;
+    private LinearLayout syncBar;
+    private boolean syncPolling;
+
+    /** 1) bod, ve kterém komponenty ve skutečnosti stojí (poloha + směr z mapy). */
+    private void syncStart() {
+        if (module == null) { toast("Modul není připojen – spusť simulaci z Operátora"); return; }
+        final java.util.List<MissionPoints.P> l = new java.util.ArrayList<MissionPoints.P>();
+        for (MissionPoints.P p : sim.points().all()) if (p.type != 2 && p.hasHdg()) l.add(p);
+        if (l.isEmpty()) { toast("Nejdřív laserem ulož bod Synchronizace / Start / RTK base (se směrem)"); return; }
+        String[] it = new String[l.size()];
+        for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
+        new AlertDialog.Builder(this).setTitle("Bod synchronizace – kde komponenty stojí").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (sync == null) { sync = new SyncSession(SimActivity.this); sim.sync = sync; }
+            sync.point = l.get(w); sync.active = true; sync.odoAnch = false;
+            placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); syncBar.setVisibility(View.VISIBLE);
+            toast("Hledám komponenty…");
+            h.postDelayed(new Runnable() { public void run() { syncChoose(); } }, 2500);
+        } }).show();
+    }
+    /** 2) výběr komponent, které se synchronizují (podle toho, co právě posílá data). */
+    private void syncChoose() {
+        if (sync == null || !sync.active) return;
+        final java.util.List<SyncSession.Comp> l = sync.all();
+        if (l.isEmpty()) { toast("Žádná komponenta zatím neposílá data (GPS / kurz). Zkus Komponenty za chvíli."); return; }
+        long now = android.os.SystemClock.uptimeMillis();
+        String[] it = new String[l.size()]; boolean[] on = new boolean[l.size()];
+        for (int i = 0; i < it.length; i++) {
+            SyncSession.Comp c = l.get(i);
+            it[i] = c.title + " — " + (c.pos(now) ? "GPS " + sync.qText(c.q) : "bez GPS") + (c.hdg(now) ? String.format(java.util.Locale.US, " · kurz %.0f°", c.hdgTrue()) : "") + (c.odo(now) ? " · odometrie" : "");
+            on[i] = sync.selected(c.key);
+        }
+        new AlertDialog.Builder(this).setTitle("Komponenty k synchronizaci v P" + sync.point.id).setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
+            public void onClick(DialogInterface di, int w, boolean v) { sync.select(l.get(w).key, v); }
+        }).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { sim.postInvalidate(); } }).show();
+    }
+    /** Sever z mapy: v zařízení (podvozek, povel op 13), jinak korekce v telefonu (HeadingCal). */
+    private void syncNorth() {
+        final MissionPoints.P p = sync.point; long now = android.os.SystemClock.uptimeMillis();
+        StringBuilder b = new StringBuilder(); int n = 0;
+        for (SyncSession.Comp c : sync.chosen()) {
+            if (c.kind == SyncSession.K_BASE) continue;
+            if (!c.hdg(now)) { b.append(c.title).append(": bez kurzu\n"); continue; }
+            double before = sync.dHdg(c);
+            if (c.kind == SyncSession.K_CHASSIS) {
+                java.util.Map<String, String> q = new java.util.HashMap<String, String>();
+                q.put("op", "13"); q.put("h", String.format(java.util.Locale.US, "%.1f", p.hdg));
+                api.postTo(c.url, "/api/chassis/imu", q);
+                HeadingCal.clear(c.key);                                  // sever je teď přímo v zařízení
+                sync.recordHdg(c, before, "v zařízení, bod P" + p.id);
+                b.append(c.title).append(String.format(java.util.Locale.US, ": v zařízení na %.1f° (bylo %+.1f°)\n", p.hdg, before));
+            } else {
+                HeadingCal.set(c.key, HeadingCal.offsetFor(c.raw, p.hdg), "bod P" + p.id);
+                sync.recordHdg(c, before, "korekce v telefonu, bod P" + p.id);
+                b.append(c.title).append(String.format(java.util.Locale.US, ": korekce %+.1f° (v telefonu – zařízení ji neumí uložit)\n", HeadingCal.offset(c.key)));
+            }
+            n++;
+        }
+        new AlertDialog.Builder(this).setTitle("Sever z mapy – " + n + " komponent").setMessage(b.length() == 0 ? "Nic k nastavení." : b.toString()).setPositiveButton("OK", null).show();
+    }
+    private void syncGps() {
+        long now = android.os.SystemClock.uptimeMillis(); StringBuilder b = new StringBuilder(); int n = 0;
+        for (SyncSession.Comp c : sync.chosen()) {
+            if (!sync.recordGps(c)) { b.append(c.title).append(": bez GPS\n"); continue; }
+            double[] d = sync.dPos(c); n++;
+            b.append(String.format(java.util.Locale.US, "%s: Δ %.2f m (V %+.2f, S %+.2f) · %s\n", c.title, d[2], d[0], d[1], sync.qText(c.q)));
+        }
+        new AlertDialog.Builder(this).setTitle("Korekce GPS zapsány – " + n).setMessage(b.toString()).setPositiveButton("OK", null).show();
+    }
+    private void syncOdo() {
+        SyncSession.Comp ch = null;
+        for (SyncSession.Comp c : sync.chosen()) if (c.kind == SyncSession.K_CHASSIS) { ch = c; break; }
+        if (ch == null) { toast("Mezi vybranými komponentami není podvozek"); return; }
+        api.postTo(ch.url, "/api/chassis/odo", new java.util.HashMap<String, String>());
+        sync.odoKey = ch.key; sync.odoAnch = true; sync.odoAnchAt = System.currentTimeMillis();
+        toast(ch.title + ": odometrie vynulována a ukotvena v P" + sync.point.id + " – pohyb robota se ukazuje v simulaci");
+    }
+    private void syncTable() {
+        long now = android.os.SystemClock.uptimeMillis(); StringBuilder b = new StringBuilder();
+        org.json.JSONObject corr = sync.corr();
+        for (SyncSession.Comp c : sync.all()) {
+            b.append(sync.selected(c.key) ? "● " : "○ ").append(c.title).append('\n');
+            if (c.pos(now)) { double[] d = sync.dPos(c); b.append(String.format(java.util.Locale.US, "   teď: Δ %.2f m (V %+.2f, S %+.2f) · %s\n", d[2], d[0], d[1], sync.qText(c.q))); }
+            if (c.hdg(now)) b.append(String.format(java.util.Locale.US, "   kurz %.1f° · Δ %+.1f° · korekce v telefonu %+.1f°\n", c.hdgTrue(), sync.dHdg(c), HeadingCal.offset(c.key)));
+            org.json.JSONObject o = corr.optJSONObject(c.key);
+            if (o != null) {
+                org.json.JSONArray g = o.optJSONArray("gps");
+                if (g != null) b.append(String.format(java.util.Locale.US, "   zapsáno GPS: V %+.2f, S %+.2f m (%.2f m)\n", g.optDouble(0), g.optDouble(1), g.optDouble(2)));
+                if (o.has("hdg")) b.append(String.format(java.util.Locale.US, "   zapsáno kurz: %+.1f° · %s\n", o.optDouble("hdg"), o.optString("how")));
+            }
+        }
+        new AlertDialog.Builder(this).setTitle("Synchronizace v P" + sync.point.id + String.format(java.util.Locale.US, " (směr %.0f°)", sync.point.hdg))
+            .setMessage(b.length() == 0 ? "Zatím žádná data." : b.toString()).setPositiveButton("OK", null)
+            .setNeutralButton("Smazat tabulku", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { sync.clearCorr(); } }).show();
+    }
+    private void syncStop() {
+        if (sync != null) { sync.active = false; sync.odoAnch = false; }
+        syncBar.setVisibility(View.GONE);
+        if (sim.placeActive) { placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); }
+        sim.postInvalidate();
+    }
+    private void buildSyncBar(FrameLayout root) {
+        syncBar = new LinearLayout(this); syncBar.setOrientation(LinearLayout.HORIZONTAL); syncBar.setBackgroundColor(0xCC0B1A12); syncBar.setVisibility(View.GONE);
+        syncBar.addView(pbtn("Komponenty", new Runnable() { public void run() { syncChoose(); } }));
+        syncBar.addView(pbtn("Sever z mapy", new Runnable() { public void run() { syncNorth(); } }));
+        syncBar.addView(pbtn("Zapsat GPS", new Runnable() { public void run() { syncGps(); } }));
+        syncBar.addView(pbtn("Odometrie", new Runnable() { public void run() { syncOdo(); } }));
+        syncBar.addView(pbtn("SLAM sync", new Runnable() { public void run() {
+            if (sync.point.type != 3 && sync.point.type != 4) { toast("SLAM sync jen v bodu Synchronizace / Start"); return; }
+            sim.alignStart(sync.point); syncBar.setVisibility(View.GONE); alignBar.setVisibility(View.VISIBLE); updateAlignLabels(); } }));
+        syncBar.addView(pbtn("Tabulka", new Runnable() { public void run() { syncTable(); } }));
+        syncBar.addView(pbtn("Konec", new Runnable() { public void run() { syncStop(); } }));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), 0);
+        root.addView(hscroll(syncBar), lp);
+    }
+    /** Živá data pro synchronizaci (každých 0,5 s): stav modulu, odometrie podvozku, telefon operátora. Uzly jdou z pollModule. */
+    private void pollSync() {
+        if (sync == null || !sync.active || module == null) return;
+        sync.feedOperator(sim.opPos, sim.opLat, sim.opLon, sim.opValid, sim.opYaw);
+        if (syncPolling) return;
+        syncPolling = true;
+        api.get("/api/status", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            if (o != null && sync != null) sync.feedStatus(module, "", o);
+            api.get("/api/chassis", new RemoteApi.Result() { public void done(org.json.JSONObject c, String e2) {
+                syncPolling = false;
+                if (c != null && sync != null) sync.feedChassis(module, c);
+            } });
+        } });
+    }
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
 
     private Button btn(String s, final Runnable r) {
@@ -652,7 +784,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     private final android.os.Handler h = new android.os.Handler();
-    private final Runnable tick = new Runnable() { public void run() { if (!started) return; try { colors(); arms(); pollModule(); pollSlam(); } catch (Throwable ignored) { } h.postDelayed(this, 500); } };
+    private final Runnable tick = new Runnable() { public void run() { if (!started) return; try { colors(); arms(); pollModule(); pollSlam(); pollSync(); } catch (Throwable ignored) { } h.postDelayed(this, 500); } };
     private boolean polling;
     private int tickN;
 
@@ -668,6 +800,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                     double[] b = BaseStation.find(o, lb);
                     sim.setBase(b, lb[0]);
                     sim.setRovers(Rovers.find(o, 10000));
+                    if (sync != null && sync.active) sync.feedNodes(o, module);
                 }
             });
         }

@@ -239,8 +239,11 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/chassis/imu")) {     // op=1..10 (chassis_imu.h): kalibrace kompasu, nula gyra, orientace (panel IMU)
                 if (!post) { res.sendError(405, "use POST"); return; }
                 int op = req.qi("op", 0);
-                if (op < 1 || op > 12) { res.sendError(400, "op=1..12"); return; }
-                svc.udp.imu(op);
+                if (op < 1 || op > 13) { res.sendError(400, "op=1..13"); return; }
+                if (op == 13) {                     // sever z mapy: robot stoji na bodu synchronizace nosem na azimut h
+                    double hh; try { hh = Double.parseDouble(req.q("h", "x")); } catch (Exception e) { res.sendError(400, "op=13 potřebuje h=azimut 0..360"); return; }
+                    svc.udp.imuHdg(hh);
+                } else svc.udp.imu(op);
                 res.sendJson("{\"ok\":true}");
                 return;
             }

@@ -147,6 +147,12 @@ public class UdpLink implements Runnable {
     }
 
     /** Kalibrace IMU podvozku z panelu IMU: N = chassis_imu.h CMD_* (1 start kalibrace kompasu ... 10 orientace z YAML). 3x kvuli UDP. */
+    /** Sever z mapy: podvozek stoji nosem na azimut h -> kurz IMU = h (chassis_imu.h CMD_ORIENT_HDG, ulozi se do flash). */
+    public void imuHdg(double h) {
+        String j = String.format(java.util.Locale.US, "{\"src\":\"maros-phone\",\"cmd\":\"imu\",\"op\":13,\"h\":%.1f}", ((h % 360) + 360) % 360);
+        for (int i = 0; i < 3; i++) sendControl(j);
+    }
+
     public void imu(int op) {
         String j = "{\"src\":\"maros-phone\",\"cmd\":\"imu\",\"op\":" + op + "}";
         for (int i = 0; i < 3; i++) sendControl(j);
