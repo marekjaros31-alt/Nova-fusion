@@ -562,14 +562,110 @@ public class SimView extends View implements TileCache.Listener {
         croll = 0;
     }
 
+    // ============================================================ prostorové natočení (letadlo – akrobacie, dron – ACRO)
+    // osy těla: F vpřed, Rt vpravo, Up nahoru (jako Model3D.tr); natočení se drží v nich, kurz/sklon/náklon se z nich dopočítají
+    private final double[] aF = new double[3], aR = new double[3], aU = new double[3];
+    private void eulerToAxes() {
+        double sr = Math.sin(roll * D2R), cr = Math.cos(roll * D2R), sp = Math.sin(pitch * D2R), cp = Math.cos(pitch * D2R), sy = Math.sin(yaw * D2R), cy = Math.cos(yaw * D2R);
+        aF[0] = cp * sy; aF[1] = cp * cy; aF[2] = sp;
+        aR[0] = sr * sp * sy + cr * cy; aR[1] = sr * sp * cy - cr * sy; aR[2] = -sr * cp;
+        aU[0] = -cr * sp * sy + sr * cy; aU[1] = -cr * sp * cy - sr * sy; aU[2] = cr * cp;
+    }
+    private void axesToEuler() {
+        double l = Math.sqrt(aF[0] * aF[0] + aF[1] * aF[1] + aF[2] * aF[2]); for (int i = 0; i < 3; i++) aF[i] /= l;
+        double d0 = aR[0] * aF[0] + aR[1] * aF[1] + aR[2] * aF[2]; for (int i = 0; i < 3; i++) aR[i] -= d0 * aF[i];
+        l = Math.sqrt(aR[0] * aR[0] + aR[1] * aR[1] + aR[2] * aR[2]); for (int i = 0; i < 3; i++) aR[i] /= l;
+        aU[0] = aR[1] * aF[2] - aR[2] * aF[1]; aU[1] = aR[2] * aF[0] - aR[0] * aF[2]; aU[2] = aR[0] * aF[1] - aR[1] * aF[0];   // Up = Rt × F
+        pitch = Math.asin(clamp(aF[2], -1, 1)) / D2R;
+        double cp = Math.cos(pitch * D2R);
+        if (cp > 1e-4) yaw = (Math.atan2(aF[0], aF[1]) / D2R + 360) % 360;
+        else yaw = (Math.atan2(-aU[0] * Math.signum(aF[2]), -aU[1] * Math.signum(aF[2])) / D2R + 360) % 360;   // svisle: kurz podle "nahoru"
+        roll = Math.atan2(-aR[2], aU[2]) / D2R;
+    }
+    /** Otočení o rychlosti těla p (náklon, + vpravo), q (sklon, + nos nahoru), r (bočení, + nos vpravo) [°/s]. */
+    private void bodyRates(double p, double q, double r, double dt) {
+        double P = p * D2R * dt, Q = q * D2R * dt, R = r * D2R * dt;
+        for (int i = 0; i < 3; i++) {
+            double f = aF[i], rt = aR[i], up = aU[i];
+            aF[i] = f + Q * up + R * rt; aR[i] = rt - P * up - R * f; aU[i] = up + P * rt - Q * f;
+        }
+    }
+    /** Letadlo: vztlak podél "nahoru" (podle rychlosti), tíha, tah; dráha letu sleduje nos, přebytek síly kolmo na nos ho stáčí. */
+    private void aeroStep(double dt, double p, double q, double r, double VS, double TH, double DK, double VMAX, double vCap) {
+        eulerToAxes();
+        bodyRates(p, q, r, dt);
+        double k = Math.min(1, Math.pow(spd / (VS * 1.2), 2));                  // pod pádovou rychlostí slábne vztlak
+        double lift = G * k * aU[2];                                            // na zádech: záporný vztlak (potlačeno) drží výšku
+        double ax = lift * aU[0], ay = lift * aU[1], az = lift * aU[2] - G;
+        double along = ax * aF[0] + ay * aF[1] + az * aF[2];
+        double px = ax - along * aF[0], py = ay - along * aF[1], pz = az - along * aF[2];
+        double v = Math.max(3, spd);
+        bodyRates(0, (px * aU[0] + py * aU[1] + pz * aU[2]) / v / D2R, (px * aR[0] + py * aR[1] + pz * aR[2]) / v / D2R, dt);
+        axesToEuler();
+        double a = thr * TH - DK * Math.pow(spd / VMAX, 2) - G * aF[2];
+        spd = clamp(spd + a * dt, 0, vCap);
+    }
+
+    // ============================================================ dron: letové režimy ACRO / LEVEL / BARO / GPS HOLD / RTH
+    public static final int D_ACRO = 0, D_LEVEL = 1, D_BARO = 2, D_GPS = 3, D_RTH = 4;
+    public static final String[] DRONE_MODE = { "ACRO", "LEVEL", "BARO", "GPS HOLD", "RTH" };
+    public int droneMode = D_BARO;
+    private double homeE = Double.NaN, homeN, homeU, holdE = Double.NaN, holdN, holdU = Double.NaN;
+    public void setDroneMode(int m) {
+        droneMode = m; holdE = Double.NaN; holdU = Double.NaN;
+        if (m == D_RTH && Double.isNaN(homeE)) { droneMode = D_GPS; msg("RTH: domov není (místo vzletu) – GPS HOLD"); return; }
+        if (m != D_ACRO && mode == DRONE) { roll = clamp(((roll + 540) % 360) - 180, -35, 35); pitch = clamp(pitch, -35, 35); }
+        msg("Dron: " + DRONE_MODE[droneMode]);
+    }
     private void stepDrone(double dt) {
-        double pT = -ry * 25, rT = rx * 25, a = 1 - Math.exp(-dt / 0.15);
+        if (onGround) { homeE = e; homeN = n; homeU = u; }                     // domov = místo vzletu
+        boolean sticks = Math.abs(rx) + Math.abs(ry) + Math.abs(lx) > 0.25;
+        if (droneMode == D_RTH && sticks && !onGround) { droneMode = D_GPS; holdE = Double.NaN; msg("RTH zrušen páčkou – GPS HOLD"); }
+        int m = droneMode;
+        if (m == D_ACRO) {                                                      // rychlosti otáčení, plyn přímo, bez vyrovnání (přemety)
+            eulerToAxes();
+            bodyRates(rx * 400, -ry * 400, lx * 250, dt);
+            axesToEuler();
+            double T = onGround && ly < 0.05 ? 0 : G * (1 + ly * 0.95);          // páčka uprostřed = vznášení
+            ve_ += (T * aU[0] - 0.3 * ve_) * dt; vn_ += (T * aU[1] - 0.3 * vn_) * dt; vu_ += (T * aU[2] - G - 0.3 * vu_) * dt;
+            moveAir(dt, 0.2);
+            if (onGround) { ve_ *= 0.8; vn_ *= 0.8; vu_ = Math.max(0, vu_); pitch *= 0.8; roll *= 0.8; }
+            spd = Math.hypot(ve_, vn_);
+            return;
+        }
+        double pT, rT, vuT = Double.NaN, s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
+        if (m == D_LEVEL || m == D_BARO) { double mx = m == D_LEVEL ? 35 : 25; pT = -ry * mx; rT = rx * mx; if (m == D_BARO) vuT = ly * 5; }
+        else {                                                                  // GPS HOLD / RTH: chtěná rychlost -> náklon
+            double vE, vN;
+            if (m == D_RTH) {
+                double dx = homeE - e, dy = homeN - n, dist = Math.hypot(dx, dy), safe = Math.max(homeU + 20, ground(e, n) + 5);
+                if (dist > 2 && u < safe - 0.8) { vE = 0; vN = 0; vuT = 3; msg(String.format(Locale.US, "RTH: stoupám na %.0f m", safe - homeU)); }
+                else if (dist > 1.2) { double v = Math.min(8, dist * 0.6); vE = dx / dist * v; vN = dy / dist * v; vuT = clamp((safe - u) * 0.8, -2, 2); yaw = (yaw + clamp((((Math.atan2(dx, dy) / D2R) - yaw + 540) % 360) - 180, -90 * dt, 90 * dt) + 360) % 360; msg(String.format(Locale.US, "RTH: domů %.0f m", dist)); }
+                else { vE = dx; vN = dy; vuT = u - ground(e, n) > 3 ? -2 : -0.8; if (onGround) { droneMode = D_GPS; msg("RTH: přistáno"); } }
+            } else {
+                double vf = -ry * 8, vr = rx * 8;
+                if (Math.abs(rx) + Math.abs(ry) > 0.08) { holdE = Double.NaN; vE = vf * s + vr * c; vN = vf * c - vr * s; }
+                else { if (Double.isNaN(holdE)) { holdE = e + ve_ * 0.6; holdN = n + vn_ * 0.6; } vE = clamp((holdE - e) * 0.9, -4, 4); vN = clamp((holdN - n) * 0.9, -4, 4); }   // páčka puštěná: zabrzdit a držet místo
+                vuT = ly * 4;
+            }
+            double aE = clamp((vE - ve_) * 1.6, -6, 6), aN = clamp((vN - vn_) * 1.6, -6, 6);
+            double aFw = aE * s + aN * c, aRt = aE * c - aN * s;
+            pT = clamp(-Math.atan(aFw / G) / D2R, -30, 30); rT = clamp(Math.atan(aRt / G) / D2R, -30, 30);
+        }
+        double a = 1 - Math.exp(-dt / 0.15);
         pitch += (pT - pitch) * a; roll += (rT - roll) * a;
-        yaw = (yaw + lx * 120 * dt + 360) % 360;
-        double af = G * Math.tan(-pitch * D2R), ar = G * Math.tan(roll * D2R), s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
+        if (m != D_RTH) yaw = (yaw + lx * 120 * dt + 360) % 360;
+        double af = G * Math.tan(-pitch * D2R), ar = G * Math.tan(roll * D2R);
+        s = Math.sin(yaw * D2R); c = Math.cos(yaw * D2R);
         ve_ += (af * s + ar * c - 0.3 * ve_) * dt;
         vn_ += (af * c - ar * s - 0.3 * vn_) * dt;
-        vu_ += (ly * 5 - vu_) * (1 - Math.exp(-dt / 0.3));
+        if (m == D_LEVEL) {                                                     // plyn přímo: náklonem dron klesá (výška se nedrží)
+            double T = onGround && ly < 0.05 ? 0 : G * (1 + ly * 0.9);
+            vu_ += (T * Math.cos(pitch * D2R) * Math.cos(roll * D2R) - G - 0.4 * vu_) * dt;
+        } else {                                                                // BARO / GPS / RTH: drží výšku, páčka = stoupání
+            if (Math.abs(vuT) < 0.15 && !onGround) { if (Double.isNaN(holdU)) holdU = u; vuT = clamp((holdU - u) * 1.2, -2, 2); } else holdU = Double.NaN;
+            vu_ += (vuT - vu_) * (1 - Math.exp(-dt / 0.3));
+        }
         moveAir(dt, 0.2);
         if (onGround) { ve_ *= 0.8; vn_ *= 0.8; if (ly <= 0.05) { pitch *= 0.8; roll *= 0.8; } }
         spd = Math.hypot(ve_, vn_);
@@ -692,14 +788,17 @@ public class SimView extends View implements TileCache.Listener {
                 double pT = clamp(Math.asin(clamp(vsT / Math.max(20, spd), -0.5, 0.5)) / D2R + 1.5, -12, 15);
                 pitch += clamp(pT - pitch, -4 * dt, 4 * dt);
             } else {
-                roll = clamp(roll + rx * ROLLR * dt, -ROLLMAX, ROLLMAX);
-                if (Math.abs(rx) < 0.05) roll -= Math.signum(roll) * Math.min(Math.abs(roll), 4 * dt);   // mirne vyrovnani
-                pitch = clamp(pitch - ry * PITCHR * dt * Math.cos(roll * D2R), -PITCHMAX, PITCHMAX);
+                // AKROBACIE: natočení v prostoru (bez omezení náklonu a sklonu) – výkrut, přemet, let na zádech
+                double rollR = ROLLR * (jet ? 1.6 : rcp ? 1.8 : 1.4);
+                aeroStep(dt, rx * rollR, -ry * PITCHR * (rcp ? 2.2 : 1.6), lx * (rcp ? 60 : 20), VS, TH, DK, VMAX, jet ? 420 : rcp ? 45 : 120);
+                if (spd < VS) msg("PŘETAŽENÍ – potlač, přidej plyn");
             }
+            if (apOn) {
             if (spd < VS) { pitch -= (VS - spd) * 3 * dt; msg("PŘETAŽENÍ – potlač, přidej plyn"); }
             double a = thr * TH - DK * Math.pow(spd / VMAX, 2) - G * Math.sin(pitch * D2R);
             spd = clamp(spd + a * dt, 0, jet ? 420 : rcp ? 45 : 120);
             yaw = (yaw + (G * Math.tan(roll * D2R) / Math.max(10, spd) / D2R + lx * 10) * dt + 360) % 360;
+            }
         }
         double cp = Math.cos(pitch * D2R);
         ve_ = spd * cp * Math.sin(yaw * D2R); vn_ = spd * cp * Math.cos(yaw * D2R);
@@ -1688,7 +1787,9 @@ public class SimView extends View implements TileCache.Listener {
         return new double[] { Math.cos(se) * Math.sin(sa), Math.cos(se) * Math.cos(sa), Math.sin(se) };
     }
 
+    private boolean hideVeh;
     private void drawVehicle(Canvas c) {
+        if (hideVeh) return;
         Model3D.Mesh m = model();
         if (m == null) return;
         if (gs != null) {                                                       // OpenGL: vozidlo v dome do interieroveho pruchodu
@@ -3496,6 +3597,41 @@ public class SimView extends View implements TileCache.Listener {
     }
 
 
+    // ============================================================ virtuální modul: simulace běží i pod panelem operátora
+    /** Krok simulace, když není vidět (nahoře je panel operátora): fyzika a virtuální robot běží dál. */
+    public void tickHidden() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastT < 15) return;
+        double dt = lastT == 0 ? 0.016 : Math.min(0.1, (now - lastT) / 1000.0);
+        lastT = now;
+        int sub = (int) Math.ceil(dt / 0.02);
+        for (int i = 0; i < sub; i++) step(dt / sub);
+    }
+    private Bitmap camBmp; private Canvas camCv;
+    public String camErr;
+    /** Snímek kamery modulu na robotu (telefon vpředu, 0,3 m nad zemí, ve směru jízdy) jako JPEG – video pro panel operátora. */
+    public byte[] robotCam(int w, int h, int q) {
+        if (camBmp == null || camBmp.getWidth() != w || camBmp.getHeight() != h) { camBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); camCv = new Canvas(camBmp); }
+        int W0 = W, H0 = H; double x0 = cx, y0 = cy, z0 = cz, a0 = cyaw, p0 = cpitch, r0 = croll; GlTerrain g0 = gl;
+        try {
+            W = w; H = h; cx = e + Math.sin(yaw * D2R) * 0.14; cy = n + Math.cos(yaw * D2R) * 0.14; cz = u + 0.30;
+            cyaw = yaw; cpitch = -4; croll = 0; gl = null; hideVeh = true;
+            setupCam();
+            sky(camCv); zbReset(); drawGround(camCv); drawScene(camCv);
+            camErr = null;
+        } catch (Throwable t) {
+            camErr = t.getClass().getSimpleName() + ": " + t.getMessage();
+            camCv.drawColor(0xFF101418);
+        } finally {
+            W = W0; H = H0; cx = x0; cy = y0; cz = z0; cyaw = a0; cpitch = p0; croll = r0; gl = g0; hideVeh = false; setupCam();
+        }
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(32768);
+        camBmp.compress(Bitmap.CompressFormat.JPEG, q, bo);
+        return bo.toByteArray();
+    }
+    /** Stav robota pro virtuální modul: {e, n, u, yaw, pitch, roll, spd, lat, lon}. */
+    public double[] vehState() { return new double[] { e, n, u, yaw, pitch, roll, spd, lat(n), lon(e) }; }
+
     // ============================================================ virtuální robot: skutečný SLAM (SlamCore) a navigace (NavCore) modulu, simulovaný lidar a podvozek
     /** Plně virtuální robot jako ve skutečnosti: LiDAR Bridge (sken 360° 5 Hz) -> SLAM modulu -> NavCore -> povel drive(x, y) -> podvozek. */
     public final class VRobot {
@@ -3508,6 +3644,9 @@ public class SimView extends View implements TileCache.Listener {
         public double e0, n0;                    // počátek SLAM ve světě (start)
         public boolean lidarOn = true, chassisOn = true, moduleOn = true;
         public String task = "stojí";
+        public volatile float extX, extY; public volatile long extT;      // ruční povel z panelu operátora (POST /api/drive), platí 0,6 s
+        public volatile boolean slamRun = true;
+        public int bumps; long bumpAt;
         final int[] mm = new int[360]; final float[] of = new float[360], orr = new float[360];
         double scanT, v, w, odoF, odoR, odoTh, lastYaw = Double.NaN; boolean poseOk; long lastScanMs;
         final java.util.Random rnd = new java.util.Random(7);
@@ -3527,6 +3666,11 @@ public class SimView extends View implements TileCache.Listener {
         }
         public void home() { core.goTo(slam.homeX, slam.homeY); task = "domů"; }
         public void stop(String why) { core.stop(why); task = "stojí"; }
+        public double vNow() { return v; }
+        public double wNow() { return w; }
+        public long lastScan() { return lastScanMs; }
+        public int[] scan() { return mm; }
+        public void slamReset() { core.stop("nová mapa"); slam.reset(); task = "stojí"; }
     }
     public volatile VRobot vr;
 
@@ -3536,56 +3680,77 @@ public class SimView extends View implements TileCache.Listener {
         VRobot r = new VRobot(e, n); r.lidarOn = lidar; r.moduleOn = module; r.chassisOn = chassis; vr = r; return r;
     }
 
-    /** Lidar: paprsky po 1° (0 = vpřed, po směru hodin) proti mřížce překážek domu a křídlům dveří; dosah 8 m, šum 1 cm. */
-    private void vrScan(VRobot r) {
-        java.util.Arrays.fill(r.mm, 0);
+    /** Společný svět lidaru i kolize virtuálního robota: mřížka patra domu (0,1 m) + křídla dveří, v souřadnicích modelu.
+     *  Lidar i podvozek vidí přesně totéž – robot nenarazí do ničeho, co lidar neviděl. */
+    private final class VrWorld {
+        Props.Prop q; double oe, on; boolean[] b; int gw, gh; double gx0, gy0, res;
+        final java.util.List<double[]> leaves = new java.util.ArrayList<double[]>();
+        double[] m(double ee, double nn) { return q.fromEN(ee - oe, nn - on); }
+        boolean occ(double x, double y) {
+            int ix = (int) Math.floor((x - gx0) / res), iy = (int) Math.floor((y - gy0) / res);
+            if (ix >= 0 && iy >= 0 && ix < gw && iy < gh && b[iy * gw + ix]) return true;
+            for (double[] lf : leaves) if (segDist(x, y, lf) < 0.025) return true;     // křídlo dveří ~5 cm
+            return false;
+        }
+    }
+    private static double segDist(double x, double y, double[] s) {
+        double dx = s[2] - s[0], dy = s[3] - s[1], l2 = dx * dx + dy * dy;
+        double t = l2 < 1e-9 ? 0 : Math.max(0, Math.min(1, ((x - s[0]) * dx + (y - s[1]) * dy) / l2));
+        return Math.hypot(x - s[0] - t * dx, y - s[1] - t * dy);
+    }
+    private VrWorld vrWorld() {
         Object[] ip = inProp(e, n, u + 0.3);
         Object[] pn = ip != null ? ip : propNear(e, n, 6);
-        if (pn == null) return;
-        Props.Prop q = (Props.Prop) pn[0];
-        double[] o = en(q.lat, q.lon);
+        if (pn == null) return null;
+        VrWorld w = new VrWorld();
+        Props.Prop q = w.q = (Props.Prop) pn[0];
+        double[] o = en(q.lat, q.lon); w.oe = o[0]; w.on = o[1];
         double base = ground(o[0], o[1]) + q.alt - q.zGround();
-        double[] mr = q.fromEN(e - o[0], n - o[1]);
         int st = q.storeyAt(u - base + 0.2);
-        Object[] g = q.grid(st); if (g == null) return;
-        boolean[] b = (boolean[]) g[0]; double[] mt = (double[]) g[1];
-        int gw = (int) mt[0], gh = (int) mt[1]; double gx0 = mt[2], gy0 = mt[3], res = mt[4];
-        // křídla dveří v aktuální poloze (úsečky v souřadnicích modelu)
-        java.util.List<double[]> leaves = new java.util.ArrayList<double[]>();
+        Object[] g = q.grid(st); if (g == null) return null;
+        w.b = (boolean[]) g[0]; double[] mt = (double[]) g[1];
+        w.gw = (int) mt[0]; w.gh = (int) mt[1]; w.gx0 = mt[2]; w.gy0 = mt[3]; w.res = mt[4];
         if (q.doors != null) for (PropDoors.Door d : q.doors.doors) {
             double fz = q.model.storeys.isEmpty() ? 0 : q.model.storeys.get(Math.max(0, Math.min(q.model.storeys.size() - 1, st))).z;
             if (fz + 0.3 < d.z0 - 0.4 || fz + 0.3 > d.z1) continue;
             double[] h = d.hinge(); double ang = (d.alongX ? 0 : Math.PI / 2) + (d.hingeEnd == 0 ? 0 : Math.PI) + d.rot();
-            leaves.add(new double[] { h[0], h[1], h[0] + Math.cos(ang) * d.width(), h[1] + Math.sin(ang) * d.width() });
+            w.leaves.add(new double[] { h[0], h[1], h[0] + Math.cos(ang) * d.width(), h[1] + Math.sin(ang) * d.width() });
         }
+        return w;
+    }
+    private VrWorld vw; private long vwAt;
+
+    /** Lidar: paprsky po 1° (0 = vpřed, po směru hodin) proti mřížce překážek domu a křídlům dveří; dosah 8 m, šum 1 cm. */
+    private void vrScan(VRobot r) {
+        java.util.Arrays.fill(r.mm, 0);
+        VrWorld w = vw; if (w == null) return;
+        double[] mr = w.m(e, n);
         for (int i = 0; i < 360; i++) {
-            double az = (yaw + i) * D2R; double[] dm = q.fromEN(Math.sin(az), Math.cos(az));
+            double az = (yaw + i) * D2R; double[] dm = w.q.fromEN(Math.sin(az), Math.cos(az));
             double hit = Double.NaN;
-            for (double t = 0.05; t < 8.0; t += 0.04) {
+            for (double t = 0.05; t < 8.0; t += 0.02) {
                 double x = mr[0] + dm[0] * t, y = mr[1] + dm[1] * t;
-                int ix = (int) ((x - gx0) / res), iy = (int) ((y - gy0) / res);
-                if (ix < 0 || iy < 0 || ix >= gw || iy >= gh) break;
-                if (b[iy * gw + ix]) { hit = t; break; }
+                int ix = (int) Math.floor((x - w.gx0) / w.res), iy = (int) Math.floor((y - w.gy0) / w.res);
+                if (ix < 0 || iy < 0 || ix >= w.gw || iy >= w.gh) break;
+                if (w.b[iy * w.gw + ix]) { hit = t; break; }
             }
-            for (double[] lf : leaves) {                                          // průsečík paprsku s křídlem
+            for (double[] lf : w.leaves) {                                        // průsečík paprsku s křídlem
                 double sx = lf[2] - lf[0], sy = lf[3] - lf[1], den = dm[0] * sy - dm[1] * sx;
                 if (Math.abs(den) < 1e-9) continue;
                 double ax = lf[0] - mr[0], ay = lf[1] - mr[1], tt = (ax * sy - ay * sx) / den, uu = (ax * dm[1] - ay * dm[0]) / den;
-                if (tt > 0.05 && uu >= 0 && uu <= 1 && (Double.isNaN(hit) || tt < hit)) hit = tt;
+                if (tt > 0.05 && uu >= 0 && uu <= 1 && (Double.isNaN(hit) || tt < hit)) hit = Math.max(0.05, tt - 0.025);
             }
             if (!Double.isNaN(hit) && hit < 8.0) r.mm[i] = (int) Math.round(hit * 1000 + r.rnd.nextGaussian() * 10);
         }
     }
 
-    /** Je místo pro podvozek (kruh 0,17 m) volné? Dům: mřížka patra + křídla dveří; venku budovy. */
-    private boolean vrFree(double x, double y) {
-        for (int k = 0; k < 5; k++) {
-            double a = k * Math.PI / 2, rr = k == 4 ? 0 : 0.17, px = x + rr * Math.cos(a), py = y + rr * Math.sin(a);
-            Object[] ip = inProp(px, py, u + 0.3);
-            if (ip != null) {
-                Props.Prop q = (Props.Prop) ip[0]; double[] m = (double[]) ip[1];
-                if (q.blocked(q.storeyAt(m[2]), m[0], m[1])) return false;
-            } else if (hitsBuilding(px, py, u + 0.05, u + 0.4, 0.05)) return false;
+    /** Je místo pro podvozek (kruh o poloměru rad) volné? Stejný svět jako lidar; mimo dům budovy. */
+    private boolean vrFree(double x, double y, double rad) {
+        VrWorld w = vw;
+        for (int k = 0; k < 9; k++) {
+            double a = k * Math.PI / 4, rr = k == 8 ? 0 : rad, px = x + rr * Math.cos(a), py = y + rr * Math.sin(a);
+            if (w != null) { double[] m = w.m(px, py); if (w.occ(m[0], m[1])) return false; }
+            else if (hitsBuilding(px, py, u + 0.05, u + 0.4, 0.05)) return false;
         }
         return true;
     }
@@ -3594,9 +3759,12 @@ public class SimView extends View implements TileCache.Listener {
     private boolean vrStep(double dt) {
         VRobot r = vr;
         if (r == null || mode != ROBOT) return false;
-        if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.25 && r.core.mode != NavCore.IDLE) r.stop("ukončeno ručním řízením");
+        boolean sticks = Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.25;
+        boolean ext = SystemClock.uptimeMillis() - r.extT < 600 && Math.abs(r.extX) + Math.abs(r.extY) > 0.02;
+        if ((sticks || ext) && r.core.mode != NavCore.IDLE) { r.stop("ukončeno ručním řízením"); r.task = "ruční řízení"; }
         if (r.core.mode == NavCore.IDLE && r.v == 0 && r.w == 0) { r.task = r.core.success ? "hotovo" : r.task.startsWith("hotovo") ? r.task : "stojí"; }
         long now = SystemClock.uptimeMillis();
+        if (now - vwAt > 250 || vw == null) { vw = vrWorld(); vwAt = now; }      // svět (patro, poloha dveří) 4× za s
         r.scanT += dt;
         if (r.scanT >= 0.2) {                                                    // LiDAR Bridge: sken 5×/s
             double sdt = r.scanT; r.scanT = 0;
@@ -3606,7 +3774,7 @@ public class SimView extends View implements TileCache.Listener {
             double comp = r.chassisOn ? yaw + r.rnd.nextGaussian() * 1.5 : Double.NaN;       // kompas podvozku (kalibrovaný na sever z mapy) + šum
             double[] odo = r.chassisOn ? new double[] { r.odoF * 1.01, r.odoR, r.odoTh } : null; // enkodéry + IMU
             r.odoF = r.odoR = r.odoTh = 0;
-            r.poseOk = r.slam.process(r.mm, comp, gyro, sdt, odo);
+            if (r.slamRun) r.poseOk = r.slam.process(r.mm, comp, gyro, sdt, odo);
             r.lastScanMs = now;
             if (r.moduleOn) {                                                     // navigace v modulu (telefon) – stejně jako Navigator
                 int nObs = 0;
@@ -3615,12 +3783,26 @@ public class SimView extends View implements TileCache.Listener {
             }
         }
         float[] cmd = r.moduleOn ? r.core.control(now, r.slam.pth, Double.NaN) : new float[] { 0, 0 };
+        if (r.core.mode == NavCore.IDLE) {                                       // ruční řízení: páčky simulace, nebo joystick panelu operátora
+            if (ext) cmd = new float[] { r.extX, r.extY };
+            else if (sticks) cmd = new float[] { (float) clamp(rx + lx, -1, 1), (float) clamp(ly != 0 ? ly : -ry, -1, 1) };
+            else cmd = new float[] { 0, 0 };
+        }
         // podvozek: povel x = zatáčení (+ vpravo), y = plyn; 1.0 = 0,5 m/s a 120 °/s, zpoždění 0,15 s
         double vT = r.chassisOn ? cmd[1] * 0.5 : 0, wT = r.chassisOn ? cmd[0] * 120 : 0, a = 1 - Math.exp(-dt / 0.15);
         r.v += (vT - r.v) * a; r.w += (wT - r.w) * a;
         if (Math.abs(r.v) < 1e-3) r.v = 0; if (Math.abs(r.w) < 0.05) r.w = 0;
         double dyaw = r.w * dt, ne = e + r.v * dt * Math.sin(yaw * D2R), nn = n + r.v * dt * Math.cos(yaw * D2R);
-        if (r.v == 0 || vrFree(ne, nn)) { e = ne; n = nn; r.odoF += r.v * dt; } else { r.v = 0; msg("Robot narazil"); }
+        // tělo robota = poloměr navigace (NavCore.radius): navigace i kolize počítají se stejným robotem
+        double rad = r.core.radius;
+        if (r.v == 0 || vrFree(ne, nn, rad)) { e = ne; n = nn; r.odoF += r.v * dt; }
+        else {                                                                    // náraz: sklouznout podél stěny (jen jedna složka), jinak stát
+            double se = e + (ne - e), sn = n + (nn - n);
+            if (vrFree(se, n, rad)) { r.odoF += Math.abs(ne - e) * Math.signum(r.v); e = se; }
+            else if (vrFree(e, sn, rad)) { r.odoF += Math.abs(nn - n) * Math.signum(r.v); n = sn; }
+            else { r.v = 0; }
+            if (now - r.bumpAt > 1500) { r.bumps++; r.bumpAt = now; msg("Robot se dotkl překážky (náraz " + r.bumps + ")"); }
+        }
         yaw = (yaw + dyaw + 360) % 360; r.odoTh += dyaw;
         u = floorAt(e, n, u + 0.3); spd = Math.abs(r.v); pitch = roll = 0; onGround = true;
         return true;

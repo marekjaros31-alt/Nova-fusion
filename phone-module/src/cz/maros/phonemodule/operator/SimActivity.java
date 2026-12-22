@@ -360,6 +360,14 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         top.addView(btn("Režim", new Runnable() { public void run() { modeDialog(); } }));
         top.addView(btn("Místo", new Runnable() { public void run() { placeDialog(false, moveHere); } }));
         top.addView(btn("Mise", new Runnable() { public void run() { missionWizard(); } }));
+        bDrone = btn("Dron BARO", new Runnable() { public void run() {
+            String[] it = { "ACRO – rychlosti otáčení, bez vyrovnání (přemety), plyn přímo", "LEVEL – náklon páčkou, samo se vyrovná, plyn přímo",
+                "BARO – drží výšku, páčka plynu = stoupání", "GPS HOLD – páčky = rychlost, puštěné = drží místo", "RTH – návrat na místo vzletu (20 m) a přistání" };
+            new AlertDialog.Builder(SimActivity.this).setTitle("Letový režim dronu").setSingleChoiceItems(it, sim.droneMode, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                sim.setDroneMode(w); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); di.dismiss();
+            } }).show();
+        } });
+        top.addView(bDrone);
         top.addView(btn("Kamera", new Runnable() { public void run() { cameraDialog(); } }));
         top.addView(btn("Reset", new Runnable() { public void run() { resetDialog(); } }));
         top.addView(btn("Vrstvy", new Runnable() { public void run() { layers(); } }));
@@ -386,6 +394,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         buildPlaceBar(root);
         buildAlignBar(root);
         buildSyncBar(root);
+        buildVrBar(root);
         doorUiInit();
 
         LinearLayout ud = new LinearLayout(this);
@@ -450,6 +459,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private Button bSound, bMsl, bBomb, bGuided, bRaid, bData;
     private View menuBox;
     private LinearLayout weapons;
+    private Button bDrone;
 
     /** Popisky tlacitek vyzbroje (pocty). */
     private void arms() {
@@ -732,6 +742,55 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (sim.placeActive) { placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); }
         sim.postInvalidate();
     }
+    // ============================================================ virtuální robot: ovládání za běhu a panel operátora
+    private LinearLayout vrBar;
+    private Button vrSlamBtn;
+    private void buildVrBar(FrameLayout root) {
+        vrBar = new LinearLayout(this); vrBar.setOrientation(LinearLayout.HORIZONTAL); vrBar.setBackgroundColor(0xCC0B1424); vrBar.setVisibility(View.GONE);
+        vrBar.addView(pbtn("Panel operátora", new Runnable() { public void run() { openVirtualPanel(); } }));
+        vrBar.addView(pbtn("Mapovat", new Runnable() { public void run() { SimView.VRobot r = sim.vr; if (r != null) { r.explore(); toast("Automatické SLAM mapování"); } } }));
+        vrBar.addView(pbtn("Na bod", new Runnable() { public void run() { SimView.VRobot r = sim.vr; if (r != null) vrTargets(r, true, false); } }));
+        vrBar.addView(pbtn("Trasa", new Runnable() { public void run() { SimView.VRobot r = sim.vr; if (r != null) vrTargets(r, false, false); } }));
+        vrBar.addView(pbtn("Hlídka", new Runnable() { public void run() { SimView.VRobot r = sim.vr; if (r != null) vrTargets(r, false, true); } }));
+        vrBar.addView(pbtn("Domů", new Runnable() { public void run() { SimView.VRobot r = sim.vr; if (r != null) { r.home(); toast("Robot jede na start"); } } }));
+        vrBar.addView(pbtn("STOP / ručně", new Runnable() { public void run() { SimView.VRobot r = sim.vr; if (r != null) { r.stop("ruční řízení"); r.task = "ruční řízení"; toast("Ruční řízení – páčky (SLAM mapuje dál)"); } } }));
+        vrSlamBtn = pbtn("SLAM: běží", new Runnable() { public void run() {
+            final SimView.VRobot r = sim.vr; if (r == null) return;
+            String[] it = { r.slamRun ? "Pozastavit SLAM" : "Spustit SLAM", "Nová mapa (smazat SLAM mapu)" };
+            new AlertDialog.Builder(SimActivity.this).setTitle("SLAM virtuálního robota").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                if (w == 0) r.slamRun = !r.slamRun; else { r.slamReset(); toast("SLAM: nová mapa od aktuální polohy"); }
+                vrSlamBtn.setText(r.slamRun ? "SLAM: běží" : "SLAM: stojí");
+            } }).show();
+        } });
+        vrBar.addView(vrSlamBtn);
+        vrBar.addView(pbtn("Ukončit robota", new Runnable() { public void run() { sim.vr = null; VirtualModule.get().stop(); vrBar.setVisibility(View.GONE); toast("Virtuální robot ukončen"); } }));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins((int) (8 * d), (int) (52 * d), (int) (8 * d), 0);
+        root.addView(hscroll(vrBar), lp);
+    }
+    private void vrBarShow() {
+        boolean on = sim != null && sim.vr != null && sim.mode == SimView.ROBOT;
+        if (vrBar != null) vrBar.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+    /** Panel operátora (skutečná obrazovka Operátor) připojený na virtuální modul: simulovaná data, video kamery robota, řízení. */
+    private boolean vpanel;
+    private void openVirtualPanel() {
+        if (sim.vr == null) { toast("Nejdřív spusť misi virtuálního robota"); return; }
+        try { VirtualModule.get().start(sim); }
+        catch (Exception e) { toast("Virtuální modul se nespustil: " + e.getMessage()); return; }
+        vpanel = true; h.removeCallbacks(vmTick); h.post(vmTick);
+        android.content.Intent it = new android.content.Intent(this, OperatorActivity.class); it.putExtra("virtual", true);
+        startActivity(it);
+    }
+    /** 10× za s: stav virtuálního modulu; když je simulace schovaná pod panelem, běží fyzika a robot odsud. */
+    private final Runnable vmTick = new Runnable() { public void run() {
+        if (!started || sim == null) return;
+        VirtualModule vm = VirtualModule.get();
+        if (!vm.running()) return;
+        try { if (!resumed) sim.tickHidden(); vm.tick(); } catch (Throwable ignored) { }
+        h.postDelayed(this, resumed ? 100 : 40);
+    } };
+
     private void buildSyncBar(FrameLayout root) {
         syncBar = new LinearLayout(this); syncBar.setOrientation(LinearLayout.HORIZONTAL); syncBar.setBackgroundColor(0xCC0B1A12); syncBar.setVisibility(View.GONE);
         syncBar.addView(pbtn("Komponenty", new Runnable() { public void run() { syncChoose(); } }));
@@ -919,6 +978,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     /** Plně virtuální robot: skutečný SLAM a navigace modulu, simulovaný LiDAR Bridge a podvozek. */
     private void virtualRobotRun() {
         final SimView.VRobot r = sim.vrStart(misComp[0], misComp[1], misComp[2]);
+        vrBarShow();
         if (!misComp[0]) toast("Bez LiDAR Bridge nemá SLAM skeny – robot nebude vědět, kde je");
         if (!misComp[1]) toast("Bez Phone modulu neběží SLAM navigace – jen ruční řízení podvozku");
         String[] it = { "Automatické SLAM mapování (průzkum)", "Na bod mise", "Trasa přes body", "Hlídka dokola přes body", "Ruční řízení (SLAM mapuje)" };
@@ -1139,12 +1199,15 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void colors() {
         bAp.setBackgroundColor(sim.apOn ? 0xCC2E7D32 : 0x99101820);
         bAt.setBackgroundColor(sim.atOn ? 0xCC2E7D32 : 0x99101820);
+        vrBarShow();
+        if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
     }
 
     private void help() {
         sensors();
         boolean free = sim.mode == SimView.FREE, plane = sim.mode == SimView.PLANE || sim.mode == SimView.JET, cam = SimView.camMode(sim.mode);
         if (weapons != null) weapons.setVisibility((sim.mode == SimView.JET || sim.mode == SimView.HELI) && sim.rcK >= 0.99 ? View.VISIBLE : View.GONE);
+        if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
         arms();
         joyL.setVisibility(cam ? View.GONE : View.VISIBLE); joyR.setVisibility(cam ? View.GONE : View.VISIBLE);
         boolean planeCam = sim.mode == SimView.SPOT || sim.mode == SimView.CHASE || sim.mode == SimView.AIRVIEW;
@@ -1308,6 +1371,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     protected void onDestroy() {
         started = false;
         h.removeCallbacks(tick);
+        h.removeCallbacks(vmTick); VirtualModule.get().stop();
         if (audio != null) audio.stop();
         if (pip != null) pip.stop();
         api.shutdown();

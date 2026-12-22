@@ -59,6 +59,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     private JoystickView joy;
     private List<Discovery.Device> devices = new ArrayList<Discovery.Device>();
     private String currentUrl = "";
+    private boolean virtual;
     private boolean torch;
     private boolean resumed;
     private float d;
@@ -213,10 +214,16 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
         setContentView(root);
 
+        virtual = getIntent() != null && getIntent().getBooleanExtra("virtual", false);
         discovery = new Discovery(this, h, this);
-        discovery.start();
-        String last = prefs.getString("op.lastUrl", "");
-        if (last.length() > 0) connect(last, false);
+        if (virtual) {                                            // virtuální modul simulace: jen on, nic se neukládá jako poslední modul
+            connect(VirtualModule.URL, false);
+            hud.showToast("Virtuální robot ze simulace – data, video a řízení jdou do simulace. Zpět = návrat do simulace");
+        } else {
+            discovery.start();
+            String last = prefs.getString("op.lastUrl", "");
+            if (last.length() > 0) connect(last, false);
+        }
     }
 
     private Button btn(String label, final Runnable r) {
@@ -372,7 +379,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             if (map != null) map.removeOther(url);
         }
         currentUrl = url;
-        rememberModule(url, moduleName(url));
+        if (!virtual) rememberModule(url, moduleName(url));
         updateModBtn();
         if (remember) prefs.edit().putString("op.lastUrl", url).commit();
         api.setBase(url);
@@ -439,7 +446,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         boolean known = false;
         for (Discovery.Device dv : list) if (dv.url().equals(currentUrl)) known = true;
         // automatic: no device yet, or the current one is gone and the link is down
-        if (currentUrl.length() == 0 || (!known && !hud.link)) {
+        if (!virtual && (currentUrl.length() == 0 || (!known && !hud.link))) {
             connect(list.get(0).url(), true);
             hud.showToast("Připojeno k " + list.get(0).label());
         }
@@ -458,7 +465,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     public void onLink(boolean up) {
         hud.link = up;
         hud.invalidate();
-        if (up) prefs.edit().putString("op.lastUrl", currentUrl).commit();
+        if (up && !virtual) prefs.edit().putString("op.lastUrl", currentUrl).commit();
     }
 
     // ------------------------------------------------------------ automaticke ulohy (mise modulu)
@@ -964,6 +971,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     /** Jmeno modulu: z beaconu, jinak zapamatovane, jinak IP. */
     private String moduleName(String url) {
+        if (url.equals(VirtualModule.URL)) return "Virtuální robot (simulace)";
         for (Discovery.Device dv : devices) if (dv.url().equals(url)) return dv.name;
         try {
             org.json.JSONArray a = new org.json.JSONArray(prefs.getString("op.modules", "[]"));
