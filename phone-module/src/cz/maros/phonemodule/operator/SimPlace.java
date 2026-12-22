@@ -232,6 +232,10 @@ abstract class SimPlace extends SimFlight {
     public boolean lidarShow;
     /** Stav spojení s reálným robotem (modul, LiDAR Bridge, SLAM) – ukáže se místo hlavičky náhledu lidaru. */
     public volatile String realStatus;
+    // SLAM mapa reálného robota z modulu (/api/slam/map.png + /api/slam): body v souřadnicích SLAM
+    volatile float[] rmOx = new float[0], rmOy = new float[0], rmFx = new float[0], rmFy = new float[0], rPath = new float[0], rFront = new float[0];
+    public void setRealMap(float[] ox, float[] oy, float[] fx, float[] fy) { rmOx = ox; rmOy = oy; rmFx = fx; rmFy = fy; postInvalidate(); }
+    public void setRealNav(float[] path, float[] front) { rPath = path; rFront = front; }
     /** Georeference pro reálný robot: z modulu nebo automaticky z bodu startu (null = loadGeo z telefonu). */
     public synchronized void setGeo(double[] g) { geoSaved = g; postInvalidate(); }
     double[] geoSaved;                                   // {x0, y0, lat, lon, rot} z potvrzeného SLAM sync
@@ -266,12 +270,29 @@ abstract class SimPlace extends SimFlight {
             head = !ok ? "Lidar: robot nemá GPS fix a SLAM není srovnán (SLAM sync)"
                 : "Lidar " + (lastScanN / 2) + " bodů · " + (geoSaved != null ? "podle SLAM sync" : "podle GPS + kurzu robota") + (SystemClock.uptimeMillis() - slamAt > 3000 ? " · modul neodpovídá" : "");
         }
-        if (followReal && realStatus != null) head = realStatus;
+        if (followReal && realStatus != null) { head = realStatus; drawRealMap(c); }
         plPaint.setStyle(Paint.Style.FILL); plPaint.setTextSize(13 * d);
         float tw = plPaint.measureText(head);
         plPaint.setColor(0xAA000000); c.drawRect(4 * d, 58 * d, tw + 16 * d, 80 * d, plPaint);
         plPaint.setColor(0xFF80D8FF); c.drawText(head, 10 * d, 74 * d, plPaint);
         postInvalidateDelayed(150);
+    }
+
+    /** SLAM mapa, plánovaná trasa a hranice průzkumu reálného robota (přes georeferenci). */
+    void drawRealMap(Canvas c) {
+        double[] w = new double[2]; float[] o = new float[3], b = new float[3]; float ps = Math.max(1.5f, 1.4f * d);
+        float[] fx = rmFx, fy = rmFy, ox = rmOx, oy = rmOy, pa = rPath, fr = rFront;
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0x5566BB6A);
+        for (int i = 0; i < fx.length && i < fy.length; i++) if (lidar2w(fx[i], fy[i], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.02, o) && o[2] < 40) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
+        plPaint.setColor(0xFFFF5252);
+        for (int i = 0; i < ox.length && i < oy.length; i++) if (lidar2w(ox[i], oy[i], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.25, o) && o[2] < 40) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
+        plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2.5f * d); plPaint.setColor(0xFFFFEB3B);
+        for (int i = 2; i + 1 < pa.length; i += 2) {
+            if (!lidar2w(pa[i - 2], pa[i - 1], w) || !proj(w[0], w[1], floorAt(w[0], w[1]) + 0.08, o)) continue;
+            if (lidar2w(pa[i], pa[i + 1], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.08, b)) c.drawLine(o[0], o[1], b[0], b[1], plPaint);
+        }
+        plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFE040FB);
+        for (int i = 0; i + 1 < fr.length; i += 2) if (lidar2w(fr[i], fr[i + 1], w) && proj(w[0], w[1], floorAt(w[0], w[1]) + 0.1, o)) c.drawCircle(o[0], o[1], 3 * d, plPaint);
     }
 
     synchronized void drawAlign(Canvas c) {

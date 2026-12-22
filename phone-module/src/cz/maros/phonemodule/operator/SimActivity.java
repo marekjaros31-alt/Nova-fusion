@@ -859,6 +859,109 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.setMargins((int) (8 * d), (int) (52 * d), (int) (8 * d), 0);
         root.addView(hscroll(vrBar), lp);
+        // reálný robot: autonomní režimy navigace modulu (stejné jako u virtuálního), SLAM z modulu
+        realBar = new LinearLayout(this); realBar.setOrientation(LinearLayout.HORIZONTAL); realBar.setBackgroundColor(0xCC241A0B); realBar.setVisibility(View.GONE);
+        realBar.addView(pbtn("Panel operátora", new Runnable() { public void run() { openRealPanel(); } }));
+        realBar.addView(pbtn("Mapovat", new Runnable() { public void run() { realNav("explore", "1", "Automatické SLAM mapování – robot jede sám"); } }));
+        realBar.addView(pbtn("Mapa + úklid", new Runnable() { public void run() { realNav("mission", "mapvacuum", "Zmapovat a uklidit"); } }));
+        realBar.addView(pbtn("Na bod", new Runnable() { public void run() { realTargets(true, false); } }));
+        realBar.addView(pbtn("Trasa", new Runnable() { public void run() { realTargets(false, false); } }));
+        realBar.addView(pbtn("Hlídka", new Runnable() { public void run() { realTargets(false, true); } }));
+        realBar.addView(pbtn("Domů", new Runnable() { public void run() { realNav("home", "1", "Robot jede na start"); } }));
+        realBar.addView(pbtn("STOP / ručně", new Runnable() { public void run() { realNav("stop", "1", "Stop – ruční řízení páčkami (SLAM mapuje dál)"); realManual = true; h.removeCallbacks(realDrive); h.post(realDrive); } }));
+        realBar.addView(pbtn("SLAM nová mapa", new Runnable() { public void run() {
+            new AlertDialog.Builder(SimActivity.this).setTitle("Začít novou SLAM mapu v modulu?").setMessage("Stávající mapa v modulu se zahodí, georeference se ukotví znovu v bodu startu.")
+                .setPositiveButton("Nová mapa", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w) {
+                    java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("reset", "1"); q.put("run", "1");
+                    api.post("/api/slam", q, new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) { toast(o != null ? "Nová SLAM mapa" : "Modul neodpověděl: " + err); } });
+                    api.postJson("/api/slam/geo?clear=1", "{}", null); realGeo = null; realGeoSrc = ""; sim.setGeo(null);
+                } }).setNegativeButton("Zrušit", null).show(); } }));
+        realBar.addView(pbtn("Ukončit", new Runnable() { public void run() { realNav("stop", "1", "Synchronizace ukončena, robot stojí"); sim.followReal = false; realManual = false; realEnd(); realBar.setVisibility(View.GONE); } }));
+        FrameLayout.LayoutParams lr = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lr.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), 0);
+        root.addView(hscroll(realBar), lr);
+    }
+    private LinearLayout realBar; private int realWait;
+    /** Povel navigaci reálného modulu (/api/nav). */
+    private void realNav(String k, String v, final String ok) {
+        realManual = false;
+        java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put(k, v);
+        api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) { toast(o != null ? ok : "Modul neodpověděl: " + err); } });
+    }
+    /** Body mise -> souřadnice SLAM modulu (přes georeferenci). */
+    private String realXY(MissionPoints.P p) {
+        if (realGeo == null) return null;
+        double x0 = realGeo[0], y0 = realGeo[1], la0 = realGeo[2], lo0 = realGeo[3], rot = Math.toRadians(realGeo[4]);
+        double de = (p.lon - lo0) * 111320 * Math.cos(Math.toRadians(la0)), dn = (p.lat - la0) * 111320;
+        return String.format(java.util.Locale.US, "%.2f,%.2f", x0 + de * Math.cos(rot) - dn * Math.sin(rot), y0 + de * Math.sin(rot) + dn * Math.cos(rot));
+    }
+    private void realTargets(final boolean single, final boolean loop) {
+        if (realGeo == null) {                                   // georeference se ukotví po první poloze SLAM z modulu
+            if (++realWait > 12) { realWait = 0; toast("Modul neposílá polohu SLAM – " + (sim.realStatus != null ? sim.realStatus : "zkontroluj spojení")); return; }
+            if (realWait == 1) toast("Čekám na polohu SLAM z modulu…");
+            h.postDelayed(new Runnable() { public void run() { realTargets(single, loop); } }, 800); return;
+        }
+        realWait = 0;
+        final java.util.List<MissionPoints.P> l = new java.util.ArrayList<MissionPoints.P>();
+        for (MissionPoints.P p : sim.points().all()) if (p != misPt) l.add(p);
+        if (l.isEmpty()) { toast("Ulož laserem další body (cíle)"); return; }
+        String[] it = new String[l.size()]; final boolean[] on = new boolean[l.size()];
+        for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
+        if (single) {
+            new AlertDialog.Builder(this).setTitle("Reálný robot – cíl").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                realNav("goto", realXY(l.get(w)), "Robot plánuje cestu po SLAM mapě k P" + l.get(w).id);
+            } }).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle(loop ? "Reálný robot – hlídka (body v pořadí)" : "Reálný robot – trasa (body v pořadí)").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
+            public void onClick(DialogInterface di, int w, boolean v) { on[w] = v; }
+        }).setPositiveButton("Spustit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < on.length; i++) if (on[i]) { if (b.length() > 0) b.append(';'); b.append(realXY(l.get(i))); }
+            if (b.length() == 0) { toast("Vyber aspoň jeden bod"); return; }
+            realManual = false;
+            java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("route", b.toString()); q.put("name", (loop ? "Hlídka P" : "Trasa P") + misPt.id); if (loop) q.put("loop", "1");
+            api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String err) { toast(r != null ? (loop ? "Hlídka odeslána – jede navigace modulu" : "Trasa odeslána – jede navigace modulu") : "Odeslání selhalo: " + err); } });
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+    /** Panel operátora reálného modulu (obrazovka, ze které byla simulace otevřena) – simulace zůstává pod ním. */
+    private void openRealPanel() {
+        android.content.Intent it = new android.content.Intent(this, OperatorActivity.class);
+        it.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT); startActivity(it);
+    }
+    /** Mapa SLAM z modulu (PNG) -> body stěn / volna v souřadnicích SLAM; nejvýš jednou za 2 s. */
+    private volatile boolean realMapBusy; private long realMapAt;
+    private void realMapFetch(final org.json.JSONObject s) {
+        if (realMapBusy || module == null || s == null || android.os.SystemClock.uptimeMillis() - realMapAt < 2000) return;
+        final org.json.JSONObject bd = s.optJSONObject("bounds"); if (bd == null) return;
+        realMapBusy = true; realMapAt = android.os.SystemClock.uptimeMillis();
+        final double x0 = bd.optDouble("x0"), y1 = bd.optDouble("y1"), res = s.optDouble("res", 0.05); final String url = module + "/api/slam/map.png";
+        new Thread("sim-slam-map") { public void run() {
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection(); c.setConnectTimeout(3000); c.setReadTimeout(5000);
+                android.graphics.Bitmap bm; try { bm = android.graphics.BitmapFactory.decodeStream(c.getInputStream()); } finally { c.disconnect(); }
+                if (bm == null) return;
+                int w = bm.getWidth(), hh = bm.getHeight(); if ((long) w * hh > 1500000) return;
+                int[] px = new int[w * hh]; bm.getPixels(px, 0, w, 0, 0, w, hh); bm.recycle();
+                int step = res < 0.08 ? 2 : 1, no = 0, nf = 0;                        // ~10 cm na bod
+                float[] ox = new float[px.length / (step * step) + 1], oy = new float[ox.length], fx = new float[ox.length / 3 + 1], fy = new float[fx.length]; int kf = 0;
+                for (int y = 0; y < hh; y += step) for (int x = 0; x < w; x += step) {
+                    int p = px[y * w + x], rgb = p & 0xFFFFFF, a = p >>> 24;
+                    float sx = (float) (x0 + (x + 0.5) * res), sy = (float) (y1 - (y + 0.5) * res);
+                    if ((rgb == 0x00E5FF && a > 100) || rgb == 0x4A535B) { ox[no] = sx; oy[no++] = sy; }
+                    else if (rgb == 0x27352F && (kf++ % 3) == 0 && nf < fx.length) { fx[nf] = sx; fy[nf++] = sy; }
+                }
+                final float[] a1 = java.util.Arrays.copyOf(ox, no), a2 = java.util.Arrays.copyOf(oy, no), a3 = java.util.Arrays.copyOf(fx, nf), a4 = java.util.Arrays.copyOf(fy, nf);
+                if (sim != null) sim.setRealMap(a1, a2, a3, a4);
+            } catch (Throwable ignored) {
+            } finally { realMapBusy = false; }
+        } }.start();
+    }
+    private static float[] pts(org.json.JSONArray a) {
+        if (a == null) return new float[0];
+        float[] o = new float[a.length() * 2]; int k = 0;
+        for (int i = 0; i < a.length(); i++) { org.json.JSONArray q = a.optJSONArray(i); if (q == null) continue; o[k++] = (float) q.optDouble(0); o[k++] = (float) q.optDouble(1); }
+        return java.util.Arrays.copyOf(o, k);
     }
     private void vrBarShow() {
         boolean on = sim != null && sim.vr != null && sim.mode == SimView.ROBOT;
@@ -1076,10 +1179,25 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
     private void missionRun() {
         if (misVeh == 0 && !misReal) { virtualRobotRun(); return; }
+        if ((misVeh == 0 || misVeh == 2) && misReal) { realRobotRun(); return; }
         String[] it = { "Spustit misi / algoritmus (trasa přes body)", "Ruční řízení" };
         new AlertDialog.Builder(this).setTitle("Mise 5/5 – spuštění").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (w == 1) startManual(); else missionTargets();
         } }).show();
+    }
+    /** Reálný robot / auto přes modul: autonomní režimy navigace modulu, SLAM a sken z modulu v simulaci, panel operátora. */
+    private void realRobotRun() {
+        realBegin(); h.removeCallbacks(realDrive);
+        String[] it = { "Automatické SLAM mapování (průzkum)", "Zmapovat a uklidit (vysavač)", "Na bod mise", "Trasa přes body", "Hlídka dokola přes body", "Ruční řízení (SLAM mapuje)", "Panel operátora (reálný modul)" };
+        new AlertDialog.Builder(this).setTitle("Mise 5/5 – reálný " + VEH[misVeh] + " (SLAM + navigace modulu)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (w == 0) realNav("explore", "1", "Automatické SLAM mapování – SLAM mapa z modulu se kreslí živě");
+            else if (w == 1) realNav("mission", "mapvacuum", "Zmapovat a uklidit – jede navigace modulu");
+            else if (w == 2) realTargets(true, false);
+            else if (w == 3) realTargets(false, false);
+            else if (w == 4) realTargets(false, true);
+            else if (w == 5) { realManual = true; h.post(realDrive); toast("Ruční řízení reálného robota – SLAM v modulu mapuje"); }
+            else openRealPanel();
+        } }).setNegativeButton("Později (lišta nahoře)", null).show();
     }
     /** Plně virtuální robot: skutečný SLAM a navigace modulu, simulovaný LiDAR Bridge a podvozek. */
     private void virtualRobotRun() {
@@ -1185,12 +1303,14 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     /** Start synchronizace s reálným robotem: živý sken lidaru v simulaci, georeference se najde sama (modul, jinak bod startu). */
     private void realBegin() {
         sim.followReal = true; realGeo = null; realGeoSrc = ""; realSlamStarted = false;
+        if (realBar != null) realBar.setVisibility(View.VISIBLE);
         sim.lidarShow = true; sim.realStatus = module != null && module.contains("127.0.0.1") ? "Simulace je připojená k VIRTUÁLNÍMU modulu – připoj panel operátora k reálnému modulu" : "Čekám na modul…";
         sim.setGeo(null);
     }
     private void realEnd() {
         if (sim == null || sim.realStatus == null) return;
-        sim.realStatus = null; sim.lidarShow = false; realGeo = null; sim.loadGeo();
+        sim.realStatus = null; sim.lidarShow = false; realGeo = null; sim.loadGeo(); sim.setRealMap(new float[0], new float[0], new float[0], new float[0]); sim.setRealNav(new float[0], new float[0]);
+        if (realBar != null) realBar.setVisibility(View.GONE);
     }
     private static double[] geoArr(org.json.JSONObject o) {
         if (o == null || !o.has("x0") || !o.has("rot")) return null;
@@ -1231,6 +1351,14 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 api.postJson("/api/slam/geo", new org.json.JSONObject().put("x0", realGeo[0]).put("y0", realGeo[1]).put("lat", realGeo[2]).put("lon", realGeo[3]).put("rot", realGeo[4])
                     .put("point", misPt.id).put("type", "auto").put("t", System.currentTimeMillis()).toString(), null);
             } catch (Exception ignored) { }
+        }
+        // navigace modulu (trasa, hranice průzkumu, stav) a SLAM mapa
+        if (s != null) {
+            org.json.JSONObject nv = s.optJSONObject("nav");
+            if (nv != null) { sim.setRealNav(pts(nv.optJSONArray("path")), pts(nv.optJSONArray("frontiers")));
+                String stt = nv.optString("state", ""), tk = nv.optString("task", nv.optString("mode", ""));
+                if (stt.length() > 0 && sim.realStatus != null) sim.realStatus += " · navigace: " + stt + (tk.length() > 0 && !tk.equals(stt) ? " (" + tk + ")" : ""); }
+            realMapFetch(s);
         }
         // živý sken do simulace
         if (s != null && pz != null) {
