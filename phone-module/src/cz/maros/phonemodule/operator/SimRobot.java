@@ -74,9 +74,14 @@ abstract class SimRobot extends SimPlace {
 
     /** Spustí virtuálního robota na aktuálním místě (SLAM začíná zde, sever nahoře jako kompas). */
     public double[] world(double la, double lo) { return en(la, lo); }
-    public VRobot vrStart(boolean lidar, boolean module, boolean chassis) {
-        VRobot r = new VRobot(e, n); r.lidarOn = lidar; r.moduleOn = module; r.chassisOn = chassis; vr = r; return r;
+    public VRobot vrStart(boolean lidar, boolean module, boolean chassis) { return vrStart(lidar, module, chassis, false); }
+    /** car = RC auto 1:10: Ackermann (otáčí jen za jízdy), tělo 0,45 × 0,2 m (poloměr navigace 0,22 m), odometrie z optical flow. */
+    public VRobot vrStart(boolean lidar, boolean module, boolean chassis, boolean car) {
+        VRobot r = new VRobot(e, n); r.lidarOn = lidar; r.moduleOn = module; r.chassisOn = chassis; r.car = car;
+        if (car) { r.core.radius = 0.22; r.core.margin = 0.12; }
+        vr = r; return r;
     }
+    boolean vrMode(VRobot r) { return r != null && (mode == ROBOT || (r.car && mode == RC)); }
 
     /** Společný svět lidaru i kolize virtuálního robota: mřížka patra domu (0,1 m) + křídla dveří, v souřadnicích modelu.
      *  Lidar i podvozek vidí přesně totéž – robot nenarazí do ničeho, co lidar neviděl. */
@@ -156,7 +161,7 @@ abstract class SimRobot extends SimPlace {
     /** Krok virtuálního robota (místo ruční jízdy): sken 5 Hz -> SLAM -> NavCore, povel do podvozku, kinematika s kolizí. */
     boolean vrStep(double dt) {
         VRobot r = vr;
-        if (r == null || mode != ROBOT) return false;
+        if (!vrMode(r)) return false;
         boolean sticks = Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.25;
         boolean ext = SystemClock.uptimeMillis() - r.extT < 600 && Math.abs(r.extX) + Math.abs(r.extY) > 0.02;
         if ((sticks || ext) && r.core.mode != NavCore.IDLE) { r.stop("ukončeno ručním řízením"); r.task = "ruční řízení"; }
@@ -170,7 +175,7 @@ abstract class SimRobot extends SimPlace {
             double gyro = Double.isNaN(r.lastYaw) ? Double.NaN : ((yaw - r.lastYaw + 540) % 360 - 180) * 1.02 + r.rnd.nextGaussian() * 0.15;
             r.lastYaw = yaw;
             double comp = r.chassisOn ? yaw + r.rnd.nextGaussian() * 1.5 : Double.NaN;       // kompas podvozku (kalibrovaný na sever z mapy) + šum
-            double[] odo = r.chassisOn ? new double[] { r.odoF * 1.01, r.odoR, r.odoTh } : null; // enkodéry + IMU
+            double[] odo = r.chassisOn ? new double[] { r.odoF * (r.car ? 1.0 + r.rnd.nextGaussian() * 0.03 : 1.01), r.odoR, r.odoTh } : null; // robot: enkodéry + IMU; auto: optical flow (±3 %) + gyro
             r.odoF = r.odoR = r.odoTh = 0;
             if (r.slamRun) r.poseOk = r.slam.process(r.mm, comp, gyro, sdt, odo);
             r.lastScanMs = now;
@@ -188,7 +193,11 @@ abstract class SimRobot extends SimPlace {
         }
         // podvozek: povel x = zatáčení (+ vpravo), y = plyn; 1.0 = 0,5 m/s a 120 °/s, zpoždění 0,15 s
         double vT = r.chassisOn ? cmd[1] * 0.5 : 0, wT = r.chassisOn ? cmd[0] * 120 : 0, a = 1 - Math.exp(-dt / 0.15);
-        r.v += (vT - r.v) * a; r.w += (wT - r.w) * a;
+        if (r.car) {                                                              // RC auto: Ackermann (CarDrive), otočka = popojetí / couvnutí s plným rejdem
+            cz.maros.phonemodule.CarDrive cd = r.cd;
+            cd.step(cmd[0], cmd[1], r.core.mode != NavCore.IDLE, r.mm[0], r.mm[10], r.mm[350], now, dt, r.chassisOn);
+            r.v = cd.v; r.w = cd.w; r.steer = cd.steer; r.manoeuvres = cd.manoeuvres; vT = r.v; wT = r.w;
+        } else { r.v += (vT - r.v) * a; r.w += (wT - r.w) * a; }
         if (Math.abs(r.v) < 1e-3) r.v = 0; if (Math.abs(r.w) < 0.05) r.w = 0;
         double dyaw = r.w * dt, ne = e + r.v * dt * Math.sin(yaw * D2R), nn = n + r.v * dt * Math.cos(yaw * D2R);
         // tělo robota = poloměr navigace (NavCore.radius): navigace i kolize počítají se stejným robotem
@@ -208,7 +217,7 @@ abstract class SimRobot extends SimPlace {
 
     /** SLAM mapa (stěny červeně, volno zeleně), trasa podle SLAM, plánovaná trasa, cíl, hranice průzkumu, odhad polohy. */
     void drawVR(Canvas c) {
-        VRobot r = vr; if (r == null || mode != ROBOT) return;
+        VRobot r = vr; if (!vrMode(r)) return;
         long now = SystemClock.uptimeMillis();
         if (now - r.mapAt > 1000) {
             r.mapAt = now;
@@ -250,7 +259,7 @@ abstract class SimRobot extends SimPlace {
         if (proj(sx, sy, fl + 0.35, a) && proj(sx + 0.4 * Math.sin(st), sy + 0.4 * Math.cos(st), fl + 0.35, b)) {
             plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(3 * d); plPaint.setColor(r.poseOk ? 0xFF00E676 : 0xFFFF9100); c.drawLine(a[0], a[1], b[0], b[1], plPaint); c.drawCircle(a[0], a[1], 5 * d, plPaint);
         }
-        String head = String.format(Locale.US, "Virtuální robot · %s · NavCore: %s · SLAM %d/%d skenů · chyba polohy %.2f m",
+        String head = String.format(Locale.US, (r.car ? String.format(Locale.US, "Virtuální RC auto (rejd %.0f°, manévrů %d)", r.steer / D2R, r.manoeuvres) : "Virtuální robot") + " · %s · NavCore: %s · SLAM %d/%d skenů · chyba polohy %.2f m",
             r.task, r.core.state, (int) r.slam.accepted, (int) r.slam.scans, Math.hypot(sx - e, sy - n));
         plPaint.setStyle(Paint.Style.FILL); plPaint.setTextSize(12.5f * d);
         float tw = plPaint.measureText(head);

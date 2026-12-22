@@ -2538,6 +2538,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         };
         public double e0, n0;                    // počátek SLAM ve světě (start)
         public boolean lidarOn = true, chassisOn = true, moduleOn = true;
+        // RC auto (Ackermann): rozvor, max. rejd, rychlost; odometrie z optical flow MTF-01P + gyro (auto nemá enkodéry kol)
+        public boolean car; public final cz.maros.phonemodule.CarDrive cd = new cz.maros.phonemodule.CarDrive(); public double steer; public int manoeuvres;
         public String task = "stojí";
         public volatile float extX, extY; public volatile long extT;      // ruční povel z panelu operátora (POST /api/drive), platí 0,6 s
         public volatile boolean slamRun = true;

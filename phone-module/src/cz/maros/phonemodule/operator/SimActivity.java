@@ -964,7 +964,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         return java.util.Arrays.copyOf(o, k);
     }
     private void vrBarShow() {
-        boolean on = sim != null && sim.vr != null && sim.mode == SimView.ROBOT;
+        boolean on = sim != null && sim.vr != null && (sim.mode == SimView.ROBOT || (sim.vr.car && sim.mode == SimView.RC));
         if (vrBar != null) vrBar.setVisibility(on ? View.VISIBLE : View.GONE);
     }
     /** Panel operátora (skutečná obrazovka Operátor) připojený na virtuální modul: simulovaná data, video kamery robota, řízení. */
@@ -1105,6 +1105,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private static final int[] VEH_MODE = { SimView.ROBOT, SimView.DRONE, SimView.RC, SimView.PLANE, SimView.HELI };
     private int vehRc(int v) { return v == 3 ? mp.getInt("sim.rcPlane", SimView.RC_BIXLER) : v == 4 ? mp.getInt("sim.rcHeli", SimView.RC_TREX450) : 0; }
     private static final String[] COMPS = { "LiDAR Bridge", "Phone modul", "Podvozek (chassis)" };
+    private static final String[] COMPS_CAR = { "LiDAR Bridge", "Phone modul", "Podvozek RC auta (ESC + servo, IMU, optical flow)" };
     private MissionPoints.P misPt; private int misVeh; private boolean[] misComp = { true, true, true }; private boolean misReal;
 
     private void missionWizard() {
@@ -1125,7 +1126,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         new AlertDialog.Builder(this).setTitle("Mise 2/5 – prostředek (bod: " + VEH[pre] + ")").setSingleChoiceItems(VEH, pre, null)
             .setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 misVeh = ((AlertDialog) di).getListView().getCheckedItemPosition(); if (misVeh < 0) misVeh = pre;
-                if (misVeh == 0) missionComponents();
+                if (misVeh == 0 || misVeh == 2) missionComponents();
                 else if (misVeh == 3 || misVeh == 4) missionModel();
                 else missionPrepare();
             } }).setNegativeButton("Zrušit", null).show();
@@ -1142,7 +1143,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         } }).show();
     }
     private void missionComponents() {
-        new AlertDialog.Builder(this).setTitle("Mise 3/5 – komponenty robota").setMultiChoiceItems(COMPS, misComp, new DialogInterface.OnMultiChoiceClickListener() {
+        new AlertDialog.Builder(this).setTitle(misVeh == 2 ? "Mise 3/5 – komponenty RC auta" : "Mise 3/5 – komponenty robota").setMultiChoiceItems(misVeh == 2 ? COMPS_CAR : COMPS, misComp, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface di, int w, boolean v) { misComp[w] = v; }
         }).setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { missionPrepare(); } }).setNegativeButton("Zrušit", null).show();
     }
@@ -1178,7 +1179,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         } }).show();
     }
     private void missionRun() {
-        if (misVeh == 0 && !misReal) { virtualRobotRun(); return; }
+        if ((misVeh == 0 || misVeh == 2) && !misReal) { virtualRobotRun(); return; }
         if ((misVeh == 0 || misVeh == 2) && misReal) { realRobotRun(); return; }
         String[] it = { "Spustit misi / algoritmus (trasa přes body)", "Ruční řízení" };
         new AlertDialog.Builder(this).setTitle("Mise 5/5 – spuštění").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
@@ -1201,12 +1202,12 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
     /** Plně virtuální robot: skutečný SLAM a navigace modulu, simulovaný LiDAR Bridge a podvozek. */
     private void virtualRobotRun() {
-        final SimView.VRobot r = sim.vrStart(misComp[0], misComp[1], misComp[2]);
+        final SimView.VRobot r = sim.vrStart(misComp[0], misComp[1], misComp[2], misVeh == 2);
         vrBarShow();
         if (!misComp[0]) toast("Bez LiDAR Bridge nemá SLAM skeny – robot nebude vědět, kde je");
         if (!misComp[1]) toast("Bez Phone modulu neběží SLAM navigace – jen ruční řízení podvozku");
         String[] it = { "Automatické SLAM mapování (průzkum)", "Na bod mise", "Trasa přes body", "Hlídka dokola přes body", "Ruční řízení (SLAM mapuje)" };
-        new AlertDialog.Builder(this).setTitle("Mise 5/5 – virtuální robot (SLAM + navigace modulu)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle(misVeh == 2 ? "Mise 5/5 – virtuální RC auto (lidar, SLAM, navigace modulu, optical flow)" : "Mise 5/5 – virtuální robot (SLAM + navigace modulu)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (w == 0) { h.postDelayed(new Runnable() { public void run() { r.explore(); } }, 1200); toast("Průzkum začne po prvních skenech – SLAM mapa se kreslí živě (červeně stěny, zeleně volno)"); }
             else if (w == 4) { r.task = "ruční řízení"; toast("Ruční řízení – SLAM mapuje za jízdy"); }
             else vrTargets(r, w == 1, w == 3);
