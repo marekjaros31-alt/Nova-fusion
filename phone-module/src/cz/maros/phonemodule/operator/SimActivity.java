@@ -786,7 +786,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 "Rušička (EW): " + (sim.jammer ? "vypnout" : "zapnout"), "Hodit dýmovnici (clona 40 s)", "Odstranit věžičky a lasery",
                 "Pozorovací dron (krouží a hledá cíle): " + (sim.uavCount(0) > 0 ? "přistát" : "vzlétnout"),
                 "Bojový dron (krouží a útočí): " + (sim.uavCount(1) > 0 ? "přistát" : "vzlétnout"),
-                "Kamera pozorovacího dronu: " + (sim.reconCam ? "vypnout" : "zapnout") };
+                "Kamera pozorovacího dronu: " + (sim.reconCam ? "vypnout" : "zapnout"),
+                "Operátor se brání sám (puška, Javelin, PVO): " + (sim.figAuto ? "vypnout" : "zapnout") };
         new AlertDialog.Builder(this).setTitle("Obrana a přežití").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             switch (w) {
                 case 0: sim.defPlace(0); break;
@@ -798,7 +799,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 case 6: sim.defClear(); break;
                 case 7: sim.setUav(0, sim.uavCount(0) == 0); break;
                 case 8: sim.setUav(1, sim.uavCount(1) == 0); break;
-                default: if (sim.uavCount(0) == 0) toast("Nejdřív vypusť pozorovací dron"); else sim.reconCam = !sim.reconCam;
+                case 9: if (sim.uavCount(0) == 0) toast("Nejdřív vypusť pozorovací dron"); else sim.reconCam = !sim.reconCam; break;
+                default: sim.figAuto = !sim.figAuto; toast(sim.figAuto ? (sim.fig ? "Operátor se brání sám – pěchota puškou, technika Javelinem, vzdušné cíle PVO" : "Zapnuto – operátor je u dronu, robota, RC auta a RC modelů") : "Operátor se nebrání sám");
             }
         } }).show();
     }
@@ -1308,10 +1310,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             boolean rp = sim.isRcModel() && sim.mode == SimView.PLANE, rh = sim.isRcModel() && sim.mode == SimView.HELI;
             bHand.setVisibility(rp && sim.onGroundNow() ? View.VISIBLE : View.GONE);
             bHeli.setVisibility(rh ? View.VISIBLE : View.GONE); bHeli.setText(sim.heli3D ? "Heli: 3D" : "Heli: stab.");
-            bFig.setVisibility(sim.fig ? View.VISIBLE : View.GONE); bFig.setText(sim.figCtl ? "Řídit model" : "Řídit operátora");
-            bJump.setVisibility(sim.fig && sim.figCtl ? View.VISIBLE : View.GONE);
-            bRun.setVisibility(sim.fig && sim.figCtl ? View.VISIBLE : View.GONE); bRun.setBackgroundColor(sim.figRun ? 0xCC2E7D32 : 0x99101820);
-            int wv = sim.fig && sim.figCtl ? View.VISIBLE : View.GONE;
+            bFig.setVisibility(sim.fig && sim.mode != SimView.WALK ? View.VISIBLE : View.GONE); bFig.setText(sim.figCtl ? "Řídit model" : "Řídit operátora");
+            bJump.setVisibility(sim.fig && sim.figCtl && sim.mode != SimView.WALK ? View.VISIBLE : View.GONE);
+            bRun.setVisibility(sim.fig && sim.figCtl && sim.mode != SimView.WALK ? View.VISIBLE : View.GONE); bRun.setBackgroundColor(sim.figRun ? 0xCC2E7D32 : 0x99101820);
+            int wv = sim.fig ? View.VISIBLE : View.GONE;                          // zbraně operátora vždy, když je ve scéně (bez řízení se otočí k cíli sám)
             bRifle.setVisibility(wv); bJav.setVisibility(wv); bPvo.setVisibility(wv);
         }
         if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }

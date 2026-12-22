@@ -489,11 +489,14 @@ public final class Model3D {
     }
 
     // ============================================================ figurína operátora s mobilem (stojí za prostředkem, běh, skok)
-    private static final Mesh[][][] OPFIG = new Mesh[2][5][24];
+    private static final Mesh[][][][] OPFIG = new Mesh[3][2][5][24];
     /** Operátor: nohy jako chodec (fáze ph, amplituda a), ruce před sebou drží telefon; air = ve skoku (pokrčené nohy). */
-    public static Mesh operator(double ph, double a, boolean air) {
+    public static Mesh operator(double ph, double a, boolean air) { return operator(ph, a, air, 0); }
+    /** wpn: 0 telefon v rukou (puška a tubus na zádech), 1 puška v rukou, 2 raketomet na rameni (Javelin / PVO). */
+    public static Mesh operator(double ph, double a, boolean air, int wpn) {
         int ia = (int) Math.round(Math.max(0, Math.min(1, a)) * 4), ip = ((int) Math.round(ph / (2 * Math.PI) * 24) % 24 + 24) % 24, ij = air ? 1 : 0;
-        Mesh m = OPFIG[ij][ia][ip];
+        wpn = Math.max(0, Math.min(2, wpn));
+        Mesh m = OPFIG[wpn][ij][ia][ip];
         if (m != null) return m;
         Builder b = new Builder();
         double phs = ip * 2 * Math.PI / 24, aa = ia / 4.0;
@@ -508,17 +511,42 @@ public final class Model3D {
         }
         torso(b, hip, lean);
         double sz = hip + 0.5, px = lean + 0.34, pz = sz - 0.2;
-        for (int side = -1; side <= 1; side += 2) {                                   // ruce k telefonu před hrudí
-            double y = side * 0.225;
-            double[] S = { lean, y, sz }, Hd = { px - 0.02, side * 0.06, pz - 0.04 };
-            double[] E = { lean + 0.12, y * 1.05, sz - 0.27 };
-            seg(b, S, E, 0.06, 0.05, JACKET); seg(b, E, Hd, 0.05, 0.04, JACKET);
-            b.limb(Hd[0], Hd[1], Hd[2], Hd[0] + 0.05, Hd[1] * 0.6, Hd[2] + 0.02, 0.04, 0.03, 8, SKIN);
+        int GUN = 0xFF1F1F1F, TUBE = 0xFF55603A;
+        if (wpn == 0) {
+            for (int side = -1; side <= 1; side += 2) {                               // ruce k telefonu před hrudí
+                double y = side * 0.225;
+                double[] S = { lean, y, sz }, Hd = { px - 0.02, side * 0.06, pz - 0.04 };
+                double[] E = { lean + 0.12, y * 1.05, sz - 0.27 };
+                seg(b, S, E, 0.06, 0.05, JACKET); seg(b, E, Hd, 0.05, 0.04, JACKET);
+                b.limb(Hd[0], Hd[1], Hd[2], Hd[0] + 0.05, Hd[1] * 0.6, Hd[2] + 0.02, 0.04, 0.03, 8, SKIN);
+            }
+            b.box(px, 0, pz, 0.012, 0.085, 0.165, 0xFF111111);                      // telefon operátora
+            b.box(px - 0.008, 0, pz, 0.004, 0.072, 0.14, 0xFF4FC3F7);                // displej (k operátorovi)
+            b.beam(lean - 0.2, 0.2, sz + 0.08, lean - 0.22, -0.18, hip + 0.02, 0.05, 0.06, GUN);   // puška přes záda
+            b.beam(lean - 0.28, 0.08, hip - 0.05, lean - 0.28, 0.08, sz + 0.4, 0.12, 0.12, TUBE);  // tubus Javelinu na zádech
+        } else if (wpn == 1) {                                                         // puška v rukou, míří
+            double gz = sz - 0.06;
+            for (int side = -1; side <= 1; side += 2) {
+                double[] S = { lean, side * 0.225, sz }, Hd = { lean + (side < 0 ? 0.45 : 0.18), side < 0 ? -0.02 : 0.05, gz - 0.03 };
+                double[] E = { lean + 0.15, side * 0.27, sz - 0.25 };
+                seg(b, S, E, 0.06, 0.05, JACKET); seg(b, E, Hd, 0.05, 0.04, JACKET);
+            }
+            b.beam(lean + 0.02, 0.0, gz, lean + 0.95, 0.0, gz, 0.045, 0.08, GUN);
+            b.box(lean + 0.35, 0, gz - 0.1, 0.06, 0.03, 0.14, GUN);                   // zásobník
+            b.beam(lean - 0.28, 0.08, hip - 0.05, lean - 0.28, 0.08, sz + 0.4, 0.12, 0.12, TUBE);
+        } else {                                                                       // raketomet na pravém rameni
+            double tz = sz + 0.1, ty = -0.17;
+            for (int side = -1; side <= 1; side += 2) {
+                double[] S = { lean, side * 0.225, sz }, Hd = { lean + (side < 0 ? 0.35 : 0.1), ty + 0.06, tz - 0.08 };
+                double[] E = { lean + 0.12, side * 0.27, sz - 0.25 };
+                seg(b, S, E, 0.06, 0.05, JACKET); seg(b, E, Hd, 0.05, 0.04, JACKET);
+            }
+            b.tubeX(lean - 0.65, 0.075, tz, lean + 0.6, 0.075, tz, ty, 1, 10, TUBE, 0xFF2E3320);
+            b.box(lean + 0.12, ty + 0.12, tz + 0.03, 0.22, 0.1, 0.16, 0xFF2E3320);    // zaměřovač
+            b.beam(lean - 0.2, 0.2, sz + 0.08, lean - 0.22, -0.18, hip + 0.02, 0.05, 0.06, GUN);
         }
-        b.box(px, 0, pz, 0.012, 0.085, 0.165, 0xFF111111);                          // telefon operátora
-        b.box(px - 0.008, 0, pz, 0.004, 0.072, 0.14, 0xFF4FC3F7);                    // displej (k operátorovi)
         head(b, lean * 1.1 + 0.02, hip + 0.56, false);
-        return OPFIG[ij][ia][ip] = b.mesh();
+        return OPFIG[wpn][ij][ia][ip] = b.mesh();
     }
 
     // ============================================================ pozemní jednotky cvičného útoku (vlastní obecné tvary, ne konkrétní typy)

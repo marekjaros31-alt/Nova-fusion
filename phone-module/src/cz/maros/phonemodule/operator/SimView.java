@@ -524,7 +524,8 @@ public class SimView extends View implements TileCache.Listener {
     private void step(double dt) {
         lx = joyL != null ? joyL.getX1() : 0; ly = joyL != null ? joyL.getY1() : 0;
         rx = joyR != null ? joyR.getX1() : 0; ry = joyR != null ? joyR.getY1() : 0;
-        if (fig && !camMode(mode) && mode != FREE) {                         // operátor: řízený páčkami, prostředek mezitím drží povely nula
+        if (mode == WALK) { fig = true; figCtl = false; figE = e; figN = n; figU = u; figYaw = yaw; }   // chodec = figurka se zbraněmi
+        else if (fig && !camMode(mode) && mode != FREE) {                    // operátor: řízený páčkami, prostředek mezitím drží povely nula
             if (figCtl) { stepFig(dt, lx, ly, rx); lx = ly = rx = ry = 0; } else stepFig(dt, 0, 0, 0);
         }
         if (crashed) { if (SystemClock.uptimeMillis() - crashAt > 2000) recover(); return; }
@@ -1830,7 +1831,7 @@ public class SimView extends View implements TileCache.Listener {
             case RC: return Model3D.M_RC;
             case CAR: return Model3D.M_CAR;
             case PLANE: return rcModel() ? (rcType == RC_BIXLER ? Model3D.M_BIXLER : rcType == RC_TORO ? Model3D.M_TORO : Model3D.M_CORSAIR) : Model3D.M_PLANE;
-            case WALK: return Model3D.walker(animPhase, animAmp);
+            case WALK: return figWpnT > 0 ? Model3D.operator(animPhase, animAmp, false, figWpn) : Model3D.walker(animPhase, animAmp);
             case BIKE: return Model3D.bike(animPhase);
             case MOTO: return Model3D.M_MOTO;
             case JET: return Model3D.M_JET;
@@ -2658,6 +2659,16 @@ public class SimView extends View implements TileCache.Listener {
                     preyDamage(s.dmg, s.shell ? "Zásah tankovým granátem" : s.dmg > 35 ? "Zásah kanónem BVP" : "Zásah střelbou pěchoty");
                     continue;
                 }
+                Object ha = null;
+                for (Uav a : uavs) if (segPoint(s.e, s.n, s.u, ne, nn, nu, a.e, a.n, a.u) < 1.6) ha = a;
+                if (ha == null) for (Def dd2 : defs) if (segPoint(s.e, s.n, s.u, ne, nn, nu, dd2.e, dd2.n, dd2.u + 1.1) < 1.1) ha = dd2;
+                if (ha == null) for (Ic c2 : swarm) if (c2.alive && segPoint(s.e, s.n, s.u, ne, nn, nu, c2.e, c2.n, c2.u) < 0.5) ha = c2;
+                if (ha != null) {
+                    shots.remove(i);
+                    if (s.shell) { Boom b = new Boom(); b.e = ne; b.n = nn; b.u = nu; b.size = 7; booms.add(b); if (audio != null) audio.bang++; }
+                    assetDamage(ha, s.dmg);
+                    continue;
+                }
                 if (s.t > (s.shell ? 6 : 3) || nu <= ground(ne, nn) || hitsBuilding(ne, nn, nu - 0.3, nu + 0.3, 0.3)) {
                     if (s.shell || nu <= ground(ne, nn) + 1) { Boom b = new Boom(); b.e = ne; b.n = nn; b.u = Math.max(nu, ground(ne, nn)); b.size = s.shell ? 7 : 1.2; booms.add(b); }
                     if (s.shell) { if (audio != null) audio.bang++; double dq = Math.sqrt((ne - q[0]) * (ne - q[0]) + (nn - q[1]) * (nn - q[1]) + (nu - q[2]) * (nu - q[2])); if (preyOn() && dq < 7) preyDamage(s.dmg * (1 - dq / 7), "Zasažen střepinami granátu"); }
@@ -2963,7 +2974,7 @@ public class SimView extends View implements TileCache.Listener {
         int ua = 0; for (Unit t : units) if (!t.dead) ua++;
         String gnd = rInf || rArmor ? String.format(Locale.US, " · na zemi %d · vyřazeno %d", ua, unitsKilled) : "";
         String df = defs.isEmpty() && swarm.isEmpty() && !jammer && uavs.isEmpty() ? "" : String.format(Locale.US, " · obrana: věž %d, laser %d, interceptory %d, úderný roj %d%s%s%s, zničila %d", defCount(0), defCount(1), swarmCount(0), swarmCount(1), jammer ? ", rušička" : "",
-                uavCount(0) > 0 ? String.format(Locale.US, ", pozorovací dron (nalezeno %d)", spotted) : "", uavCount(1) > 0 ? ", bojový dron" : "", defKills);
+                uavCount(0) > 0 ? String.format(Locale.US, ", pozorovací dron %.0f %% (nalezeno %d)", uavHp(0), spotted) : "", uavCount(1) > 0 ? String.format(Locale.US, ", bojový dron %.0f %%", uavHp(1)) : "", defKills);
         String hp = df + String.format(Locale.US, " · %s %.0f %%%s", preyIsFig() ? "operátor" : "prostředek", preyIsFig() ? figHp : vehHp, immortal ? " (nesmrtelný)" : "");
         return String.format(Locale.US, "ÚTOK (cvičení): ve vzduchu %d · sestřeleno %d · dopadů %d%s%s%s", threats.size(), raidDown, raidHit, gnd, hp, near);
     }
@@ -3738,6 +3749,9 @@ public class SimView extends View implements TileCache.Listener {
 
     // ============================================================ figurína operátora: stojí za prostředkem s mobilem, dá se řídit (chůze, běh, skok)
     public boolean fig, figCtl, figRun;
+    /** Zbraň v rukou (1 puška, 2 raketomet) po dobu figWpnT [s]; figAuto = operátor se brání sám. */
+    private int figWpn; private double figWpnT, figAutoT, figJavT, figPvoT;
+    public boolean figAuto;
     private double figE, figN, figU, figYaw, figVz, figVf, figVs, figPh, figAmp; private boolean figAir;
     private double figCamYaw = Double.NaN;
     /** Postaví operátora za prostředek (3 m, u malých 2 m), čelem k němu. */
@@ -3775,9 +3789,9 @@ public class SimView extends View implements TileCache.Listener {
         figAmp += (Math.min(1, hv / 2.2) - figAmp) * Math.min(1, dt * 6);
     }
     private void drawFig(Canvas c) {
-        if (!fig || mode == FREE || camMode(mode)) return;
+        if (!fig || mode == FREE || mode == WALK || camMode(mode)) return;
         double[] l = sunVec();
-        Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.operator(figPh, figAmp, figAir), figE, figN, figU, figYaw, 0, 0, 1, l[0], l[1], l[2]);
+        Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.operator(figPh, figAmp, figAir, figWpnT > 0 ? figWpn : 0), figE, figN, figU, figYaw, 0, 0, 1, l[0], l[1], l[2]);
     }
     /** Cíl náletu = právě řízený prostředek (nebo operátor, když ho řídíš). {e, n, u, velikost} */
     private boolean preyIsFig() { return fig && (raidTarget == 1 || raidTarget == 0 && figCtl); }
@@ -3802,7 +3816,7 @@ public class SimView extends View implements TileCache.Listener {
 
     // ============================================================ cvičný pozemní útok: pěchota a technika (jen efekt v simulaci)
     private static final class Unit {
-        int kind; double e, n, u, hdg, hp, fireT, ph, amp, deadT; boolean dead, spotted; int burst; double burstT;
+        int kind; double e, n, u, hdg, hp, fireT, ph, amp, deadT, selT; boolean dead, spotted; int burst; double burstT; Object ftg;
     }
     static final int U_SOLDIER = 0, U_TANK = 1, U_APC = 2;
     private final List<Unit> units = new ArrayList<Unit>();
@@ -3838,9 +3852,20 @@ public class SimView extends View implements TileCache.Listener {
             double dx = q[0] - t.e, dy = q[1] - t.n, dz = q[2] + q[3] * 0.4 - (t.u + (t.kind == U_SOLDIER ? 1.4 : 1.9)), d = Math.sqrt(dx * dx + dy * dy + dz * dz);
             double range = t.kind == U_SOLDIER ? 160 : t.kind == U_APC ? 600 : 1300, sp = t.kind == U_SOLDIER ? 2.8 : t.kind == U_APC ? 9 : 7, turn = t.kind == U_SOLDIER ? 220 : 35;
             boolean los = on && d < range && los(t.e, t.n, t.u + 1.6, q[0], q[1], q[2] + q[3] * 0.4) && !smoked(t.e, t.n, t.u + 1.6, q[0], q[1], q[2] + q[3] * 0.4);
-            double want = Math.atan2(dx, dy) / D2R, dh = ((want - t.hdg + 540) % 360) - 180;
+            double[] fq = new double[] { q[0], q[1], q[2], q[3], pvE, pvN, pvU }; double fd = d; boolean flos = los;
+            t.selT -= dt;
+            if (t.selT <= 0) { t.selT = 2; t.ftg = pickAsset(t, flos ? d : 1e9); }
+            double[] ap = t.ftg != null ? assetPos(t.ftg) : null;
+            if (ap == null) t.ftg = null;
+            else {                                                               // palba na drony / věžičky / lasery
+                double ad = Math.sqrt((ap[0] - t.e) * (ap[0] - t.e) + (ap[1] - t.n) * (ap[1] - t.n) + (ap[2] - t.u - 1.6) * (ap[2] - t.u - 1.6));
+                if (los(t.e, t.n, t.u + 1.6, ap[0], ap[1], ap[2]) && !smoked(t.e, t.n, t.u + 1.6, ap[0], ap[1], ap[2])) { fq = new double[] { ap[0], ap[1], ap[2], 0, ap[4], ap[5], ap[6] }; fd = ad; flos = true; }
+                else t.ftg = null;
+            }
+            double want = t.ftg != null ? Math.atan2(fq[0] - t.e, fq[1] - t.n) / D2R : Math.atan2(dx, dy) / D2R;
+            double dh = ((want - t.hdg + 540) % 360) - 180;
             double v = 0;
-            if (on && (!los || d > range * 0.7)) v = sp;                         // přiblížit se na dostřel / do výhledu
+            if (on && (!los || d > range * 0.7) && t.ftg == null) v = sp;         // přiblížit se na dostřel / do výhledu
             t.hdg = (t.hdg + clamp(dh, -turn * dt, turn * dt) + 360) % 360;
             if (v > 0) {
                 double ne = t.e + Math.sin(t.hdg * D2R) * v * dt, nn = t.n + Math.cos(t.hdg * D2R) * v * dt, g = ground(ne, nn);
@@ -3851,13 +3876,13 @@ public class SimView extends View implements TileCache.Listener {
             if (t.burst > 0) {
                 t.burstT += dt;
                 double gap = t.kind == U_APC ? 0.25 : 0.1;
-                while (t.burstT > gap && t.burst > 0) { t.burstT -= gap; t.burst--; enemyRound(t, q, d); }
+                while (t.burstT > gap && t.burst > 0) { t.burstT -= gap; t.burst--; enemyRound(t, fq, fd); }
             }
             t.fireT -= dt;
-            if (los && Math.abs(dh) < 8 && t.fireT <= 0) {
+            if (flos && Math.abs(dh) < 8 && t.fireT <= 0) {
                 if (t.kind == U_SOLDIER) { t.burst = 3; t.fireT = 1.8 + rnd.nextDouble() * 2.5; }
                 else if (t.kind == U_APC) { t.burst = 5; t.fireT = 3.5 + rnd.nextDouble() * 2; }
-                else { t.burst = 1; t.fireT = 7 + rnd.nextDouble() * 3; msg(String.format(Locale.US, "Tank střílí (%.0f m)", d)); }
+                else { t.burst = 1; t.fireT = 7 + rnd.nextDouble() * 3; msg(String.format(Locale.US, "Tank střílí (%.0f m)%s", fd, t.ftg != null ? " na " + assetName(t.ftg).toLowerCase(Locale.ROOT) : "")); }
                 t.burstT = 1;
             }
         }
@@ -3868,7 +3893,7 @@ public class SimView extends View implements TileCache.Listener {
         double v = sol ? 800 : tank ? 1200 : 1000, sp = (sol ? 0.8 : tank ? 0.25 : 0.5) * D2R, tgo = d / v;
         double mh = sol ? 1.4 : tank ? 1.85 : 2.15, fwd = sol ? 0.7 : tank ? 6.0 : 3.3;
         double se = t.e + Math.sin(t.hdg * D2R) * fwd, sn = t.n + Math.cos(t.hdg * D2R) * fwd, su = t.u + mh;
-        double ax = q[0] + pvE * tgo - se, ay = q[1] + pvN * tgo - sn, az = q[2] + q[3] * 0.4 + pvU * tgo - su, al = Math.sqrt(ax * ax + ay * ay + az * az);
+        double ax = q[0] + q[4] * tgo - se, ay = q[1] + q[5] * tgo - sn, az = q[2] + q[3] * 0.4 + q[6] * tgo - su, al = Math.sqrt(ax * ax + ay * ay + az * az);
         if (al < 1) return;
         Shot s = new Shot(); s.gun = true; s.enemy = true; s.shell = tank; s.dmg = sol ? 25 : tank ? 100 : 45;
         s.e = se; s.n = sn; s.u = su;
@@ -3876,6 +3901,38 @@ public class SimView extends View implements TileCache.Listener {
         shots.add(s);
         if (audio != null && (!sol || rnd.nextInt(3) == 0)) audio.bang++;
     }
+    // ------------------------------------------------------------ nepřítel útočí i na obranu (drony, věžičky, lasery, roje)
+    /** Poloha prostředku obrany: {e, n, u, poloměr zásahu, ve, vn, vu}; null = už není. */
+    private double[] assetPos(Object o) {
+        if (o instanceof Uav) { Uav a = (Uav) o; if (!uavs.contains(a)) return null; double v = a.kind == 0 ? 24 : 32; return new double[] { a.e, a.n, a.u, 1.6, Math.sin(a.yaw * D2R) * v, Math.cos(a.yaw * D2R) * v, 0 }; }
+        if (o instanceof Def) { Def d = (Def) o; if (!defs.contains(d)) return null; return new double[] { d.e, d.n, d.u + 1.1, 1.1, 0, 0, 0 }; }
+        if (o instanceof Ic) { Ic c = (Ic) o; if (!c.alive || !swarm.contains(c)) return null; return new double[] { c.e, c.n, c.u, 0.5, c.ve, c.vn, c.vu }; }
+        return null;
+    }
+    private String assetName(Object o) { return o instanceof Uav ? (((Uav) o).kind == 0 ? "Pozorovací dron" : "Bojový dron") : o instanceof Def ? (((Def) o).kind == 0 ? "Věžička" : "Laser") : "Dron roje"; }
+    /** Zásah prostředku obrany; v nesmrtelnosti jen ubírá (i do mínusu), jinak při 0 zničen (dron roje znovu za 10 s). */
+    private void assetDamage(Object o, double dmg) {
+        double hp;
+        if (o instanceof Uav) hp = ((Uav) o).hp -= dmg; else if (o instanceof Def) hp = ((Def) o).hp -= dmg; else hp = ((Ic) o).hp -= dmg;
+        double full = o instanceof Uav ? 100 : o instanceof Def ? (((Def) o).kind == 0 ? 300 : 200) : 30;
+        if (immortal) { if (!(o instanceof Ic)) msg(String.format(Locale.US, "%s zasažen – %.0f %% (nesmrtelnost)", assetName(o), hp / full * 100)); return; }
+        if (hp > 0) { if (!(o instanceof Ic)) msg(String.format(Locale.US, "%s zasažen – %.0f %%", assetName(o), hp / full * 100)); return; }
+        double[] p0 = assetPos(o);
+        if (p0 != null) { Boom b = new Boom(); b.e = p0[0]; b.n = p0[1]; b.u = Math.max(p0[2], ground(p0[0], p0[1])); b.size = o instanceof Ic ? 2.5 : 6; booms.add(b); if (audio != null) audio.bang++; }
+        if (o instanceof Uav) { uavs.remove(o); if (((Uav) o).kind == 0) reconCam = false; msg(assetName(o) + " sestřelen"); }
+        else if (o instanceof Def) { defs.remove(o); msg(assetName(o) + " zničen"); }
+        else { Ic c = (Ic) o; c.alive = false; c.respawn = 10; c.tgt = null; }
+    }
+    /** Cíl palby jednotky mimo kořist: nejbližší prostředek obrany v dosahu (pěchota na drony do 500 m, BVP do 1200 m, tank jen pozemní). */
+    private Object pickAsset(Unit t, double preyD) {
+        Object best = null; double bd = preyD * 0.9;
+        double airR = t.kind == U_SOLDIER ? 500 : t.kind == U_APC ? 1200 : 0, gndR = t.kind == U_SOLDIER ? 200 : t.kind == U_APC ? 700 : 1400;
+        for (Uav a : uavs) { double dd = Math.sqrt((a.e - t.e) * (a.e - t.e) + (a.n - t.n) * (a.n - t.n) + (a.u - t.u) * (a.u - t.u)); if (dd < airR && dd < bd) { bd = dd; best = a; } }
+        for (Ic c : swarm) { if (!c.alive) continue; double dd = Math.hypot(c.e - t.e, c.n - t.n); if (dd < airR * 0.6 && dd < bd) { bd = dd; best = c; } }
+        for (Def d : defs) { double dd = Math.hypot(d.e - t.e, d.n - t.n); if (dd < gndR && dd < bd) { bd = dd; best = d; } }
+        return best;
+    }
+
     /** Výhled mezi dvěma body (budovy). */
     private boolean los(double ae, double an, double au, double be, double bn, double bu) {
         for (int k = 1; k < 10; k++) { double f = k / 10.0; if (hitsBuilding(ae + (be - ae) * f, an + (bn - an) * f, au + (bu - au) * f - 0.2, au + (bu - au) * f + 0.2, 0.2)) return false; }
@@ -3940,8 +3997,8 @@ public class SimView extends View implements TileCache.Listener {
     }
 
     // ============================================================ obrana a taktika přežití: věžička, laser, roje dronů, rušička, dýmovnice (jen v simulaci)
-    private static final class Def { int kind; double e, n, u, yaw, pitch, fireT, dwell, need; Object tgt; }      // kind 0 věžička, 1 laser
-    private static final class Ic { int role; double e, n, u, ve, vn, vu, ph, respawn, chaseT; Object tgt; boolean alive = true; }   // role 0 interceptor (vzduch), 1 úderný (zem)
+    private static final class Def { int kind; double e, n, u, yaw, pitch, fireT, dwell, need, hp; Object tgt; }      // kind 0 věžička, 1 laser
+    private static final class Ic { int role; double e, n, u, ve, vn, vu, ph, respawn, chaseT, hp = 30; Object tgt; boolean alive = true; }   // role 0 interceptor (vzduch), 1 úderný (zem)
     private static final class Smoke { double e, n, u, t; }
     private final List<Def> defs = new ArrayList<Def>();
     private final List<Ic> swarm = new ArrayList<Ic>();
@@ -3952,7 +4009,7 @@ public class SimView extends View implements TileCache.Listener {
     /** Postaví věžičku (0) nebo laser (1) 3 m vpravo od chráněného (operátor / prostředek). */
     public void defPlace(int kind) {
         double[] q = prey(); double a = (preyIsFig() ? figYaw : yaw) + 90;
-        Def d = new Def(); d.kind = kind; d.e = q[0] + Math.sin(a * D2R) * 3; d.n = q[1] + Math.cos(a * D2R) * 3;
+        Def d = new Def(); d.kind = kind; d.hp = kind == 0 ? 300 : 200; d.e = q[0] + Math.sin(a * D2R) * 3; d.n = q[1] + Math.cos(a * D2R) * 3;
         double g = walkerAt(d.e, d.n, q[2] + 0.3); d.u = Double.isNaN(g) ? ground(d.e, d.n) : g; d.yaw = preyIsFig() ? figYaw : yaw;
         defs.add(d);
         msg(kind == 0 ? "Věžička s kanónem postavena – sama střílí na drony, střely i pěchotu (1,5 km)" : "Laser postaven – pálí na vzdušné cíle do 3 km a na pěchotu do 1 km");
@@ -4006,6 +4063,19 @@ public class SimView extends View implements TileCache.Listener {
     private boolean tgtAlive(Object o) { return o instanceof Threat ? threats.contains(o) : o instanceof Unit && !((Unit) o).dead && units.contains(o); }
 
     private void stepDefense(double dt) {
+        figWpnT -= dt; figJavT -= dt; figPvoT -= dt; figAutoT -= dt;
+        if (fig && figAuto && figAutoT <= 0 && !camMode(mode) && mode != FREE) {      // operátor se brání sám
+            figAutoT = 0.5;
+            boolean wasCtl = figCtl; figCtl = false;
+            double sol = 1e18, veh = 1e18, air = 1e18;
+            for (Unit t : units) if (!t.dead) { double dd = Math.hypot(t.e - figE, t.n - figN); if (!los(figE, figN, figU + 1.5, t.e, t.n, t.u + 1)) continue; if (t.kind == U_SOLDIER) sol = Math.min(sol, dd); else veh = Math.min(veh, dd); }
+            for (Threat t : threats) air = Math.min(air, Math.sqrt((t.e - figE) * (t.e - figE) + (t.n - figN) * (t.n - figN) + (t.u - figU) * (t.u - figU)));
+            if (air < 300 && figBurst == 0) figFire(0);                          // FPV blízko: puškou
+            else if (air < 4000 && figPvoT <= 0) { figFire(2); figPvoT = 4; }
+            else if (veh < 2000 && figJavT <= 0) { figFire(1); figJavT = 6; }
+            else if (sol < 350 && figBurst == 0) figFire(0);
+            figCtl = wasCtl;
+        }
         for (int i = smokes.size() - 1; i >= 0; i--) { Smoke m = smokes.get(i); m.t += dt; if (m.t > 45) smokes.remove(i); }
         double[] q = prey();
         // rušička: FPV ztratí spojení (pád), šáhidům se posune cíl
@@ -4054,7 +4124,7 @@ public class SimView extends View implements TileCache.Listener {
             }
         }
         for (Ic c : swarm) {
-            if (!c.alive) { c.respawn -= dt; if (c.respawn <= 0) { c.alive = true; c.e = q[0]; c.n = q[1]; c.u = q[2] + 2; c.ve = c.vn = c.vu = 0; c.tgt = null; } continue; }
+            if (!c.alive) { c.respawn -= dt; if (c.respawn <= 0) { c.alive = true; c.hp = 30; c.e = q[0]; c.n = q[1]; c.u = q[2] + 2; c.ve = c.vn = c.vu = 0; c.tgt = null; } continue; }
             if (c.tgt != null && (!tgtAlive(c.tgt) || c.chaseT > 45)) c.tgt = null;
             if (c.tgt == null) {
                 c.chaseT = 0;
@@ -4120,10 +4190,11 @@ public class SimView extends View implements TileCache.Listener {
     private float d0() { return d; }
 
     // ============================================================ bezpilotní letouny obrany: pozorovací (hledá cíle) a bojový (krouží a útočí)
-    private static final class Uav { int kind; double e, n, u, yaw, roll, ph, fireT, rktT, breakT, scanT; Object tgt; }   // kind 0 pozorovací, 1 bojový
+    private static final class Uav { int kind; double e, n, u, yaw, roll, ph, fireT, rktT, breakT, scanT, hp = 100; Object tgt; }   // kind 0 pozorovací, 1 bojový
     private final List<Uav> uavs = new ArrayList<Uav>();
     public boolean reconCam;
     public int spotted;
+    private double uavHp(int kind) { for (Uav a : uavs) if (a.kind == kind) return a.hp; return 0; }
     public int uavCount(int kind) { int k = 0; for (Uav a : uavs) if (a.kind == kind) k++; return k; }
     public void setUav(int kind, boolean on) {
         for (int i = uavs.size() - 1; i >= 0; i--) if (uavs.get(i).kind == kind) uavs.remove(i);
@@ -4220,7 +4291,15 @@ public class SimView extends View implements TileCache.Listener {
     private int figBurst; private double figBurstT;
     /** w: 0 puška (dávka 5 ran), 1 Javelin (na techniku / pěchotu, útok shora), 2 PVO (naváděná raketa na vzdušný cíl). */
     public void figFire(int w) {
-        if (!fig) return;
+        if (!fig) { msg("Operátor tu není – je u dronu, robota, RC auta a RC modelů"); return; }
+        if (!figCtl) {                                                           // neřídíš ho: otočí se k nejbližšímu vhodnému cíli sám
+            double[] tp = null; double bd = 1e18;
+            if (w == 2) { for (Threat t : threats) { double dd = Math.hypot(t.e - figE, t.n - figN); if (dd < 6000 && dd < bd) { bd = dd; tp = new double[] { t.e, t.n }; } } }
+            else for (Unit t : units) { if (t.dead || w == 0 && t.kind != U_SOLDIER && bd < 1e17) continue; double dd = Math.hypot(t.e - figE, t.n - figN) - (w == 1 && t.kind != U_SOLDIER ? 1000 : 0); if (dd < bd && dd < (w == 0 ? 500 : 2500)) { bd = dd; tp = new double[] { t.e, t.n }; } }
+            if (tp == null && w == 0) for (Threat t : threats) { double dd = Math.hypot(t.e - figE, t.n - figN); if (dd < 400 && dd < bd) { bd = dd; tp = new double[] { t.e, t.n }; } }
+            if (tp != null) figYaw = (Math.atan2(tp[0] - figE, tp[1] - figN) / D2R + 360) % 360;
+        }
+        figWpn = w == 0 ? 1 : 2; figWpnT = 3;
         if (w == 0) { figBurst += 5; return; }
         double se = figE + Math.sin(figYaw * D2R) * 0.3, sn = figN + Math.cos(figYaw * D2R) * 0.3, su = figU + 1.65;
         if (w == 1) {
