@@ -57,6 +57,8 @@ import cz.maros.phonemodule.vision.GoPoint;
 import cz.maros.phonemodule.vision.Avoid;
 import cz.maros.phonemodule.vision.Follow;
 import cz.maros.phonemodule.vision.Img;
+import cz.maros.phonemodule.vision.Model3d;
+import cz.maros.phonemodule.vision.Tsdf;
 import cz.maros.phonemodule.vision.VSlam;
 import cz.maros.phonemodule.vision.Vision;
 
@@ -150,7 +152,7 @@ public class VisionActivity extends Activity {
         addBtn(bar, "Algoritmy…", 0xFF1565C0, new Runnable() { public void run() { algoDialog(); } });
         addBtn(bar, "Kamera…", 0xFF263340, new Runnable() { public void run() { camDialog(); } });
         addBtn(bar, "Klepnutí…", 0xFF263340, new Runnable() { public void run() { tapDialog(); } });
-        addBtn(bar, "Reset", 0xFF6D4C41, new Runnable() { public void run() { vision.reset(); aligned = false; toast("Mapa a trasa vymazány"); } });
+        addBtn(bar, "Reset", 0xFF6D4C41, new Runnable() { public void run() { vision.reset(); model.reset(); aligned = false; toast("Mapa, trasa a 3D model vymazány"); } });
         addBtn(bar, "Uložit", 0xFF2E7D32, new Runnable() { public void run() { export(); } });
         addBtn(bar, "Značky", 0xFF263340, new Runnable() { public void run() { markerSheets(); } });
         root.addView(bar);
@@ -382,7 +384,7 @@ public class VisionActivity extends Activity {
         showLidar = prefs.getBoolean("lyLidar", true); showGps = prefs.getBoolean("lyGps", true);
         lidarH = prefs.getFloat("lidarH", 0.20f); camFwd = prefs.getFloat("camFwd", 0f);
         tapMode = prefs.getInt("tap", 2);                   // vychozi: klepnuti = jet sem
-        fuseSend = prefs.getBoolean("fuseSend", true);
+        fuseSend = prefs.getBoolean("fuseSend", true); model3d = prefs.getBoolean("model3d", false);
         follow.followDist = prefs.getFloat("fDist", 1.0f); follow.maxPow = prefs.getFloat("fPow", 0.55f); followNav = prefs.getBoolean("fNav", true);
         myPts = loadMyPts();
     }
@@ -394,7 +396,7 @@ public class VisionActivity extends Activity {
                 .putBoolean("odo", vision.odo).putBoolean("slam", vision.slam).putBoolean("scan3d", vision.scan3d).putBoolean("markers", vision.markers)
                 .putBoolean("motion", vision.motion).putBoolean("feat", vision.showFeatures).putBoolean("imu", vision.vs.imuFuse).putBoolean("faces", faces)
                 .putFloat("markerSize", (float) vision.markerSizeM).putInt("procW", vision.procWidth)
-                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).putBoolean("fuseSend", fuseSend).commit();
+                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).putBoolean("fuseSend", fuseSend).putBoolean("model3d", model3d).commit();
     }
 
     private String sourceUrl() {
@@ -435,11 +437,37 @@ public class VisionActivity extends Activity {
         } }).show();
     }
 
+    // ---- 3D model z obrazu (TSDF a Surface Nets z VoxelMap): vlastní vlákno, bere vždy nejnovější snímek se známou polohou
+    final Model3d model = new Model3d();
+    boolean model3d;
+    private volatile Object[] modelJob; private Thread modelTh; private volatile boolean modelAlive = true;
+    @Override protected void onDestroy() { modelAlive = false; super.onDestroy(); }
+    private void modelSubmit(Img im, long at) {
+        CamModel c = new CamModel(); double e, n, hh;
+        synchronized (vision) {
+            CamModel s0 = vision.vs.cam; if (!vision.odo || vision.vs.frames <= 2 || vision.vs.lostFrames > 2) return;
+            c.hfovDeg = s0.hfovDeg; c.heightM = s0.heightM; c.pitchDeg = s0.pitchDeg; c.yawDeg = s0.yawDeg; c.rollDeg = s0.rollDeg; c.set(im.w, im.h);
+            e = vision.vs.e; n = vision.vs.n; hh = vision.vs.hdg;
+        }
+        modelJob = new Object[] { im, c, e, n, hh, at };
+        if (modelTh == null) {
+            modelTh = new Thread("vize-3d-model") { public void run() {
+                while (modelAlive) {
+                    Object[] j = modelJob; modelJob = null;
+                    if (j == null) { try { Thread.sleep(30); } catch (InterruptedException ex) { return; } continue; }
+                    try { model.add((Img) j[0], (CamModel) j[1], (Double) j[2], (Double) j[3], (Double) j[4], (Long) j[5]); } catch (Throwable ignored) { }
+                }
+            } };
+            modelTh.setPriority(Thread.MIN_PRIORITY); modelTh.start();
+        }
+    }
+
     private void algoDialog() {
         final String[] it = { "Body obrazu (zobrazit)", "Optická odometrie", "Vizuální SLAM (klíčové snímky, smyčky)", "3D skenování z pohybu",
                 "Značky MAROS (číslo, vzdálenost)", "Barevný objekt (naučený klepnutím)", "Pohyb v obraze (kamera stojí)", "Sledování vybraného objektu",
-                "Obličeje (Android)", "Kurz z IMU robota (spojit s odometrií)", "Fúze s lidarovým SLAM modulu (pohyb z kamery ↔ poloha z lidaru)" };
-        final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse, fuseSend };
+                "Obličeje (Android)", "Kurz z IMU robota (spojit s odometrií)", "Fúze s lidarovým SLAM modulu (pohyb z kamery ↔ poloha z lidaru)",
+                "3D model z obrazu (hloubka z pohybu → TSDF → síť, jako VoxelMap)" };
+        final boolean[] on = { vision.showFeatures, vision.odo, vision.slam, vision.scan3d, vision.markers, vision.color, vision.motion, vision.track, faces, vision.vs.imuFuse, fuseSend, model3d };
         new AlertDialog.Builder(this).setTitle("Algoritmy").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("Použít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
@@ -447,6 +475,9 @@ public class VisionActivity extends Activity {
                 vision.showFeatures = on[0]; vision.odo = on[1]; vision.slam = on[2]; vision.scan3d = on[3]; vision.markers = on[4];
                 vision.color = on[5] && vision.colorModel != null; vision.motion = on[6]; vision.track = on[7] && vision.tpl != null; faces = on[8]; vision.vs.imuFuse = on[9]; fuseSend = on[10];
             }
+            if (on[11] && !model3d) toast("3D model: jeď nebo choď s kamerou pomalu (do 0,3 m/s), objížděj předměty z víc stran. Model roste v obraze i v mapě, Uložit = model.glb + model.ply");
+            if (on[11] && !on[1]) toast("3D model potřebuje polohu kamery – zapni Optickou odometrii (nebo fúzi s lidarovým SLAM)");
+            model3d = on[11];
             if (on[5] && vision.colorModel == null) { tapMode = 0; toast("Klepni do obrazu na barevný objekt, který se má hledat"); }
             if (on[7] && vision.tpl == null) { tapMode = 1; toast("Klepni do obrazu na objekt, který se má sledovat"); }
             saveSettings();
@@ -613,6 +644,7 @@ public class VisionActivity extends Activity {
                     CamModel cm = vision.vs.cam; cm.heightM = cm.heightM * 0.7 + lh * 0.3; cm.update();
                 }
                 vision.process(im, at, vision.vs.imuFuse ? imuHdg : null, extra);
+                if (model3d) modelSubmit(im, at);
                 if (go.active) synchronized (vision) {                 // jizda na bod: poloha z odometrie, cil zpresnuje sledovac
                     Detect.Template tp = vision.tpl; double[] meas = null;
                     if (vision.track && tp != null && !tp.lost) meas = vision.vs.cam.ground(tp.x, tp.y, 15);
@@ -834,6 +866,7 @@ public class VisionActivity extends Activity {
     private void updateStatus() {
         String s = srcErr.length() > 0 ? srcErr + " · " : "";
         s += vision.status();
+        if (model3d) s += " · " + model.summary();
         if (modPose != null) s += String.format(Locale.US, " · SLAM modulu %.2f, %.2f m, %03.0f°", modPose[0], modPose[1], modPose[2]);
         if (liveHeight > 0 && vision.vs.cam.pitchDeg >= 60) s += String.format(Locale.US, " · výška z MTF-01P %.2f m", liveHeight);
         status.setText(s);
@@ -872,8 +905,17 @@ public class VisionActivity extends Activity {
             try {
                 File d0 = dir(ts);
                 write(new File(d0, "sken.ply"), ply); write(new File(d0, "trajektorie.csv"), csv); write(new File(d0, "objekty.csv"), obj); write(new File(d0, "souhrn.json"), sum);
-                final String p = d0.getAbsolutePath();
-                h.post(new Runnable() { public void run() { toast("Uloženo: " + p + " (sken.ply = mračno bodů, trajektorie.csv, objekty.csv)"); } });
+                String mdl = "";
+                if (model.frames > 0) {                                // 3D model z obrazu: síť Surface Nets (GLB pro prohlížeče / VoxelMap / MAROS, PLY pro MeshLab)
+                    Tsdf.Mesh me = model.mesh();
+                    if (me.triangles() > 0) {
+                        FileOutputStream fo = new FileOutputStream(new File(d0, "model.glb")); fo.write(Tsdf.glb(me)); fo.close();
+                        fo = new FileOutputStream(new File(d0, "model.ply")); fo.write(Tsdf.ply(me)); fo.close();
+                        mdl = String.format(Locale.US, ", model.glb + model.ply = 3D model (%d trojúhelníků)", me.triangles());
+                    } else mdl = ", 3D model zatím prázdný (málo hloubky – víc pohybu a textury)";
+                }
+                final String p = d0.getAbsolutePath(), m2 = mdl;
+                h.post(new Runnable() { public void run() { toast("Uloženo: " + p + " (sken.ply = mračno bodů, trajektorie.csv, objekty.csv" + m2 + ")"); } });
             } catch (final Exception e) { h.post(new Runnable() { public void run() { toast("Uložení selhalo: " + e.getMessage()); } }); }
         } }).start();
     }
@@ -955,6 +997,15 @@ public class VisionActivity extends Activity {
                 me = new double[] { vision.vs.e, vision.vs.n, vision.vs.hdg };
                 List<VSlam.Pose> pth = vision.vs.path;
                 for (int i = Math.max(0, pth.size() - 400); i < pth.size(); i += 3) mine.add(new double[] { pth.get(i).e, pth.get(i).n });
+            }
+            if (model3d) {                                             // 3D model: body povrchu promítnuté do obrazu (barva z kamery)
+                float[] pv = model.preview; Paint mp3 = t; int st = Math.max(1, pv.length / 4 / 3000);
+                for (int i = 0; i + 3 < pv.length; i += 4 * st) {
+                    double[] q = cam.projectWorld(pv[i], pv[i + 1], pv[i + 2], me[0], me[1], me[2]);
+                    if (q == null || q[0] < 0 || q[1] < 0 || q[0] >= iw || q[1] >= ih) continue;
+                    mp3.setColor(0xB0000000 | Float.floatToRawIntBits(pv[i + 3]));
+                    c.drawRect(ox + (float) q[0] * sc - 1.4f * d, oy + (float) q[1] * sc - 1.4f * d, ox + (float) q[0] * sc + 1.4f * d, oy + (float) q[1] * sc + 1.4f * d, mp3);
+                }
             }
             // horizont
             float hv = oy + (float) cam.horizonV() * sc;
@@ -1195,6 +1246,11 @@ public class VisionActivity extends Activity {
                 float u = q[2]; int col = u < 0.1f ? 0xFF8D6E63 : u < 0.6f ? 0xFFFFCA28 : u < 1.4f ? 0xFFFF7043 : 0xFFAB47BC;
                 p.setColor(col);
                 c.drawCircle(cx + (float) ((q[0] - ce) * zoom), cy - (float) ((q[1] - cn) * zoom), 1.6f * d, p);
+            }
+            if (model3d) {                                             // 3D model shora: povrchy do 2 m, barva z kamery
+                float[] pv = model.preview;
+                for (int i = 0; i + 3 < pv.length; i += 4) { if (pv[i + 2] > 2.0f) continue; p.setColor(0xFF000000 | Float.floatToRawIntBits(pv[i + 3]));
+                    c.drawRect(cx + (float) ((pv[i] - ce) * zoom) - 1.2f * d, cy - (float) ((pv[i + 1] - cn) * zoom) - 1.2f * d, cx + (float) ((pv[i] - ce) * zoom) + 1.2f * d, cy - (float) ((pv[i + 1] - cn) * zoom) + 1.2f * d, p); }
             }
             // trajektorie a klicove snimky
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFFFFEE58);
