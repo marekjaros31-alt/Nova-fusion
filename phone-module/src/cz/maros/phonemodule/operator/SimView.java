@@ -1,5 +1,6 @@
 package cz.maros.phonemodule.operator;
 
+import cz.maros.phonemodule.NavCore;
 import cz.maros.phonemodule.RouteFollower;
 import cz.maros.phonemodule.RoutePlan;
 
@@ -3593,8 +3594,8 @@ public class SimView extends View implements TileCache.Listener {
     private boolean vrStep(double dt) {
         VRobot r = vr;
         if (r == null || mode != ROBOT) return false;
-        if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.25 && r.core.mode != cz.maros.phonemodule.NavCore.IDLE) r.stop("ukončeno ručním řízením");
-        if (r.core.mode == cz.maros.phonemodule.NavCore.IDLE && r.v == 0 && r.w == 0) { r.task = r.core.success ? "hotovo" : r.task.startsWith("hotovo") ? r.task : "stojí"; }
+        if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.25 && r.core.mode != NavCore.IDLE) r.stop("ukončeno ručním řízením");
+        if (r.core.mode == NavCore.IDLE && r.v == 0 && r.w == 0) { r.task = r.core.success ? "hotovo" : r.task.startsWith("hotovo") ? r.task : "stojí"; }
         long now = SystemClock.uptimeMillis();
         r.scanT += dt;
         if (r.scanT >= 0.2) {                                                    // LiDAR Bridge: sken 5×/s
