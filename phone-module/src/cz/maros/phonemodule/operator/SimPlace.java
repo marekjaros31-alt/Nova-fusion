@@ -230,6 +230,10 @@ abstract class SimPlace extends SimFlight {
 
     // ---- náhled živého lidaru při polohování laserem
     public boolean lidarShow;
+    /** Stav spojení s reálným robotem (modul, LiDAR Bridge, SLAM) – ukáže se místo hlavičky náhledu lidaru. */
+    public volatile String realStatus;
+    /** Georeference pro reálný robot: z modulu nebo automaticky z bodu startu (null = loadGeo z telefonu). */
+    public synchronized void setGeo(double[] g) { geoSaved = g; postInvalidate(); }
     double[] geoSaved;                                   // {x0, y0, lat, lon, rot} z potvrzeného SLAM sync
     public void loadGeo() {
         geoSaved = null;
@@ -258,10 +262,11 @@ abstract class SimPlace extends SimFlight {
                 if (!lidar2w(lastScan[i], lastScan[i + 1], w)) { ok = false; break; }
                 if (proj(w[0], w[1], floorAt(w[0], w[1]) + 0.25, o) && o[2] < 120) c.drawRect(o[0] - ps, o[1] - ps, o[0] + ps, o[1] + ps, plPaint);
             }
-            if (ok && lidar2w(slamX, slamY, w)) drawVehicle(c, w[0], w[1], floorAt(w[0], w[1]), (geoSaved != null ? slamTh + geoSaved[4] : modYaw) * D2R, 0);
+            if (ok && !followReal && lidar2w(slamX, slamY, w)) drawVehicle(c, w[0], w[1], floorAt(w[0], w[1]), (geoSaved != null ? slamTh + geoSaved[4] : modYaw) * D2R, 0);
             head = !ok ? "Lidar: robot nemá GPS fix a SLAM není srovnán (SLAM sync)"
                 : "Lidar " + (lastScanN / 2) + " bodů · " + (geoSaved != null ? "podle SLAM sync" : "podle GPS + kurzu robota") + (SystemClock.uptimeMillis() - slamAt > 3000 ? " · modul neodpovídá" : "");
         }
+        if (followReal && realStatus != null) head = realStatus;
         plPaint.setStyle(Paint.Style.FILL); plPaint.setTextSize(13 * d);
         float tw = plPaint.measureText(head);
         plPaint.setColor(0xAA000000); c.drawRect(4 * d, 58 * d, tw + 16 * d, 80 * d, plPaint);

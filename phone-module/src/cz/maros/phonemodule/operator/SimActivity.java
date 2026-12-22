@@ -622,7 +622,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
     private boolean slamPolling;
     private void pollSlam() {
-        if (sim == null || !(sim.alignActive || sim.lidarShow) || module == null || slamPolling) return;
+        if (sim == null || !(sim.alignActive || sim.lidarShow) || sim.followReal || module == null || slamPolling) return;
         slamPolling = true;
         api.get("/api/slam", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
             slamPolling = false;
@@ -1046,7 +1046,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     /** Model na bod ve směru bodu, na zemi; letadlo: dráha / z ruky. */
     private void missionPrepare() {
         if (sim.placeActive) { sim.placeActive = false; placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); }
-        sim.followReal = false; realManual = false;
+        sim.followReal = false; realManual = false; realEnd();
         sim.prepareAt(VEH_MODE[misVeh], vehRc(misVeh), misPt.lat, misPt.lon, misPt.hasHdg() ? misPt.hdg : Double.NaN, misPt.alt);   // na podlahu u bodu (i v domě)
         if (weapons != null) weapons.setVisibility(View.GONE);
         if (misVeh == 3 && !sim.rcHasGear()) { sim.runway = null; pendingHand = true; toast(sim.modeName() + " nemá podvozek – start z ruky operátora"); missionMode(); return; }
@@ -1119,7 +1119,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     private void startManual() {
-        if (misReal) { sim.followReal = true; realManual = true; h.post(realDrive); toast(VEH[misVeh] + ": ruční řízení reálného prostředku – páčky jedou s ním, simulace ukazuje jeho skutečnou polohu"); }
+        if (misReal) { if (misVeh == 0 || misVeh == 2) realBegin(); sim.followReal = true; realManual = true; h.post(realDrive); toast(VEH[misVeh] + ": ruční řízení reálného prostředku – páčky jedou s ním, simulace ukazuje jeho skutečnou polohu"); }
         else { if (pendingHand) sim.handLaunch(misPt.hasHdg() ? misPt.hdg : Double.NaN); toast(VEH[misVeh] + ": ruční řízení v simulaci"); }
         pendingHand = false;
     }
@@ -1157,24 +1157,88 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         sim.setRoute(r, true);
         toast(String.format(java.util.Locale.US, "Mise: %d bodů, %.0f m – autopilot (páčky ho přeruší)", pts.size(), r.dist));
     }
-    /** Reálný robot: body přes georeferenci SLAM (SLAM sync) do souřadnic SLAM a navigace modulu (/api/nav route); simulace ukazuje skutečnou polohu. */
-    private void realMission(java.util.List<double[]> pts) {
-        String g = getSharedPreferences("maros", 0).getString("slamGeo", null);
-        if (g == null || misVeh != 0) { toast(misVeh != 0 ? "Reálná mise zatím jen pro robota – ruční řízení" : "Nejdřív SLAM sync v bodu (srovnání SLAM s mapou)"); startManual(); return; }
-        try {
-            org.json.JSONObject o = new org.json.JSONObject(g);
-            double x0 = o.getDouble("x0"), y0 = o.getDouble("y0"), la0 = o.getDouble("lat"), lo0 = o.getDouble("lon"), rot = Math.toRadians(o.getDouble("rot"));
-            StringBuilder b = new StringBuilder();
-            for (int i = 1; i < pts.size(); i++) {
-                double de = (pts.get(i)[1] - lo0) * 111320 * Math.cos(Math.toRadians(la0)), dn = (pts.get(i)[0] - la0) * 111320;
-                double vx = de * Math.cos(rot) - dn * Math.sin(rot), vy = de * Math.sin(rot) + dn * Math.cos(rot);     // inverze SLAM -> svět
-                if (b.length() > 0) b.append(';');
-                b.append(String.format(java.util.Locale.US, "%.2f,%.2f", x0 + vx, y0 + vy));
+    /** Reálný robot: body přes georeferenci SLAM (z modulu, jinak automaticky z bodu startu) do souřadnic SLAM a navigace modulu (/api/nav route). */
+    private void realMission(final java.util.List<double[]> pts) {
+        if (misVeh != 0) { toast("Reálná mise zatím jen pro robota – ruční řízení"); startManual(); return; }
+        realBegin();
+        realMissionSend(pts, 0);
+    }
+    private void realMissionSend(final java.util.List<double[]> pts, final int tries) {
+        if (realGeo == null) {                                   // georeference ještě není: počkat na první polohu SLAM z modulu
+            if (tries > 20) { toast("Robot neposílá polohu SLAM – misi nejde poslat (" + (sim != null && sim.realStatus != null ? sim.realStatus : "modul neodpovídá") + ")"); return; }
+            h.postDelayed(new Runnable() { public void run() { realMissionSend(pts, tries + 1); } }, 500);
+            return;
+        }
+        double x0 = realGeo[0], y0 = realGeo[1], la0 = realGeo[2], lo0 = realGeo[3], rot = Math.toRadians(realGeo[4]);
+        StringBuilder b = new StringBuilder();
+        for (int i = 1; i < pts.size(); i++) {
+            double de = (pts.get(i)[1] - lo0) * 111320 * Math.cos(Math.toRadians(la0)), dn = (pts.get(i)[0] - la0) * 111320;
+            double vx = de * Math.cos(rot) - dn * Math.sin(rot), vy = de * Math.sin(rot) + dn * Math.cos(rot);     // inverze SLAM -> svět
+            if (b.length() > 0) b.append(';');
+            b.append(String.format(java.util.Locale.US, "%.2f,%.2f", x0 + vx, y0 + vy));
+        }
+        java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("route", b.toString()); q.put("name", "Mise P" + misPt.id);
+        api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String err) { toast(r != null ? "Mise odeslána robotu – jede navigace modulu" : "Odeslání mise selhalo: " + err); } });
+    }
+    // ---- reálný robot: georeference, stav LiDAR Bridge / SLAM, živý sken v simulaci
+    private double[] realGeo; private String realGeoSrc = ""; private boolean realSlamStarted;
+    /** Start synchronizace s reálným robotem: živý sken lidaru v simulaci, georeference se najde sama (modul, jinak bod startu). */
+    private void realBegin() {
+        sim.followReal = true; realGeo = null; realGeoSrc = ""; realSlamStarted = false;
+        sim.lidarShow = true; sim.realStatus = module != null && module.contains("127.0.0.1") ? "Simulace je připojená k VIRTUÁLNÍMU modulu – připoj panel operátora k reálnému modulu" : "Čekám na modul…";
+        sim.setGeo(null);
+    }
+    private void realEnd() {
+        if (sim == null || sim.realStatus == null) return;
+        sim.realStatus = null; sim.lidarShow = false; realGeo = null; sim.loadGeo();
+    }
+    private static double[] geoArr(org.json.JSONObject o) {
+        if (o == null || !o.has("x0") || !o.has("rot")) return null;
+        return new double[] { o.optDouble("x0"), o.optDouble("y0"), o.optDouble("lat"), o.optDouble("lon"), o.optDouble("rot") };
+    }
+    /** Stav reálného spojení: modul, LiDAR Bridge (skeny do modulu), SLAM; SLAM se spustí sám, georeference se ukotví v bodu startu. */
+    private void realLink(org.json.JSONObject s, org.json.JSONObject st) {
+        if (sim == null) return;
+        String m;
+        if (module != null && module.contains("127.0.0.1")) m = "Simulace je připojená k VIRTUÁLNÍMU modulu – v panelu operátora připoj reálný modul a otevři simulaci znovu";
+        else if (s == null && st == null) m = "Modul " + module + " neodpovídá";
+        else {
+            org.json.JSONObject li = st != null ? st.optJSONObject("lidar") : null;
+            if (li == null) m = "LiDAR Bridge neposílá do modulu žádné skeny (UDP 4213) – bridge a modul musí být ve stejné Wi-Fi, bridge najde modul podle jeho beaconu (UDP 4210)";
+            else if (li.optLong("ageMs") > 2000) m = String.format(java.util.Locale.US, "LiDAR Bridge: poslední sken před %.0f s (%s) – zkontroluj napájení / Wi-Fi bridge", li.optLong("ageMs") / 1000.0, li.optString("from"));
+            else {
+                m = String.format(java.util.Locale.US, "LiDAR %s %.1f Hz", li.optString("srcName", "Bridge"), li.optDouble("hz"));
+                if (s != null && !s.optBoolean("running", true)) {
+                    m += " · SLAM neběží";
+                    if (!realSlamStarted) { realSlamStarted = true; java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("run", "1"); api.post("/api/slam", q, null); toast("SLAM v modulu spuštěn"); }
+                } else if (s != null) m += String.format(java.util.Locale.US, " · SLAM %d skenů, přijato %.0f %%", s.optInt("scans"), s.optDouble("acceptPct"));
+                if (realGeo != null) m += " · " + realGeoSrc;
             }
-            java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("route", b.toString()); q.put("name", "Mise P" + misPt.id);
-            api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String err) { toast(r != null ? "Mise odeslána robotu – jede navigace modulu" : "Odeslání mise selhalo: " + err); } });
-            sim.followReal = true; realManual = false;
-        } catch (Exception e) { toast("Georeference SLAM je poškozená – udělej znovu SLAM sync"); }
+        }
+        sim.realStatus = m;
+        // georeference: z modulu (potvrzený SLAM sync reálného robota), jinak ukotvit polohu SLAM v bodu startu mise
+        org.json.JSONObject pz = s != null ? s.optJSONObject("pose") : null;
+        double[] mg = s != null ? geoArr(s.optJSONObject("geo")) : null;
+        if (mg != null) { if (realGeo == null || !"podle SLAM sync".equals(realGeoSrc)) { realGeo = mg; realGeoSrc = "podle SLAM sync"; sim.setGeo(mg); } }
+        else if (realGeo == null && pz != null && misPt != null) {
+            double hd = misPt.hasHdg() ? misPt.hdg : Double.NaN;
+            if (Double.isNaN(hd) && st != null && st.optJSONObject("imu") != null) hd = st.optJSONObject("imu").optDouble("heading", Double.NaN);
+            if (Double.isNaN(hd)) hd = 0;
+            realGeo = new double[] { pz.optDouble("x"), pz.optDouble("y"), misPt.lat, misPt.lon, ((hd - pz.optDouble("th")) % 360 + 360) % 360 };
+            realGeoSrc = "ukotveno v P" + misPt.id + (misPt.hasHdg() ? "" : " (bod bez směru)");
+            sim.setGeo(realGeo);
+            try {
+                api.postJson("/api/slam/geo", new org.json.JSONObject().put("x0", realGeo[0]).put("y0", realGeo[1]).put("lat", realGeo[2]).put("lon", realGeo[3]).put("rot", realGeo[4])
+                    .put("point", misPt.id).put("type", "auto").put("t", System.currentTimeMillis()).toString(), null);
+            } catch (Exception ignored) { }
+        }
+        // živý sken do simulace
+        if (s != null && pz != null) {
+            org.json.JSONArray sc = s.optJSONArray("scan"); int n = sc == null ? 0 : sc.length();
+            float[] pts = new float[n * 2]; int k = 0;
+            for (int i = 0; i < n; i++) { org.json.JSONArray q = sc.optJSONArray(i); if (q == null) continue; pts[k++] = (float) q.optDouble(0); pts[k++] = (float) q.optDouble(1); }
+            sim.feedSlam(pz.optDouble("x"), pz.optDouble("y"), pz.optDouble("th"), pts, k);
+        }
     }
     // ---- reálný prostředek: poloha do simulace, páčky do robota
     private boolean realManual;
@@ -1191,6 +1255,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             api.get("/api/slam", new RemoteApi.Result() { public void done(final org.json.JSONObject s, String err) {
                 api.get("/api/status", new RemoteApi.Result() { public void done(org.json.JSONObject st, String e2) {
                     realPolling = false;
+                    realLink(s, st);
                     double[] r = realPose(s, st);
                     if (r != null) sim.feedReal(r[0], r[1], r[2], Double.NaN);
                 } });
@@ -1210,11 +1275,9 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     /** Poloha robota: SLAM přes georeferenci (přesné, i uvnitř), jinak GPS modulu + kurz podvozku / modulu. */
     private double[] realPose(org.json.JSONObject s, org.json.JSONObject st) {
         try {
-            String g = getSharedPreferences("maros", 0).getString("slamGeo", null);
             org.json.JSONObject pz = s != null ? s.optJSONObject("pose") : null;
-            if (g != null && pz != null) {
-                org.json.JSONObject o = new org.json.JSONObject(g);
-                double x0 = o.getDouble("x0"), y0 = o.getDouble("y0"), la0 = o.getDouble("lat"), lo0 = o.getDouble("lon"), rot = o.getDouble("rot"), r = Math.toRadians(rot);
+            if (realGeo != null && pz != null) {          // georeference reálného robota (modul / bod startu), ne uložená z telefonu (mohla být z virtuálního robota)
+                double x0 = realGeo[0], y0 = realGeo[1], la0 = realGeo[2], lo0 = realGeo[3], rot = realGeo[4], r = Math.toRadians(rot);
                 double vx = pz.optDouble("x") - x0, vy = pz.optDouble("y") - y0;
                 double de = vx * Math.cos(r) + vy * Math.sin(r), dn = -vx * Math.sin(r) + vy * Math.cos(r);
                 return new double[] { la0 + dn / 111320.0, lo0 + de / (111320.0 * Math.cos(Math.toRadians(la0))), (pz.optDouble("th") + rot + 360) % 360 };
@@ -1391,7 +1454,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         for (int i = 0; i < it.length; i++) it[i] = SimView.MODE_NAME[SimView.MENU[i]];
         new AlertDialog.Builder(this).setTitle("Režim simulace").setItems(it, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dl, int w) {
-                sim.setRcType(0); sim.followReal = false; realManual = false; sim.runway = null; sim.vr = null;
+                sim.setRcType(0); sim.followReal = false; realManual = false; realEnd(); sim.runway = null; sim.vr = null;
                 sim.setMode(SimView.MENU[w]); sim.savePrefs(); help();
                 placeDialog(true, moveHere);                                          // pokračovat ve stejné pozici, nebo nový bod
             }
