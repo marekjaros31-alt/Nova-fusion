@@ -855,6 +855,15 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             } }).show();
         } });
         vrBar.addView(vrSlamBtn);
+        vrBar.addView(pbtn("Podvozek / rychlost", new Runnable() { public void run() {
+            final SimView.VRobot r = sim.vr; if (r == null) return;
+            try {
+                org.json.JSONObject pr = new org.json.JSONObject().put("len", r.len).put("wid", r.wid).put("ovd", r.core.ovd).put("margin", r.core.margin);
+                ChassisSpeedDialog.show(SimActivity.this, pr, r.car, r.car ? "virtuální RC auto" : "virtuální robot", new ChassisSpeedDialog.Done() { public void save(java.util.Map<String, String> q) {
+                    r.setParams(q); toast(String.format(java.util.Locale.US, "Poloměr navigace %.2f m, rychlost autonomie %.0f %%", r.core.radius, r.core.ovd * 100));
+                } });
+            } catch (Exception ignored) { }
+        } }));
         vrBar.addView(pbtn("Ukončit robota", new Runnable() { public void run() { sim.vr = null; VirtualModule.get().stop(); vrBar.setVisibility(View.GONE); toast("Virtuální robot ukončen"); } }));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.setMargins((int) (8 * d), (int) (52 * d), (int) (8 * d), 0);
@@ -869,6 +878,15 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         realBar.addView(pbtn("Hlídka", new Runnable() { public void run() { realTargets(false, true); } }));
         realBar.addView(pbtn("Domů", new Runnable() { public void run() { realNav("home", "1", "Robot jede na start"); } }));
         realBar.addView(pbtn("STOP / ručně", new Runnable() { public void run() { realNav("stop", "1", "Stop – ruční řízení páčkami (SLAM mapuje dál)"); realManual = true; h.removeCallbacks(realDrive); h.post(realDrive); } }));
+        realBar.addView(pbtn("Podvozek / rychlost", new Runnable() { public void run() {
+            api.get("/api/nav", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+                org.json.JSONObject pr = o != null ? o.optJSONObject("params") : null;
+                if (pr == null) { toast("Modul neodpovídá"); return; }
+                ChassisSpeedDialog.show(SimActivity.this, pr, pr.optBoolean("car", misVeh == 2), "reálný " + VEH[misVeh], new ChassisSpeedDialog.Done() { public void save(java.util.Map<String, String> q) {
+                    api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) { toast(r != null ? "Podvozek a rychlost uloženy v modulu" : "Uložení selhalo: " + e2); } });
+                } });
+            } });
+        } }));
         realBar.addView(pbtn("SLAM nová mapa", new Runnable() { public void run() {
             new AlertDialog.Builder(SimActivity.this).setTitle("Začít novou SLAM mapu v modulu?").setMessage("Stávající mapa v modulu se zahodí, georeference se ukotví znovu v bodu startu.")
                 .setPositiveButton("Nová mapa", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w) {

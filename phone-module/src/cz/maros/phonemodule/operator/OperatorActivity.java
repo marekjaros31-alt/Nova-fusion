@@ -472,9 +472,10 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     private void tasksDialog() {
         final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
-                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)" };
+                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…" };
         new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 8) { taskSettings(); return; }
+            if (w == 10) { chassisSpeed(); return; }
             if (w == 9) {
                 new AlertDialog.Builder(OperatorActivity.this).setTitle("Mapovat bez plánu domu?").setMessage("Připravená mapa (plán domu) se z robota smaže a SLAM začne volně mapovat od aktuální polohy. Plán v panelu Domy zůstane – můžeš ho kdykoli nahrát znovu.")
                         .setPositiveButton("Smazat plán z robota", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/slam/prior", p("clear", "1"), toastResult("SLAM mapuje bez plánu domu")); } })
@@ -500,6 +501,17 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                         } });
                     } }).setNegativeButton("Zrušit", null).show();
         } }).show();
+    }
+
+    /** Rozměr podvozku (průjezd navigací) a rychlost autonomie 10-300 % (overdrive). */
+    private void chassisSpeed() {
+        api.get("/api/nav", new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            final JSONObject pr = o != null ? o.optJSONObject("params") : null;
+            if (pr == null) { hud.showToast("Modul neodpovídá"); return; }
+            ChassisSpeedDialog.show(OperatorActivity.this, pr, pr.optBoolean("car"), pr.optBoolean("car") ? "RC auto" : "robot", new ChassisSpeedDialog.Done() { public void save(Map<String, String> q) {
+                api.post("/api/nav", q, toastResult("Podvozek a rychlost uloženy"));
+            } });
+        } });
     }
 
     private void taskSettings() {

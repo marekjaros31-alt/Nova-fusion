@@ -128,7 +128,7 @@ public class Navigator extends Thread {
             JSONObject st = mission.get(mIdx);
             String d = st.optString("do");
             try {
-                if (st.has("speed")) { savedSpeed = core.maxFwd; core.maxFwd = cl(st.getDouble("speed") / Math.max(0.1, core.vCal), 0.1, 1); }
+                if (st.has("speed")) { savedSpeed = core.maxFwd; core.maxFwd = cl(st.getDouble("speed") / Math.max(0.1, core.vce()), 0.1, 1); }
                 if ("explore".equals(d)) { exploreI(); return null; }
                 if ("home".equals(d)) { homeI(); return null; }
                 if ("goto".equals(d)) { goToI(st.getDouble("x"), st.getDouble("y")); return null; }
@@ -149,7 +149,7 @@ public class Navigator extends Thread {
                         double[] pz = svc.slam.pose(); double hw = st.getJSONArray("around").getDouble(0) / 2, hh = st.getJSONArray("around").getDouble(1) / 2;
                         zone = new double[] { pz[0] - hw, pz[1] - hh, pz[0] + hw, pz[1] - hh, pz[0] + hw, pz[1] + hh, pz[0] - hw, pz[1] + hh };
                     }
-                    if (!st.has("speed")) { savedSpeed = core.maxFwd; core.maxFwd = cl(("mow".equals(kind) ? mowSpeed : vacSpeed) / Math.max(0.1, core.vCal), 0.1, 1); }
+                    if (!st.has("speed")) { savedSpeed = core.maxFwd; core.maxFwd = cl(("mow".equals(kind) ? mowSpeed : vacSpeed) / Math.max(0.1, core.vce()), 0.1, 1); }
                     String r = coverI(kind, zone, st.optDouble("width", "mow".equals(kind) ? mowW : vacW), st.optDouble("overlap", overlap), st.optDouble("angle", Double.NaN), st.optBoolean("edges"));
                     if (r != null) { if (st.optBoolean("skip")) { mMsg = r; continue; } endMission("mise zastavena: " + r); return r; }
                     return null;
@@ -226,6 +226,7 @@ public class Navigator extends Thread {
         } else if (carMode) {
             npath.car = false; npath.rMin = 0.12; npath.rMax = 0.9; npath.startRMax = 0.6; npath.spinDeg = 35;
         }
+        if (car != carMode) { carMode = car; applySize(); }       // auto / diferenciální: jiný poloměr ze stejného rozměru
         carMode = car;
     }
 
@@ -236,6 +237,10 @@ public class Navigator extends Thread {
         try {
             if (q.containsKey("radius")) core.radius = cl(Double.parseDouble(q.get("radius")), 0.1, 1.0);
             if (q.containsKey("width")) core.radius = cl(Double.parseDouble(q.get("width")) / 2, 0.1, 1.0);   // sirka podvozku [m] = sirka pasu stopy
+            if (q.containsKey("len")) len = cl(Double.parseDouble(q.get("len")), 0, 3);       // rozměr podvozku [m] -> poloměr navigace (ChassisSize)
+            if (q.containsKey("wid")) wid = cl(Double.parseDouble(q.get("wid")), 0, 2);
+            if (q.containsKey("len") || q.containsKey("wid")) applySize();
+            if (q.containsKey("ovd")) core.ovd = cl(Double.parseDouble(q.get("ovd")), 0.1, 3.0);    // rychlost autonomie 10-300 % (overdrive)
             if (q.containsKey("margin")) core.margin = cl(Double.parseDouble(q.get("margin")), 0, 1.0);
             if (q.containsKey("speed")) core.maxFwd = cl(Double.parseDouble(q.get("speed")), 0.1, 1.0);
             if (q.containsKey("turn")) core.maxTurn = cl(Double.parseDouble(q.get("turn")), 0.1, 1.0);
@@ -273,10 +278,13 @@ public class Navigator extends Thread {
         } catch (NumberFormatException ignored) { }
     }
 
+    public double len = 0, wid = 0;                 // rozměr podvozku [m] (0 = poloměr zadaný ručně)
+    private void applySize() { double r = ChassisSize.radius(len, wid, carMode); if (!Double.isNaN(r)) core.radius = r; }
+
     private android.content.SharedPreferences prefs() { return svc.getSharedPreferences("maros_nav2", android.content.Context.MODE_PRIVATE); }
 
     private void save() {
-        prefs().edit().putFloat("radius", (float) core.radius).putFloat("margin", (float) core.margin).putFloat("speed", (float) core.maxFwd)
+        prefs().edit().putFloat("len", (float) len).putFloat("wid", (float) wid).putFloat("ovd", (float) core.ovd).putFloat("radius", (float) core.radius).putFloat("margin", (float) core.margin).putFloat("speed", (float) core.maxFwd)
                 .putFloat("turn", (float) core.maxTurn).putFloat("look", (float) core.look).putFloat("stopDist", (float) core.stopDist)
                 .putFloat("goalTol", (float) core.goalTol).putFloat("unknownCost", (float) core.unknownCost).putBoolean("unknown", core.allowUnknown)
                 .putFloat("vCal", (float) core.vCal).putFloat("wCal", (float) core.wCal).putBoolean("calib", core.calibrate)
@@ -301,6 +309,7 @@ public class Navigator extends Thread {
         vacW = p.getFloat("vacW", (float) vacW); mowW = p.getFloat("mowW", (float) mowW); overlap = p.getFloat("overlap", (float) overlap); vacSpeed = p.getFloat("vacSpeed", (float) vacSpeed); mowSpeed = p.getFloat("mowSpeed", (float) mowSpeed); core.maxFwd = p.getFloat("speed", 0.35f);
         core.maxTurn = p.getFloat("turn", 0.45f); core.look = p.getFloat("look", 0.4f); core.stopDist = p.getFloat("stopDist", 0.35f);
         core.goalTol = p.getFloat("goalTol", 0.2f); core.unknownCost = p.getFloat("unknownCost", 3); core.allowUnknown = p.getBoolean("unknown", true);
+        len = p.getFloat("len", 0); wid = p.getFloat("wid", 0); core.ovd = p.getFloat("ovd", 1.0f);
         core.vCal = p.getFloat("vCal", 0.5f); core.wCal = p.getFloat("wCal", 120); core.calibrate = p.getBoolean("calib", true);
         if (p.contains("hKp")) {
             core.usePid = p.getBoolean("pid", true); core.hKp = p.getFloat("hKp", (float) core.hKp); core.hAcc = p.getFloat("hAcc", (float) core.hAcc);
@@ -471,7 +480,7 @@ public class Navigator extends Thread {
             if (npath.onReplan == null) npath.onReplan = new Runnable() { public void run() { core.replan(); } };
             npath.tick(now, fp[0], fp[1], ref, dTh, core.path, field, core.radius, 0, core.mode == NavCore.EXPLORE, true, lastPoseOk, core.holding(), ips, pathOut,
                     new Runnable() { public void run() { double t = Math.toRadians(bth), d = core.radius + 0.06; core.addBump(bx + d * Math.sin(t), by + d * Math.cos(t), tnow); } });
-            core.cmdX = 0; core.cmdY = (float) cl(core.spdDes / Math.max(0.1, core.vCal), -1, 1); core.cmdV = core.spdDes; core.wMeas = Double.NaN;
+            core.cmdX = 0; core.cmdY = (float) cl(core.spdDes / Math.max(0.1, core.vce()), -1, 1); core.cmdV = core.spdDes; core.wMeas = Double.NaN;
             driving = npath.state == NavPath.STREAM || npath.state == NavPath.BACKOFF; chassisUsed = true; pathUsed = true;
             return;
         }
@@ -486,7 +495,7 @@ public class Navigator extends Thread {
             double e = Double.isNaN(core.hdgDes) ? Double.NaN : predUsed ? NavSeg.angDiff(core.hdgDes, fp[2]) : NavSeg.angDiff(core.hdgDes, ref) - NavSeg.angDiff(chH, base);
             double dStop = core.stopAhead(fp[0], fp[1], seg.capM);
             seg.tick(now, chH, e, core.spdDes, dStop, lastPoseOk, mvs, segOut);
-            core.cmdX = 0; core.cmdY = (float) cl(core.spdDes / Math.max(0.1, core.vCal), -1, 1); core.cmdV = core.spdDes; core.wMeas = Double.NaN;
+            core.cmdX = 0; core.cmdY = (float) cl(core.spdDes / Math.max(0.1, core.vce()), -1, 1); core.cmdV = core.spdDes; core.wMeas = Double.NaN;
             driving = seg.state == NavSeg.DRIVE || seg.state == NavSeg.ALIGN; chassisUsed = true; segUsed = true;
             return;
         }
@@ -496,8 +505,8 @@ public class Navigator extends Thread {
             double base = !Double.isNaN(p[11]) ? p[11] : chH, ref = !Double.isNaN(p[11]) ? p[2] : fp[2];
             double d = ((core.hdgDes - ref + 540) % 360) - 180;
             chH = base;
-            float pw = (float) cl(core.spdDes / Math.max(0.1, core.vCal), -1, 1);
-            svc.udp.heading((float) (chH + d), pw, true);
+            float pw = (float) cl(core.spdDes / Math.max(0.1, core.vce()), -1, 1);
+            svc.udp.heading((float) (chH + d), pw, true, (float) core.ovd);
             core.cmdX = 0; core.cmdY = pw; core.cmdV = core.spdDes; core.wMeas = Double.NaN;
             driving = true; chassisUsed = true;
             return;
@@ -506,7 +515,7 @@ public class Navigator extends Thread {
         double w = Double.NaN;
         if (core.usePid && p[8] != 0) { double r = svc.sensors.yawRate(); if (!Double.isNaN(r)) w = (r - p[9]) * p[8]; }
         float[] cmd = core.control(now, fp[2], w);
-        svc.udp.drive(cmd[0], cmd[1]);
+        svc.udp.drive(cmd[0], cmd[1], (float) core.ovd);
         driving = cmd[0] != 0 || cmd[1] != 0;
         if (core.mode == NavCore.IDLE && driving) { svc.udp.drive(0, 0); driving = false; }
     }
@@ -557,7 +566,7 @@ public class Navigator extends Thread {
             o.put("clear", r2(core.minClear));
             o.put("explored", core.explored);
             o.put("recoveries", core.recoveries);
-            o.put("params", new JSONObject().put("radius", core.radius).put("margin", core.margin).put("speed", core.maxFwd).put("turn", core.maxTurn)
+            o.put("params", new JSONObject().put("len", len).put("wid", wid).put("ovd", core.ovd).put("car", carMode).put("radius", core.radius).put("margin", core.margin).put("speed", core.maxFwd).put("turn", core.maxTurn)
                     .put("look", core.look).put("stopDist", core.stopDist).put("goalTol", core.goalTol).put("unknownCost", core.unknownCost)
                     .put("unknown", core.allowUnknown).put("vCal", r2(core.vCal)).put("wCal", Math.round(core.wCal)).put("calib", core.calibrate)
                     .put("pid", core.usePid).put("hKp", core.hKp).put("hAcc", core.hAcc).put("rKp", core.rKp).put("rKi", core.rKi).put("rKd", core.rKd)

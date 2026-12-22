@@ -43,6 +43,9 @@ public class NavCore {
     public double radius = 0.15, margin = 0.12, maxFwd = 0.35, maxTurn = 0.45, look = 0.40, stopDist = 0.35, goalTol = 0.20, unknownCost = 3;
     public boolean allowUnknown = true;
     public double vCal = 0.5, wCal = 120;      // m/s a st/s pri povelu 1.0 (kalibruje se za jizdy)
+    /** Rychlost autonomie 0,1-3 (10-300 %, nad 1 = overdrive): podvozek dostane vykon x ovd (povel "k"), navigace pocita s rychlosti vCal x ovd. */
+    public double ovd = 1.0;
+    public double vce() { return vCal * ovd; }
     public boolean calibrate = true;
     // ---- rizeni otaceni: kaskadovy PID s gyroskopem (vnejsi smycka kurz -> chtena rychlost, vnitrni rychlost -> povel)
     public boolean usePid = true;
@@ -411,7 +414,7 @@ public class NavCore {
         double tBear = Math.toDegrees(Math.atan2(tr, tf));
         // --- probihajici zotaveni
         if (recKind != 0 && now < recUntil) {
-            if (recKind == 1) { if (rearClear(obsF, obsR, nObs)) { state = "couvám (zotavení)"; return out(0, -0.12 / vCal); } recKind = 2; recUntil = now + 2500; }
+            if (recKind == 1) { if (rearClear(obsF, obsR, nObs)) { state = "couvám (zotavení)"; return out(0, -0.12 / vce()); } recKind = 2; recUntil = now + 2500; }
             if (recKind == 2) {
                 state = "otáčím se (zotavení)";
                 if (Math.abs(tBear) < hTol + 5) { recKind = 0; replanNow = true; }
@@ -450,15 +453,15 @@ public class NavCore {
         double turnDWA = best[1] * 0.8;
         hdgDes = ((thB + (Math.signum(tBear) == Math.signum(turnDWA) || Math.abs(tBear) < 3 ? (Math.abs(tBear) <= Math.abs(turnDWA) + 6 ? tBear : turnDWA) : turnDWA)) % 360 + 360) % 360;
         hdgSet = true;
-        return out(best[1] / wCal, best[0] / vCal);
+        return out(best[1] / wCal, best[0] / vce());
     }
 
     /** Chtene otaceni (x, podil wCal) a plyn (y, podil vCal); skutecny povel spocita control(). */
     private float[] out(double x, double y) {
         hMode = false;
         if (!hdgSet) hdgDes = ((thStep + cl(x * wCal * 0.8, -60, 60)) % 360 + 360) % 360;    // kurz ~0,8 s dopredu z chteneho otaceni
-        spdDes = cl(y, -1, 1) * vCal; hdgSet = false;
-        wDes = cl(x, -1, 1) * wCal; vDes = cl(y, -1, 1) * vCal;
+        spdDes = cl(y, -1, 1) * vce(); hdgSet = false;
+        wDes = cl(x, -1, 1) * wCal; vDes = cl(y, -1, 1) * vce();
         if (x == 0 && y == 0) { cmdX = cmdY = 0; rI = 0; uPrev = 0; }
         return new float[] { cmdX, cmdY };
     }
@@ -488,7 +491,7 @@ public class NavCore {
         ctlT = now; thF = th; wMeas = w;
         boolean gyro = !Double.isNaN(w);
         if (mode == IDLE || (!hMode && wDes == 0 && vDes == 0)) { rI = 0; uPrev = 0; wPrev = w; cmdX = cmdY = 0; return new float[] { 0, 0 }; }
-        double y = vDes / vCal, wd = wDes;
+        double y = vDes / vce(), wd = wDes;
         if (hMode) {
             double e = angDiff(hTgt, th);
             hErr = e;
@@ -711,7 +714,7 @@ public class NavCore {
                 double[] best = dwa(f, r, n, tf, tr, b);
                 if (best == null) { narrow = 0; return null; }
                 cmdV = Math.min(best[0], Math.max(0.06, d * 0.8)); cmdW = best[1];
-                return out(cmdW / wCal, cmdV / vCal);
+                return out(cmdW / wCal, cmdV / vce());
             }
         }
         // cilovy kurz: osa + navrat na ni (pure pursuit, dohled 0,2 m)
@@ -747,7 +750,7 @@ public class NavCore {
         state = String.format(Locale.US, "úzké místo: projíždím středem (vůle %s)", Double.isNaN(nGap) ? "?" : String.format(Locale.US, "%.0f mm", Math.max(0, (nGap - 2 * radius) * 1000)));
         cmdV = vv; cmdW = wd;
         hdgDes = ((aim % 360) + 360) % 360; hdgSet = true;
-        return out(wd / wCal, vv / vCal);
+        return out(wd / wCal, vv / vce());
     }
 
     // ------------------------------------------------------------ DWA
@@ -793,7 +796,7 @@ public class NavCore {
 
     /** {v, w, odstup} nejlepsi bezkolizni volby, nebo null. */
     private double[] dwa(float[] f, float[] r, int n, double tf, double tr, double tBear) {
-        double vmax = maxFwd * vCal, wmax = maxTurn * wCal;
+        double vmax = maxFwd * vce(), wmax = maxTurn * wCal;
         double tDist = Math.hypot(tf, tr);
         // prah kolize: radius + 3 cm; kdyz uz je robot bliz (dvere, roh), staci se dal nepriblizovat - pevna pojistka 85 % radiusu
         double now0 = clearance(f, r, n, 0, 0, 0, 0, null);
@@ -894,7 +897,7 @@ public class NavCore {
         double t = Math.toRadians(calTh);
         double fwd = (px - calX) * Math.sin(t) + (py - calY) * Math.cos(t);
         double rot = angDiff(th, calTh);
-        if (Math.abs(cmdY) > 0.15 && Math.abs(cmdX) < 0.1) { double v = fwd / dt / cmdY; if (v > 0.05 && v < 3) vCal = cl(vCal * 0.8 + v * 0.2, 0.1, 2); }
+        if (Math.abs(cmdY) > 0.15 && Math.abs(cmdX) < 0.1) { double v = fwd / dt / cmdY; if (v > 0.05 && v < 3 * Math.max(1, ovd)) vCal = cl(vCal * 0.8 + v / Math.max(0.1, ovd) * 0.2, 0.1, 2); }
         if (!usePid && Math.abs(cmdX) > 0.15 && Math.abs(cmdY) < 0.05) { double w = rot / dt / cmdX; if (w > 10 && w < 600) wCal = cl(wCal * 0.8 + w * 0.2, 20, 360); }
         calX = px; calY = py; calTh = th; calT = now;
     }

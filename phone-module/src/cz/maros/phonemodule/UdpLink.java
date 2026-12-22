@@ -128,7 +128,16 @@ public class UdpLink implements Runnable {
     }
 
     /** x = turn (-1..1), y = forward (-1..1). */
+    /** Povel navigace s rychlostí autonomie k (0,1-3, overdrive): podvozek násobí výkon. */
+    public void drive(float x, float y, float k) {
+        if (Math.abs(k - 1) < 0.01f) { drive(x, y); return; }
+        driveX = clamp(x); driveY = clamp(y); lastDrive = SystemClock.uptimeMillis(); driveActive = true;
+        driveK = k; sendControl(driveJsonK()); lastDriveTx = lastDrive;
+    }
+    private volatile float driveK = 1f;
+    private String driveJsonK() { String j = driveJson(driveX, driveY); return Math.abs(driveK - 1) < 0.01f ? j : j.substring(0, j.length() - 1) + ",\"k\":" + Math.round(driveK * 100) / 100.0 + "}"; }
     public void drive(float x, float y) {
+        driveK = 1f;
         driveX = clamp(x);
         driveY = clamp(y);
         lastDrive = SystemClock.uptimeMillis();
@@ -162,6 +171,11 @@ public class UdpLink implements Runnable {
     public void heading(float h, float p) { heading(h, p, false); }
 
     /** rel = kurz v souradnicich podvozku (jeho aktualni kurz + zmena): podvozek ho vede svym IMU i bez kompasu. */
+    public void heading(float h, float p, boolean rel, float k) {
+        if (Math.abs(k - 1) < 0.01f) { heading(h, p, rel); return; }
+        lastDrive = SystemClock.uptimeMillis(); driveActive = false;
+        sendControl("{\"src\":\"maros-phone\",\"cmd\":\"hdg\",\"h\":" + Math.round(h * 10) / 10.0 + ",\"p\":" + Math.round(clamp(p) * 100) / 100.0 + (rel ? ",\"rel\":1" : "") + ",\"k\":" + Math.round(k * 100) / 100.0 + "}");
+    }
     public void heading(float h, float p, boolean rel) {
         lastDrive = SystemClock.uptimeMillis();
         driveActive = false;                  // kurz vede podvozek, ne joystick (nepřepisovat ho nulovým povelem)
@@ -466,7 +480,7 @@ public class UdpLink implements Runnable {
                 if (a != null) sendTo(beacon(SensorHub.ipString(wifi.getConnectionInfo() != null ? wifi.getConnectionInfo().getIpAddress() : 0), false), a, BEACON_PORT);
             }
             // opakovani posledniho povelu joysticku 10x/s (dokud GUI zije): podvozek ma timeout 0,5 s, HTTP z ovladace kolisa
-            if (driveActive && now - lastDrive <= DEADMAN_MS && now - lastDriveTx >= 100) { sendControl(driveJson(driveX, driveY)); lastDriveTx = now; }
+            if (driveActive && now - lastDrive <= DEADMAN_MS && now - lastDriveTx >= 100) { sendControl(driveJsonK()); lastDriveTx = now; }
             // dead-man: GUI stopped sending drive commands -> send stop once
             if (driveActive && now - lastDrive > DEADMAN_MS) {
                 driveActive = false;

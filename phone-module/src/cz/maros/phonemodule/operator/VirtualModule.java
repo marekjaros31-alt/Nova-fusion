@@ -139,7 +139,7 @@ public final class VirtualModule implements HttpServer.Handler {
         o.put("cmd", new JSONArray().put(r2(c.cmdX)).put(r2(c.cmdY)));
         o.put("speed", r2(r.vNow())); o.put("clear", r2(c.minClear)); o.put("explored", c.explored); o.put("recoveries", c.recoveries);
         o.put("success", c.success); o.put("bumps", r.bumps); o.put("virtual", true);
-        o.put("params", new JSONObject().put("radius", c.radius).put("margin", c.margin).put("speed", c.maxFwd).put("turn", c.maxTurn).put("look", c.look)
+        o.put("params", new JSONObject().put("len", r.len).put("wid", r.wid).put("ovd", c.ovd).put("car", r.car).put("radius", c.radius).put("margin", c.margin).put("speed", c.maxFwd).put("turn", c.maxTurn).put("look", c.look)
                 .put("stopDist", c.stopDist).put("goalTol", c.goalTol).put("unknownCost", c.unknownCost).put("vCal", r2(c.vCal)).put("wCal", Math.round(c.wCal)));
         o.put("pose", "slam"); o.put("steer", "phone");
         return o;
@@ -251,6 +251,10 @@ public final class VirtualModule implements HttpServer.Handler {
             if (l.isEmpty()) { res.sendError(400, "route=x,y;x,y"); return; }
             a = new Runnable() { public void run() { r.core.follow(l, loop); r.task = loop ? "hlídka" : "trasa přes body"; } };
         } else if (req.q("mission", "").length() > 0) { res.sendError(400, "virtuální robot zatím umí jen mapování (automap), na bod, trasu a domů"); return; }
+        if (a == null && (req.query.containsKey("len") || req.query.containsKey("wid") || req.query.containsKey("ovd") || req.query.containsKey("speed") || req.query.containsKey("radius"))) {
+            final java.util.Map<String, String> q = new java.util.HashMap<String, String>(req.query);
+            a = new Runnable() { public void run() { r.setParams(q); } }; msg = "nastavení podvozku a rychlosti uloženo";
+        }
         if (a != null) main.post(a); else msg = "parametry se ve virtuálním modulu nemění";
         res.sendJson("{\"ok\":true,\"msg\":\"" + msg + "\"}");
     }

@@ -1,5 +1,6 @@
 package cz.maros.phonemodule.operator;
 
+import cz.maros.phonemodule.ChassisSize;
 import cz.maros.phonemodule.NavCore;
 import cz.maros.phonemodule.RouteFollower;
 import cz.maros.phonemodule.RoutePlan;
@@ -2567,6 +2568,18 @@ abstract class SimBase extends View implements TileCache.Listener {
         public double wNow() { return w; }
         public long lastScan() { return lastScanMs; }
         public int[] scan() { return mm; }
+        public double len = 0, wid = 0;              // rozměr podvozku [m] (0 = výchozí poloměr)
+        /** Nastavení jako /api/nav modulu: len, wid [m] (poloměr navigace), ovd (rychlost autonomie 0,1-3), speed, radius. */
+        public void setParams(java.util.Map<String, String> q) {
+            try {
+                if (q.containsKey("len")) len = Math.max(0, Math.min(3, Double.parseDouble(q.get("len"))));
+                if (q.containsKey("wid")) wid = Math.max(0, Math.min(2, Double.parseDouble(q.get("wid"))));
+                double rr = ChassisSize.radius(len, wid, car); if (!Double.isNaN(rr)) core.radius = rr;
+                if (q.containsKey("radius") && !q.containsKey("len")) core.radius = Math.max(0.1, Math.min(1, Double.parseDouble(q.get("radius"))));
+                if (q.containsKey("ovd")) core.ovd = Math.max(0.1, Math.min(3, Double.parseDouble(q.get("ovd"))));
+                if (q.containsKey("speed")) core.maxFwd = Math.max(0.1, Math.min(1, Double.parseDouble(q.get("speed"))));
+            } catch (NumberFormatException ignored) { }
+        }
         public void slamReset() { core.stop("nová mapa"); slam.reset(); task = "stojí"; }
     }
     public volatile VRobot vr;

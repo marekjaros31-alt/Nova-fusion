@@ -192,10 +192,11 @@ abstract class SimRobot extends SimPlace {
             else cmd = new float[] { 0, 0 };
         }
         // podvozek: povel x = zatáčení (+ vpravo), y = plyn; 1.0 = 0,5 m/s a 120 °/s, zpoždění 0,15 s
-        double vT = r.chassisOn ? cmd[1] * 0.5 : 0, wT = r.chassisOn ? cmd[0] * 120 : 0, a = 1 - Math.exp(-dt / 0.15);
+        final double kOvd = r.core.mode != NavCore.IDLE ? r.core.ovd : 1.0;        // rychlost autonomie (overdrive): podvozek násobí výkon jako u skutečného (povel "k")
+        double vT = r.chassisOn ? cmd[1] * 0.5 * kOvd : 0, wT = r.chassisOn ? cmd[0] * 120 : 0, a = 1 - Math.exp(-dt / 0.15);
         if (r.car) {                                                              // RC auto: Ackermann (CarDrive), otočka = popojetí / couvnutí s plným rejdem
             cz.maros.phonemodule.CarDrive cd = r.cd;
-            cd.step(cmd[0], cmd[1], r.core.mode != NavCore.IDLE, r.mm[0], r.mm[10], r.mm[350], now, dt, r.chassisOn);
+            cd.k = kOvd; cd.step(cmd[0], cmd[1], r.core.mode != NavCore.IDLE, r.mm[0], r.mm[10], r.mm[350], now, dt, r.chassisOn);
             r.v = cd.v; r.w = cd.w; r.steer = cd.steer; r.manoeuvres = cd.manoeuvres; vT = r.v; wT = r.w;
         } else { r.v += (vT - r.v) * a; r.w += (wT - r.w) * a; }
         if (Math.abs(r.v) < 1e-3) r.v = 0; if (Math.abs(r.w) < 0.05) r.w = 0;
