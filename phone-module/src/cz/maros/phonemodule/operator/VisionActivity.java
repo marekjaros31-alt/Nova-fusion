@@ -426,13 +426,15 @@ public class VisionActivity extends Activity {
         final int nModCam = urls.length > 0 ? 1 : 0;
         it.add("Kamera tohoto telefonu (operátor) – vybrat čip…");
         if (nModCam > 0) it.add("Kamera modulu – vybrat čip / senzor…");
+        it.add("Rozlišení obrazu…");
         it.add("Hledat ESP32-CAM v síti…");
         it.add("Vlastní MJPEG adresa…");
         new AlertDialog.Builder(this).setTitle("Zdroj obrazu").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w < us.size()) { prefs.edit().putString("src", w < urls.length ? "@module:" + w : us.get(w)).commit(); restart(); return; }
             if (w == us.size()) { localCamDialog(); return; }
             if (nModCam > 0 && w == us.size() + 1) { moduleCamDialog(); return; }
-            if (w == us.size() + 1 + nModCam) {
+            if (w == us.size() + 1 + nModCam) { resolutionDialog(); return; }
+            if (w == us.size() + 2 + nModCam) {
                 toast("Hledám ESP32-CAM…");
                 EspCams.scan(VisionActivity.this, new EspCams.Done() { public void found(final List<String> ips) { h.post(new Runnable() { public void run() { toast("Nalezeno ESP32-CAM: " + ips.size()); if (!isFinishing()) sourceDialog(); } }); } });
                 return;
@@ -445,12 +447,12 @@ public class VisionActivity extends Activity {
     }
 
     /** Zorný úhel vodorovně z ekvivalentu ohniska [mm] (kinofilm, úhlopříčka 43,27 mm, snímač 4:3 = šířka 34,6 mm). */
-    static double hfovFromMm(double mm, boolean portrait) { double wmm = portrait ? 34.62 * 720 / 1280 : 34.62; /* proud 1280×720 = výřez 16:9 ze snímače 4:3 */ return Math.toDegrees(2 * Math.atan(wmm / (2 * mm))); }
+    static double hfovFromMm(double mm, boolean portrait, double aspectHW) { double wmm = portrait ? 34.62 * Math.min(0.75, aspectHW) : 34.62; /* výřez proudu ze snímače 4:3 */ return Math.toDegrees(2 * Math.atan(wmm / (2 * mm))); }
 
     private void applyLensFov(JSONObject o, boolean portrait) {
         int mm = o != null ? o.optInt("mm", 0) : 0;
         if (mm <= 0) return;
-        double fov = hfovFromMm(mm, portrait);
+        double fov = hfovFromMm(mm, portrait, prefs.getInt("localH", 720) / (double) prefs.getInt("localW", 1280));
         synchronized (vision) { CamModel c = vision.vs.cam; c.hfovDeg = fov; c.update(); }
         saveSettings();
         toast(String.format(Locale.US, "Zorný úhel nastaven z objektivu %d mm: %.0f° (Kamera… pro úpravu)", mm, fov));
@@ -496,7 +498,7 @@ public class VisionActivity extends Activity {
                         final JSONObject o = a.optJSONObject(w);
                         new Thread(new Runnable() { public void run() {
                             String err = null;
-                            try { httpGet(base + "/api/camera?select=" + java.net.URLEncoder.encode(o.optString("key"), "UTF-8"), 6000); } catch (Exception e) { err = e.getMessage(); }
+                            try { httpPost(base + "/api/camera?select=" + java.net.URLEncoder.encode(o.optString("key"), "UTF-8"), 6000); } catch (Exception e) { err = e.getClass().getSimpleName() + " " + e.getMessage(); }
                             final String e2 = err;
                             h.post(new Runnable() { public void run() {
                                 if (e2 != null) { toast("Modul kameru nepřepnul: " + e2); return; }
@@ -508,6 +510,39 @@ public class VisionActivity extends Activity {
                 } });
             } catch (final Exception e) { h.post(new Runnable() { public void run() { toast("Kamery modulu nejdou načíst: " + e.getMessage()); } }); }
         } }).start();
+    }
+
+    private static String httpPost(String u, int timeout) throws java.io.IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection(); c.setConnectTimeout(4000); c.setReadTimeout(timeout);
+        c.setRequestMethod("POST"); c.setDoOutput(true); c.setFixedLengthStreamingMode(0);
+        try {
+            c.getOutputStream().close();
+            int code = c.getResponseCode();
+            if (code >= 400) throw new java.io.IOException("HTTP " + code);
+            InputStream in = c.getInputStream(); java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); byte[] b = new byte[8192]; int n;
+            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+            in.close(); return new String(bo.toByteArray(), "UTF-8");
+        } finally { c.disconnect(); }
+    }
+
+    /** Rozlišení obrazu: kamera tohoto telefonu (Camera2, znovu otevřít) nebo kamera modulu (/api/camera?size=). */
+    private void resolutionDialog() {
+        final boolean local = isLocalSrc();
+        if (!local && urls.length == 0) { toast("Rozlišení jde měnit u kamery tohoto telefonu nebo kamery modulu"); return; }
+        final int[][] rs = { { 640, 480 }, { 960, 540 }, { 1280, 720 }, { 1920, 1080 } };
+        final String[] it = { "640 × 480 (rychlé, slabší síť)", "960 × 540", "1280 × 720 (doporučeno)", "1920 × 1080 (nejvíc detailu, pomalejší)" };
+        String s0 = prefs.getString("src", ""); int mi0 = 0;
+        if (s0.startsWith("@module")) try { mi0 = Integer.parseInt(s0.substring(s0.indexOf(':') + 1)); } catch (Exception ignored) { }
+        final String base = urls.length > 0 ? urls[Math.min(mi0, urls.length - 1)] : "";
+        new AlertDialog.Builder(this).setTitle(local ? "Rozlišení – kamera tohoto telefonu" : "Rozlišení – kamera modulu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+            if (local) { prefs.edit().putInt("localW", rs[w][0]).putInt("localH", rs[w][1]).commit(); toast("Rozlišení " + rs[w][0] + " × " + rs[w][1]); restart(); return; }
+            new Thread(new Runnable() { public void run() {
+                String err = null;
+                try { httpPost(base + "/api/camera?size=" + rs[w][0] + "x" + rs[w][1], 6000); } catch (Exception e) { err = e.getClass().getSimpleName() + " " + e.getMessage(); }
+                final String e2 = err;
+                h.post(new Runnable() { public void run() { toast(e2 != null ? "Modul rozlišení nezměnil: " + e2 : "Kamera modulu: " + rs[w][0] + " × " + rs[w][1] + " (modul vybere nejbližší, které čip umí)"); if (e2 == null) restart(); } });
+            } }).start();
+        } }).show();
     }
 
     private static String httpGet(String u, int timeout) throws java.io.IOException {
@@ -580,7 +615,14 @@ public class VisionActivity extends Activity {
             if (on[11] && !model3d) toast("3D model: jeď nebo choď s kamerou pomalu (do 0,3 m/s), objížděj předměty z víc stran. Model roste v obraze i v mapě, Uložit = model.glb + model.ply");
             if (on[11] && !on[1]) toast("3D model potřebuje polohu kamery – zapni Optickou odometrii (nebo fúzi s lidarovým SLAM)");
             model3d = on[11];
-            if (on[13] && !phoneImuOn) toast(isLocalSrc() ? "IMU telefonu: kurz pro odometrii a sklon i náklon kamery se berou z telefonu (Kamera… je přepsáno živě)" : "IMU telefonu se použije, až bude zdrojem kamera tohoto telefonu (Zdroj…)");
+            if (on[13] && !phoneImuOn) {
+                if (isLocalSrc()) toast("IMU telefonu: kurz pro odometrii a sklon i náklon kamery se berou z telefonu (Kamera… je přepsáno živě). Nulování a sever: panel IMU → Já (telefon operátora)");
+                else h.post(new Runnable() { public void run() {
+                    new AlertDialog.Builder(VisionActivity.this).setTitle("IMU tohoto telefonu").setMessage("IMU telefonu popisuje jeho vlastní kameru. Teď je zdrojem jiná kamera (modul / ESP32-CAM), u ní by kurz a náklon nesouhlasily. Přepnout zdroj na kameru tohoto telefonu?")
+                        .setPositiveButton("Přepnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int x) { localCamDialog(); } })
+                        .setNegativeButton("Nechat", null).show();
+                } });
+            }
             phoneImuOn = on[13]; phoneImuApply();
             if (on[12] && !m3.on) m3Dialog(new Runnable() { public void run() { toast("MASt3R-SLAM: snímky jdou na " + m3.url + " – mračno se ukáže v obraze i mapě, Uložit = mast3r.ply + mast3r.glb"); } });
             else if (!on[12]) m3.on = false;
@@ -680,7 +722,7 @@ public class VisionActivity extends Activity {
         if (url.startsWith("@local:")) {                    // kamera tohoto telefonu
             if (!CompatAccess.granted(this, "android.permission.CAMERA")) { srcErr = "Chybí oprávnění Kamera – Zdroj… → Kamera tohoto telefonu"; running = false; return; }
             srcErr = "";
-            localCam = new LocalCam(this, url.substring(7), prefs.getInt("localRot", 0), 15, new LocalCam.Out() {
+            localCam = new LocalCam(this, url.substring(7), prefs.getInt("localRot", 0), 15, prefs.getInt("localW", 1280), prefs.getInt("localH", 720), new LocalCam.Out() {
                 public void jpeg(byte[] j) { synchronized (frameLock) { latestJpeg = j; latestAt = SystemClock.uptimeMillis(); frameLock.notifyAll(); } }
                 public void state(String err) { srcErr = err; }
             });

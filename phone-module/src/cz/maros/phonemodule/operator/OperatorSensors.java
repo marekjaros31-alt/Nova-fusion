@@ -20,6 +20,8 @@ public class OperatorSensors implements SensorEventListener {
     private boolean haveG, haveM;
     public volatile float heading = Float.NaN, roll, pitch;
     public volatile boolean ok;
+    /** Osa zadní kamery (telefon držený tak, jak je otočený displej): kurz [° magnetický], klopení nahoru + a náklon (pravý bok dolů +) [°], surové (bez nulování). */
+    public volatile float camHdg = Float.NaN, camPitchRaw, camRollRaw;
 
     public OperatorSensors(Context c) {
         sm = (SensorManager) c.getSystemService(Context.SENSOR_SERVICE);
@@ -53,6 +55,9 @@ public class OperatorSensors implements SensorEventListener {
         if (rot == Surface.ROTATION_90) { ax = SensorManager.AXIS_Y; ay = SensorManager.AXIS_MINUS_X; }
         else if (rot == Surface.ROTATION_180) { ax = SensorManager.AXIS_MINUS_X; ay = SensorManager.AXIS_MINUS_Y; }
         else if (rot == Surface.ROTATION_270) { ax = SensorManager.AXIS_MINUS_Y; ay = SensorManager.AXIS_X; }
+        double[][] sa = OpImuCal.screenAxes(rot);
+        double[] o = ImuMath.orient(r, sa[0], sa[1], false);
+        camHdg = (float) o[0]; camPitchRaw = (float) -o[1]; camRollRaw = (float) o[2];
         SensorManager.remapCoordinateSystem(r, ax, ay, rr);
         SensorManager.getOrientation(rr, ori);
         float h = (float) Math.toDegrees(ori[0]);

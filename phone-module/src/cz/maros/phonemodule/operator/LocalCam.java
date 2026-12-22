@@ -27,12 +27,13 @@ final class LocalCam implements CamBackend.Sink {
     private long last; private final int minMs;
     volatile int w, hgt; volatile float fps; private long fpsT; private int fpsN;
 
-    LocalCam(Context c, String key, int rotDeg, int maxFps, Out o) { ctx = c.getApplicationContext(); this.key = key; rot = ((rotDeg % 360) + 360) % 360; out = o; minMs = 1000 / Math.max(1, maxFps); }
+    private final int reqW, reqH;
+    LocalCam(Context c, String key, int rotDeg, int maxFps, int w, int h, Out o) { reqW = w; reqH = h; ctx = c.getApplicationContext(); this.key = key; rot = ((rotDeg % 360) + 360) % 360; out = o; minMs = 1000 / Math.max(1, maxFps); }
 
     void start() {
         th = new HandlerThread("vize-kamera"); th.start(); h = new Handler(th.getLooper());
         h.post(new Runnable() { public void run() {
-            try { cam = CompatAccess.newCam(ctx, h, LocalCam.this); cam.open(key, 1280, 720, 30); }
+            try { cam = CompatAccess.newCam(ctx, h, LocalCam.this); cam.open(key, reqW, reqH, 30); }
             catch (Throwable e) { out.state("Kamera telefonu: " + e.getMessage()); }
         } });
     }

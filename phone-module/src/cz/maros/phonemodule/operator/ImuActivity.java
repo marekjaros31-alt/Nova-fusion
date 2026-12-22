@@ -73,7 +73,7 @@ public class ImuActivity extends Activity {
         double href = -1;
         String sent = ""; long sentAt;
     }
-    static final int K_NODE = 1, K_CHASSIS = 2, K_MODULE = 3;
+    static final int K_NODE = 1, K_CHASSIS = 2, K_MODULE = 3, K_PHONE = 4;
 
     private final Map<String, Dev> devs = new LinkedHashMap<String, Dev>();
     private final Handler h = new Handler();
@@ -182,11 +182,13 @@ public class ImuActivity extends Activity {
 
     private final Runnable poll = new Runnable() { public void run() {
         long now = SystemClock.uptimeMillis();
-        if (att.ok && !Float.isNaN(att.heading)) {                         // telefon operatora (kompas systemu + deklinace)
-            Dev v = dev("phone");
-            v.title = "Já (telefon operátora)"; v.order = 9; v.calibratable = false;
-            v.sub = String.format(Locale.US, "kompas telefonu · deklinace %+.1f°", decl);
-            v.roll = att.roll; v.pitch = att.pitch; v.raw = HeadingCal.wrap360(att.heading + decl); v.at = now;
+        if (att.ok && !Float.isNaN(att.camHdg)) {                         // telefon operatora: osa zadni kamery (drzeni jako displej), kompas + deklinace
+            Dev v = dev(OpImuCal.KEY);
+            v.title = "Já (telefon operátora)"; v.order = 9; v.calibratable = true; v.kind = K_PHONE;
+            v.level = OpImuCal.zeroed(ImuActivity.this);
+            v.sub = String.format(Locale.US, "osa zadní kamery · deklinace %+.1f°%s", decl, v.level ? " · náklon vynulován" : "");
+            v.roll = att.camRollRaw - OpImuCal.zeroRoll(ImuActivity.this); v.pitch = att.camPitchRaw - OpImuCal.zeroPitch(ImuActivity.this);
+            v.raw = HeadingCal.wrap360(att.camHdg + decl); v.at = now;
         }
         for (int i = 0; i < urls.length; i++) {
             final String url = urls[i], name = modName(i);
@@ -359,6 +361,10 @@ public class ImuActivity extends Activity {
             it.add("Nulovat náklon telefonu modulu (modul na rovině)"); op.add(101);
             if (v.level) { it.add("Zrušit nulování náklonu"); op.add(102); }
             it.add("Kalibrace kompasu telefonu modulu – jak na to"); op.add(103);
+        } else if (v.kind == K_PHONE) {
+            it.add("Nulovat náklon a klopení v této poloze (telefon drž tak, jak bude snímat)"); op.add(301);
+            if (v.level) { it.add("Zrušit nulování náklonu"); op.add(302); }
+            it.add("Kalibrace kompasu telefonu – jak na to"); op.add(103);
         } else return;
         new AlertDialog.Builder(this).setTitle("Akcelerometr a kompas – " + v.title)
                 .setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
@@ -367,6 +373,11 @@ public class ImuActivity extends Activity {
     }
 
     private void imuCmd(final Dev v, int c, String label) {
+        if (v.kind == K_PHONE && c != 103) {
+            if (c == 301) { OpImuCal.setZero(this, att.camRollRaw, att.camPitchRaw); toast("Telefon operátora: tato poloha je teď vodorovná (Vize i panel IMU)"); }
+            else { OpImuCal.clearZero(this); toast("Telefon operátora: nulování náklonu zrušeno"); }
+            view.refresh(); return;
+        }
         if (SystemClock.uptimeMillis() - v.at > STALE_MS && c != 103) { toast(v.title + ": zařízení teď neposílá data"); return; }
         String tip;
         if (v.kind == K_NODE) {
@@ -485,6 +496,7 @@ public class ImuActivity extends Activity {
     /** Stav nulovani a kalibrace pro kartu; null = nic. */
     static String imuState(Dev v, long now) {
         StringBuilder b = new StringBuilder();
+        if (v.kind == K_PHONE) return v.level ? "náklon vynulován v držení telefonu" : "náklon k ose kamery (telefon na šířku = vodorovně); lze vynulovat";
         if (v.kind == K_NODE) {
             if (v.imuSt < 0) b.append("nulování a kalibrace z telefonu: starší firmware");
             else {
