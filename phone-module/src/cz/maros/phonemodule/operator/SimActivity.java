@@ -780,17 +780,18 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     // ============================================================ nastavení cvičného útoku
     private void raidPrefs() {
         sim.rShahed = mp.getBoolean("raid.shahed", true); sim.rCruise = mp.getBoolean("raid.cruise", true); sim.rFpv = mp.getBoolean("raid.fpv", true);
-        sim.rInf = mp.getBoolean("raid.inf", false); sim.rArmor = mp.getBoolean("raid.armor", false); sim.unlimited = mp.getBoolean("raid.unlimited", true);
+        sim.rInf = mp.getBoolean("raid.inf", false); sim.rArmor = mp.getBoolean("raid.armor", false); sim.unlimited = mp.getBoolean("raid.unlimited", true); sim.immortal = mp.getBoolean("raid.immortal", false);
         sim.raidTarget = mp.getInt("raid.target", 0); sim.raidLevel = mp.getInt("raid.level", 1);
     }
     private void raidSettings() {
         final String[] it = { "Šáhidy (roje útočných dronů)", "Střely s plochými křídly", "FPV drony (loví cíl)", "Pěchota (skupiny vojáků s puškami)",
-                "Vojenská technika (tanky, BVP)", "Neomezená munice (operátor i vrtulník / stíhačka)" };
-        final boolean[] on = { sim.rShahed, sim.rCruise, sim.rFpv, sim.rInf, sim.rArmor, sim.unlimited };
+                "Vojenská technika (tanky, BVP)", "Neomezená munice (operátor i vrtulník / stíhačka)",
+                "Nesmrtelnost – zásahy jen ubírají život, i do mínusu" };
+        final boolean[] on = { sim.rShahed, sim.rCruise, sim.rFpv, sim.rInf, sim.rArmor, sim.unlimited, sim.immortal };
         new AlertDialog.Builder(this).setTitle("Útok – co útočí").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface di, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
-            sim.rShahed = on[0]; sim.rCruise = on[1]; sim.rFpv = on[2]; sim.rInf = on[3]; sim.rArmor = on[4]; sim.unlimited = on[5];
+            sim.rShahed = on[0]; sim.rCruise = on[1]; sim.rFpv = on[2]; sim.rInf = on[3]; sim.rArmor = on[4]; sim.unlimited = on[5]; sim.immortal = on[6];
             final String[] tg = { "Co právě řídíš (prostředek, nebo operátor když ho řídíš)", "Vždy figurína operátora", "Vždy prostředek (vozidlo / model)" };
             new AlertDialog.Builder(SimActivity.this).setTitle("Útok – cíl").setSingleChoiceItems(tg, sim.raidTarget, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int t) {
                 sim.raidTarget = t; d2.dismiss();
@@ -798,7 +799,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 new AlertDialog.Builder(SimActivity.this).setTitle("Útok – intenzita").setSingleChoiceItems(lv, sim.raidLevel, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int l) {
                     sim.raidLevel = l; d3.dismiss();
                     mp.edit().putBoolean("raid.shahed", sim.rShahed).putBoolean("raid.cruise", sim.rCruise).putBoolean("raid.fpv", sim.rFpv).putBoolean("raid.inf", sim.rInf)
-                            .putBoolean("raid.armor", sim.rArmor).putBoolean("raid.unlimited", sim.unlimited).putInt("raid.target", sim.raidTarget).putInt("raid.level", sim.raidLevel).commit();
+                            .putBoolean("raid.armor", sim.rArmor).putBoolean("raid.unlimited", sim.unlimited).putBoolean("raid.immortal", sim.immortal).putInt("raid.target", sim.raidTarget).putInt("raid.level", sim.raidLevel).commit();
                     toast(sim.raid ? "Uloženo – platí hned" : "Uloženo – spusť tlačítkem Nálet");
                 } }).show();
             } }).show();

@@ -2956,7 +2956,7 @@ public class SimView extends View implements TileCache.Listener {
         }
         int ua = 0; for (Unit t : units) if (!t.dead) ua++;
         String gnd = rInf || rArmor ? String.format(Locale.US, " · na zemi %d · vyřazeno %d", ua, unitsKilled) : "";
-        String hp = String.format(Locale.US, " · %s %.0f %%", preyIsFig() ? "operátor" : "prostředek", preyIsFig() ? figHp : vehHp);
+        String hp = String.format(Locale.US, " · %s %.0f %%%s", preyIsFig() ? "operátor" : "prostředek", preyIsFig() ? figHp : vehHp, immortal ? " (nesmrtelný)" : "");
         return String.format(Locale.US, "ÚTOK (cvičení): ve vzduchu %d · sestřeleno %d · dopadů %d%s%s%s", threats.size(), raidDown, raidHit, gnd, hp, near);
     }
 
@@ -3775,11 +3775,19 @@ public class SimView extends View implements TileCache.Listener {
     private boolean preyIsFig() { return fig && (raidTarget == 1 || raidTarget == 0 && figCtl); }
     private double[] prey() { return preyIsFig() ? new double[] { figE, figN, figU, 1.8 } : new double[] { e, n, u, size() }; }
     public double figHp = 100, vehHp = 100;
+    /** Nesmrtelnost: zásahy jen ubírají život (i do mínusu), operátor ani prostředek nezemře. */
+    public boolean immortal;
     private void preyDamage(double dmg, String why) {
+        if (immortal) {
+            if (preyIsFig()) figHp -= dmg; else vehHp -= dmg;
+            msg(String.format(Locale.US, "%s – %s %.0f %% (nesmrtelnost)", why, preyIsFig() ? "operátor" : modeName(), preyIsFig() ? figHp : vehHp));
+            return;
+        }
         if (preyIsFig()) { figHp -= dmg; if (figHp <= 0) { figHp = 100; preyHit(why); } else msg(String.format(Locale.US, "%s – operátor zraněn (zdraví %.0f %%)", why, figHp)); }
         else { vehHp -= dmg; if (vehHp <= 0) { vehHp = 100; preyHit(why); } else msg(String.format(Locale.US, "%s – %s poškozen (%.0f %%)", why, modeName(), vehHp)); }
     }
     private void preyHit(String why) {
+        if (immortal) { preyDamage(100, why); if (audio != null) audio.bang++; return; }   // přímý zásah = −100 %
         if (preyIsFig()) { raidHit++; msg(why + " – operátor zasažen, znovu za prostředkem"); if (audio != null) audio.bang++; figPlace(); }
         else crash(why);
     }
