@@ -530,7 +530,7 @@ public class SlamCore {
 
     private void setPts(int n) {
         float[] pts = new float[Math.min(n, 180) * 2];
-        int step = Math.max(1, n / 180), k = 0;
+        int step = Math.max(1, (n + 179) / 180), k = 0;           // celý sken (dřív n / 180 useklo konec skenu, když bodů bylo 181-359)
         double t = Math.toRadians(pth), s = Math.sin(t), c = Math.cos(t);
         for (int i = 0; i < n && k + 1 < pts.length; i += step) {
             pts[k++] = (float) (px + fx[i] * s + fy[i] * c);

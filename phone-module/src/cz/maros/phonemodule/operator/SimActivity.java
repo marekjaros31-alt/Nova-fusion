@@ -947,30 +947,50 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         android.content.Intent it = new android.content.Intent(this, OperatorActivity.class);
         it.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT); startActivity(it);
     }
-    /** Mapa SLAM z modulu (PNG) -> body stěn / volna v souřadnicích SLAM; nejvýš jednou za 2 s. */
-    private volatile boolean realMapBusy; private long realMapAt;
+    /** Mapa SLAM z modulu -> body stěn / volna v souřadnicích SLAM; nejvýš jednou za 2 s. Mřížka /api/slam/grid, u staršího modulu PNG mapy. */
+    private volatile boolean realMapBusy; private long realMapAt; private int realMapSeq = -1, realGridFail; private boolean realGridOld;
     private void realMapFetch(final org.json.JSONObject s) {
         if (realMapBusy || module == null || s == null || android.os.SystemClock.uptimeMillis() - realMapAt < 2000) return;
-        final org.json.JSONObject bd = s.optJSONObject("bounds"); if (bd == null) return;
         realMapBusy = true; realMapAt = android.os.SystemClock.uptimeMillis();
-        final double x0 = bd.optDouble("x0"), y1 = bd.optDouble("y1"), res = s.optDouble("res", 0.05); final String url = module + "/api/slam/map.png";
+        if (!realGridOld) {
+            api.get("/api/slam/grid?cs=0.1", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+                realMapBusy = false;
+                if (o == null || !o.has("w")) { if (o != null || ++realGridFail >= 3) realGridOld = true; return; }                        // starší modul bez mřížky: PNG
+                final int w = o.optInt("w"), hh = o.optInt("h"); final String g = o.optString("g", "");
+                if (w <= 0 || hh <= 0 || g.length() != w * hh) return;
+                if (o.optInt("seq", -2) == realMapSeq) return; realMapSeq = o.optInt("seq", -2);
+                final double x0 = o.optDouble("x0"), y0 = o.optDouble("y0"), cs = o.optDouble("cs", 0.1);
+                new Thread("sim-slam-grid") { public void run() {
+                    int no = 0, nf = 0; for (int i = 0; i < g.length(); i++) { char ch = g.charAt(i); if (ch == '2') no++; else if (ch == '1') nf++; }
+                    float[] ox = new float[no], oy = new float[no], fx = new float[(nf + 1) / 2 + 1], fy = new float[fx.length]; int a = 0, b = 0, kf = 0;
+                    for (int j = 0; j < hh; j++) for (int i = 0; i < w; i++) { char ch = g.charAt(j * w + i);
+                        if (ch == '2') { ox[a] = (float) (x0 + (i + 0.5) * cs); oy[a++] = (float) (y0 + (j + 0.5) * cs); }
+                        else if (ch == '1' && (kf++ & 1) == 0 && b < fx.length) { fx[b] = (float) (x0 + (i + 0.5) * cs); fy[b++] = (float) (y0 + (j + 0.5) * cs); } }
+                    if (sim != null) sim.setRealMap(ox, oy, java.util.Arrays.copyOf(fx, b), java.util.Arrays.copyOf(fy, b));
+                } }.start();
+            } });
+            return;
+        }
+        final org.json.JSONObject bd = s.optJSONObject("bounds"); if (bd == null) { realMapBusy = false; return; }
+        final double x0 = bd.optDouble("x0"), x1 = bd.optDouble("x1"), y0 = bd.optDouble("y0"), y1 = bd.optDouble("y1"); final String url = module + "/api/slam/map.png";
         new Thread("sim-slam-map") { public void run() {
             try {
                 java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection(); c.setConnectTimeout(3000); c.setReadTimeout(5000);
                 android.graphics.Bitmap bm; try { bm = android.graphics.BitmapFactory.decodeStream(c.getInputStream()); } finally { c.disconnect(); }
                 if (bm == null) return;
-                int w = bm.getWidth(), hh = bm.getHeight(); if ((long) w * hh > 1500000) return;
+                int w = bm.getWidth(), hh = bm.getHeight(); if ((long) w * hh > 6000000) return;
                 int[] px = new int[w * hh]; bm.getPixels(px, 0, w, 0, 0, w, hh); bm.recycle();
-                int step = res < 0.08 ? 2 : 1, no = 0, nf = 0;                        // ~10 cm na bod
-                float[] ox = new float[px.length / (step * step) + 1], oy = new float[ox.length], fx = new float[ox.length / 3 + 1], fy = new float[fx.length]; int kf = 0;
+                double sx = (x1 - x0) / w, sy = (y1 - y0) / hh;                          // PNG je zvětšený a vyhlazený: měřítko z mezí mapy, barvy s tolerancí
+                int step = Math.max(1, (int) Math.round(0.1 / Math.max(1e-3, sx))), no = 0, nf = 0;
+                float[] ox = new float[px.length / (step * step) + 1], oy = new float[ox.length], fx = new float[ox.length], fy = new float[ox.length]; int kf = 0;
                 for (int y = 0; y < hh; y += step) for (int x = 0; x < w; x += step) {
-                    int p = px[y * w + x], rgb = p & 0xFFFFFF, a = p >>> 24;
-                    float sx = (float) (x0 + (x + 0.5) * res), sy = (float) (y1 - (y + 0.5) * res);
-                    if ((rgb == 0x00E5FF && a > 100) || rgb == 0x4A535B) { ox[no] = sx; oy[no++] = sy; }
-                    else if (rgb == 0x27352F && (kf++ % 3) == 0 && nf < fx.length) { fx[nf] = sx; fy[nf++] = sy; }
+                    int p = px[y * w + x], r = (p >> 16) & 255, gg = (p >> 8) & 255, bb = p & 255;
+                    float wx = (float) (x0 + (x + 0.5) * sx), wy = (float) (y1 - (y + 0.5) * sy);
+                    boolean wall = (bb > 150 && gg > 110 && r < 90) || (Math.abs(r - 74) < 14 && Math.abs(gg - 83) < 14 && Math.abs(bb - 91) < 14);
+                    boolean free = Math.abs(r - 39) < 10 && Math.abs(gg - 53) < 10 && Math.abs(bb - 47) < 10;
+                    if (wall) { ox[no] = wx; oy[no++] = wy; } else if (free && (kf++ & 1) == 0) { fx[nf] = wx; fy[nf++] = wy; }
                 }
-                final float[] a1 = java.util.Arrays.copyOf(ox, no), a2 = java.util.Arrays.copyOf(oy, no), a3 = java.util.Arrays.copyOf(fx, nf), a4 = java.util.Arrays.copyOf(fy, nf);
-                if (sim != null) sim.setRealMap(a1, a2, a3, a4);
+                if (sim != null) sim.setRealMap(java.util.Arrays.copyOf(ox, no), java.util.Arrays.copyOf(oy, no), java.util.Arrays.copyOf(fx, nf), java.util.Arrays.copyOf(fy, nf));
             } catch (Throwable ignored) {
             } finally { realMapBusy = false; }
         } }.start();
@@ -1328,7 +1348,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
     private void realEnd() {
         if (sim == null || sim.realStatus == null) return;
-        sim.realStatus = null; sim.lidarShow = false; realGeo = null; sim.loadGeo(); sim.setRealMap(new float[0], new float[0], new float[0], new float[0]); sim.setRealNav(new float[0], new float[0]);
+        realMapSeq = -1; sim.realStatus = null; sim.lidarShow = false; realGeo = null; sim.loadGeo(); sim.setRealMap(new float[0], new float[0], new float[0], new float[0]); sim.setRealNav(new float[0], new float[0]);
         if (realBar != null) realBar.setVisibility(View.GONE);
     }
     private static double[] geoArr(org.json.JSONObject o) {

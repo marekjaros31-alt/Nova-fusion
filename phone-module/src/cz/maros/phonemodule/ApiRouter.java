@@ -82,6 +82,7 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/gnss/eph")) { ephApi(req, res, post); return; }
             if (p.equals("/api/gnss/cmd")) { if (!post) { res.sendError(405, "use POST"); return; } gnssCmd(req, res); return; }
             if (p.equals("/api/gnss")) { svc.sensors.touch(); res.sendJson(svc.sensors.gnssJson().toString()); return; }
+            if (p.equals("/api/slam/grid")) { res.sendJson(svc.slam.gridJson(req.qf("cs", 0.1f)).toString()); return; }   // mřížka mapy (0/1/2) pro simulaci
             if (p.equals("/api/slam/map.png")) {
                 Map<String, String> hh = new HashMap<String, String>();
                 hh.put("Cache-Control", "no-store");

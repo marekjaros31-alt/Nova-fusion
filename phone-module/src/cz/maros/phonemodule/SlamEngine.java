@@ -574,6 +574,21 @@ public class SlamEngine extends Thread {
     }
 
     /** Mapa jako PNG (vyrez zapsane oblasti, sever nahore, 1 px = 1 bunka). */
+    /** Mřížka mapy pro simulaci / vzdálené zobrazení: {x0, y0, cs, w, h, g} - g = řetězec po řádcích (od y0 nahoru): 0 neznámo, 1 volno, 2 překážka. */
+    public synchronized JSONObject gridJson(double cs) {
+        SlamCore c = core; JSONObject o = new JSONObject();
+        try {
+            double[] b = c.boundsM();
+            if (b == null) return o.put("w", 0).put("h", 0);
+            cs = Math.max(c.res, cs);
+            int w = (int) Math.ceil((b[2] - b[0]) / cs), h = (int) Math.ceil((b[3] - b[1]) / cs);
+            while ((long) w * h > 160000) { cs *= 1.5; w = (int) Math.ceil((b[2] - b[0]) / cs); h = (int) Math.ceil((b[3] - b[1]) / cs); }
+            byte[] g = c.sample(b[0], b[1], cs, w, h);
+            char[] t = new char[g.length]; for (int i = 0; i < g.length; i++) t[i] = (char) ('0' + (g[i] < 0 || g[i] > 2 ? 0 : g[i]));
+            o.put("x0", b[0]).put("y0", b[1]).put("cs", cs).put("w", w).put("h", h).put("seq", c.mapSeq).put("g", new String(t));
+        } catch (Exception ignored) { }
+        return o;
+    }
     public synchronized byte[] png() { return png(false); }
 
     /**
