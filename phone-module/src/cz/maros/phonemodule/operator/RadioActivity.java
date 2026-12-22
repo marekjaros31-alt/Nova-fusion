@@ -191,12 +191,12 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
             else if ("mc".equals(k)) t = String.format(Locale.US, "MeshCore · kanálů %d · uzlů %d · zpráv %d · přijato %d (kanál %d, ohlášení %d, špatný MAC %d)", fx.optInt("chans"), fx.optInt("nodes"), fx.optInt("seq"), fx.optInt("rx"), fx.optInt("grp"), fx.optInt("adv"), fx.optInt("badMac"));
             else if ("elrs".equals(k)) t = String.format(Locale.US, "ExpressLRS %d Hz · %s · LQ %d %% · RSSI %d dBm · %s", fx.optInt("rate"), fx.optBoolean("link") ? "spojení OK" : "bez spojení", fx.optInt("lq"), fx.optInt("rssi"), fx.optString("note"));
             else if ("log".equals(k)) t = String.format(Locale.US, "GPS logger · ze slotu %d bodů · celkem %d · NMEA vět %d", fx.optInt("pts"), fx.optInt("total"), fx.optInt("nmea"));
-            else if ("openlrs".equals(k)) t = String.format(Locale.US, "OpenLRS vysílač · RC povely po LoRa · odesláno %d rámců", fx.optInt("tx"));
+            else if ("openlrs".equals(k)) t = String.format(Locale.US, "MAROS LRS %d Hz · %s · LQ %d %% · RSSI %d dBm · odesláno %d rámců (řízení: panel ELRS)", fx.optInt("rate"), fx.optBoolean("link") ? "spojení OK" : "přijímač neodpovídá", fx.optInt("lq"), fx.optInt("rssi"), fx.optInt("tx"));
             else if ("gpsbcn".equals(k)) t = String.format(Locale.US, "GPS bakon · přijato %d poloh · v loggeru celkem %d", fx.optInt("pts"), fx.optInt("total"));
             if (t != null) c.addView(RadioNet.tv(this, t, 0xFF80CBC4, 12, false));
         }
         LinearLayout r = new LinearLayout(this);
-        if (rc.role == RadioCfg.R_ELRS) r.addView(RadioNet.btn(this, "Ovladač ELRS", 0xFFC62828, new Runnable() { public void run() { open(ElrsActivity.class, n, slot); } }), RadioNet.wl(this));
+        if (rc.role == RadioCfg.R_ELRS || rc.role == RadioCfg.R_OPENLRS) r.addView(RadioNet.btn(this, rc.role == RadioCfg.R_OPENLRS ? "Ovladač MAROS LRS" : "Ovladač ELRS", 0xFFC62828, new Runnable() { public void run() { open(ElrsActivity.class, n, slot); } }), RadioNet.wl(this));
         if (rc.role == RadioCfg.R_MESHT || rc.role == RadioCfg.R_MESHC) r.addView(RadioNet.btn(this, "Komunikační centrum", 0xFF6A1B9A, new Runnable() { public void run() { open(MeshActivity.class, n, slot); } }), RadioNet.wl(this));
         if (rc.role == RadioCfg.R_GPSLOG) r.addView(RadioNet.btn(this, "Logger", 0xFF00695C, new Runnable() { public void run() { open(LogActivity.class, n, slot); } }), RadioNet.wl(this));
         if (rc.role == RadioCfg.R_SCAN) r.addView(RadioNet.btn(this, "Spektrum", 0xFF00838F, new Runnable() { public void run() { open(SpecActivity.class, n, slot); } }), RadioNet.wl(this));
