@@ -72,6 +72,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     private final Object tsdfLock = new Object();
     private Thread worker; private volatile boolean alive = true;
     private volatile DepthJob job;
+    private boolean installAsked;
 
     static final class DepthJob {
         short[] depth; byte[] conf; int dw, dh; float fx, fy, cx, cy; float[] pose16 = new float[16]; float ox, oy, oz;
@@ -105,6 +106,16 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
         h.post(tick);
     }
 
+    /** Podpora ARCore pro nabídku ve Vizi: 0 = připraveno, 1 = podporováno, chybí / staré „Google Play Services for AR“, 2 = telefon nepodporuje, 3 = zatím neznámo. */
+    public static int support(android.content.Context c) {
+        try {
+            ArCoreApk.Availability a = ArCoreApk.getInstance().checkAvailability(c);
+            if (a.isTransient()) return 3;
+            if (a.isUnsupported()) return 2;
+            return a == ArCoreApk.Availability.SUPPORTED_INSTALLED ? 0 : 1;
+        } catch (Throwable e) { return 2; }
+    }
+
     private Button btn(LinearLayout bar, String t, int col, final Runnable r) {
         Button b = new Button(this); b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
@@ -126,13 +137,11 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[] { Manifest.permission.CAMERA }, 5); return; }
         if (session == null) {
             try {
+                // instalace / aktualizace „Google Play Services for AR“ přímo odsud; po návratu se onResume zavolá znovu
                 ArCoreApk.Availability av = ArCoreApk.getInstance().checkAvailability(this);
-                if (av == ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE) { toast("Tento telefon ARCore nepodporuje – použij 3D model z obrazu (B) ve Vizi"); finish(); return; }
-                if (av == ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED || av == ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD) {
-                    toast("Nainstaluj nebo aktualizuj „Google Play Services for AR“ a otevři sken znovu");
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.ar.core"))); } catch (Exception e) { }
-                    finish(); return;
-                }
+                if (av.isUnsupported()) { toast("Tento telefon ARCore nepodporuje (není na seznamu Google) – použij 3D model z obrazu (B) nebo MASt3R-SLAM"); finish(); return; }
+                ArCoreApk.InstallStatus is = ArCoreApk.getInstance().requestInstall(this, !installAsked);
+                if (is == ArCoreApk.InstallStatus.INSTALL_REQUESTED) { installAsked = true; return; }
                 session = new Session(this);
                 Config c = new Config(session);
                 if (session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)) { c.setDepthMode(Config.DepthMode.RAW_DEPTH_ONLY); depthOk = true; }

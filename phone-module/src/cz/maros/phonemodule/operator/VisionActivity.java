@@ -600,12 +600,25 @@ public class VisionActivity extends Activity {
     }
 
     /** 3D model: A = ARCore v tomto telefonu (hloubka a poloha ze ARCore, síť přes obraz jako VoxelMap), B = stereo z pohybu z tohoto zdroje. */
+    /** Stav ARCore v tomto telefonu (třída ar.* se načte jen na Androidu 7+). */
+    private int arSupport() {
+        if (CompatAccess.sdk() < 24) return 2;
+        try { return (Integer) Class.forName("cz.maros.phonemodule.ar.ArScanActivity").getMethod("support", android.content.Context.class).invoke(null, this); }
+        catch (Throwable e) { return 2; }
+    }
     private void model3dModeDialog() {
-        String[] it = { "A – ARCore v tomto telefonu (jako VoxelMap: hloubka a poloha z ARCore, síť přes obraz)",
+        final int ar = arSupport();
+        String aTxt = ar == 2 ? "A – ARCore: TENTO TELEFON NEPODPORUJE (není na seznamu Google)"
+                : ar == 1 ? "A – ARCore v tomto telefonu (nejdřív se nainstaluje „Google Play Services for AR“)"
+                : "A – ARCore v tomto telefonu (jako VoxelMap: hloubka a poloha z ARCore, síť přes obraz)";
+        String[] it = { aTxt,
                 "B – z obrazu tohoto zdroje, síť přes obraz (kamera robota / modulu / ESP32-CAM / tento telefon)",
                 "B – z obrazu tohoto zdroje, jen body" };
         new AlertDialog.Builder(this).setTitle("3D model z obrazu – režim").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
-            if (w == 0) { openArScan(); return; }
+            if (w == 0) {
+                if (ar == 2) { toast("ARCore běží jen na certifikovaných telefonech (developers.google.com/ar/devices). Použij B, nebo MASt3R-SLAM na PC – ten zvládne kameru jakéhokoli telefonu."); h.post(new Runnable() { public void run() { model3dModeDialog(); } }); return; }
+                openArScan(); return;
+            }
             model3d = true; meshView = w == 1; prefs.edit().putBoolean("meshView", meshView).commit(); saveSettings();
             toast("3D model B: jeď / choď pomalu (do 0,3 m/s), objížděj předměty z víc stran. Síť se ukáže po pár sekundách, Uložit = model.glb + model.ply");
         } }).setNegativeButton("Zrušit", null).show();

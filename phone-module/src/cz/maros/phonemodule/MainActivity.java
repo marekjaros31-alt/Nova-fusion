@@ -77,10 +77,15 @@ public class MainActivity extends Activity {
         op.setText("Režim Operátor – ovládat jiný modul (Samsung)");
         op.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                getSharedPreferences(OperatorActivity.PREFS, MODE_PRIVATE).edit().putString("mode", "operator").commit();
-                stopService(new Intent(MainActivity.this, ModuleService.class));
-                startActivity(new Intent(MainActivity.this, OperatorActivity.class));
-                finish();
+                // potvrzení: omylem ťuknuté tlačítko by zastavilo modul na robotu (kamera, SLAM, navigace)
+                new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Přepnout na operátora?")
+                        .setMessage("Tento telefon přestane být modulem robota: zastaví se kamera, SLAM, navigace i webové GUI. Zpět: v panelu operátora menu → „Přepnout tento telefon na režim Modul“.")
+                        .setPositiveButton("Přepnout", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                            getSharedPreferences(OperatorActivity.PREFS, MODE_PRIVATE).edit().putString("mode", "operator").commit();
+                            stopService(new Intent(MainActivity.this, ModuleService.class));
+                            startActivity(new Intent(MainActivity.this, OperatorActivity.class));
+                            finish();
+                        } }).setNegativeButton("Zůstat modulem", null).show();
             }
         });
         root.addView(op);
@@ -88,7 +93,13 @@ public class MainActivity extends Activity {
         Button sim = new Button(this);
         sim.setText("Simulace 3D (dron, robot, RC auto, auto, letadlo)");
         sim.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { startActivity(new Intent(MainActivity.this, cz.maros.phonemodule.operator.SimActivity.class)); }
+            public void onClick(View v) {
+                new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Spustit simulaci na modulu?")
+                        .setMessage("Simulace 3D vytíží procesor modulu (zpomalí kameru a SLAM) a hraje zvuk motorů. Patří spíš do telefonu operátora.")
+                        .setPositiveButton("Spustit bez zvuku", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
+                            startActivity(new Intent(MainActivity.this, cz.maros.phonemodule.operator.SimActivity.class).putExtra("mute", true));
+                        } }).setNegativeButton("Zrušit", null).show();
+            }
         });
         root.addView(sim);
 

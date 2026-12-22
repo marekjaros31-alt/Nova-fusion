@@ -86,10 +86,12 @@ public class Lidar3DActivity extends Activity {
         root.addView(view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
         if (urls.length == 0) status.setText("Není připojený modul – 3D sken skládá telefon modulu (vyber modul v aplikaci operátora)");
-        h.post(poll);
     }
 
-    @Override protected void onDestroy() { alive = false; super.onDestroy(); }
+    // dotazy na modul jen když je panel vidět (na pozadí nezatěžuje Wi-Fi ani modul)
+    @Override protected void onResume() { super.onResume(); h.removeCallbacks(poll); h.post(poll); }
+    @Override protected void onPause() { h.removeCallbacks(poll); super.onPause(); }
+    @Override protected void onDestroy() { alive = false; h.removeCallbacks(poll); super.onDestroy(); }
 
     private Button addBtn(LinearLayout bar, String t, int col, final Runnable r) {
         Button b = new Button(this);

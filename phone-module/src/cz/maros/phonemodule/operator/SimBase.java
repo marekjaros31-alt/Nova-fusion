@@ -1038,7 +1038,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                     v.type = SimAudio.JET; v.rpm = (float) (0.3 + 0.7 * thr); v.load = (float) thr;
                     break;
                 case PLANE:
-                    v.type = SimAudio.PROP; v.rpm = (float) (600 + 1900 * thr + 200 * Math.min(1, spd / 60));     // Lycoming: volnobeh ~600, max ~2700 v.load = (float) thr;
+                    v.type = SimAudio.PROP; v.rpm = (float) (600 + 1900 * thr + 200 * Math.min(1, spd / 60)); v.load = (float) thr;     // Lycoming: volnobeh ~600, max ~2700
                     break;
                 default: v.type = SimAudio.NONE;
             }

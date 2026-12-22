@@ -176,6 +176,10 @@ public class SlamView extends View {
 
     // ------------------------------------------------------------ kresleni
 
+    private final RectF rMap = new RectF();
+    private final Path pTraj = new Path(), pBand = new Path(), pPath = new Path(), pArrow = new Path();
+    private android.graphics.DashPathEffect dash;
+    private float[] scanPts = new float[720];
     @Override
     protected void onDraw(Canvas c) {
         int W = getWidth(), H = getHeight();
@@ -194,7 +198,7 @@ public class SlamView extends View {
         JSONObject b = o.optJSONObject("bounds");
         Bitmap m = map;
         if (b != null && m != null) {
-            RectF r = new RectF(cx + (float) ((b.optDouble("x0") - px) * k), cy - (float) ((b.optDouble("y1") - py) * k),
+            RectF r = rMap; r.set(cx + (float) ((b.optDouble("x0") - px) * k), cy - (float) ((b.optDouble("y1") - py) * k),
                     cx + (float) ((b.optDouble("x1") - px) * k), cy - (float) ((b.optDouble("y0") - py) * k));
             bmpPaint.setFilterBitmap(k < 20 * d);
             c.drawBitmap(m, null, r, bmpPaint);
@@ -217,7 +221,7 @@ public class SlamView extends View {
         // trajektorie
         JSONArray t = o.optJSONArray("traj");
         if (t != null && t.length() > 1) {
-            Path path = new Path();
+            Path path = pTraj; path.reset();
             for (int i = 0; i < t.length(); i++) {
                 JSONArray q = t.optJSONArray(i);
                 float x = cx + (float) ((q.optDouble(0) - px) * k), y = cy - (float) ((q.optDouble(1) - py) * k);
@@ -239,7 +243,7 @@ public class SlamView extends View {
             }
             JSONArray bd = nv.optJSONArray("band");          // pas stopy sirky podvozku
             if (bd != null && bd.length() > 1) {
-                Path bp = new Path();
+                Path bp = pBand; bp.reset();
                 for (int i = 0; i < bd.length(); i++) { JSONArray q = bd.optJSONArray(i); float x = cx + (float) ((q.optDouble(0) - px) * k), y = cy - (float) ((q.optDouble(1) - py) * k); if (i == 0) bp.moveTo(x, y); else bp.lineTo(x, y); }
                 for (int i = bd.length() - 1; i >= 0; i--) { JSONArray q = bd.optJSONArray(i); bp.lineTo(cx + (float) ((q.optDouble(2) - px) * k), cy - (float) ((q.optDouble(3) - py) * k)); }
                 bp.close();
@@ -255,14 +259,15 @@ public class SlamView extends View {
             }
             JSONArray pa = nv.optJSONArray("path");
             if (pa != null && pa.length() > 1) {
-                Path pp = new Path();
+                Path pp = pPath; pp.reset();
                 for (int i = 0; i < pa.length(); i++) {
                     JSONArray q = pa.optJSONArray(i);
                     float x = cx + (float) ((q.optDouble(0) - px) * k), y = cy - (float) ((q.optDouble(1) - py) * k);
                     if (i == 0) pp.moveTo(x, y); else pp.lineTo(x, y);
                 }
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3 * d); p.setColor(0xFF4FC3F7);
-                p.setPathEffect(new android.graphics.DashPathEffect(new float[] { 10 * d, 6 * d }, 0));
+                if (dash == null) dash = new android.graphics.DashPathEffect(new float[] { 10 * d, 6 * d }, 0);
+                p.setPathEffect(dash);
                 c.drawPath(pp, p);
                 p.setPathEffect(null);
             }
@@ -277,10 +282,15 @@ public class SlamView extends View {
         JSONArray sc = o.optJSONArray("scan");
         p.setStyle(Paint.Style.FILL); p.setColor(0xE64DD0E1);
         float ps = Math.max(1.5f, (mini ? 1.0f : 1.4f) * d);
-        for (int i = 0; sc != null && i < sc.length(); i++) {
-            JSONArray q = sc.optJSONArray(i);
-            float x = cx + (float) ((q.optDouble(0) - px) * k), y = cy - (float) ((q.optDouble(1) - py) * k);
-            c.drawRect(x - ps, y - ps, x + ps, y + ps, p);
+        if (sc != null && sc.length() > 0) {                                  // jedno drawPoints místo stovek drawRect
+            int ns = sc.length(); if (scanPts.length < ns * 2) scanPts = new float[ns * 2];
+            for (int i = 0; i < ns; i++) {
+                JSONArray q = sc.optJSONArray(i);
+                scanPts[2 * i] = cx + (float) ((q.optDouble(0) - px) * k); scanPts[2 * i + 1] = cy - (float) ((q.optDouble(1) - py) * k);
+            }
+            p.setStrokeWidth(2 * ps); p.setStrokeCap(Paint.Cap.SQUARE);
+            c.drawPoints(scanPts, 0, ns * 2, p);
+            p.setStrokeCap(Paint.Cap.BUTT);
         }
         // robot
         if (!mini) {                                                           // halo robota
@@ -288,7 +298,7 @@ public class SlamView extends View {
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.2f * d); p.setColor(0x6629B6F6); c.drawCircle(cx, cy, 22 * d, p);
         }
         c.save(); c.translate(cx, cy); c.rotate((float) th);
-        Path ar = new Path();
+        Path ar = pArrow; ar.reset();
         float s = mini ? 0.7f : 1f;
         ar.moveTo(0, -14 * d * s); ar.lineTo(-9 * d * s, 10 * d * s); ar.lineTo(0, 5 * d * s); ar.lineTo(9 * d * s, 10 * d * s); ar.close();
         p.setColor(0xFFE6E9EC); c.drawPath(ar, p);

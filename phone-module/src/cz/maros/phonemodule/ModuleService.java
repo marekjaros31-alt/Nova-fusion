@@ -239,7 +239,7 @@ public class ModuleService extends Service {
     /** Režim odometrie podvozku „kurz z telefonu modulu“: kurz IMU telefonu 10× za s (podvozek ho bere jen čerstvý, jinak své IMU). */
     private void startOdoHeadingSender() {
         Thread t = new Thread(new Runnable() { public void run() {
-            while (true) {
+            while (alive) {                                       // skončí se službou (jinak by se po restartu služby vlákna množila)
                 try { Thread.sleep(100); } catch (InterruptedException e) { return; }
                 try {
                     org.json.JSONObject ch = udp.chassis();
@@ -258,8 +258,8 @@ public class ModuleService extends Service {
     private void startNeckSender() {
         Thread t = new Thread(new Runnable() { public void run() {
             java.net.DatagramSocket ds = null; int seq = 0, stops = 0;
-            while (true) {
-                try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+            while (alive) {
+                try { Thread.sleep(500); } catch (InterruptedException e) { break; }
                 try {
                     Lidar3D l = lidar3d; if (l == null) continue;
                     if (!l.neckOn && stops <= 0) continue;
@@ -271,6 +271,7 @@ public class ModuleService extends Service {
                     stops = l.neckOn ? 3 : stops - 1;
                 } catch (Throwable e) { if (ds != null) { ds.close(); ds = null; } }
             }
+            if (ds != null) ds.close();
         } }, "neck-cmd");
         t.setDaemon(true); t.start();
     }

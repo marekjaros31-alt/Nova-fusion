@@ -339,7 +339,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (stt != 0 || sim.mode == SimView.PLANE || sim.mode == SimView.JET) sim.reset(stt == 1);
         if (route != null) sim.setRoute(route, rAp);
         audio = new SimAudio();
-        audio.enabled = mp.getBoolean("sim.sound", true);
+        audio.enabled = mp.getBoolean("sim.sound", true) && !getIntent().getBooleanExtra("mute", false);   // z modulu bez zvuku
         audio.volume = mp.getInt("sim.vol", 80) / 100f;
         sim.audio = audio;
         if (mp.getBoolean("sim.gl", false) && GlTerrain.supported(this)) {
