@@ -108,11 +108,13 @@ public class ChassisActivity extends Activity {
         r1.addView(modeBtn, wl());
         profBtn = btn("Profil: –", 0xFF4527A0, new Runnable() { public void run() { profileMenu(); } });
         r1.addView(profBtn, wl());
+        r1.addView(btn("Velikost…", 0xFF00695C, new Runnable() { public void run() { sizeDialog(); } }), wl());
         r2.addView(btn("Kalibrace…", 0xFF2E7D32, new Runnable() { public void run() { tuneMenu(); } }), wl());
-        r2.addView(btn("Nastavení…", 0xFF37474F, new Runnable() { public void run() { settings(); } }), wl());
+        r2.addView(btn("Nastavení…", 0xFF37474F, new Runnable() { public void run() { settingsMenu(); } }), wl());
         r2.addView(btn("Test kol…", 0xFF6A1B9A, new Runnable() { public void run() { wheelTest(); } }), wl());
         r2.addView(btn("Diagnostika", 0xFF00838F, new Runnable() { public void run() {
             android.content.Intent di = new android.content.Intent(ChassisActivity.this, DiagActivity.class); di.putExtra("urls", urls); di.putExtra("names", names); startActivity(di); } }), wl());
+        r3.addView(btn("Odometrie…", 0xFF37474F, new Runnable() { public void run() { odoDialog(); } }), wl());
         r3.addView(btn("Nulovat odometrii", 0xFF37474F, new Runnable() { public void run() { odoReset(); } }), wl());
         toolBtn = btn("Profil…", 0xFF4527A0, new Runnable() { public void run() { profileTools(); } });
         r3.addView(toolBtn, wl());
@@ -461,6 +463,73 @@ public class ChassisActivity extends Activity {
     }
 
     private static String fmt(double v, int dec) { return String.format(Locale.US, "%." + dec + "f", v); }
+
+    /** Nastavení: jízda (kola, rychlosti, regulace), odometrie a kurz, velikost podvozku a rychlost autonomie. */
+    private void settingsMenu() {
+        String[] it = { "Jízda – kola, rychlosti, regulace…", "Odometrie – kurz z IMU / enkodérů / telefonu, korekce ze SLAM…", "Velikost podvozku a rychlost autonomie (navigace)…" };
+        new AlertDialog.Builder(this).setTitle("Nastavení podvozku").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            if (w == 0) settings(); else if (w == 1) odoDialog(); else sizeDialog();
+        } }).show();
+    }
+
+    /** Rozměr podvozku pro průjezd navigací a rychlost autonomie 10–300 % (modul /api/nav). */
+    private void sizeDialog() {
+        if (urls.length == 0) return;
+        api.getFrom(urls[sel], "/api/nav", 2500, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            final JSONObject pr = o != null ? o.optJSONObject("params") : null;
+            if (pr == null) { Toast.makeText(ChassisActivity.this, "Modul neodpovídá" + (err != null ? ": " + err : ""), Toast.LENGTH_LONG).show(); return; }
+            ChassisSpeedDialog.show(ChassisActivity.this, pr, pr.optBoolean("car"), pr.optBoolean("car") ? "RC auto" : "robot", new ChassisSpeedDialog.Done() { public void save(Map<String, String> q) {
+                post("/api/nav", q, "Velikost a rychlost uloženy v modulu");
+            } });
+        } });
+    }
+
+    /** Odometrie: zdroj natočení (podvozek, uloží se ve flash) a vazba na SLAM (modul). */
+    private void odoDialog() {
+        if (urls.length == 0) return;
+        final int[] dc = arr(last, "dcfg"), od = arr(last, "odo");
+        final int curSrc = dc != null && dc.length > 17 ? dc[17] : 0, used = dc != null && dc.length > 18 ? dc[18] : -1;
+        api.getFrom(urls[sel], "/api/slam", 2500, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            final JSONObject pr = o != null ? o.optJSONObject("params") : null;
+            LinearLayout l = new LinearLayout(ChassisActivity.this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (18 * d), (int) (6 * d), (int) (18 * d), 0);
+            TextView h1 = new TextView(ChassisActivity.this); h1.setText("Natočení odometrie (dráha je vždy z enkodérů)"); h1.setTextColor(0xFFFFB300); h1.setTextSize(15); l.addView(h1);
+            final android.widget.RadioGroup rg = new android.widget.RadioGroup(ChassisActivity.this);
+            String[] lab = { "IMU podvozku – gyro + kompas (doporučeno; bez IMU samo enkodéry)", "Jen enkodéry – rozdíl kol (rozchod z kalibrace otáčení)", "IMU telefonu modulu – telefon pevně na robotu (bez čerstvého kurzu IMU podvozku)" };
+            for (int i = 0; i < 3; i++) { android.widget.RadioButton rb = new android.widget.RadioButton(ChassisActivity.this); rb.setText(lab[i]); rb.setId(300 + i); rg.addView(rb); }
+            rg.check(300 + Math.max(0, Math.min(2, curSrc)));
+            l.addView(rg);
+            TextView st = new TextView(ChassisActivity.this); st.setTextColor(0xFF90A4AE); st.setTextSize(12);
+            st.setText(dc == null || dc.length <= 17 ? "Podvozek s tímto firmwarem neumí volbu zdroje (nahraj 24.11.234-D800 z balíčku 2.9.325+)."
+                    : "Teď se používá: " + (used == 0 ? "IMU podvozku" : used == 1 ? "enkodéry" : used == 2 ? "IMU telefonu modulu" : "–") + (od != null && od.length > 4 ? " · prokluz kol " + od[4] + " %" : ""));
+            l.addView(st);
+            TextView h2 = new TextView(ChassisActivity.this); h2.setText("Vazba na SLAM (modul)"); h2.setTextColor(0xFFFFB300); h2.setTextSize(15); h2.setPadding(0, (int) (14 * d), 0, 0); l.addView(h2);
+            final android.widget.CheckBox fuse = new android.widget.CheckBox(ChassisActivity.this);
+            fuse.setText("SLAM bere pohyb mezi skeny z odometrie (odhad + narovnání skenu)"); fuse.setChecked(pr == null || pr.optBoolean("fuse", true)); l.addView(fuse);
+            final TextView ft = new TextView(ChassisActivity.this); ft.setTextColor(Color.WHITE); l.addView(ft);
+            final android.widget.SeekBar fix = new android.widget.SeekBar(ChassisActivity.this); fix.setMax(100);
+            final int fix0 = (int) Math.round((pr != null ? pr.optDouble("odoFix", 0.6) : 0.6) * 100); fix.setProgress(fix0);
+            ft.setText("Korekce odometrie ze SLAM: " + fix0 + " % na sken (0 = bez korekce, navigace pak jede jen podle odometrie mezi skeny)");
+            fix.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(android.widget.SeekBar s, int p, boolean u) { ft.setText("Korekce odometrie ze SLAM: " + p + " % na sken (0 = bez korekce, navigace pak jede jen podle odometrie mezi skeny)"); }
+                public void onStartTrackingTouch(android.widget.SeekBar s) { } public void onStopTrackingTouch(android.widget.SeekBar s) { } });
+            l.addView(fix);
+            TextView nt = new TextView(ChassisActivity.this); nt.setTextColor(0xFF90A4AE); nt.setTextSize(12);
+            nt.setText("Kompas pro sever mapy SLAM a kurz SLAM se nastavují v panelu SLAM → ⚙ Nastavení → Kurz robota." + (pr == null ? "\n⚠ Modul neodpověděl – vazba na SLAM se neuloží." : ""));
+            l.addView(nt);
+            final boolean fuse0 = fuse.isChecked();
+            ScrollView sv = new ScrollView(ChassisActivity.this); sv.addView(l);
+            new AlertDialog.Builder(ChassisActivity.this).setTitle("Odometrie podvozku").setView(sv).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                int src = rg.getCheckedRadioButtonId() - 300;
+                boolean any = false;
+                if (src != curSrc) { post("/api/chassis/dcfg", m("ohdg", String.valueOf(src)), "Odometrie: " + (src == 0 ? "IMU podvozku" : src == 1 ? "enkodéry" : "IMU telefonu modulu")); any = true; }
+                if (pr != null && (fix.getProgress() != fix0 || fuse.isChecked() != fuse0)) {
+                    Map<String, String> q = new HashMap<String, String>(); q.put("odoFix", String.format(Locale.US, "%.2f", fix.getProgress() / 100.0)); q.put("fuse", fuse.isChecked() ? "1" : "0");
+                    post("/api/slam", q, "Vazba odometrie na SLAM uložena"); any = true;
+                }
+                if (!any) Toast.makeText(ChassisActivity.this, "Beze změny", Toast.LENGTH_SHORT).show();
+            } }).setNegativeButton("Zrušit", null).show();
+        } });
+    }
 
     private void settings() {
         int[] dc = arr(last, "dcfg");

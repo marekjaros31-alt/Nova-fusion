@@ -408,6 +408,9 @@ public class UdpLink implements Runnable {
     }
 
     /** Called from HTTP worker threads (never from the main thread). */
+    /** Kurz telefonu modulu pro odometrii podvozku (režim 2 „kurz z telefonu“). */
+    public void sendOdoHeading(double hdg) { sendControl(String.format(java.util.Locale.US, "{\"src\":\"maros-phone\",\"cmd\":\"xhdg\",\"h\":%.1f}", hdg)); }
+
     private void sendControl(String json) {
         InetAddress a = chassisTarget();
         if (a != null) { sendTo(json, a, CONTROL_PORT); unicastTx++; }      // podvozek zname: primo (spolehlive, Wi-Fi ACK + opakovani)

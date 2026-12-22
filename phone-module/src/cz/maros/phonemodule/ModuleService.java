@@ -140,6 +140,7 @@ public class ModuleService extends Service {
         lidar.sink = new LidarLink.ScanSink() { public void scan(int src, int[] mm, long now, double[] imu, double[] att) { lidar3d.onScan(src, mm, now, imu, att); } };
         gnodes.navSink = new GnssNodes.NavSink() { public void nav(String node, org.json.JSONObject o, long now) { lidar3d.onFlow(o, android.os.SystemClock.uptimeMillis()); } };
         startNeckSender();
+        startOdoHeadingSender();
         try { cz.maros.phonemodule.operator.RadioLogSync.get(this).start(); } catch (Throwable t) { Log.w(TAG, "radio log sync", t); }   // GPS logger base -> CSV na pozadi
         http = new HttpServer(HTTP_PORT, router);
         startHttp();
@@ -235,6 +236,24 @@ public class ModuleService extends Service {
     }
 
     /** Vlákno, které z D800Link bere hotové otáčky a plní je do nového D800 SLAMu. Bez odometrie (zatím) – spoléhá na scan-matching. */
+    /** Režim odometrie podvozku „kurz z telefonu modulu“: kurz IMU telefonu 10× za s (podvozek ho bere jen čerstvý, jinak své IMU). */
+    private void startOdoHeadingSender() {
+        Thread t = new Thread(new Runnable() { public void run() {
+            while (true) {
+                try { Thread.sleep(100); } catch (InterruptedException e) { return; }
+                try {
+                    org.json.JSONObject ch = udp.chassis();
+                    org.json.JSONArray dc = ch != null ? ch.optJSONArray("dcfg") : null;
+                    if (dc == null || dc.length() < 18 || dc.optInt(17) != 2 || ch.optLong("ageMs", 9999) > 3000) continue;
+                    sensors.touch();
+                    org.json.JSONObject im = sensors.imuJson();
+                    if (im.has("heading")) udp.sendOdoHeading(im.optDouble("heading"));
+                } catch (Throwable ignored) { }
+            }
+        } }, "odo-heading");
+        t.setDaemon(true); t.start();
+    }
+
     /** Řízení krokového motoru krku LiDAR Bridge z panelu 3D lidar: povel každých 500 ms (bridge drží pronájem 1,5 s), po vypnutí 3× stop. */
     private void startNeckSender() {
         Thread t = new Thread(new Runnable() { public void run() {

@@ -68,6 +68,7 @@ final class SlamSettings {
 
         head(l, ctx, d, "Pohyb a mapa");
         check(l, ctx, "fuse", "Fúze s odometrií podvozku a kamerou (Vize)", p.optBoolean("fuse", true), orig, cur);
+        slider(l, ctx, d, "odoFix", "Korekce odometrie podvozku ze SLAM (podíl na sken; 0 = vypnuto)", 0, 1, 0.05, "", p.optDouble("odoFix", 0.6), orig, cur);
         check(l, ctx, "sharp", "Ostré stěny při opakovaných průjezdech", p.optBoolean("sharp", true), orig, cur);
         check(l, ctx, "lock", "Zdi z plánu domu pevné (lidar je nepřepisuje)", p.optBoolean("lock", true), orig, cur);
         String rv = String.format(Locale.US, "%.3f", p.optDouble("res", 0.05)).replaceAll("0+$", "");

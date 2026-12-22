@@ -306,7 +306,7 @@ public class SlamEngine extends Thread {
 
     public void defaults() {
         SlamCore c = core;
-        headingMode = "auto"; useGyro = true; c.compassW = 0.004; c.thRange = 8; c.tRange = 0.30; c.thStep = 2; c.tStep = 0.05;
+        headingMode = "auto"; useGyro = true; c.compassW = 0.004; motion.gain = 0.6; c.thRange = 8; c.tRange = 0.30; c.thStep = 2; c.tStep = 0.05;
         c.acceptMin = 0.30; c.minMm = 150; c.maxMm = 8000; c.insMove = 0.05; c.insTurn = 2; c.occ = 85; c.free = 40; maxRate = 0;
         c.autoSigma = false; c.sigma = 0.20; c.fastTurn = 60; c.snap = true; c.priorLock = true; c.fuse = true;
         if (Math.abs(c.res - 0.05f) > 1e-4) { c.res = 0.05f; resetReq = true; }
@@ -323,6 +323,7 @@ public class SlamEngine extends Thread {
             if (q.containsKey("sharp")) { c.snap = "1".equals(q.get("sharp")) || "true".equals(q.get("sharp")); ch = true; }      // ostre steny pri opakovanych prujezdech
             if (q.containsKey("lock")) { c.priorLock = "1".equals(q.get("lock")) || "true".equals(q.get("lock")); ch = true; }     // pevne zdi z planu domu
             if (q.containsKey("fuse")) { c.fuse = "1".equals(q.get("fuse")) || "true".equals(q.get("fuse")); ch = true; }      // fuze s vizualni odometrii
+            if (q.containsKey("odoFix")) { motion.gain = cl(Double.parseDouble(q.get("odoFix")), 0, 1); ch = true; }      // korekce odometrie podvozku ze SLAM (0 = vypnuto)
             if (q.containsKey("gyro")) { useGyro = "1".equals(q.get("gyro")) || "true".equals(q.get("gyro")); ch = true; }
             if (q.containsKey("compassW")) { c.compassW = cl(Double.parseDouble(q.get("compassW")), 0, 0.05); ch = true; }
             if (q.containsKey("thRange")) { c.thRange = cl(Double.parseDouble(q.get("thRange")), 1, 30); ch = true; }
@@ -353,7 +354,7 @@ public class SlamEngine extends Thread {
 
     private void saveParams() {
         SlamCore c = core;
-        prefs().edit().putFloat("res", c.res).putString("heading", headingMode).putBoolean("gyro", useGyro).putFloat("compassW", (float) c.compassW)
+        prefs().edit().putFloat("res", c.res).putString("heading", headingMode).putBoolean("gyro", useGyro).putFloat("compassW", (float) c.compassW).putFloat("odoFix", (float) motion.gain)
                 .putFloat("thRange", (float) c.thRange).putFloat("tRange", (float) c.tRange).putFloat("thStep", (float) c.thStep).putFloat("tStep", (float) c.tStep)
                 .putFloat("accept", (float) c.acceptMin).putInt("minMm", c.minMm).putInt("maxMm", c.maxMm)
                 .putFloat("insMove", (float) c.insMove).putFloat("insTurn", (float) c.insTurn).putInt("occ", c.occ).putInt("free", c.free)
@@ -366,7 +367,7 @@ public class SlamEngine extends Thread {
         if (!p.contains("res")) return;
         SlamCore c = core;
         c.res = p.getFloat("res", 0.05f); headingMode = p.getString("heading", "auto"); useGyro = p.getBoolean("gyro", true);
-        c.compassW = p.getFloat("compassW", 0.004f); c.thRange = p.getFloat("thRange", 8); c.tRange = p.getFloat("tRange", 0.3f);
+        c.compassW = p.getFloat("compassW", 0.004f); motion.gain = p.getFloat("odoFix", 0.6f); c.thRange = p.getFloat("thRange", 8); c.tRange = p.getFloat("tRange", 0.3f);
         c.thStep = p.getFloat("thStep", 2); c.tStep = p.getFloat("tStep", 0.05f); c.acceptMin = p.getFloat("accept", 0.3f);
         c.minMm = p.getInt("minMm", 150); c.maxMm = p.getInt("maxMm", 8000); c.insMove = p.getFloat("insMove", 0.05f); c.insTurn = p.getFloat("insTurn", 2);
         c.occ = p.getInt("occ", 85); c.free = p.getInt("free", 40); maxRate = p.getFloat("rate", 0);
@@ -380,7 +381,7 @@ public class SlamEngine extends Thread {
         return new JSONObject().put("res", c.res).put("heading", headingMode).put("gyro", useGyro).put("compassW", c.compassW).put("thRange", c.thRange).put("tRange", c.tRange)
                 .put("thStep", c.thStep).put("tStep", c.tStep).put("accept", c.acceptMin).put("minMm", c.minMm).put("maxMm", c.maxMm)
                 .put("insMove", c.insMove).put("insTurn", c.insTurn).put("occ", c.occ).put("free", c.free).put("rate", maxRate)
-                .put("sigma", c.autoSigma ? 0 : c.sigma).put("fastTurn", c.fastTurn).put("sharp", c.snap).put("lock", c.priorLock).put("fuse", c.fuse);
+                .put("sigma", c.autoSigma ? 0 : c.sigma).put("fastTurn", c.fastTurn).put("sharp", c.snap).put("lock", c.priorLock).put("fuse", c.fuse).put("odoFix", motion.gain);
     }
 
     // ------------------------------------------------------------ smycka
@@ -434,7 +435,7 @@ public class SlamEngine extends Thread {
                     boolean okScan = core.process(scan, comp, gd, dt, od != null ? od : vo);
                     lastScanAt = scanAt;
                     // vazba mapa <- odometrie podvozku (poloha "ted" bez zpozdeni pro navigaci a rizeni)
-                    if (okScan && !core.initSearch) motion.fix(scanAt, new double[] { core.px, core.py, core.pth }, svc.udp.odoAtX(scanAt));
+                    if (okScan && !core.initSearch && motion.gain > 0) motion.fix(scanAt, new double[] { core.px, core.py, core.pth }, svc.udp.odoAtX(scanAt));
                     poseYaw = gyroFromBridge ? Double.NaN : yaw; poseT = now;     // dopocet kurzu gyrem telefonu jen kdyz se jeho meritko ucilo
                     poseCh = svc.udp.chassisHeadingAt(scanAt);                    // kurz podvozku v okamziku skenu (rizeni bez zpozdeni)
                     if (wasFirst && !core.first) anchor();

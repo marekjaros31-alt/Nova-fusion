@@ -188,7 +188,7 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/chassis/dcfg")) {     // POST mode, vmax, acc, dec, dia, slots, track, kp, ki: nastaveni jizdy (podvozek kontroluje rozsahy)
                 if (!post) { res.sendError(405, "use POST"); return; }
                 java.util.Map<String, String> kv = new java.util.LinkedHashMap<String, String>();
-                for (String k : new String[] { "mode", "vmax", "acc", "dec", "dia", "slots", "track", "kp", "ki", "ppm" }) { String v = req.q(k, ""); if (v.length() > 0) kv.put(k, v); }
+                for (String k : new String[] { "mode", "vmax", "acc", "dec", "dia", "slots", "track", "kp", "ki", "ppm", "ohdg" }) { String v = req.q(k, ""); if (v.length() > 0) kv.put(k, v); }
                 if (kv.isEmpty()) { res.sendError(400, "no params"); return; }
                 svc.udp.driveCfg(kv); res.sendJson("{\"ok\":true}"); return;
             }
