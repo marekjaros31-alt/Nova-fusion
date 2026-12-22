@@ -39,6 +39,14 @@ m=re.search(r'min_apk_version\"[^>]*?android:value=\"(\d+)',s) or re.search(r'an
 print(m.group(1) if m else '0')")
 echo "   ARCore:      $ARV (min_apk_version $ARMIN)"
 sed "s/ARCORE_MIN_APK/$ARMIN/" AndroidManifest.xml > build/AndroidManifest.xml
+# manifest knihovny se neslučuje: každá activity / service / receiver / provider z ARCore musí být v našem manifestu
+python3 - <<'PYEOF' || exit 1
+import re
+lib=open('build/arcore/AndroidManifest.xml').read(); app=open('AndroidManifest.xml').read()
+miss=[n for t,n in re.findall(r'<(activity|service|receiver|provider)[^>]*?android:name="([^"]+)"',lib,re.S) if n not in app]
+print("   ARCore komponenty:", ", ".join(re.findall(r'<(?:activity|service|receiver|provider)[^>]*?android:name="([^"]+)"',lib,re.S)) or "žádné")
+if miss: print("CHYBA: v AndroidManifest.xml chybí z ARCore:", ", ".join(miss)); raise SystemExit(1)
+PYEOF
 
 "$BT/aapt2" compile --dir res -o build/res/res.zip
 ARRES=""; EXTRA=""

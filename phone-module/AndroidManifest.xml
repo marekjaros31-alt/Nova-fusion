@@ -198,6 +198,11 @@
         <!-- ARCore (3D sken jako VoxelMap): volitelne, aplikace bezi i bez nej; min_apk_version doplni build.sh z AAR -->
         <meta-data android:name="com.google.ar.core" android:value="optional" />
         <meta-data android:name="com.google.ar.core.min_apk_version" android:value="ARCORE_MIN_APK" />
+        <!-- z manifestu knihovny ARCore (sestavení manifesty neslučuje): okno instalace / aktualizace „Google Play Services for AR“ -->
+        <activity android:name="com.google.ar.core.InstallActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.Light.Dialog.Alert" />
         <activity
             android:name=".ar.ArScanActivity"
             android:label="MAROS 3D sken ARCore"

@@ -181,8 +181,16 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
                 // instalace / aktualizace „Google Play Services for AR“ přímo odsud; po návratu se onResume zavolá znovu
                 ArCoreApk.Availability av = ArCoreApk.getInstance().checkAvailability(this);
                 if (av.isUnsupported()) { toast("Tento telefon ARCore nepodporuje (není na seznamu Google) – použij 3D model z obrazu (B) nebo MASt3R-SLAM"); finish(); return; }
-                ArCoreApk.InstallStatus is = ArCoreApk.getInstance().requestInstall(this, !installAsked);
-                if (is == ArCoreApk.InstallStatus.INSTALL_REQUESTED) { installAsked = true; return; }
+                if (av != ArCoreApk.Availability.SUPPORTED_INSTALLED) {         // nainstalované ARCore instalaci nevolá
+                    try {
+                        ArCoreApk.InstallStatus is = ArCoreApk.getInstance().requestInstall(this, !installAsked);
+                        if (is == ArCoreApk.InstallStatus.INSTALL_REQUESTED) { installAsked = true; return; }
+                    } catch (Throwable ie) {                                     // instalační okno nejde otevřít → obchod Play
+                        if (ie.getClass().getSimpleName().contains("UserDeclined")) { toast("Bez „Google Play Services for AR“ nejde skenovat"); finish(); return; }
+                        try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=com.google.ar.core"))); } catch (Throwable ignored) { }
+                        toast("Nainstaluj nebo aktualizuj „Google Play Services for AR“ a otevři sken znovu"); finish(); return;
+                    }
+                }
                 session = new Session(this);
                 Config c = new Config(session);
                 if (session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)) { c.setDepthMode(Config.DepthMode.RAW_DEPTH_ONLY); depthOk = true; }
