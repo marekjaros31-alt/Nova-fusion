@@ -29,6 +29,8 @@ public final class ZRender {
     public ZRender() { bp.setFilterBitmap(true); bp.setAntiAlias(true); }
 
     /** Zacatek snimku: W x H obrazovka, s = meritko bitmapy (0,3..1). */
+    private int[] gl = new int[0]; private int gpass;
+
     public void begin(int W, int H, float s, boolean persp) {
         t0 = System.currentTimeMillis();
         this.persp = persp;
@@ -37,11 +39,12 @@ public final class ZRender {
         int w = Math.max(16, Math.round(W * scale)), h = Math.max(16, Math.round(H * scale));
         if (w != bw || h != bh || bmp == null) {
             bw = w; bh = h;
-            px = new int[w * h]; id = new int[w * h]; zb = new float[w * h];
+            px = new int[w * h]; id = new int[w * h]; zb = new float[w * h]; gl = new int[w * h];
             if (bmp != null) bmp.recycle();
             bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         }
         java.util.Arrays.fill(px, 0);
+        if (++gpass == Integer.MAX_VALUE) { gpass = 1; java.util.Arrays.fill(gl, 0); }   // značka "sklo už v tomto pixelu" (bez mazání pole každý snímek)
         java.util.Arrays.fill(id, 0);
         java.util.Arrays.fill(zb, Float.NEGATIVE_INFINITY);
         drawn = 0;
@@ -170,12 +173,13 @@ public final class ZRender {
                     int i = row + x;
                     if (d > zb[i]) {
                         if (!glass) { zb[i] = d; px[i] = col; id[i] = pid; }
-                        else {
+                        else if (gl[i] != gpass) {                            // sklo: jen jemný nádech, víc vrstev (dvojsklo, trojsklo) se nesčítá
+                            gl[i] = gpass;
                             int p = px[i];
-                            if (p == 0) px[i] = (col & 0x00FFFFFF) | 0x70000000;
+                            if (p == 0) px[i] = (col & 0x00FFFFFF) | 0x26000000;   // za sklem nic z modelu: je vidět ven (to, co je pod bitmapou)
                             else {
                                 int r = (p >> 16) & 255, g = (p >> 8) & 255, bl = p & 255;
-                                px[i] = 0xFF000000 | ((r * 5 + gr * 3) >> 3) << 16 | ((g * 5 + gg * 3) >> 3) << 8 | ((bl * 5 + gb * 3) >> 3);
+                                px[i] = (p & 0xFF000000) | ((r * 7 + gr) >> 3) << 16 | ((g * 7 + gg) >> 3) << 8 | ((bl * 7 + gb) >> 3);
                             }
                         }
                     }

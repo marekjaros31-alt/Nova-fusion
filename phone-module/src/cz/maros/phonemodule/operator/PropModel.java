@@ -94,6 +94,68 @@ public final class PropModel {
 
     public int tris() { return col.length; }
 
+    /**
+     * Odstraní terén (pozemek, mesh terénu exportovaný s domem): souvislá, převážně vodorovná plocha u úrovně země,
+     * která přesahuje zdi domu aspoň na dvou stranách o víc než 1 m (nebo má 1,8× větší půdorys). Základová deska,
+     * terasa ani střecha se neodstraní. Vrací počet odstraněných trojúhelníků.
+     */
+    public int removeTerrain() {
+        int n = tris(); if (n < 4) return 0;
+        // zdi: svislé plochy vysoké aspoň 1,8 m
+        double wx0 = 1e9, wy0 = 1e9, wx1 = -1e9, wy1 = -1e9, wz0 = 1e9; int nw = 0;
+        double[] nz = new double[n], ar = new double[n];
+        for (int t = 0; t < n; t++) {
+            int o = t * 9;
+            double ux = v[o + 3] - v[o], uy = v[o + 4] - v[o + 1], uz = v[o + 5] - v[o + 2], qx = v[o + 6] - v[o], qy = v[o + 7] - v[o + 1], qz = v[o + 8] - v[o + 2];
+            double cx = uy * qz - uz * qy, cy = uz * qx - ux * qz, cz = ux * qy - uy * qx, l = Math.sqrt(cx * cx + cy * cy + cz * cz);
+            ar[t] = l / 2; nz[t] = l < 1e-12 ? 0 : Math.abs(cz) / l;
+            double z0 = Math.min(v[o + 2], Math.min(v[o + 5], v[o + 8])), z1 = Math.max(v[o + 2], Math.max(v[o + 5], v[o + 8]));
+            if (nz[t] < 0.2 && z1 - z0 >= 1.8 && (kind.length <= t || kind[t] == K_SOLID)) {
+                for (int k = 0; k < 3; k++) { wx0 = Math.min(wx0, v[o + k * 3]); wx1 = Math.max(wx1, v[o + k * 3]); wy0 = Math.min(wy0, v[o + k * 3 + 1]); wy1 = Math.max(wy1, v[o + k * 3 + 1]); }
+                wz0 = Math.min(wz0, z0); nw++;
+            }
+        }
+        if (nw < 4 || wx1 - wx0 < 2 || wy1 - wy0 < 2) return 0;
+        // souvislé části (sdílené vrcholy, zaokrouhleno na 2 mm)
+        int[] par = new int[n]; for (int i = 0; i < n; i++) par[i] = i;
+        java.util.HashMap<Long, Integer> vx = new java.util.HashMap<Long, Integer>();
+        for (int t = 0; t < n; t++) for (int k = 0; k < 3; k++) {
+            int o = t * 9 + k * 3;
+            long key = (Math.round(v[o] * 500.0) * 73856093L) ^ (Math.round(v[o + 1] * 500.0) * 19349663L) ^ (Math.round(v[o + 2] * 500.0) * 83492791L);
+            Integer p = vx.get(key);
+            if (p == null) vx.put(key, t); else { int a = t, b = p; while (par[a] != a) a = par[a] = par[par[a]]; while (par[b] != b) b = par[b] = par[par[b]]; if (a != b) par[a] = b; }
+        }
+        java.util.HashMap<Integer, double[]> cs = new java.util.HashMap<Integer, double[]>();   // x0 y0 z0 x1 y1 plocha vodorovná-plocha
+        int[] rootOf = new int[n];
+        for (int t = 0; t < n; t++) {
+            int r = t; while (par[r] != r) r = par[r]; rootOf[t] = r;
+            double[] c = cs.get(r); if (c == null) { c = new double[] { 1e9, 1e9, 1e9, -1e9, -1e9, 0, 0, 0 }; cs.put(r, c); }
+            int o = t * 9;
+            for (int k = 0; k < 3; k++) { c[0] = Math.min(c[0], v[o + k * 3]); c[1] = Math.min(c[1], v[o + k * 3 + 1]); c[2] = Math.min(c[2], v[o + k * 3 + 2]); c[3] = Math.max(c[3], v[o + k * 3]); c[4] = Math.max(c[4], v[o + k * 3 + 1]); }
+            c[5] += ar[t]; if (nz[t] > 0.5) c[6] += ar[t];
+            if (kind.length > t && kind[t] != K_SOLID) c[7] = 1;                  // obsahuje dveře / sklo / schody / střechu – není to terén
+        }
+        java.util.HashSet<Integer> terr = new java.util.HashSet<Integer>();
+        double wa = (wx1 - wx0) * (wy1 - wy0);
+        for (java.util.Map.Entry<Integer, double[]> e : cs.entrySet()) {
+            double[] c = e.getValue();
+            if (c[7] != 0 || c[5] <= 0 || c[6] / c[5] < 0.6 || c[2] > wz0 + 0.6) continue;
+            int sides = (c[0] < wx0 - 1.0 ? 1 : 0) + (c[3] > wx1 + 1.0 ? 1 : 0) + (c[1] < wy0 - 1.0 ? 1 : 0) + (c[4] > wy1 + 1.0 ? 1 : 0);
+            if (sides >= 2 || (c[3] - c[0]) * (c[4] - c[1]) > 1.8 * wa) terr.add(e.getKey());
+        }
+        if (terr.isEmpty()) return 0;
+        int keep = 0; for (int t = 0; t < n; t++) if (!terr.contains(rootOf[t])) keep++;
+        float[] nv = new float[keep * 9]; int[] nc = new int[keep]; byte[] nk = new byte[keep]; int j = 0;
+        for (int t = 0; t < n; t++) {
+            if (terr.contains(rootOf[t])) continue;
+            System.arraycopy(v, t * 9, nv, j * 9, 9); nc[j] = col[t]; nk[j] = kind.length > t ? kind[t] : K_SOLID; j++;
+        }
+        v = nv; col = nc; kind = nk; group = null;
+        if (edges != null) featureEdges();
+        bounds();
+        return n - keep;
+    }
+
     /** Kopie geometrie (vlastní pole vrcholů – otevřené dveře), patra, místnosti a meze sdílené. */
     public PropModel copyGeometry() {
         PropModel m = new PropModel();

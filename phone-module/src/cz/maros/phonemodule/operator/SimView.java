@@ -268,7 +268,7 @@ public class SimView extends View implements TileCache.Listener {
                         double x = pm.v[o3 + k * 3], y = pm.v[o3 + k * 3 + 1];
                         ge3[k] = o[0] + x * ca + y * sa; gn3[k] = o[1] - x * sa + y * ca; gu3[k] = base + Math.min(pm.v[o3 + k * 3 + 2], Double.isNaN(cutG) ? 1e9 : cutG);
                     }
-                    gs.poly(ge3, gn3, gu3, 3, glass ? (pm.col[t] & 0x00FFFFFF) | 0x38000000 : pm.col[t]);
+                    gs.poly(ge3, gn3, gu3, 3, glass ? (pm.col[t] & 0x00FFFFFF) | 0x1E000000 : pm.col[t]);
                 }
                 gs.near = false;
                 return false;                                                    // postavu/vozidlo kresli drawVehicle (v interieru taky do vlastniho pruchodu)

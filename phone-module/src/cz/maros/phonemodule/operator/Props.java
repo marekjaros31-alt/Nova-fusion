@@ -190,6 +190,7 @@ public final class Props {
     }
 
     static void setModel(Prop p, PropModel m) {
+        m.removeTerrain();                                                 // terén / pozemek exportovaný s domem pryč (dům stojí na terénu simulace)
         if (m.fixWinding()) {                                              // obracene plochy (export GLB/OBJ): automaticka patra spocitat znovu
             boolean auto = !m.storeys.isEmpty();
             for (PropModel.Storey s : m.storeys) if (!s.name.matches("\\d+\\. podlaží")) auto = false;

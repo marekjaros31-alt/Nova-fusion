@@ -91,7 +91,7 @@ public final class PropRender {
             double sh = nl < 1e-12 ? 0.8 : 0.62 + 0.45 * Math.abs((nx * lx + ny * ly + nz * lz) / nl);
             int col = Model3D.shade(m.col[t], sh);
             int al = alpha;
-            if (m.kind.length > t && m.kind[t] == PropModel.K_GLASS) al = Math.min(al, 0x70);
+            if (m.kind.length > t && m.kind[t] == PropModel.K_GLASS) al = Math.min(al, 0x22);
             p.setColor((col & 0x00FFFFFF) | (al << 24));
             pth.reset();
             float[] cp = clip[t];

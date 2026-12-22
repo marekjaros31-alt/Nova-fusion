@@ -15,7 +15,9 @@ import java.util.List;
 public final class PropDoors {
     public static final class Door {
         public int id;
-        public double x0, y0, z0, x1, y1, z1;      // obálka zavřených dveří
+        public double x0, y0, z0, x1, y1, z1;      // obálka zavřeného křídla
+        public double fx0, fy0, fz0, fx1, fy1, fz1; // obálka celých dveří (s obložkou)
+        public boolean leafOnly;                    // otáčí se jen křídlo (obložka zůstává)
         public boolean alongX;                      // dlouhá osa dveří podél x (jinak y)
         public boolean set;                         // pant zadán
         public int hingeEnd;                        // 0 = pant na začátku dlouhé osy (min), 1 = na konci (max)
@@ -71,22 +73,56 @@ public final class PropDoors {
                 l.add(i);
             }
         }
-        java.util.HashMap<Integer, double[]> box = new java.util.LinkedHashMap<Integer, double[]>();
-        for (int i = 0; i < n; i++) {
-            int r = root(par, i); double[] b = box.get(r);
-            if (b == null) { b = new double[] { 1e9, 1e9, 1e9, -1e9, -1e9, -1e9 }; box.put(r, b); }
-            for (int a = 0; a < 3; a++) { b[a] = Math.min(b[a], bb[i][a]); b[3 + a] = Math.max(b[3 + a], bb[i][3 + a]); }
-        }
+        java.util.HashMap<Integer, List<Integer>> grp = new java.util.LinkedHashMap<Integer, List<Integer>>();
+        for (int i = 0; i < n; i++) { int r = root(par, i); List<Integer> l = grp.get(r); if (l == null) { l = new ArrayList<Integer>(); grp.put(r, l); } l.add(i); }
         int id = 0;
-        for (double[] b : box.values()) {
+        for (List<Integer> g : grp.values()) {
+            double[] b = env(bb, g);
             double wx = b[3] - b[0], wy = b[4] - b[1], h = b[5] - b[2];
             double w = Math.max(wx, wy), th = Math.min(wx, wy);
-            if (h < 1.4 || h > 3.2 || w < 0.45 || w > 2.4 || th > 0.35) continue;      // dveře, ne cokoli dalšího
+            if (h < 1.4 || h > 3.4 || w < 0.45 || w > 2.8 || th > 0.8) continue;       // dveře (i s obložkou přes celou zeď), ne cokoli dalšího
+            boolean alongX = wx >= wy;
+            double[] leaf = leaf(m, ti, bb, g, b, alongX);                          // křídlo uvnitř obložky (ArchiCAD / IFC)
             Door d = new Door(); d.id = id++;
-            d.x0 = b[0]; d.y0 = b[1]; d.z0 = b[2]; d.x1 = b[3]; d.y1 = b[4]; d.z1 = b[5]; d.alongX = wx >= wy;
+            double[] q = leaf != null ? leaf : b;
+            d.x0 = q[0]; d.y0 = q[1]; d.z0 = q[2]; d.x1 = q[3]; d.y1 = q[4]; d.z1 = q[5]; d.alongX = alongX; d.leafOnly = leaf != null;
+            d.fx0 = b[0]; d.fy0 = b[1]; d.fz0 = b[2]; d.fx1 = b[3]; d.fy1 = b[4]; d.fz1 = b[5];
             pd.doors.add(d);
         }
         return pd;
+    }
+    private static double[] env(float[][] bb, List<Integer> g) {
+        double[] b = { 1e9, 1e9, 1e9, -1e9, -1e9, -1e9 };
+        for (int i : g) for (int a = 0; a < 3; a++) { b[a] = Math.min(b[a], bb[i][a]); b[3 + a] = Math.max(b[3 + a], bb[i][3 + a]); }
+        return b;
+    }
+    /**
+     * Křídlo ve shluku dveří: části spojené sdílenými vrcholy; křídlo = tenká (do 12 cm), vysoká (70 % výšky dveří) a široká
+     * (35 % šířky) deska ve směru dveří + co v ní leží (kliky, prosklení). null = shluk je celý křídlo (jednoduchá deska GLB).
+     */
+    private static double[] leaf(PropModel m, List<Integer> ti, float[][] bb, List<Integer> g, double[] b, boolean alongX) {
+        double W = alongX ? b[3] - b[0] : b[4] - b[1], T = alongX ? b[4] - b[1] : b[3] - b[0], Hh = b[5] - b[2];
+        if (T <= 0.14) return null;                                                // už tenké: celé je to křídlo
+        int n = g.size(); int[] par = new int[n]; for (int i = 0; i < n; i++) par[i] = i;
+        java.util.HashMap<Long, Integer> vx = new java.util.HashMap<Long, Integer>();
+        for (int i = 0; i < n; i++) {
+            int o = ti.get(g.get(i)) * 9;
+            for (int k = 0; k < 3; k++) {
+                long key = (Math.round(m.v[o + k * 3] * 1000.0) * 73856093L) ^ (Math.round(m.v[o + k * 3 + 1] * 1000.0) * 19349663L) ^ (Math.round(m.v[o + k * 3 + 2] * 1000.0) * 83492791L);
+                Integer p = vx.get(key); if (p == null) vx.put(key, i); else union(par, i, p);
+            }
+        }
+        java.util.HashMap<Integer, List<Integer>> parts = new java.util.HashMap<Integer, List<Integer>>();
+        for (int i = 0; i < n; i++) { int r = root(par, i); List<Integer> l = parts.get(r); if (l == null) { l = new ArrayList<Integer>(); parts.put(r, l); } l.add(g.get(i)); }
+        double[] lf = null;
+        for (List<Integer> p : parts.values()) {
+            double[] e = env(bb, p);
+            double pw = alongX ? e[3] - e[0] : e[4] - e[1], pt = alongX ? e[4] - e[1] : e[3] - e[0], ph = e[5] - e[2];
+            if (pt <= 0.12 && ph >= 0.7 * Hh && pw >= 0.35 * W && pw <= W + 0.01) {
+                if (lf == null) lf = e.clone(); else for (int a = 0; a < 3; a++) { lf[a] = Math.min(lf[a], e[a]); lf[3 + a] = Math.max(lf[3 + a], e[3 + a]); }
+            }
+        }
+        return lf;
     }
     private static boolean touch(float[] a, float[] b, double t) {
         return a[0] <= b[3] + t && b[0] <= a[3] + t && a[1] <= b[4] + t && b[1] <= a[4] + t && a[2] <= b[5] + t && b[2] <= a[5] + t;
@@ -97,6 +133,17 @@ public final class PropDoors {
     /** Dveře, do jejichž obálky (s rezervou) padne bod. */
     public Door at(double x, double y, double z, double margin) {
         for (Door d : doors) if (x >= d.x0 - margin && x <= d.x1 + margin && y >= d.y0 - margin && y <= d.y1 + margin && z >= d.z0 - margin && z <= d.z1 + margin) return d;
+        return null;
+    }
+
+    /** Dveře, k jejichž křídlu patří trojúhelník s těžištěm (x, y, z): u dveří s obložkou jen uvnitř obálky křídla (kliky přesahují o 10 cm). */
+    private Door leafAt(double x, double y, double z) {
+        for (Door d : doors) {
+            if (!d.leafOnly) { if (x >= d.x0 - 0.06 && x <= d.x1 + 0.06 && y >= d.y0 - 0.06 && y <= d.y1 + 0.06 && z >= d.z0 - 0.06 && z <= d.z1 + 0.06) return d; continue; }
+            double ma = 0.001, mt = 0.10;                                       // podél: přesně (zárubeň je hned vedle), napříč: kliky
+            double mx = d.alongX ? ma : mt, my = d.alongX ? mt : ma;
+            if (x >= d.x0 - mx && x <= d.x1 + mx && y >= d.y0 - my && y <= d.y1 + my && z >= d.z0 - 0.001 && z <= d.z1 + 0.001) return d;
+        }
         return null;
     }
 
@@ -111,7 +158,7 @@ public final class PropDoors {
             if (m.kind[t] != PropModel.K_DOOR) continue;
             int o = t * 9;
             double gx = (m.v[o] + m.v[o + 3] + m.v[o + 6]) / 3, gy = (m.v[o + 1] + m.v[o + 4] + m.v[o + 7]) / 3, gz = (m.v[o + 2] + m.v[o + 5] + m.v[o + 8]) / 3;
-            Door d = at(gx, gy, gz, 0.06);
+            Door d = leafAt(gx, gy, gz);
             if (d == null || Math.abs(d.angle) < 0.5) continue;
             double[] h = d.hinge(); double r = d.rot(), c = Math.cos(r), s = Math.sin(r);
             for (int k = 0; k < 3; k++) {
@@ -140,7 +187,7 @@ public final class PropDoors {
     public Door hit(double[] o, double[] v, double maxT, double[] tOut) {
         Door best = null; double bt = maxT;
         for (Door d : doors) {
-            double[] lo = { d.x0 - 0.04, d.y0 - 0.04, d.z0 }, hi = { d.x1 + 0.04, d.y1 + 0.04, d.z1 };
+            double[] lo = { Math.min(d.x0, d.fx0) - 0.04, Math.min(d.y0, d.fy0) - 0.04, d.z0 }, hi = { Math.max(d.x1, d.fx1) + 0.04, Math.max(d.y1, d.fy1) + 0.04, d.z1 };
             if (Math.abs(d.angle) > 0.5) {                                     // otevřené: obálka křídla v nové poloze
                 double[] h = d.hinge(); double ang = (d.alongX ? 0 : Math.PI / 2) + (d.hingeEnd == 0 ? 0 : Math.PI) + d.rot();
                 double ex = h[0] + Math.cos(ang) * d.width(), ey = h[1] + Math.sin(ang) * d.width();
