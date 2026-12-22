@@ -152,7 +152,9 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             "Jízdní kolo s cyklistou – šlape podle rychlosti (do ~32 km/h), v zatáčkách se naklání.",
             "Motorka s jezdcem v helmě – do ~200 km/h, naklání se v zatáčkách, zvuk motoru.",
             "Stíhačka typu F-22 – startuje za letu 600 m (nebo na zemi), až ~1150 km/h; 4 rakety a 2 bomby (jen efekt výbuchu), doplní se po přistání a zastavení.",
-            "Bitevní vrtulník (vlastní model) – kolektiv a pedály vlevo, cyklika vpravo, do ~280 km/h; 38 neřízených raket a kanón 500 ran (jen efekt), doplní se po přistání a zastavení rotoru." };
+            "Bitevní vrtulník (vlastní model) – kolektiv a pedály vlevo, cyklika vpravo, do ~280 km/h; 38 neřízených raket a kanón 500 ran (jen efekt), doplní se po přistání a zastavení rotoru.",
+            "RC letadlo ve skutečné velikosti, operátor s mobilem stojí za ním: Bixler 2 (cvičný motorizovaný kluzák, tlačná vrtule, start z ruky), Toro 300 (české EPP samokřídlo, silný brushless – visí na vrtuli, kolmé stoupání, plná akrobacie, bez směrovky, start z ruky) nebo F4U Corsair (warbird s podvozkem – vzlet z dráhy). Výkruty, přemety i let na zádech.",
+            "RC vrtulník Align T-Rex 450 (rotor 71 cm) nebo T-Rex 250 (46 cm), operátor stojí za ním. Řízení se stabilizací (úhel páčkou, vyrovná se) nebo 3D (rate, kolektiv ± – let na zádech, přemety)." };
 
     private android.widget.TextView label(LinearLayout parent, String text, int color, float size) {
         android.widget.TextView t = new android.widget.TextView(this);
@@ -246,6 +248,16 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (m == SimView.PLANE) gStart = radios(optCol, "Start", new String[] { "Za letu 300 m směrem k nejbližšímu letadlu (doporučeno)", "Na zemi – vzlet" }, mp.getInt("sim.start", 0) == 2 ? 1 : 0);
         if (m == SimView.JET) gStart = radios(optCol, "Start", new String[] { "Za letu 600 m, 800 km/h (doporučeno)", "Na zemi – vzlet (rozjezd ~270 km/h)" }, mp.getInt("sim.start", 0) == 2 ? 1 : 0);
         if (m == SimView.DRONE) gStart = radios(optCol, "Start", new String[] { "Na zemi", "Ve vzduchu (30 m)" }, mp.getInt("sim.start", 0) == 1 ? 1 : 0);
+        gRc = gHeli = null;
+        if (m == SimView.RCPLANE) {
+            gRc = radios(optCol, "Model", new String[] { "Bixler 2 – rozpětí 1,5 m, tlačná vrtule, klidný, start z ruky", "Toro 300 – české samokřídlo 0,92 m, silný brushless (tah > váha), 3D akrobacie, start z ruky",
+                    "F4U Corsair – warbird 1,1 m, podvozek, vzlet z dráhy" }, Math.max(0, Math.min(2, mp.getInt("sim.rcPlane", SimView.RC_BIXLER) - 1)));
+            gStart = radios(optCol, "Start", new String[] { "Na zemi u operátora (z ruky / z dráhy)", "Za letu 40 m nad operátorem" }, mp.getInt("sim.start", 0) == 1 ? 1 : 0);
+        }
+        if (m == SimView.RCHELI) {
+            gRc = radios(optCol, "Model", new String[] { "Align T-Rex 450 – rotor 71 cm, 0,75 kg", "Align T-Rex 250 – rotor 46 cm, 0,37 kg, velmi hbitý" }, mp.getInt("sim.rcHeli", SimView.RC_TREX450) == SimView.RC_TREX250 ? 1 : 0);
+            gHeli = radios(optCol, "Řízení", new String[] { "Stabilizace – úhel páčkou, sám se vyrovná, kolektiv = stoupání", "3D – rychlosti otáčení, kolektiv ± (let na zádech, přemety)" }, mp.getBoolean("sim.heli3d", false) ? 1 : 0);
+        }
         if (m == SimView.CAR || m == SimView.RC) label(optCol, "Postaví se na nejbližší silnici (do 600 m), auto do pravého pruhu.", 0xFF90A4AE, 12);
         if (veh || m == SimView.FREE || m == SimView.SPOT) {
             boolean hasMap = !Double.isNaN(getIntent().getDoubleExtra("lat", Double.NaN));
@@ -280,13 +292,17 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         optCol.addView(vol);
     }
 
+    private android.widget.RadioGroup gRc, gHeli;
     private int sel(android.widget.RadioGroup g, int def) { return g == null ? def : Math.max(0, g.getCheckedRadioButtonId() - 1000); }
 
     private void saveSettings() {
         int m = selMode;
         int start = 0;
         if (m == SimView.PLANE || m == SimView.JET) start = sel(gStart, 0) == 1 ? 2 : 0;
-        if (m == SimView.DRONE) start = sel(gStart, 0) == 1 ? 1 : 0;
+        if (m == SimView.DRONE || m == SimView.RCPLANE) start = sel(gStart, 0) == 1 ? 1 : 0;
+        if (m == SimView.RCPLANE && gRc != null) mp.edit().putInt("sim.rcPlane", sel(gRc, 0) + 1).commit();
+        if (m == SimView.RCHELI && gRc != null) mp.edit().putInt("sim.rcHeli", sel(gRc, 0) == 1 ? SimView.RC_TREX250 : SimView.RC_TREX450).commit();
+        if (gHeli != null) mp.edit().putBoolean("sim.heli3d", sel(gHeli, 0) == 1).commit();
         int target = gTarget == null ? mp.getInt("sim.target", 0) : module != null ? sel(gTarget, 0) : 1;
         mp.edit().putInt("sim.mode", m).putInt("sim.view", sel(gView, mp.getInt("sim.view", 0))).putInt("sim.start", start)
                 .putInt("sim.place", sel(gPlace, 0) == placePickIdx ? 0 : sel(gPlace, 0)).putBoolean("sim.placePick", gPlace != null && sel(gPlace, 0) == placePickIdx).putInt("sim.target", target).putInt("sim.detail", sel(gDet, 0) - 1)
@@ -368,6 +384,17 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             } }).show();
         } });
         top.addView(bDrone);
+        bHand = btn("Z ruky", new Runnable() { public void run() { sim.handLaunch(Double.NaN); } });
+        bHeli = btn("Heli: stab.", new Runnable() { public void run() {
+            sim.heli3D = !sim.heli3D; mp.edit().putBoolean("sim.heli3d", sim.heli3D).commit();
+            toast(sim.heli3D ? "3D: rychlosti otáčení, kolektiv ± (dolů = let na zádech)" : "Stabilizace: sám se vyrovná, kolektiv = stoupání"); } });
+        bFig = btn("Řídit operátora", new Runnable() { public void run() {
+            sim.figCtl = !sim.figCtl; sim.figRun = false;
+            toast(sim.figCtl ? "Řídíš operátora: levá páčka chůze (nahoru naplno = běh), pravá do stran otáčení, Skok · prostředek drží povely nula · cílem náletu je teď operátor"
+                    : "Řídíš prostředek – cílem náletu je on"); } });
+        bJump = btn("Skok", new Runnable() { public void run() { sim.figJump(); } });
+        bRun = btn("Běh", new Runnable() { public void run() { sim.figRun = !sim.figRun; } });
+        top.addView(bHand); top.addView(bHeli); top.addView(bFig); top.addView(bJump); top.addView(bRun);
         top.addView(btn("Kamera", new Runnable() { public void run() { cameraDialog(); } }));
         top.addView(btn("Reset", new Runnable() { public void run() { resetDialog(); } }));
         top.addView(btn("Vrstvy", new Runnable() { public void run() { layers(); } }));
@@ -459,7 +486,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private Button bSound, bMsl, bBomb, bGuided, bRaid, bData;
     private View menuBox;
     private LinearLayout weapons;
-    private Button bDrone;
+    private Button bDrone, bHand, bHeli, bFig, bJump, bRun;
 
     /** Popisky tlacitek vyzbroje (pocty). */
     private void arms() {
@@ -908,7 +935,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     // ============================================================ Level 3: průvodce startem mise
     private static final String[] VEH = { "Robot", "Dron", "RC auto", "RC letadlo", "RC vrtulník" };
     private static final int[] VEH_MODE = { SimView.ROBOT, SimView.DRONE, SimView.RC, SimView.PLANE, SimView.HELI };
-    private static final double[] VEH_RC = { 1, 1, 1, 0.14, 0.12 };
+    private int vehRc(int v) { return v == 3 ? mp.getInt("sim.rcPlane", SimView.RC_BIXLER) : v == 4 ? mp.getInt("sim.rcHeli", SimView.RC_TREX450) : 0; }
     private static final String[] COMPS = { "LiDAR Bridge", "Phone modul", "Podvozek (chassis)" };
     private MissionPoints.P misPt; private int misVeh; private boolean[] misComp = { true, true, true }; private boolean misReal;
 
@@ -930,8 +957,21 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         new AlertDialog.Builder(this).setTitle("Mise 2/5 – prostředek (bod: " + VEH[pre] + ")").setSingleChoiceItems(VEH, pre, null)
             .setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 misVeh = ((AlertDialog) di).getListView().getCheckedItemPosition(); if (misVeh < 0) misVeh = pre;
-                if (misVeh == 0) missionComponents(); else missionPrepare();
+                if (misVeh == 0) missionComponents();
+                else if (misVeh == 3 || misVeh == 4) missionModel();
+                else missionPrepare();
             } }).setNegativeButton("Zrušit", null).show();
+    }
+    /** RC model: typ letadla / vrtulníku (uloží se jako výchozí i pro nastavení simulace). */
+    private void missionModel() {
+        final boolean pl = misVeh == 3;
+        String[] it = pl ? new String[] { "Bixler 2 (start z ruky)", "Toro 300 – české samokřídlo, silný brushless (z ruky)", "F4U Corsair (z dráhy nebo z ruky)" }
+                : new String[] { "T-Rex 450 – stabilizace", "T-Rex 450 – 3D", "T-Rex 250 – stabilizace", "T-Rex 250 – 3D" };
+        new AlertDialog.Builder(this).setTitle(pl ? "Mise – RC letadlo" : "Mise – RC vrtulník").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (pl) mp.edit().putInt("sim.rcPlane", w + 1).commit();
+            else { mp.edit().putInt("sim.rcHeli", w >= 2 ? SimView.RC_TREX250 : SimView.RC_TREX450).putBoolean("sim.heli3d", w % 2 == 1).commit(); sim.heli3D = w % 2 == 1; }
+            missionPrepare();
+        } }).show();
     }
     private void missionComponents() {
         new AlertDialog.Builder(this).setTitle("Mise 3/5 – komponenty robota").setMultiChoiceItems(COMPS, misComp, new DialogInterface.OnMultiChoiceClickListener() {
@@ -942,8 +982,9 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void missionPrepare() {
         if (sim.placeActive) { sim.placeActive = false; placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); }
         sim.followReal = false; realManual = false;
-        sim.prepareAt(VEH_MODE[misVeh], VEH_RC[misVeh], misPt.lat, misPt.lon, misPt.hasHdg() ? misPt.hdg : Double.NaN, misPt.alt);   // na podlahu u bodu (i v domě)
+        sim.prepareAt(VEH_MODE[misVeh], vehRc(misVeh), misPt.lat, misPt.lon, misPt.hasHdg() ? misPt.hdg : Double.NaN, misPt.alt);   // na podlahu u bodu (i v domě)
         if (weapons != null) weapons.setVisibility(View.GONE);
+        if (misVeh == 3 && !sim.rcHasGear()) { sim.runway = null; pendingHand = true; toast(sim.modeName() + " nemá podvozek – start z ruky operátora"); missionMode(); return; }
         if (misVeh == 3) {
             new AlertDialog.Builder(this).setTitle("RC letadlo – start").setItems(new String[] { "Ze startovací dráhy (vypočítat v terénu)", "Z ruky" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 if (w == 0) {
@@ -1200,6 +1241,14 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         bAp.setBackgroundColor(sim.apOn ? 0xCC2E7D32 : 0x99101820);
         bAt.setBackgroundColor(sim.atOn ? 0xCC2E7D32 : 0x99101820);
         vrBarShow();
+        if (bHand != null) {
+            boolean rp = sim.isRcModel() && sim.mode == SimView.PLANE, rh = sim.isRcModel() && sim.mode == SimView.HELI;
+            bHand.setVisibility(rp && sim.onGroundNow() ? View.VISIBLE : View.GONE);
+            bHeli.setVisibility(rh ? View.VISIBLE : View.GONE); bHeli.setText(sim.heli3D ? "Heli: 3D" : "Heli: stab.");
+            bFig.setVisibility(sim.fig ? View.VISIBLE : View.GONE); bFig.setText(sim.figCtl ? "Řídit model" : "Řídit operátora");
+            bJump.setVisibility(sim.fig && sim.figCtl ? View.VISIBLE : View.GONE);
+            bRun.setVisibility(sim.fig && sim.figCtl ? View.VISIBLE : View.GONE); bRun.setBackgroundColor(sim.figRun ? 0xCC2E7D32 : 0x99101820);
+        }
         if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
     }
 
@@ -1230,15 +1279,17 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             case SimView.OPCAM: h = "Kamera jde s tímto telefonem: poloha z GPS, směr a sklon z IMU (natoč telefon)"; break;
             case SimView.MODCAM: h = module == null ? "Spusť simulaci z Operátora (je potřeba adresa modulu)" : "Pohled kamery modulu podle jeho GPS, IMU a hlavy; vlevo nahoře skutečný obraz"; break;
             case SimView.ROBOT: h = "Levá: jízda (vpřed/vzad) · pravá nebo levá do stran: otáčení na místě"; break;
-            case SimView.PLANE: h = "Páka výkonu vlevo · pravá: výškovka a křidélka (s AP mění cílový kurz a výšku) · levá do stran: směrovka · AP = kurz+výška, A/T = rychlost"; break;
+            case SimView.PLANE: if (sim.isRcModel()) { h = "Levá nahoru/dolů: plyn (drží se) · pravá: výškovka a křidélka (výkrut, přemet, let na zádech) · levá do stran: směrovka" + (sim.rcHasGear() ? " · vzlet z dráhy" : " · start: Z ruky"); break; }
+                h = "Páka výkonu vlevo · pravá: výškovka a křidélka (s AP mění cílový kurz a výšku) · levá do stran: směrovka · AP = kurz+výška, A/T = rychlost"; break;
             case SimView.JET: h = "Páka výkonu vlevo · pravá: výškovka a křidélka · Raketa / Bomba vpravo · po přistání a zastavení se výzbroj doplní"; break;
-            case SimView.HELI: h = "Levá: kolektiv (nahoru/dolů) a pedály (otáčení) · pravá: cyklika (vpřed, do stran) · Rakety / Kanón vpravo · zelený kruh = kam míří zbraně"; break;
+            case SimView.HELI: if (sim.isRcModel()) { h = sim.heli3D ? "3D: levá kolektiv ± (dolů = záporný tah, let na zádech) a vyrovnávací rotor · pravá: klopení a klonění (rychlosti otáčení, nevyrovná se)" : "Stabilizace: levá kolektiv (stoupání) a otáčení · pravá: náklon vpřed / do stran, po puštění se vyrovná"; break; }
+                h = "Levá: kolektiv (nahoru/dolů) a pedály (otáčení) · pravá: cyklika (vpřed, do stran) · Rakety / Kanón vpravo · zelený kruh = kam míří zbraně"; break;
             case SimView.WALK: h = "Levá: chůze vpřed / vzad · do stran: otáčení · pohled zezadu nebo z očí (Pohled)"; break;
             case SimView.BIKE: h = "Levá: šlapání / brzda · pravá do stran: řízení (kolo se v zatáčce nakloní)"; break;
             case SimView.MOTO: h = "Levá: plyn / brzda · pravá do stran: řízení (náklon v zatáčce)"; break;
             default: h = "Levá: plyn / brzda / couvání · pravá do stran: řízení";
         }
-        android.widget.Toast.makeText(this, SimView.MODE_NAME[sim.mode] + (cam ? "" : " · pohled " + SimView.VIEW_NAME[sim.view]) + "\n" + h + (cam ? "" : "\nTažením po obrazovce obíháš kolem, dva prsty = vzdálenost"), android.widget.Toast.LENGTH_LONG).show();
+        android.widget.Toast.makeText(this, sim.modeName() + (cam ? "" : " · pohled " + SimView.VIEW_NAME[sim.view]) + "\n" + h + (cam ? "" : "\nTažením po obrazovce obíháš kolem, dva prsty = vzdálenost"), android.widget.Toast.LENGTH_LONG).show();
     }
 
     private void cameraDialog() {
@@ -1273,7 +1324,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         for (int i = 0; i < it.length; i++) it[i] = SimView.MODE_NAME[SimView.MENU[i]];
         new AlertDialog.Builder(this).setTitle("Režim simulace").setItems(it, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dl, int w) {
-                sim.rcK = 1; sim.followReal = false; realManual = false; sim.runway = null; sim.vr = null;
+                sim.setRcType(0); sim.followReal = false; realManual = false; sim.runway = null; sim.vr = null;
                 sim.setMode(SimView.MENU[w]); sim.savePrefs(); help();
                 placeDialog(true, moveHere);                                          // pokračovat ve stejné pozici, nebo nový bod
             }

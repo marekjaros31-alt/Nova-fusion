@@ -391,6 +391,137 @@ public final class Model3D {
         }
         return ROTOR[ip] = b.mesh();
     }
+    // ============================================================ RC modely (stavěné v měřítku 10:1, kreslí se ×0,1 = skutečná velikost)
+    /** RC letadla a vrtulníky: 1 Bixler 2, 2 Toro 300, 3 F4U Corsair, 4 T-Rex 450, 5 T-Rex 250. */
+    public static final Mesh M_BIXLER, M_TORO, M_CORSAIR, M_TREX450, M_TREX250;
+    private static final Mesh[][] RC_ROTOR = new Mesh[6][16];
+    static {
+        // ---- Bixler 2: rozpětí 1,5 m, délka 0,96 m, horní křídlo, tlačná vrtule nad trupem, bez podvozku (přistává na břicho)
+        Builder b = new Builder();
+        int FW = 0xFFF5F5F5, FB = 0xFF1976D2, FG = 0xFF9E9E9E;
+        b.loft(4.2, 0, 0.75, 0.35, 0.45, 3.3, 0, 0.8, 0.95, 1.05, FW);                 // nos
+        b.loft(3.3, 0, 0.8, 0.95, 1.05, -0.6, 0, 0.9, 0.75, 0.9, FW);                  // trup (pod)
+        b.loft(2.9, 0, 1.25, 0.7, 0.3, 1.6, 0, 1.38, 0.8, 0.26, 0xFF263238);           // kryt / kabina
+        b.loft(-0.6, 0, 0.9, 0.75, 0.9, -1.6, 0, 1.05, 0.3, 0.35, FW);
+        b.tubeX(-1.6, 0.16, 1.05, -5.9, 0.12, 1.1, 0, 1, 8, FG, 0);                    // ocasní trubka
+        b.wing(1.9, 0.35, 1.45, 2.0, 1.25, 7.15, 1, 3, 0.2, FW).wing(1.9, -0.35, 1.45, 2.0, 1.25, -7.15, 1, 3, 0.2, FW);
+        b.box(0.6, 5.5, 1.75, 0.9, 1.4, 0.03, FB).box(0.6, -5.5, 1.75, 0.9, 1.4, 0.03, FB);   // modré konce
+        b.loft(0.1, 0, 1.75, 0.5, 0.45, -0.7, 0, 1.75, 0.45, 0.4, 0xFF37474F);         // motor nad křídlem
+        b.tubeX(-0.75, 0.12, 1.75, -0.95, 0.03, 1.75, 0, 1, 8, 0xFF212121, 0);
+        b.tubeX(-0.78, 0.75, 1.75, -0.8, 0.75, 1.75, 0, 1, 16, 0x55CFD8DC, 0x55CFD8DC);   // vrtule 6"
+        b.wing(-5.0, 0.1, 1.15, 1.05, 0.7, 1.9, 8, 0, 0.08, FW).wing(-5.0, -0.1, 1.15, 1.05, 0.7, -1.9, 8, 0, 0.08, FW);
+        b.fin(-4.9, 0, 1.2, 1.15, 0.6, 1.5, 32, 0.08, FB);
+        M_BIXLER = b.mesh();
+        // ---- Toro 300 (Telink, ČR): EPP samokřídlo, rozpětí 0,92 m, šíp, winglety, elevony, tlačná vrtule 8" – zde silný brushless
+        b = new Builder();
+        int TY = 0xFFFFD600, TR = 0xFFE53935;
+        b.wing(2.3, 0, 0.42, 3.3, 1.35, 4.6, 28, 0, 0.3, TY).wing(2.3, 0, 0.42, 3.3, 1.35, -4.6, 28, 0, 0.3, TY);
+        double tw = Math.tan(Math.toRadians(28));
+        b.wing(-0.45 - 0.5 * tw, 0.5, 0.42, 0.6, 0.45, 4.1, 28, 0, 0.12, TR).wing(-0.45 - 0.5 * tw, -0.5, 0.42, 0.6, 0.45, -4.1, 28, 0, 0.12, TR);   // elevony
+        b.loft(2.75, 0, 0.55, 0.25, 0.25, 1.2, 0, 0.6, 0.75, 0.5, 0xFF263238);       // pouzdro baterie
+        b.loft(1.2, 0, 0.6, 0.75, 0.5, -0.9, 0, 0.6, 0.45, 0.4, 0xFF263238);
+        b.tubeX(-0.9, 0.22, 0.6, -1.25, 0.18, 0.6, 0, 1, 10, 0xFF9E9E9E, 0xFF424242);   // brushless motor vzadu
+        b.tubeX(-1.3, 1.0, 0.6, -1.32, 1.0, 0.6, 0, 1, 16, 0x55CFD8DC, 0x55CFD8DC);    // vrtule 8"
+        for (int sd = -1; sd <= 1; sd += 2) b.fin(2.3 - 4.6 * tw, sd * 4.6, 0.42, 1.35, 0.75, 1.05, 32, 0.08, TR);   // winglety
+        M_TORO = b.mesh();
+        // ---- F4U Corsair: rozpětí 1,1 m, délka 0,9 m, lomené „racčí“ křídlo, třílistá vrtule, podvozek v lomu křídla
+        b = new Builder();
+        int CB = 0xFF1C3557, CD = 0xFF132640;
+        b.tubeX(2.7, 0.66, 1.35, 3.7, 0.62, 1.35, 0, 1, 14, CB, 0);
+        b.tubeX(3.7, 0.22, 1.35, 4.05, 0.03, 1.35, 0, 1, 10, CD, 0);
+        b.tubeX(3.78, 1.65, 1.35, 3.8, 1.65, 1.35, 0, 1, 18, 0x55CFD8DC, 0x55CFD8DC);
+        b.loft(2.7, 0, 1.38, 1.25, 1.25, -0.5, 0, 1.5, 1.05, 1.2, CB);
+        b.loft(-0.5, 0, 1.5, 1.05, 1.2, -4.4, 0, 1.6, 0.15, 0.4, CB);
+        b.loft(0.9, 0, 2.15, 0.6, 0.2, -0.6, 0, 2.2, 0.62, 0.38, 0xAA90A4AE);          // kabina za křídlem
+        b.wing(2.2, 0.55, 1.05, 2.5, 2.25, 1.55, 0, -17, 0.32, CB).wing(2.2, -0.55, 1.05, 2.5, 2.25, -1.55, 0, -17, 0.32, CB);
+        b.wing(2.2, 2.1, 0.58, 2.25, 1.05, 3.4, 4, 9, 0.24, CB).wing(2.2, -2.1, 0.58, 2.25, 1.05, -3.4, 4, 9, 0.24, CB);
+        for (int sd = -1; sd <= 1; sd += 2) {
+            b.cylY(0.9, 1.25, sd * 3.6, sd * 3.62, 0.32, 12, 0xFF1565C0, EW_STAR);    // výsostný znak
+            b.beam(1.6, sd * 2.1, 0.55, 1.75, sd * 2.1, 0.3, 0.1, 0.1, 0xFF90A4AE);
+            b.cylY(1.75, 0.3, sd * 1.98, sd * 2.22, 0.3, 12, TIRE, DGRAY);
+        }
+        b.wing(-3.7, 0.1, 1.55, 1.35, 0.8, 1.9, 6, 0, 0.1, CB).wing(-3.7, -0.1, 1.55, 1.35, 0.8, -1.9, 6, 0, 0.1, CB);
+        b.fin(-3.6, 0, 1.75, 1.5, 0.75, 1.4, 25, 0.1, CB);
+        b.beam(-3.9, 0, 1.3, -4.0, 0, 0.1, 0.05, 0.05, 0xFF607D8B).cylY(-4.0, 0.1, -0.05, 0.05, 0.1, 8, TIRE, DGRAY);
+        M_CORSAIR = b.mesh();
+        M_TREX450 = trex(1.0, 0xFFFF8F00);
+        M_TREX250 = trex(0.65, 0xFF43A047);
+    }
+    private static final int EW_STAR = 0xFFF5F5F5;
+    /** Align T-Rex (450: délka 0,64 m, rotor 0,71 m; 250: ×0,65): kabina, rám, ocasní trubka, ližiny, stabilizátory. */
+    private static Mesh trex(double k, int canopy) {
+        Builder b = new Builder();
+        b.loft(2.6 * k, 0, 1.05 * k, 0.3 * k, 0.45 * k, 1.5 * k, 0, 1.15 * k, 0.75 * k, 0.95 * k, canopy);
+        b.loft(1.5 * k, 0, 1.15 * k, 0.75 * k, 0.95 * k, -0.4 * k, 0, 1.25 * k, 0.7 * k, 0.9 * k, canopy);
+        b.loft(1.6 * k, 0, 1.38 * k, 0.5 * k, 0.2 * k, 0.9 * k, 0, 1.52 * k, 0.55 * k, 0.16 * k, 0xFF212121);   // okno
+        b.box(-0.6 * k, 0, 1.05 * k, 1.4 * k, 0.5 * k, 0.75 * k, 0xFF37474F);       // rám, motor, baterie
+        b.cylZ(0.3 * k, 0, 1.55 * k, 2.15 * k, 0.07 * k, 8, 0xFF9E9E9E);            // hřídel
+        b.tubeX(-1.2 * k, 0.13 * k, 1.25 * k, -5.95 * k, 0.1 * k, 1.25 * k, 0, 1, 8, 0xFFB0BEC5, 0);   // ocasní trubka
+        b.wing(-3.9 * k, 0.05 * k, 1.2 * k, 0.55 * k, 0.4 * k, 0.9 * k, 10, 0, 0.04 * k, canopy).wing(-3.9 * k, -0.05 * k, 1.2 * k, 0.55 * k, 0.4 * k, -0.9 * k, 10, 0, 0.04 * k, canopy);
+        b.fin(-5.55 * k, 0, 1.3 * k, 0.7 * k, 0.4 * k, 0.75 * k, 35, 0.04 * k, canopy);
+        b.fin(-5.55 * k, 0, 0.6 * k, 0.5 * k, 0.6 * k, 0.65 * k, -20, 0.04 * k, 0xFF263238);
+        b.beam(-4.7 * k, 0.05 * k, 1.2 * k, -0.9 * k, 0.05 * k, 1.75 * k, 0.04 * k, 0.04 * k, 0xFF212121);   // táhlo ocasu
+        for (int sd = -1; sd <= 1; sd += 2) {                                        // ližiny
+            b.beam(-1.3 * k, sd * 0.62 * k, 0.05 * k, 1.5 * k, sd * 0.62 * k, 0.05 * k, 0.07 * k, 0.07 * k, 0xFF212121);
+            b.beam(1.5 * k, sd * 0.62 * k, 0.05 * k, 1.75 * k, sd * 0.62 * k, 0.2 * k, 0.07 * k, 0.07 * k, 0xFF212121);
+            b.beam(-0.8 * k, sd * 0.3 * k, 0.75 * k, -0.8 * k, sd * 0.62 * k, 0.05 * k, 0.06 * k, 0.06 * k, 0xFF212121);
+            b.beam(0.7 * k, sd * 0.3 * k, 0.75 * k, 0.7 * k, sd * 0.62 * k, 0.05 * k, 0.06 * k, 0.06 * k, 0xFF212121);
+        }
+        return b.mesh();
+    }
+    /** Rotory T-Rexu: hlavní dvoulistý (450: průměr 0,71 m), ocasní na pravé straně; type 4 = 450, 5 = 250. */
+    public static Mesh rcRotor(int type, double a) {
+        int ip = ((int) Math.floor(a / Math.PI * 16) % 16 + 16) % 16;
+        Mesh m = RC_ROTOR[type][ip];
+        if (m != null) return m;
+        double k = type == 5 ? 0.65 : 1.0, R = type == 5 ? 2.3 : 3.55, ang = ip * Math.PI / 16;
+        Builder b = new Builder();
+        b.box(0.3 * k, 0, 2.17 * k, 0.25 * k, 0.6 * k, 0.1 * k, 0xFF616161);        // hlava rotoru
+        for (int bl = 0; bl < 2; bl++) {
+            double t = ang + bl * Math.PI, cs = Math.cos(t), sn = Math.sin(t);
+            b.beam(0.3 * k + cs * 0.25 * k, sn * 0.25 * k, 2.2 * k, 0.3 * k + cs * R, sn * R, 2.2 * k, 0.32 * k, 0.03 * k, bl == 0 ? 0xFF212121 : 0xFFFFC107);
+        }
+        b.box(0.3 * k, 0, 2.32 * k, 0.05 * k, 0.9 * k, 0.04 * k, 0xFF424242);       // stabilizační tyčka (paddle)
+        for (int bl = 0; bl < 2; bl++) {                                              // ocasní rotor (vpravo)
+            double t = ang * 3 + bl * Math.PI, cs = Math.cos(t), sn = Math.sin(t), tr = 0.58 * k;
+            b.beam(-5.95 * k + cs * 0.05 * k, 0.2 * k, 1.25 * k + sn * 0.05 * k, -5.95 * k + cs * tr, 0.2 * k, 1.25 * k + sn * tr, 0.03 * k, 0.12 * k, 0xFF212121);
+        }
+        return RC_ROTOR[type][ip] = b.mesh();
+    }
+
+    // ============================================================ figurína operátora s mobilem (stojí za prostředkem, běh, skok)
+    private static final Mesh[][][] OPFIG = new Mesh[2][5][24];
+    /** Operátor: nohy jako chodec (fáze ph, amplituda a), ruce před sebou drží telefon; air = ve skoku (pokrčené nohy). */
+    public static Mesh operator(double ph, double a, boolean air) {
+        int ia = (int) Math.round(Math.max(0, Math.min(1, a)) * 4), ip = ((int) Math.round(ph / (2 * Math.PI) * 24) % 24 + 24) % 24, ij = air ? 1 : 0;
+        Mesh m = OPFIG[ij][ia][ip];
+        if (m != null) return m;
+        Builder b = new Builder();
+        double phs = ip * 2 * Math.PI / 24, aa = ia / 4.0;
+        double bob = 0.03 * aa * Math.abs(Math.cos(phs)), hip = 0.93 - 0.04 * aa + bob - (air ? 0.12 : 0), lean = 0.12 * aa;
+        for (int side = -1; side <= 1; side += 2) {
+            double sw = side < 0 ? Math.sin(phs) : -Math.sin(phs), sv = side < 0 ? Math.cos(phs) : -Math.cos(phs);
+            double th = air ? 0.55 : 0.6 * aa * sw, kn = air ? 1.1 : 1.1 * aa * Math.max(0, sv) + 0.05, y = side * 0.095;
+            double[] H = { 0, y, hip }, K = { Math.sin(th) * 0.46, y, hip - Math.cos(th) * 0.46 };
+            double[] A = { K[0] + Math.sin(th - kn) * 0.43, y, K[2] - Math.cos(th - kn) * 0.43 };
+            seg(b, H, K, 0.085, 0.065, JEANS); seg(b, K, A, 0.065, 0.05, JEANS);
+            b.limb(A[0] - 0.06, y, A[2] - 0.035, A[0] + 0.19, y, A[2] - 0.035, 0.05, 0.04, 8, SHOES);
+        }
+        torso(b, hip, lean);
+        double sz = hip + 0.5, px = lean + 0.34, pz = sz - 0.2;
+        for (int side = -1; side <= 1; side += 2) {                                   // ruce k telefonu před hrudí
+            double y = side * 0.225;
+            double[] S = { lean, y, sz }, Hd = { px - 0.02, side * 0.06, pz - 0.04 };
+            double[] E = { lean + 0.12, y * 1.05, sz - 0.27 };
+            seg(b, S, E, 0.06, 0.05, JACKET); seg(b, E, Hd, 0.05, 0.04, JACKET);
+            b.limb(Hd[0], Hd[1], Hd[2], Hd[0] + 0.05, Hd[1] * 0.6, Hd[2] + 0.02, 0.04, 0.03, 8, SKIN);
+        }
+        b.box(px, 0, pz, 0.012, 0.085, 0.165, 0xFF111111);                          // telefon operátora
+        b.box(px - 0.008, 0, pz, 0.004, 0.072, 0.14, 0xFF4FC3F7);                    // displej (k operátorovi)
+        head(b, lean * 1.1 + 0.02, hip + 0.56, false);
+        return OPFIG[ij][ia][ip] = b.mesh();
+    }
+
     /** Zavesy vyzbroje stihacky (x, y, z v tele): 4 rakety, 2 bomby. */
     public static final double[][] JET_MSL = { { 0.2, -4.3, 1.6 }, { 0.2, 4.3, 1.6 }, { 0.9, -3.3, 1.5 }, { 0.9, 3.3, 1.5 } };
     public static final double[][] JET_BOMB = { { 1.0, -2.25, 1.32 }, { 1.0, 2.25, 1.32 } };

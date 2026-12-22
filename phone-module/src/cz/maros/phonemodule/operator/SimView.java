@@ -38,12 +38,14 @@ public class SimView extends View implements TileCache.Listener {
     /** Dalsi vozidla (za kamerovymi rezimy kvuli ulozenym cislum rezimu). */
     public static final int WALK = 11, BIKE = 12, MOTO = 13, JET = 14, HELI = 15;
     /** Poradi v nabidce: vozidla, pak kamery. */
-    public static final int[] MENU = { 0, 11, 1, 2, 3, 12, 13, 4, 5, 14, 15, 6, 7, 8, 9, 10 };
+    public static final int[] MENU = { 0, 11, 1, 2, 3, 16, 17, 12, 13, 4, 5, 14, 15, 6, 7, 8, 9, 10 };
+    /** Položky nabídky RC modelů (uvnitř běží jako PLANE / HELI s rcType). */
+    public static final int RCPLANE = 16, RCHELI = 17;
     /** Kamerove simulace (bez vozidla): pozorovatel, za letadlem, z letadla na modul/operatora, telefon operatora, kamera modulu. */
     public static final int SPOT = 6, CHASE = 7, AIRVIEW = 8, OPCAM = 9, MODCAM = 10;
     public static final String[] MODE_NAME = { "Volná kamera", "Dron", "Robot (podvozek)", "RC auto 1:10", "Auto", "Letadlo",
             "Pozorovatel 10 m → skutečné letadlo", "Za skutečným letadlem (3. osoba)", "Z letadla na modul / operátora",
-            "Telefon operátora (GPS + IMU)", "Kamera vzdáleného modulu", "Chodec (pěšky)", "Jízdní kolo", "Motorka", "Stíhačka (typ F-22)", "Bitevní vrtulník" };
+            "Telefon operátora (GPS + IMU)", "Kamera vzdáleného modulu", "Chodec (pěšky)", "Jízdní kolo", "Motorka", "Stíhačka (typ F-22)", "Bitevní vrtulník", "RC letadlo", "RC vrtulník" };
     public static final String[] VIEW_NAME = { "3. osoba", "kokpit / FPV", "obíhání" };
     public static boolean camMode(int m) { return m >= SPOT && m <= MODCAM; }
     /** Letadlo (Cessna nebo stihacka). */
@@ -117,6 +119,9 @@ public class SimView extends View implements TileCache.Listener {
         terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true);
         mode = prefs.getInt("sim.mode", DRONE); view = prefs.getInt("sim.view", 0); target = prefs.getInt("sim.target", 0);
         if (mode < 0 || mode >= MODE_NAME.length) mode = DRONE;
+        heli3D = prefs.getBoolean("sim.heli3d", false);
+        if (mode == RCPLANE) { setRcType(prefs.getInt("sim.rcPlane", RC_BIXLER)); mode = PLANE; }
+        else if (mode == RCHELI) { setRcType(prefs.getInt("sim.rcHeli", RC_TREX450)); mode = HELI; }
         if (view < 0 || view > 2) view = 0;
         if (airOn) air.setEnabled(true);
         transitOn = prefs.getBoolean("transit", true); transitSynth = prefs.getBoolean("sim.transitSynth", true);
@@ -134,7 +139,7 @@ public class SimView extends View implements TileCache.Listener {
 
     public void savePrefs() {
         prefs.edit().putBoolean("sim.aerial", aerial).putBoolean("sim.roads", roadsOn).putBoolean("sim.bld", bldOn).putBoolean("sim.terrain", terrainOn)
-                .putBoolean("sim.air", airOn).putInt("sim.mode", mode).putInt("sim.view", view).putInt("sim.target", target).commit();
+                .putBoolean("sim.air", airOn).putInt("sim.mode", rcModel() ? (mode == PLANE ? RCPLANE : RCHELI) : mode).putInt("sim.view", view).putBoolean("sim.heli3d", heli3D).putInt("sim.target", target).commit();
         air.setEnabled(airOn);
     }
 
@@ -368,20 +373,23 @@ public class SimView extends View implements TileCache.Listener {
 
     /** Zmena rezimu: vozidlo se objevi pod volnou kamerou (pred ni), jinak na miste predchoziho vozidla. */
     public void setMode(int m) {
+        if (m == RCPLANE || m == RCHELI) { setRcType(m == RCPLANE ? prefs.getInt("sim.rcPlane", RC_BIXLER) : prefs.getInt("sim.rcHeli", RC_TREX450)); m = m == RCPLANE ? PLANE : HELI; }
         int old = mode;
         mode = m;
         sYaw = Double.NaN; rpE = Double.NaN;
         if (camMode(m)) {                                   // kamerova simulace: vozidlo zustane, kde bylo
             if (!camMode(old)) { spotE = old == FREE ? cx : e; spotN = old == FREE ? cy : n; }
             if ((m == SPOT || m == CHASE || m == AIRVIEW) && !airOn) { airOn = true; savePrefs(); }
-            msg(MODE_NAME[m]);
+            msg(MODE_NAME[m]); fig = false; figCtl = false;
             return;
         }
         if (m == FREE) { cyaw = cyaw % 360; return; }
         if (camMode(old)) { e = spotE; n = spotN; }
         if (old == FREE) { e = cx + 8 * Math.sin(cyaw * D2R); n = cy + 8 * Math.cos(cyaw * D2R); yaw = cyaw; }
-        place(m == PLANE || m == JET);
-        msg(MODE_NAME[m]);
+        place((m == PLANE || m == JET) && !rcModel());
+        if (remoteVeh()) figPlace(); else { fig = false; figCtl = false; }
+        if (rcModel() && m == PLANE && !RC_GEAR[rcType]) handLaunch(yaw);      // samokřídlo / Bixler: z ruky operátora
+        msg(modeName());
     }
 
     /** Postavi vozidlo v (e, n): letadlo ve vzduchu za letu smerem k nejblizsimu skutecnemu letadlu, auto na silnici. */
@@ -392,7 +400,8 @@ public class SimView extends View implements TileCache.Listener {
         apOn = atOn = false;
         rearm();
         shots.clear();
-        if (airplane() && airborne) {
+        if (airplane() && airborne && rcModel()) { u = g + 40; spd = RC_VR[rcType] * 1.6; thr = lever = 0.6f; onGround = false; }   // RC model za letu 40 m nad operátorem
+        else if (airplane() && airborne) {
             u = g + (mode == JET ? 600 : 300); spd = mode == JET ? 220 : 50; thr = lever = mode == JET ? 0.7f : 0.62f; onGround = false;
             AirTraffic.Track t = mode == PLANE ? air.nearestTrack(lat(n), lon(e), System.currentTimeMillis()) : null;   // stihacka drzi svuj kurz
             if (t != null) {
@@ -403,6 +412,7 @@ public class SimView extends View implements TileCache.Listener {
             apHdg = yaw; apAlt = u; apSpd = spd;
         } else if (mode == DRONE && airborne) { u = g + 30; onGround = false; }
         if (mode == WALK || mode == ROBOT || mode == HELI) freeSpot();
+        if (remoteVeh() && !(fig && figCtl)) figPlace();
         if (mode == CAR || mode == RC || twoWheel() || mode == JET && !airborne) { roadPending = true; roadPendingSince = SystemClock.uptimeMillis(); onRoad(); }
     }
 
@@ -438,9 +448,9 @@ public class SimView extends View implements TileCache.Listener {
     public void reset(boolean airborne) {
         e = n = 0;
         if (mode == FREE) { cz = ground(0, 0) + 60; cx = cy = 0; cpitch = -20; }
-        place(airborne || airplane() && !groundStart);
+        place(airborne || airplane() && !rcModel() && !groundStart);
         groundStart = false;
-        msg(airplane() && !onGround ? (mode == JET ? "Stíhačka za letu" : "Letadlo za letu") : airborne ? "Start ve vzduchu" : "Start");
+        msg(airplane() && !onGround ? (mode == JET ? "Stíhačka za letu" : rcModel() ? modeName() + " za letu" : "Letadlo za letu") : airborne ? "Start ve vzduchu" : "Start");
     }
 
     /** Letadlo jednou na zemi (volba v Resetu). */
@@ -514,6 +524,9 @@ public class SimView extends View implements TileCache.Listener {
     private void step(double dt) {
         lx = joyL != null ? joyL.getX1() : 0; ly = joyL != null ? joyL.getY1() : 0;
         rx = joyR != null ? joyR.getX1() : 0; ry = joyR != null ? joyR.getY1() : 0;
+        if (fig && !camMode(mode) && mode != FREE) {                         // operátor: řízený páčkami, prostředek mezitím drží povely nula
+            if (figCtl) { stepFig(dt, lx, ly, rx); lx = ly = rx = ry = 0; } else stepFig(dt, 0, 0, 0);
+        }
         if (crashed) { if (SystemClock.uptimeMillis() - crashAt > 2000) recover(); return; }
         if (roadPending && (onRoad() || SystemClock.uptimeMillis() - roadPendingSince > 20000)) roadPending = false;
         if (aimPending && mode == PLANE && !onGround) {                    // data ADS-B prisla pozdeji: autopilot nasmeruje k nejblizsimu letadlu
@@ -675,6 +688,7 @@ public class SimView extends View implements TileCache.Listener {
     private double rotorPh, rotorRps;
 
     private void stepHeli(double dt) {
+        if (rcModel()) { stepRcHeli(dt); return; }
         double pT = -ry * 22, rT = rx * 32, a = 1 - Math.exp(-dt / 0.5);
         pitch += (pT - pitch) * a; roll += (rT - roll) * a;
         double hv = Math.hypot(ve_, vn_);
@@ -693,6 +707,39 @@ public class SimView extends View implements TileCache.Listener {
         spd = Math.hypot(ve_, vn_);
         double rt = onGround && ly <= 0.05 ? 3.0 : 4.6;                       // otacky rotoru (ot/s)
         rotorRps += (rt - rotorRps) * Math.min(1, dt * 0.8);
+        rotorPh = (rotorPh + rotorRps * 2 * Math.PI * dt) % (Math.PI * 2);
+    }
+
+    /** RC vrtulník T-Rex 450 / 250 (flybarless): 3D = páčky jsou rychlosti otáčení a kolektiv ± (dole záporný tah → let na zádech);
+     *  stabilizace = úhel páčkou se samovyrovnáním, kolektiv = stoupání. Na zemi s kolektivem dole stojí. */
+    private void stepRcHeli(double dt) {
+        boolean t250 = rcType == RC_TREX250;
+        double RR = t250 ? 480 : 400, YR = t250 ? 700 : 600, climb = t250 ? 7 : 9, hv = Math.hypot(ve_, vn_);
+        if (heli3D) {
+            eulerToAxes();
+            bodyRates(onGround ? 0 : rx * RR, onGround ? 0 : -ry * RR, lx * YR * (onGround ? 0.2 : 1), dt);
+            axesToEuler();
+            double T = ly >= 0 ? G * (1 + ly * 1.8) : G * (1 + ly * 2.6);       // kolektiv: střed = vznášení, dole -1,6 g
+            if (onGround && ly <= 0.05) T = 0;
+            double kd = 0.25 + 0.02 * Math.sqrt(hv * hv + vu_ * vu_);
+            ve_ += (T * aU[0] - kd * ve_) * dt; vn_ += (T * aU[1] - kd * vn_) * dt; vu_ += (T * aU[2] - G - kd * vu_) * dt;
+            moveAir(dt, 0.4);
+            if (onGround) { ve_ *= 0.8; vn_ *= 0.8; vu_ = Math.max(0, vu_); pitch *= 0.8; roll *= 0.8; }
+        } else {
+            double pT = -ry * 35, rT = rx * 40, a = 1 - Math.exp(-dt / 0.2);
+            pitch += (pT - pitch) * a; roll += (rT - roll) * a;
+            double turn = onGround ? 0 : G * Math.tan(roll * D2R) / Math.max(5, hv) / D2R * Math.min(1, hv / 6);
+            yaw = (yaw + (lx * YR * 0.4 + turn) * dt + 360) % 360;
+            double af = G * Math.tan(-pitch * D2R), ar = G * Math.tan(roll * D2R), sn = Math.sin(yaw * D2R), cs = Math.cos(yaw * D2R), kd = 0.25 + 0.012 * hv;
+            if (!onGround) { ve_ += (af * sn + ar * cs - kd * ve_) * dt; vn_ += (af * cs - ar * sn - kd * vn_) * dt; }
+            double vt = ly * climb + (onGround && ly < 0.05 ? -1 : 0);
+            vu_ += (vt - vu_) * (1 - Math.exp(-dt / 0.35));
+            if (onGround && vu_ <= 0) { ve_ *= 0.85; vn_ *= 0.85; pitch *= 0.85; roll *= 0.85; }
+            moveAir(dt, 0.4);
+        }
+        spd = Math.hypot(ve_, vn_);
+        double rt = onGround && ly <= 0.05 ? 6 : 11;                           // otáčky pro animaci (ot/s, obraz)
+        rotorRps += (rt - rotorRps) * Math.min(1, dt * 1.5);
         rotorPh = (rotorPh + rotorRps * 2 * Math.PI * dt) % (Math.PI * 2);
     }
 
@@ -758,16 +805,20 @@ public class SimView extends View implements TileCache.Listener {
     /** Letadlo: tah, odpor, prepadnuti pod 26 m/s, koordinovana zatacka podle naklonu, vzlet od 30 m/s. */
     private void stepPlane(double dt) {
         final boolean jet = mode == JET, rcp = rcModel();
-        final double VS = jet ? 65 : rcp ? 7 : 26, VR = jet ? 75 : rcp ? 9 : 30, VMAX = jet ? 320 : rcp ? 30 : 70, TH = jet ? 16 : rcp ? 6.0 : 4.2, DK = jet ? 15.5 : rcp ? 5.5 : 4;   // RC letadlo ~1,5 m rozpětí
-        final double ROLLR = jet ? 200 : rcp ? 160 : 70, PITCHR = jet ? 45 : rcp ? 60 : 25, ROLLMAX = jet ? 85 : 75, PITCHMAX = jet ? 85 : rcp ? 70 : 60;
-        if (Math.abs(ly) > 0.05) { lever = (float) clamp(lever + ly * 0.4 * dt, 0, 1); atOn = false; }
+        final int rt = rcp ? rcType : 0;
+        final double VS = jet ? 65 : rcp ? RC_VS[rt] : 26, VR = jet ? 75 : rcp ? RC_VR[rt] : 30, VMAX = jet ? 320 : rcp ? RC_VMAX[rt] : 70, TH = jet ? 16 : rcp ? RC_TH[rt] : 4.2, DK = jet ? 15.5 : rcp ? RC_TH[rt] : 4;
+        final double ROLLR = jet ? 200 : rcp ? RC_ROLL[rt] : 70, PITCHR = jet ? 45 : rcp ? RC_PITCH[rt] : 25, ROLLMAX = jet ? 85 : 75, PITCHMAX = jet ? 85 : rcp ? 70 : 60;
+        if (Math.abs(ly) > 0.05) { lever = (float) clamp(lever + ly * (rcp ? 1.2 : 0.4) * dt, 0, 1); atOn = false; }
         if (atOn && !onGround) {                                            // A/T: potrebny tah + korekce rychlosti, paka se pohybuje sama
             double need = (DK * Math.pow(spd / VMAX, 2) + G * Math.sin(pitch * D2R)) / TH + (jet ? 0.015 : 0.06) * (apSpd - spd);
             lever = (float) clamp(lever + clamp(need - lever, -0.3 * dt, 0.3 * dt), 0.05, 1);
         }
         thr += clamp(lever - thr, -0.6 * dt, 0.6 * dt);                   // motor se roztaci/ubira s mirnym zpozdenim
         double g = ground(e, n);
-        if (onGround) {
+        if (onGround && rcp && !RC_GEAR[rt]) {                               // bez podvozku: leží na břiše, startuje z ruky operátora
+            spd = Math.max(0, spd - 5 * dt); roll *= 0.8; pitch *= 0.8; u = g;
+            if (thr > 0.3 && spd < 0.5) msg(RC_NAME[rt] + " nemá podvozek – start z ruky operátora (tlačítko Z ruky)");
+        } else if (onGround) {
             double a = thr * TH - DK * Math.pow(spd / VMAX, 2) - (thr < 0.05 ? 1.5 : 0.15) * Math.signum(spd);
             spd = Math.max(0, spd + a * dt);
             yaw = (yaw + (lx + rx) * (spd < (rcp ? 6 : 20) ? (rcp ? 60 : 25) : (rcp ? 20 : 6)) * dt + 360) % 360;
@@ -789,8 +840,8 @@ public class SimView extends View implements TileCache.Listener {
                 pitch += clamp(pT - pitch, -4 * dt, 4 * dt);
             } else {
                 // AKROBACIE: natočení v prostoru (bez omezení náklonu a sklonu) – výkrut, přemet, let na zádech
-                double rollR = ROLLR * (jet ? 1.6 : rcp ? 1.8 : 1.4);
-                aeroStep(dt, rx * rollR, -ry * PITCHR * (rcp ? 2.2 : 1.6), lx * (rcp ? 60 : 20), VS, TH, DK, VMAX, jet ? 420 : rcp ? 45 : 120);
+                double rollR = ROLLR * (jet ? 1.6 : rcp ? 1 : 1.4);
+                aeroStep(dt, rx * rollR, -ry * PITCHR * (rcp ? 1 : 1.6), lx * (rcp ? RC_YAW[rt] : 20), VS, TH, DK, VMAX, jet ? 420 : rcp ? VMAX * 1.5 : 120);
                 if (spd < VS) msg("PŘETAŽENÍ – potlač, přidej plyn");
             }
             if (apOn) {
@@ -900,6 +951,16 @@ public class SimView extends View implements TileCache.Listener {
             return;
         }
         if (mode == FREE) return;
+        if (fig && figCtl) {                                                  // kamera za operátorem (dívá se přes něj, prostředek na očích)
+            if (Double.isNaN(figCamYaw)) figCamYaw = figYaw;
+            figCamYaw = (figCamYaw + (((figYaw - figCamYaw + 540) % 360) - 180) * (1 - Math.exp(-dt / 0.2)) + 360) % 360;
+            double tx = figE - 3.6 * Math.sin(figCamYaw * D2R), ty = figN - 3.6 * Math.cos(figCamYaw * D2R), tz = figU + 2.4;
+            double a = 1 - Math.exp(-dt / 0.1); if (Math.abs(tx - cx) + Math.abs(ty - cy) > 50) a = 1;
+            cx += (tx - cx) * a; cy += (ty - cy) * a; cz += (tz - cz) * a; cz = Math.max(cz, ground(cx, cy) + 0.3);
+            lookAt(figE + Math.sin(figCamYaw * D2R) * 2, figN + Math.cos(figCamYaw * D2R) * 2, figU + 1.4);
+            return;
+        }
+        figCamYaw = Double.NaN;
         double sz = size(), eye = mode == HELI ? 2.4 : mode == PLANE ? 2.2 : mode == CAR ? 1.2 : mode == DRONE ? 0.05 : mode == WALK ? 1.6 : twoWheel() ? 1.5 : mode == JET ? 2.6 : sz * 0.35;
         final double mk = modelScale(); eye *= mk;
         if (view == 1) {                                     // kokpit / FPV: ridic a pilot sedi vlevo
@@ -1175,7 +1236,7 @@ public class SimView extends View implements TileCache.Listener {
             v.muffle = (float) (inside ? (mode == CAR ? 0.65 : 0.35) : clamp(dist / 400, 0, 0.85));
             v.speed = (float) Math.abs(spd);
             v.slip = mode == CAR || mode == RC ? slip : 0;
-            v.stall = airplane() && !onGround && spd < (mode == JET ? 66 : rcModel() ? 7 : 27) ? 1 : 0;
+            v.stall = airplane() && !onGround && spd < (mode == JET ? 66 : rcModel() ? RC_VS[rcType] : 27) ? 1 : 0;
             switch (mode) {
                 case CAR: {                                          // automat: 6 rychlosti, radi podle plynu
                     double[] ratio = { 0, 3.6, 2.1, 1.45, 1.1, 0.87, 0.7 };
@@ -1767,12 +1828,12 @@ public class SimView extends View implements TileCache.Listener {
             case ROBOT: return Model3D.M_ROBOT;
             case RC: return Model3D.M_RC;
             case CAR: return Model3D.M_CAR;
-            case PLANE: return Model3D.M_PLANE;
+            case PLANE: return rcModel() ? (rcType == RC_BIXLER ? Model3D.M_BIXLER : rcType == RC_TORO ? Model3D.M_TORO : Model3D.M_CORSAIR) : Model3D.M_PLANE;
             case WALK: return Model3D.walker(animPhase, animAmp);
             case BIKE: return Model3D.bike(animPhase);
             case MOTO: return Model3D.M_MOTO;
             case JET: return Model3D.M_JET;
-            case HELI: return Model3D.M_HELI;
+            case HELI: return rcModel() ? (rcType == RC_TREX250 ? Model3D.M_TREX250 : Model3D.M_TREX450) : Model3D.M_HELI;
             default: return null;
         }
     }
@@ -1789,6 +1850,7 @@ public class SimView extends View implements TileCache.Listener {
 
     private boolean hideVeh;
     private void drawVehicle(Canvas c) {
+        drawFig(c);
         if (hideVeh) return;
         Model3D.Mesh m = model();
         if (m == null) return;
@@ -1816,14 +1878,14 @@ public class SimView extends View implements TileCache.Listener {
             }
         }
         if (mode == HELI) {
-            Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.heliRotor(rotorPh), e, n, u, yaw, pitch, roll, ms, l[0], l[1], l[2]);
+            Model3D.draw(c, p, pth, projector, cx, cy, cz, rcModel() ? Model3D.rcRotor(rcType, rotorPh) : Model3D.heliRotor(rotorPh), e, n, u, yaw, pitch, roll, ms, l[0], l[1], l[2]);
             if (view != 1 && !rcModel()) for (int sd = 0; sd < 2 && rockets > 0; sd++) {                 // nabite rakety v raketnicich (spicky)
                 double[] q = Model3D.HELI_POD[sd];
                 Model3D.toWorld(q[0] + 0.75, q[1], q[2], yaw, pitch, roll, e, n, u, tw3);
                 if (proj(tw3[0], tw3[1], tw3[2], pt)) { p.setStyle(Paint.Style.FILL); p.setColor(0xFFB0BEC5); c.drawCircle(pt[0], pt[1], Math.max(1, 1.5f * d), p); }
             }
         }
-        if (view == 1 && (mode == CAR || mode == PLANE))                     // pohled z kokpitu: interier
+        if (view == 1 && (mode == CAR || mode == PLANE && !rcModel()))                     // pohled z kokpitu: interier
             Model3D.draw(c, p, pth, projector, cx, cy, cz, mode == CAR ? Model3D.M_CAR_INT : Model3D.M_PLANE_INT, e, n, u, yaw, pitch, roll, ms, l[0], l[1], l[2]);
     }
 
@@ -2034,7 +2096,7 @@ public class SimView extends View implements TileCache.Listener {
     /** Kratky HUD: rezim a jen to nejdulezitejsi (dulezita hlaseni naletu a trasy zustanou). */
     private List<String> compactHud() {
         List<String> l = new ArrayList<String>();
-        String m = MODE_NAME[mode] + (gl != null ? " · OpenGL" : glFail != null ? " · OpenGL chyba" : "");
+        String m = modeName() + (gl != null ? " · OpenGL" : glFail != null ? " · OpenGL chyba" : "");
         if (!(mode == FREE || camMode(mode))) m += String.format(Locale.US, " · %.0f m nad terénem", u - ground(e, n));
         l.add(m);
         String rdl = raidLine(); if (rdl != null) l.add(rdl);
@@ -2097,7 +2159,7 @@ public class SimView extends View implements TileCache.Listener {
     private List<String> hudText() {
         List<String> l = new ArrayList<String>();
         double g = mode == FREE ? ground(cx, cy) : ground(e, n), alt = mode == FREE ? cz : u;
-        l.add(MODE_NAME[mode] + (mode == FREE || camMode(mode) ? "" : " · pohled " + VIEW_NAME[view]) + String.format(Locale.US, " · %.0f fps", fps) + (gl != null ? " · OpenGL" : glFail != null ? " · OpenGL chyba: " + glFail : ""));
+        l.add(modeName() + (mode == FREE || camMode(mode) ? "" : " · pohled " + VIEW_NAME[view]) + String.format(Locale.US, " · %.0f fps", fps) + (gl != null ? " · OpenGL" : glFail != null ? " · OpenGL chyba: " + glFail : ""));
         if (mode == FREE || camMode(mode)) l.add(String.format(Locale.US, "Kamera %.0f m n. m. · nad terénem %.0f m · směr %03.0f° · sklon %+.0f°", cz, cz - ground(cx, cy), cyaw, cpitch));
         else {
             double v = mode == DRONE ? Math.hypot(Math.hypot(ve_, vn_), vu_) : spd;
@@ -2608,7 +2670,7 @@ public class SimView extends View implements TileCache.Listener {
     private static final class Threat {
         boolean cruise;                                     // = kind == K_CRUISE
         int kind;                                           // K_SHAHED, K_CRUISE, K_FPV
-        double e, n, u, hdg, v, pitch, tE, tN, alt;
+        double e, n, u, hdg, v, pitch, tE, tN, alt, oE, oN;                // oE, oN: odchylka zásahu od cíle
         boolean dive;
         boolean hunt; double life, wpE, wpN, wpAlt, lostT; // FPV: lov hrace, vydrz baterie, bod hledani
 
@@ -2634,7 +2696,7 @@ public class SimView extends View implements TileCache.Listener {
         if (audio != null) audio.siren = on;
     }
 
-    private double[] raidCenter() { return mode == FREE || camMode(mode) ? new double[] { cx, cy } : new double[] { e, n }; }
+    private double[] raidCenter() { if (mode == FREE || camMode(mode)) return new double[] { cx, cy }; double[] q = prey(); return new double[] { q[0], q[1] }; }
 
     private void spawnThreat() {
         double k = rnd.nextDouble();
@@ -2653,8 +2715,9 @@ public class SimView extends View implements TileCache.Listener {
         if (brg == 0) brg = (50 + rnd.nextDouble() * 80) * D2R;
         double dist = (t.cruise ? 16000 + rnd.nextDouble() * 6000 : 7000 + rnd.nextDouble() * 4000) + back;
         t.e = c[0] + dist * Math.sin(brg) + side * Math.cos(brg); t.n = c[1] + dist * Math.cos(brg) - side * Math.sin(brg);
-        double tr = 300 + rnd.nextDouble() * 2200, ta = rnd.nextDouble() * 2 * Math.PI;   // nahodne misto kolem hrace
-        t.tE = c[0] + tr * Math.sin(ta); t.tN = c[1] + tr * Math.cos(ta);
+        double tr = rnd.nextDouble() * (t.cruise ? 25 : 12), ta = rnd.nextDouble() * 2 * Math.PI;   // cíl = řízený prostředek (rozptyl do 12 / 25 m)
+        t.oE = tr * Math.sin(ta); t.oN = tr * Math.cos(ta);
+        t.tE = c[0] + t.oE; t.tN = c[1] + t.oN;
         t.alt = t.cruise ? 50 + rnd.nextDouble() * 40 : 120 + rnd.nextDouble() * 180;
         t.u = ground(t.e, t.n) + t.alt;
         t.v = t.cruise ? 220 + rnd.nextDouble() * 30 : 45 + rnd.nextDouble() * 10;
@@ -2697,7 +2760,8 @@ public class SimView extends View implements TileCache.Listener {
             t.e += Math.sin(t.hdg * D2R) * hv * dt; t.n += Math.cos(t.hdg * D2R) * hv * dt; t.u -= t.v * 0.86 * dt;
             return t.u <= g;
         }
-        double px = e - t.e, py = n - t.n, pz = u + Math.max(0.5, size() * 0.3) - t.u, pd = Math.sqrt(px * px + py * py + pz * pz);
+        double[] pq = prey();
+        double px = pq[0] - t.e, py = pq[1] - t.n, pz = pq[2] + Math.max(0.5, pq[3] * 0.3) - t.u, pd = Math.sqrt(px * px + py * py + pz * pz);
         if (preyOn()) {
             if (!t.hunt && pd < 700) { t.hunt = true; t.lostT = 0; msg(String.format(Locale.US, "FPV dron tě zahlédl – %.0f m!", pd)); if (audio != null) audio.bang++; }
             if (t.hunt && pd > 1300) { t.lostT += dt; if (t.lostT > 4) { t.hunt = false; fpvWaypoint(t); } } else t.lostT = 0;
@@ -2731,33 +2795,35 @@ public class SimView extends View implements TileCache.Listener {
         raidT += dt;
         if (audio != null) audio.siren = raidT < sirenUntil;
         if (raidT > raidNext && threats.size() < 14) { spawnThreat(); raidNext = raidT + 6 + rnd.nextDouble() * 10; }
-        if (!Double.isNaN(ppE) && dt > 1e-4) {                              // rychlost hrace (pro predstih FPV), vyhlazena
+        double[] pq = prey(); double qe = pq[0], qn = pq[1], qu = pq[2], qs = pq[3];
+        if (!Double.isNaN(ppE) && dt > 1e-4) {                              // rychlost cíle (pro předstih FPV), vyhlazená
             double k = Math.min(1, dt * 3);
-            pvE += ((e - ppE) / dt - pvE) * k; pvN += ((n - ppN) / dt - pvN) * k; pvU += ((u - ppU) / dt - pvU) * k;
+            pvE += ((qe - ppE) / dt - pvE) * k; pvN += ((qn - ppN) / dt - pvN) * k; pvU += ((qu - ppU) / dt - pvU) * k;
             if (Math.abs(pvE) > 400 || Math.abs(pvN) > 400 || Math.abs(pvU) > 200) pvE = pvN = pvU = 0;   // skok (teleport, zmena rezimu)
         }
-        ppE = e; ppN = n; ppU = u;
+        ppE = qe; ppN = qn; ppU = qu;
         for (int i = threats.size() - 1; i >= 0; i--) {
             Threat t = threats.get(i);
             if (t.kind == K_FPV) {
                 if (stepFpv(t, dt)) {
                     Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = Math.max(t.u, ground(t.e, t.n)); b.size = 5;
                     booms.add(b); threats.remove(i);
-                    double dme = Math.sqrt((t.e - e) * (t.e - e) + (t.n - n) * (t.n - n) + (t.u - u) * (t.u - u));
-                    if (t.life > 0 && preyOn() && dme < Math.max(2, size() * 0.5) + 4) { raidHit++; crash("Zasažen FPV dronem"); }   // vybuch tesne vedle
-                    else if (t.life > 0) { raidHit++; msg(String.format(Locale.US, "FPV dron narazil %.0f m od tebe", Math.hypot(t.e - e, t.n - n))); }
+                    double dme = Math.sqrt((t.e - qe) * (t.e - qe) + (t.n - qn) * (t.n - qn) + (t.u - qu) * (t.u - qu));
+                    if (t.life > 0 && preyOn() && dme < Math.max(2, qs * 0.5) + 4) { raidHit++; preyHit("Zasažen FPV dronem"); }   // vybuch tesne vedle
+                    else if (t.life > 0) { raidHit++; msg(String.format(Locale.US, "FPV dron narazil %.0f m od cíle", Math.hypot(t.e - qe, t.n - qn))); }
                     else msg("FPV dronu došla baterie");
                     if (audio != null) audio.bang++;
                     continue;
                 }
-                if (preyOn() && Math.sqrt((t.e - e) * (t.e - e) + (t.n - n) * (t.n - n) + (t.u - u - size() * 0.3) * (t.u - u - size() * 0.3)) < Math.max(2, size() * 0.5) + 1) {
+                if (preyOn() && Math.sqrt((t.e - qe) * (t.e - qe) + (t.n - qn) * (t.n - qn) + (t.u - qu - qs * 0.3) * (t.u - qu - qs * 0.3)) < Math.max(2, qs * 0.5) + 1) {
                     threats.remove(i);
                     Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = 6; booms.add(b);
                     raidHit++;
-                    crash("Zasažen FPV dronem");
+                    preyHit("Zasažen FPV dronem");
                 }
                 continue;
             }
+            if (!t.dive && preyOn()) { t.tE = qe + t.oE; t.tN = qn + t.oN; }       // navádění na řízený prostředek (do střemhlavého sestupu)
             double de = t.tE - t.e, dn = t.tN - t.n, hd = Math.hypot(de, dn);
             double want = Math.atan2(de, dn) / D2R, dh = ((want - t.hdg + 540) % 360) - 180, rate = t.cruise ? 6 : 12;
             t.hdg += clamp(dh, -rate * dt, rate * dt);
@@ -2773,13 +2839,14 @@ public class SimView extends View implements TileCache.Listener {
                 Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = Math.max(t.u, ground(t.e, t.n)); b.size = t.cruise ? 30 : 16;
                 booms.add(b); threats.remove(i); raidHit++;
                 if (audio != null) audio.bang++;
+                if (preyOn() && Math.hypot(t.e - qe, t.n - qn) < (t.cruise ? 30 : 15) && Math.abs(Math.max(t.u, ground(t.e, t.n)) - qu) < 20) { preyHit("Zasažen výbuchem – " + t.name()); continue; }
                 msg(String.format(Locale.US, "Dopad: %s %.1f km od tebe (dopadů %d)", t.name(), Math.hypot(t.e - raidCenter()[0], t.n - raidCenter()[1]) / 1000, raidHit));
                 continue;
             }
-            if (!(mode == FREE || camMode(mode)) && Math.sqrt((t.e - e) * (t.e - e) + (t.n - n) * (t.n - n) + (t.u - u) * (t.u - u)) < Math.max(3, size() * 0.5) + 2) {
+            if (!(mode == FREE || camMode(mode)) && Math.sqrt((t.e - qe) * (t.e - qe) + (t.n - qn) * (t.n - qn) + (t.u - qu) * (t.u - qu)) < Math.max(3, qs * 0.5) + 2) {
                 threats.remove(i);
                 Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = 14; booms.add(b);
-                crash("Srážka s " + t.name7());
+                preyHit("Srážka s " + t.name7());
             }
         }
     }
@@ -3448,8 +3515,23 @@ public class SimView extends View implements TileCache.Listener {
     // ============================================================ Level 3: start na bodu, výběr na mapě, RC modely, startovací dráha, reálný prostředek
     /** Zmenšení RC modelu letadla / vrtulníku (1 = plná velikost; RC letadlo ~0,14, RC vrtulník ~0,12). */
     public double rcK = 1;
-    private boolean rcModel() { return rcK < 0.99 && (mode == PLANE || mode == HELI); }
-    public double modelScale() { return rcModel() ? rcK : 1; }
+    public static final int RC_NONE = 0, RC_BIXLER = 1, RC_TORO = 2, RC_CORSAIR = 3, RC_TREX450 = 4, RC_TREX250 = 5;
+    public static final String[] RC_NAME = { "", "RC letadlo Bixler 2", "RC samokřídlo Toro 300", "RC F4U Corsair", "RC vrtulník T-Rex 450", "RC vrtulník T-Rex 250" };
+    /** Letadla (index typu): pádová rychlost, odlepení, max. rychlost [m/s], tah [m/s²] (Toro: silný brushless, tah > váha), rychlosti otáčení [°/s]. */
+    static final double[] RC_VS = { 0, 5.5, 5.0, 8.5 }, RC_VR = { 0, 7.5, 6.5, 10.5 }, RC_VMAX = { 0, 21, 30, 30 }, RC_TH = { 0, 5.5, 17, 9.5 };
+    static final double[] RC_ROLL = { 0, 160, 420, 260 }, RC_PITCH = { 0, 80, 260, 140 }, RC_YAW = { 0, 45, 0, 70 };   // Toro: bez směrovky (jen elevony)
+    static final boolean[] RC_GEAR = { false, false, false, true, false, false };                                         // podvozek jen Corsair
+    /** Vrtulník: 3D režim (rate, kolektiv ±, let na zádech) nebo se stabilizací. */
+    public boolean heli3D;
+    public int rcType;
+    public void setRcType(int t) { rcType = t; rcK = t == 0 ? 1 : 0.1; }
+    private boolean rcModel() { return rcType != 0 && (mode == PLANE && rcType <= 3 || mode == HELI && rcType >= 4); }
+    public boolean isRcModel() { return rcModel(); }
+    public boolean onGroundNow() { return onGround; }
+    public double modelScale() { return rcModel() ? 0.1 : 1; }                 // RC modely jsou stavěné 10:1
+    public String modeName() { return rcModel() ? RC_NAME[rcType] : MODE_NAME[mode]; }
+    /** Dálkově řízený prostředek (operátor stojí za ním s mobilem): dron, robot, RC auto, RC letadlo, RC vrtulník. */
+    public boolean remoteVeh() { return mode == DRONE || mode == ROBOT || mode == RC || rcModel(); }
     public float stickLX() { return lx; } public float stickLY() { return ly; } public float stickRX() { return rx; } public float stickRY() { return ry; }
     public double posLat() { return mode == FREE ? lat(cy) : camMode(mode) ? lat(spotN) : lat(n); }
     public double posLon() { return mode == FREE ? lon(cx) : camMode(mode) ? lon(spotE) : lon(e); }
@@ -3468,9 +3550,9 @@ public class SimView extends View implements TileCache.Listener {
     }
 
     /** Mise: prostředek na bodu ve směru, na zemi, připraven ke startu (bez autopilota). */
-    public void prepareAt(int m, double rc, double la, double lo, double hdg) { prepareAt(m, rc, la, lo, hdg, Double.NaN); }
-    public void prepareAt(int m, double rc, double la, double lo, double hdg, double alt) {
-        rcK = rc;
+    public void prepareAt(int m, int rcT, double la, double lo, double hdg) { prepareAt(m, rcT, la, lo, hdg, Double.NaN); }
+    public void prepareAt(int m, int rcT, double la, double lo, double hdg, double alt) {
+        setRcType(rcT);
         if (mode != m) setMode(m);
         double[] w = en(la, lo);
         e = w[0]; n = w[1]; yaw = Double.isNaN(hdg) ? yaw : hdg;
@@ -3478,6 +3560,7 @@ public class SimView extends View implements TileCache.Listener {
         e = w[0]; n = w[1]; yaw = Double.isNaN(hdg) ? yaw : hdg; u = Double.isNaN(alt) ? ground(e, n) : floorAt(e, n, alt + 0.3); onGround = true; roadPending = false; aimPending = false;
         vr = null;
         spd = 0; thr = 0; lever = 0; apOn = atOn = false; ve_ = vn_ = vu_ = 0;
+        if (remoteVeh()) figPlace(); else { fig = false; figCtl = false; }      // operátor s mobilem stojí za prostředkem
         postInvalidate();
     }
 
@@ -3485,7 +3568,8 @@ public class SimView extends View implements TileCache.Listener {
     /** {e0, n0, směr°, délka, polovina šířky, 1 = volná / 0 = nejlepší možná, volná délka}; null = bez dráhy. */
     public volatile double[] runway;
     /** Potřebná délka rozjezdu [m]: z rychlosti odlepení a tahu modelu, ×1,5 + rezerva na zastavení / vzlet. */
-    public double runwayLen() { return rcModel() ? 1.5 * 9 * 9 / (2 * 6.0) + 12 : 1.5 * 30 * 30 / (2 * 3.6) + 120; }
+    public double runwayLen() { return rcModel() ? 1.5 * RC_VR[rcType] * RC_VR[rcType] / (2 * RC_TH[rcType] * 0.7) + 12 : 1.5 * 30 * 30 / (2 * 3.6) + 120; }
+    public boolean rcHasGear() { return rcModel() && RC_GEAR[rcType]; }
     public double runwayHalfW() { return rcModel() ? 1.5 : 8; }
 
     /** Najde v terénu u bodu nejlepší dráhu: bez budov a s malým sklonem, s volným stoupáním za koncem; přednost má směr pref. */
@@ -3527,7 +3611,8 @@ public class SimView extends View implements TileCache.Listener {
     public void handLaunch(double hdg) {
         runway = null;
         yaw = Double.isNaN(hdg) ? yaw : hdg; double g = ground(e, n);
-        u = g + 1.8; onGround = false; spd = rcModel() ? 11 : 32; pitch = 6; roll = 0; thr = lever = 0.9f;
+        if (fig && rcModel()) { e = figE + Math.sin(yaw * D2R) * 0.6; n = figN + Math.cos(yaw * D2R) * 0.6; g = figU; }   // z ruky operátora
+        u = g + 1.8; onGround = false; spd = rcModel() ? RC_VR[rcType] * 1.3 : 32; pitch = 6; roll = 0; thr = lever = rcModel() ? 0.75f : 0.9f;
         apOn = atOn = false;
         msg("Start z ruky – drž mírně nahoru, plný plyn");
     }
@@ -3596,6 +3681,56 @@ public class SimView extends View implements TileCache.Listener {
         return true;
     }
 
+
+    // ============================================================ figurína operátora: stojí za prostředkem s mobilem, dá se řídit (chůze, běh, skok)
+    public boolean fig, figCtl, figRun;
+    private double figE, figN, figU, figYaw, figVz, figVf, figVs, figPh, figAmp; private boolean figAir;
+    private double figCamYaw = Double.NaN;
+    /** Postaví operátora za prostředek (3 m, u malých 2 m), čelem k němu. */
+    public void figPlace() {
+        double back = mode == ROBOT || mode == RC || mode == DRONE ? 2.0 : 3.0, s0 = Math.sin(yaw * D2R), c0 = Math.cos(yaw * D2R);
+        figE = e - s0 * back; figN = n - c0 * back; figYaw = yaw;
+        double g = walkerAt(figE, figN, u + 0.3);
+        figU = Double.isNaN(g) ? ground(figE, figN) : g;
+        figVz = figVf = figVs = 0; figAir = false; fig = true;
+    }
+    public void figJump() { if (fig && !figAir) { figVz = 3.8; figAir = true; } }
+    public double[] figPos() { return new double[] { figE, figN, figU, figYaw }; }
+    private void stepFig(double dt, double sx, double sy, double sr) {
+        figYaw = (figYaw + sr * 140 * dt + 360) % 360;
+        double fw = Math.abs(sy) < 0.08 ? 0 : sy, st = Math.abs(sx) < 0.12 ? 0 : sx;
+        boolean run = figRun || fw > 0.85;
+        double vfT = fw * (fw > 0 ? (run ? 6.5 : 2.0) : 1.2), vsT = st * (run ? 3.0 : 1.3), acc = figAir ? 2 : run ? 9 : 5;
+        figVf += clamp(vfT - figVf, -acc * dt, acc * dt); figVs += clamp(vsT - figVs, -acc * dt, acc * dt);
+        double sn = Math.sin(figYaw * D2R), cs = Math.cos(figYaw * D2R);
+        double dx = (figVf * sn + figVs * cs) * dt, dy = (figVf * cs - figVs * sn) * dt;
+        int k = Math.max(1, (int) Math.ceil(Math.hypot(dx, dy) / 0.05));
+        for (int i = 0; i < k; i++) {
+            double g = walkerAt(figE + dx / k, figN + dy / k, figU + (figAir ? 0.5 : 0));
+            if (Double.isNaN(g) || (!figAir && g > figU + 0.45) || (figAir && g > figU + 0.1)) { figVf *= 0.3; figVs *= 0.3; break; }   // zeď / vysoký schod
+            figE += dx / k; figN += dy / k;
+            if (!figAir) { if (g < figU - 0.6) { figAir = true; figVz = 0; } else figU = g; }    // sešlápnutí z hrany = pád
+        }
+        if (figAir) {
+            figVz -= G * dt; figU += figVz * dt;
+            double g = walkerAt(figE, figN, figU + 0.3); if (Double.isNaN(g)) g = ground(figE, figN);
+            if (figU <= g && figVz <= 0) { figU = g; figVz = 0; figAir = false; }
+        }
+        double hv = Math.hypot(figVf, figVs);
+        figPh = (figPh + hv * dt / 0.7 * Math.PI) % (Math.PI * 2);
+        figAmp += (Math.min(1, hv / 2.2) - figAmp) * Math.min(1, dt * 6);
+    }
+    private void drawFig(Canvas c) {
+        if (!fig || mode == FREE || camMode(mode)) return;
+        double[] l = sunVec();
+        Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.operator(figPh, figAmp, figAir), figE, figN, figU, figYaw, 0, 0, 1, l[0], l[1], l[2]);
+    }
+    /** Cíl náletu = právě řízený prostředek (nebo operátor, když ho řídíš). {e, n, u, velikost} */
+    private double[] prey() { return figCtl && fig ? new double[] { figE, figN, figU, 1.8 } : new double[] { e, n, u, size() }; }
+    private void preyHit(String why) {
+        if (figCtl && fig) { raidHit++; msg(why + " – operátor zasažen, znovu za prostředkem"); if (audio != null) audio.bang++; figPlace(); }
+        else crash(why);
+    }
 
     // ============================================================ virtuální modul: simulace běží i pod panelem operátora
     /** Krok simulace, když není vidět (nahoře je panel operátora): fyzika a virtuální robot běží dál. */
