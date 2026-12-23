@@ -431,6 +431,7 @@ abstract class SimFlight extends SimBase {
 
     /** Mise: prostředek na bodu ve směru, na zemi, připraven ke startu (bez autopilota). */
     public void prepareAt(int m, int rcT, double la, double lo, double hdg) { prepareAt(m, rcT, la, lo, hdg, Double.NaN); }
+    void prepareAtAlt(int m, double la, double lo, double hdg, double alt) { prepareAt(m, rcType, la, lo, hdg, alt); }
     public void prepareAt(int m, int rcT, double la, double lo, double hdg, double alt) {
         setRcType(rcT);
         if (mode != m) setMode(m);

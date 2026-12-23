@@ -57,8 +57,8 @@ public final class RoadNet {
 
     /** Zpracovaná silnice: zhuštěná osa a v každém bodě výška, poloviční šířka vozovky a šířky chodníků / stání. */
     static final class R {
-        int kind, service, k; boolean bridge, flat, path, unpaved, foot, major;
-        double[] e, n, s, z, hw, sl, sr, pl, pr; boolean[] nearJ; long[] node;
+        int kind, service, k; boolean bridge, flat, path, unpaved, foot, major, under, open0, open1;
+        double[] e, n, s, z, hw, sl, sr, pl, pr; boolean[] nearJ, wall; long[] node;
         double reach; Way src;
     }
 
@@ -123,7 +123,8 @@ public final class RoadNet {
         List<Way> ws = new ArrayList<Way>();
         HashMap<Long, int[]> deg = new HashMap<Long, int[]>();
         for (Way w : ways) {
-            if (w.tunnel || w.e.length < 2) continue;
+            if (w.e.length < 2) continue;
+            if (w.tunnel) { double L = 0; for (int i = 1; i < w.e.length; i++) L += Math.hypot(w.e[i] - w.e[i - 1], w.n[i] - w.n[i - 1]); if (L > 150 || w.kind >= 6) continue; }   // krátký tunel = podjezd, dlouhý se nekreslí
             if (w.key == 0) w.key = wayKey(w.e, w.n);
             if (!seen.add(w.key)) continue;
             ws.add(w);
@@ -142,14 +143,16 @@ public final class RoadNet {
         }
         for (R r : rn.roads) rn.widths(r, footGrid, footSeg);
         for (R r : rn.roads) rn.profile(r, dem);
-        rn.reconcile();
+        rn.reconcile(false);
+        rn.gradeSep();
+        rn.bridgeWalks();
         rn.index();
         return rn;
     }
 
     R densify(Way w, HashMap<Long, int[]> deg) {
         R r = new R(); r.src = w; r.kind = w.kind; r.service = w.service; r.bridge = w.bridge;
-        r.unpaved = w.unpaved; r.foot = w.footSidewalk;
+        r.unpaved = w.unpaved; r.foot = w.footSidewalk; r.under = w.tunnel;
         r.path = w.kind >= 6 || w.track || w.unpaved;
         r.flat = !r.path && !r.bridge;
         r.major = w.kind <= 2;
@@ -171,7 +174,7 @@ public final class RoadNet {
         r.k = k; r.e = Arrays.copyOf(e, k); r.n = Arrays.copyOf(n, k); r.node = Arrays.copyOf(nd, k);
         r.s = new double[k];
         for (int i = 1; i < k; i++) r.s[i] = r.s[i - 1] + Math.hypot(r.e[i] - r.e[i - 1], r.n[i] - r.n[i - 1]);
-        r.z = new double[k]; r.hw = new double[k]; r.sl = new double[k]; r.sr = new double[k]; r.pl = new double[k]; r.pr = new double[k]; r.nearJ = new boolean[k];
+        r.z = new double[k]; r.hw = new double[k]; r.sl = new double[k]; r.sr = new double[k]; r.pl = new double[k]; r.pr = new double[k]; r.nearJ = new boolean[k]; r.wall = new boolean[k];
         return r;
     }
 
@@ -238,6 +241,9 @@ public final class RoadNet {
         // zástavba: většina v okolí ±5 bodů
         boolean[] u2 = new boolean[k];
         for (int i = 0; i < k; i++) { int c = 0, m = 0; for (int j = Math.max(0, i - 5); j <= Math.min(k - 1, i + 5); j++) { m++; if (urb[j]) c++; } u2[i] = c * 2 > m; }
+        boolean[] u3 = new boolean[k];                                          // chodník pokračuje ~25 m za poslední dům (mezery, mostky, konce ulic)
+        for (int i = 0; i < k; i++) for (int j = Math.max(0, i - 8); j <= Math.min(k - 1, i + 8) && !u3[i]; j++) if (u2[j]) u3[i] = true;
+        u2 = u3;
         int tag = w.sidewalk;
         boolean autoKind = r.kind >= 1 && r.kind <= 4 && r.service == 0;
         boolean sepL = (tag & 8) != 0 && tag >= 0 && (tag & 1) == 0, sepR = (tag & 8) != 0 && tag >= 0 && (tag & 2) == 0;
@@ -301,7 +307,7 @@ public final class RoadNet {
             raw[i] = best;
         }
         double sg = r.path ? 2.5 : r.kind <= 1 ? 14 : r.kind <= 3 ? 9 : 6;
-        if (r.bridge) {
+        if (r.bridge || r.under) {
             double a = raw[0], b = raw[k - 1], L = Math.max(1e-6, r.s[k - 1]);
             for (int i = 0; i < k; i++) r.z[i] = a + (b - a) * r.s[i] / L;
             return;
@@ -316,12 +322,12 @@ public final class RoadNet {
     }
 
     /** Křižovatky: všechny silnice ve sdíleném uzlu mají stejnou výšku, oprava se rozloží podél silnice. */
-    void reconcile() {
+    void reconcile(boolean useMin) {
         HashMap<Long, double[]> acc = new HashMap<Long, double[]>();           // součet a počet (silnice / cesty zvlášť)
         for (R r : roads) for (int i = 0; i < r.k; i++) {
             if (r.node[i] == 0 || Double.isNaN(r.z[i])) continue;
             double[] a = acc.get(r.node[i]); if (a == null) acc.put(r.node[i], a = new double[6]);
-            if (r.path) { a[2] += r.z[i]; a[3]++; } else { a[0] += r.z[i]; a[1]++; a[5] += i == 0 || i == r.k - 1 ? 1 : 2; }
+            if (r.path) { a[2] += r.z[i]; a[3]++; } else { if (useMin) { a[0] = a[1] == 0 ? r.z[i] : Math.min(a[0], r.z[i]); a[1] = 1; } else { a[0] += r.z[i]; a[1]++; } a[5] += i == 0 || i == r.k - 1 ? 1 : 2; }
             a[4]++;
         }
         // uzel: výška, počet silnic/cest, počet ramen silnic (průjezd = 2, konec = 1) – křižovatka od 3 ramen
@@ -348,6 +354,124 @@ public final class RoadNet {
         }
     }
 
+    static final double CLEAR = 5.0;                     // podjezd: od vozovky dole po vozovku nahoře (4,1 m výška + mostovka)
+
+    /** Mimoúrovňová křížení: silnice, které se kříží bez společného uzlu (most, podjezd, jiná vrstva OSM). Horní
+     *  dostane v místě křížení most, dolní se v případě potřeby zahloubí (plynulé rampy, opěrné zdi). */
+    void gradeSep() {
+        HashMap<Long, int[]> sg = new HashMap<Long, int[]>();
+        for (int ri = 0; ri < roads.size(); ri++) {
+            R r = roads.get(ri); if (r.path || Double.isNaN(r.z[0]) || ri >= 65535) continue;
+            for (int i = 0; i + 1 < r.k; i++) addBox(sg, Math.min(r.e[i], r.e[i + 1]), Math.min(r.n[i], r.n[i + 1]), Math.max(r.e[i], r.e[i + 1]), Math.max(r.n[i], r.n[i + 1]), (ri << 15) | Math.min(i, 32767));
+        }
+        HashMap<R, List<double[]>> spans = new HashMap<R, List<double[]>>();
+        List<Object[]> dips = new ArrayList<Object[]>();
+        java.util.HashSet<Long> done = new java.util.HashSet<Long>();
+        for (int[] cell : sg.values()) for (int a = 1; a <= cell[0]; a++) for (int b = a + 1; b <= cell[0]; b++) {
+            int ra = cell[a] >>> 15, ia = cell[a] & 32767, rb = cell[b] >>> 15, ib = cell[b] & 32767;
+            if (ra == rb) continue;
+            long pk = ((long) Math.min(cell[a], cell[b]) << 32) | (Math.max(cell[a], cell[b]) & 0xFFFFFFFFL);
+            if (!done.add(pk)) continue;
+            R A = roads.get(ra), B = roads.get(rb);
+            double ax = A.e[ia], ay = A.n[ia], adx = A.e[ia + 1] - ax, ady = A.n[ia + 1] - ay, bx = B.e[ib], by = B.n[ib], bdx = B.e[ib + 1] - bx, bdy = B.n[ib + 1] - by;
+            double den = adx * bdy - ady * bdx; if (Math.abs(den) < 1e-9) continue;
+            double ta = ((bx - ax) * bdy - (by - ay) * bdx) / den, tb = ((bx - ax) * ady - (by - ay) * adx) / den;
+            if (ta < 0 || ta > 1 || tb < 0 || tb > 1) continue;
+            long na = A.node[ta < 0.5 ? ia : ia + 1], nb = B.node[tb < 0.5 ? ib : ib + 1];
+            if ((ta < 0.05 || ta > 0.95) && (tb < 0.05 || tb > 0.95) && na != 0 && na == nb) continue;     // společný uzel = křižovatka
+            boolean aUp;
+            if (A.bridge != B.bridge) aUp = A.bridge;
+            else if (A.under != B.under) aUp = B.under;
+            else if (A.src.layer != B.src.layer) aUp = A.src.layer > B.src.layer;
+            else continue;                                                       // ve stejné úrovni (chybí uzel v OSM)
+            R U = aUp ? A : B, D = aUp ? B : A; int iu = aUp ? ia : ib, id = aUp ? ib : ia; double tu = aUp ? ta : tb, td = aUp ? tb : ta;
+            double su = U.s[iu] + (U.s[iu + 1] - U.s[iu]) * tu, sd = D.s[id] + (D.s[id + 1] - D.s[id]) * td;
+            double zu = U.z[iu] + (U.z[iu + 1] - U.z[iu]) * tu, zd = D.z[id] + (D.z[id + 1] - D.z[id]) * td;
+            double cosA = Math.abs(adx * bdx + ady * bdy) / Math.max(1e-9, Math.hypot(adx, ady) * Math.hypot(bdx, bdy)), sinA = Math.max(0.35, Math.sqrt(Math.max(0, 1 - cosA * cosA)));
+            double halfD = (D.hw[id] + Math.max(D.sl[id], D.sr[id]) + 2.5) / sinA, halfU = (U.hw[iu] + Math.max(U.sl[iu], U.sr[iu]) + 2.0) / sinA;
+            if (!U.bridge && !U.path) { List<double[]> l = spans.get(U); if (l == null) spans.put(U, l = new ArrayList<double[]>()); l.add(new double[] { su - halfD, su + halfD }); }
+            if (zu - zd < CLEAR && D.flat) dips.add(new Object[] { D, sd, CLEAR - (zu - zd), halfU });
+        }
+        HashMap<R, double[]> cuts = new HashMap<R, double[]>();
+        for (Object[] d : dips) {                                               // dolní silnici zahloubit (rampy do 7 %), více křížení = nejhlubší
+            R D = (R) d[0]; double sd = (Double) d[1], dz = (Double) d[2], half = (Double) d[3], ramp = Math.max(25, dz / 0.07);
+            double[] cut = cuts.get(D); if (cut == null) cuts.put(D, cut = new double[D.k]);
+            for (int i = 0; i < D.k; i++) {
+                double x = Math.abs(D.s[i] - sd), w = x <= half ? 1 : x >= half + ramp ? 0 : 1 - smooth((x - half) / ramp);
+                cut[i] = Math.max(cut[i], dz * w);
+            }
+        }
+        for (Map.Entry<R, double[]> en : cuts.entrySet()) { R D = en.getKey(); double[] cut = en.getValue(); for (int i = 0; i < D.k; i++) { D.z[i] -= cut[i]; if (cut[i] > 0.9) D.wall[i] = true; } }
+        if (!dips.isEmpty()) { nodes.clear(); reconcile(true); }                // křižovatky v rampě podjezdu klesnou s ní
+        if (spans.isEmpty()) return;
+        List<R> out = new ArrayList<R>();
+        for (R r : roads) {
+            List<double[]> l = spans.get(r);
+            if (l == null) { out.add(r); continue; }
+            java.util.Collections.sort(l, new java.util.Comparator<double[]>() { public int compare(double[] p, double[] q) { return Double.compare(p[0], q[0]); } });
+            List<int[]> rg = new ArrayList<int[]>();
+            for (double[] sp : l) {
+                int a = 0; while (a < r.k - 1 && r.s[a] < sp[0]) a++;
+                int b = r.k - 1; while (b > 0 && r.s[b] > sp[1]) b--;
+                a = Math.max(1, a - 1); b = Math.min(r.k - 2, b + 1);
+                if (b - a < 2) continue;
+                if (!rg.isEmpty() && a <= rg.get(rg.size() - 1)[1] + 2) rg.get(rg.size() - 1)[1] = Math.max(rg.get(rg.size() - 1)[1], b); else rg.add(new int[] { a, b });
+            }
+            if (rg.isEmpty()) { out.add(r); continue; }
+            int pos = 0;
+            for (int[] g : rg) {
+                if (g[0] - pos >= 1) { R p = slice(r, pos, g[0], false); p.open0 = pos > 0; p.open1 = true; out.add(p); }
+                R br = slice(r, g[0], g[1], true); br.open0 = br.open1 = true; out.add(br);
+                pos = g[1];
+            }
+            if (r.k - 1 - pos >= 1) { R p = slice(r, pos, r.k - 1, false); p.open0 = true; out.add(p); }
+        }
+        roads.clear(); roads.addAll(out);
+    }
+    static double smooth(double x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
+    /** Kus silnice od a do b (včetně); most = mostovka nad podjezdem. */
+    static R slice(R r, int a, int b, boolean bridge) {
+        R p = new R(); p.src = r.src; p.kind = r.kind; p.service = r.service; p.unpaved = r.unpaved; p.foot = r.foot; p.major = r.major; p.under = r.under;
+        p.bridge = bridge || r.bridge; p.path = r.path; p.flat = !p.path && !p.bridge; p.k = b - a + 1; p.reach = r.reach;
+        p.e = Arrays.copyOfRange(r.e, a, b + 1); p.n = Arrays.copyOfRange(r.n, a, b + 1); p.z = Arrays.copyOfRange(r.z, a, b + 1);
+        p.hw = Arrays.copyOfRange(r.hw, a, b + 1); p.sl = Arrays.copyOfRange(r.sl, a, b + 1); p.sr = Arrays.copyOfRange(r.sr, a, b + 1);
+        p.pl = Arrays.copyOfRange(r.pl, a, b + 1); p.pr = Arrays.copyOfRange(r.pr, a, b + 1); p.nearJ = Arrays.copyOfRange(r.nearJ, a, b + 1);
+        p.wall = Arrays.copyOfRange(r.wall, a, b + 1); p.node = Arrays.copyOfRange(r.node, a, b + 1);
+        p.s = new double[p.k]; for (int i = 1; i < p.k; i++) p.s[i] = p.s[i - 1] + Math.hypot(p.e[i] - p.e[i - 1], p.n[i] - p.n[i - 1]);
+        if (bridge) { p.node[0] = 0; p.node[p.k - 1] = 0; }
+        return p;
+    }
+
+    /** Mosty dostanou chodníky, když je mají silnice, na které navazují (mostek přes potok v ulici). */
+    void bridgeWalks() {
+        HashMap<Long, List<double[]>> ends = new HashMap<Long, List<double[]>>();
+        for (R r : roads) {
+            if (!r.flat) continue;
+            for (int end = 0; end < 2; end++) {
+                int i = end == 0 ? 0 : r.k - 1; double sw = 0;
+                for (int j = 0; j < Math.min(4, r.k); j++) { int jj = end == 0 ? j : r.k - 1 - j; sw = Math.max(sw, Math.max(r.sl[jj], r.sr[jj])); }
+                long kk = nkey(r.e[i], r.n[i]); List<double[]> l = ends.get(kk); if (l == null) ends.put(kk, l = new ArrayList<double[]>());
+                l.add(new double[] { sw, r.hw[i] });
+            }
+        }
+        java.util.HashSet<Long> bends = new java.util.HashSet<Long>();
+        for (R r : roads) if (r.bridge) { bends.add(nkey(r.e[0], r.n[0])); bends.add(nkey(r.e[r.k - 1], r.n[r.k - 1])); }
+        for (R r : roads) if (r.flat) { if (bends.contains(nkey(r.e[0], r.n[0]))) r.open0 = true; if (bends.contains(nkey(r.e[r.k - 1], r.n[r.k - 1]))) r.open1 = true; }
+        for (R r : roads) {
+            if (!r.bridge) continue;
+            double sw = 1e9; int got = 0;
+            for (int end = 0; end < 2; end++) {
+                int i = end == 0 ? 0 : r.k - 1; List<double[]> l = ends.get(nkey(r.e[i], r.n[i]));
+                if (l == null) continue;
+                double m = 0; for (double[] q : l) m = Math.max(m, q[0]);
+                sw = Math.min(sw, m); got++;
+            }
+            if (got == 0 || sw < 0.8 || sw > 100) continue;
+            sw = Math.min(sw, 2.5);
+            for (int i = 0; i < r.k; i++) { if (r.sl[i] < 0.8) r.sl[i] = sw; if (r.sr[i] < 0.8) r.sr[i] = sw; }
+        }
+    }
+
     /** Mřížka: po 8 úsecích, obal rozšířený o dosah vlivu (chodník + přechod do svahu). */
     void index() {
         for (int ri = 0; ri < roads.size(); ri++) {
@@ -358,7 +482,8 @@ public final class RoadNet {
                 int a = c * 8, b = Math.min(r.k - 1, a + 8);
                 double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30, hm = 0;
                 for (int i = a; i <= b; i++) { x0 = Math.min(x0, r.e[i]); y0 = Math.min(y0, r.n[i]); x1 = Math.max(x1, r.e[i]); y1 = Math.max(y1, r.n[i]); hm = Math.max(hm, r.hw[i]); }
-                double m = r.bridge ? hm + 0.5 : reach;
+                double sm = 0; for (int i = a; i <= b; i++) sm = Math.max(sm, Math.max(r.sl[i], r.sr[i]));
+                double m = r.bridge ? hm + sm + 0.5 : reach;
                 addBox(r.bridge ? bridgeGrid : grid, x0 - m, y0 - m, x1 + m, y1 + m, ri * 4096 + c);
             }
         }
@@ -369,7 +494,7 @@ public final class RoadNet {
 
     /** Výsledek dotazu: druh povrchu, výška povrchu, výška silnic v okolí (z), váha přechodu do terénu. */
     public static final class Q {
-        public int type; public double surf, z, alpha; public boolean nearRoad, unpaved;
+        public int type; public double surf, z, alpha, under = Double.NaN; public boolean nearRoad, unpaved;
         int self = -1;
     }
 
@@ -378,9 +503,9 @@ public final class RoadNet {
      * rovně, vedle silnice plynulý přechod (násyp / zářez) do terénu. Mosty se tu nepočítají (viz {@link #deck}).
      */
     public Q probe(double e, double n, double demH, Q q) {
-        q.type = OUT; q.surf = demH; q.z = Double.NaN; q.alpha = 0; q.nearRoad = false; q.unpaved = false;
+        q.type = OUT; q.surf = demH; q.z = Double.NaN; q.alpha = 0; q.nearRoad = false; q.unpaved = false; q.under = Double.NaN;
         int[] ents = grid.get(ckey(ci(e), ci(n)));
-        double ws = 0, zs = 0, bestOut = 1e9; boolean inRoad = false, inWalk = false, inStall = false, bestWalk = false;
+        double ws = 0, zs = 0, bestOut = 1e9; boolean inRoad = false, inWalk = false, inStall = false, bestWalk = false, bestWall = false;
         if (ents != null) for (int q2 = 1; q2 <= ents[0]; q2++) {
             int ri = ents[q2] >> 12, c = ents[q2] & 4095;
             if (ri == q.self) continue;
@@ -389,7 +514,12 @@ public final class RoadNet {
             for (int i = a; i < b; i++) {
                 double ax = r.e[i], ay = r.n[i], dx = r.e[i + 1] - ax, dy = r.n[i + 1] - ay, l2 = dx * dx + dy * dy;
                 if (l2 < 1e-12) continue;
-                double t = ((e - ax) * dx + (n - ay) * dy) / l2; if (t < 0) t = 0; else if (t > 1) t = 1;
+                double t = ((e - ax) * dx + (n - ay) * dy) / l2;
+                if (t < 0 || t > 1) {                                             // konec u mostu: bez zaobleného čela
+                    double sp = r.s[i] + t * (r.s[i + 1] - r.s[i]);
+                    if (sp < 0 && r.open0 || sp > r.s[r.k - 1] && r.open1) continue;
+                    t = t < 0 ? 0 : 1;
+                }
                 double px = e - ax - dx * t, py = n - ay - dy * t, d2 = px * px + py * py;
                 double hw = r.hw[i] + (r.hw[i + 1] - r.hw[i]) * t, lim = r.reach + FLAT + 14;
                 if (d2 > lim * lim) continue;
@@ -402,11 +532,17 @@ public final class RoadNet {
                 else if (sw > 0 && d <= hw + sw) inWalk = true;
                 else if (pk > 0 && d <= hw + pk) inStall = true;
                 double dout = d - hw - Math.max(sw, pk);
-                if (dout < bestOut) { bestOut = dout; bestWalk = sw > 0; }
+                if (dout < bestOut) { bestOut = dout; bestWalk = sw > 0; bestWall = r.wall[i] || r.wall[i + 1]; }
             }
         }
         if (ws > 0) { q.z = zs / ws; q.nearRoad = bestOut < 6; }
         if (inRoad) { q.type = ROAD; q.surf = q.z; q.alpha = 1; return q; }
+        if (!bridgeGrid.isEmpty() && bridgeGrid.containsKey(ckey(ci(e), ci(n)))) {
+            double dk = deck(e, n, Double.isNaN(q.z) ? 1e9 : q.z + 0.7);
+            if (!Double.isNaN(dk) && !Double.isNaN(q.z) && Math.abs(dk - q.z) < 0.8) { q.type = ROAD; q.surf = dk; q.alpha = 1; return q; }   // nájezd na most: žádný obrubník napříč
+            double up = deck(e, n, 1e9);
+            if (!Double.isNaN(up) && (Double.isNaN(q.z) || up > q.z + 2)) q.under = up;                // pod mostovkou: terén nesmí prorazit
+        }
         if (inWalk && !inBuilding(e, n)) { q.type = WALK; q.surf = q.z + CURB; q.alpha = 1; return q; }
         if (inStall && !inBuilding(e, n)) { q.type = PARK; q.surf = q.z; q.alpha = 1; return q; }
         int[] ar = areaGrid.get(ckey(ci(e), ci(n)));
@@ -421,10 +557,11 @@ public final class RoadNet {
         }
         if (ws > 0 && !Double.isNaN(demH)) {
             double target = q.z + (bestWalk ? CURB : 0);
-            double B = Math.max(1.5, Math.min(14, 1.6 * Math.abs(target - demH)));
-            double x = bestOut <= FLAT ? 0 : (bestOut - FLAT) / B;
+            double B = bestWall ? 0.4 : Math.max(1.5, Math.min(14, 1.6 * Math.abs(target - demH))), fl = bestWall ? 0.3 : FLAT;
+            double x = bestOut <= fl ? 0 : (bestOut - fl) / B;
             if (x < 1) { double sm = x * x * (3 - 2 * x); q.alpha = 1 - sm; q.surf = demH + (target - demH) * q.alpha; }
         }
+        if (!Double.isNaN(q.under) && !Double.isNaN(q.surf)) q.surf = Math.min(q.surf, q.under - 1.0);
         return q;
     }
 
@@ -438,10 +575,14 @@ public final class RoadNet {
             double bd = 1e9, bz = Double.NaN;
             for (int i = a; i < b; i++) {
                 double ax = r.e[i], ay = r.n[i], dx = r.e[i + 1] - ax, dy = r.n[i + 1] - ay, l2 = dx * dx + dy * dy; if (l2 < 1e-12) continue;
-                double t = Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / l2));
+                double t = ((e - ax) * dx + (n - ay) * dy) / l2;
+                double sp = r.s[i] + t * (r.s[i + 1] - r.s[i]);
+                if (sp < 0 || sp > r.s[r.k - 1]) continue;                              // za koncem mostu už most není
+                t = Math.max(0, Math.min(1, t));
                 double d = Math.hypot(e - ax - dx * t, n - ay - dy * t);
-                if (d > r.hw[i] + 0.3 || d >= bd) continue;
-                bd = d; bz = r.z[i] + (r.z[i + 1] - r.z[i]) * t;
+                double sw = Math.max(r.sl[i], r.sr[i]);
+                if (d > r.hw[i] + sw + 0.3 || d >= bd) continue;
+                bd = d; bz = r.z[i] + (r.z[i + 1] - r.z[i]) * t + (sw > 0 && d > r.hw[i] ? CURB : 0);
             }
             if (!Double.isNaN(bz) && bz <= hh + 1.0 && (Double.isNaN(best) || bz > best)) best = bz;
         }
@@ -451,7 +592,7 @@ public final class RoadNet {
     /** Výška terénu pro síť terénu: pod silnicí o kousek níž, ať se silnice kreslí čistě nad ním. */
     public double terrain(double e, double n, double demH, Q q) {
         probe(e, n, demH, q);
-        if (q.type == OUT) return q.alpha > 0 ? q.surf - LOWER * q.alpha : demH;
+        if (q.type == OUT) return q.alpha > 0 || !Double.isNaN(q.under) ? q.surf - LOWER * q.alpha : demH;
         return (q.type == WALK ? q.z : q.surf) - LOWER;
     }
 
@@ -588,8 +729,9 @@ public final class RoadNet {
     boolean otherRoad(int ri, double e, double n) { mq.self = ri; int t = probe(e, n, Double.NaN, mq).type; mq.self = -1; return t == ROAD; }
 
     /** Síť všech silnic do kousků po 200 m (nejvýš budget trojúhelníků, nejbližší napřed). */
+    Dem mdem;
     public List<Chunk> mesh(Dem dem, int budgetTris) {
-        chunks.clear(); tris = 0; budget = budgetTris;
+        chunks.clear(); tris = 0; budget = budgetTris; mdem = dem;
         Integer[] ord = new Integer[roads.size()];
         final double[] dist = new double[roads.size()];
         for (int i = 0; i < ord.length; i++) { ord[i] = i; R r = roads.get(i); dist[i] = Math.hypot(r.e[r.k / 2] - cx, r.n[r.k / 2] - cy) + (r.path ? 150 : 0); }
@@ -623,6 +765,7 @@ public final class RoadNet {
         }
         // konce: kotouč (zaoblený konec / kout křižovatky) a prstenec chodníku
         for (int end = 0; end < 2; end++) {
+            if (end == 0 ? r.open0 : r.open1) continue;                         // navazuje most (podjezd): bez čela
             int i = end == 0 ? 0 : k - 1;
             double ce = r.e[i], cn = r.n[i], rad = r.hw[i], sw = Math.max(r.sl[i], r.sr[i]);
             double a0 = Math.atan2(end == 0 ? -(r.n[1] - r.n[0]) : r.n[k - 1] - r.n[k - 2], end == 0 ? -(r.e[1] - r.e[0]) : r.e[k - 1] - r.e[k - 2]);
@@ -687,6 +830,20 @@ public final class RoadNet {
                         quad(1, ie0, in0, zi0 + U, ie1, in1, zi1 + U, oe1, on1, zi1 + U, oe0, on0, zi0 + U, asph);
                     }
                 }
+            }
+        }
+        // opěrné zdi v zářezu podjezdu: od chodníku / krajnice nahoru k terénu
+        if (mdem != null) for (int side = 0; side < 2; side++) {
+            double sg = side == 0 ? 1 : -1; double[] sw = side == 0 ? r.sl : r.sr;
+            for (int i = 0; i + 1 < k; i++) {
+                if (!r.wall[i] || !r.wall[i + 1]) continue;
+                double o0 = r.hw[i] + sw[i] + 0.3, o1 = r.hw[i + 1] + sw[i + 1] + 0.3;
+                double e0 = r.e[i] + sg * nx[i] * o0 * sc[i], n0 = r.n[i] + sg * ny[i] * o0 * sc[i], e1 = r.e[i + 1] + sg * nx[i + 1] * o1 * sc[i + 1], n1 = r.n[i + 1] + sg * ny[i + 1] * o1 * sc[i + 1];
+                double g0 = mdem.h(e0 + sg * nx[i] * 1.2, n0 + sg * ny[i] * 1.2), g1 = mdem.h(e1 + sg * nx[i + 1] * 1.2, n1 + sg * ny[i + 1] * 1.2);
+                double b0 = (side == 0 ? zl[i] : zr[i]) + (sw[i] > 0 ? CURB : 0) - 0.3, b1 = (side == 0 ? zl[i + 1] : zr[i + 1]) + (sw[i + 1] > 0 ? CURB : 0) - 0.3;
+                if (Double.isNaN(g0) || Double.isNaN(g1) || g0 < b0 + 0.6 && g1 < b1 + 0.6) continue;
+                double t0 = Math.max(b0 + 0.6, g0 + 0.3), t1 = Math.max(b1 + 0.6, g1 + 0.3);
+                if (side == 0) wall(1, e1, n1, b1, t1, e0, n0, b0, t0, CONC); else wall(1, e0, n0, b0, t0, e1, n1, b1, t1, CONC);
             }
         }
         markings(ri, r, nx, ny, zc, asph);
@@ -831,19 +988,31 @@ public final class RoadNet {
     /** Most: mostovka, boky, zábradlí a pilíře. */
     void bridgeMesh(R r) {
         int k = r.k; double[] nv = new double[5];
-        double[] le = new double[k], ln = new double[k], re = new double[k], rnn = new double[k];
-        for (int i = 0; i < k; i++) { nrm(r, i, nv); double h = (r.hw[i] + 0.4) * nv[2]; le[i] = r.e[i] + nv[0] * h; ln[i] = r.n[i] + nv[1] * h; re[i] = r.e[i] - nv[0] * h; rnn[i] = r.n[i] - nv[1] * h; }
+        double[] le = new double[k], ln = new double[k], re = new double[k], rnn = new double[k], nx = new double[k], ny = new double[k], sc = new double[k];
+        double sw = 0; for (int i = 0; i < k; i++) sw = Math.max(sw, Math.max(r.sl[i], r.sr[i]));
+        for (int i = 0; i < k; i++) { nrm(r, i, nv); nx[i] = nv[0]; ny[i] = nv[1]; sc[i] = nv[2]; double h = (r.hw[i] + sw + (sw > 0 ? 0.15 : 0.4)) * nv[2]; le[i] = r.e[i] + nv[0] * h; ln[i] = r.n[i] + nv[1] * h; re[i] = r.e[i] - nv[0] * h; rnn[i] = r.n[i] - nv[1] * h; }
         int asph = r.kind >= 5 ? ASPH_S : ASPH;
         for (int i = 0; i + 1 < k; i++) {
             double z0 = r.z[i] + 0.02, z1 = r.z[i + 1] + 0.02;
+            if (sw > 0) {                                                         // vozovka a chodníky s obrubníkem
+                for (int sd = -1; sd <= 1; sd += 2) {
+                    double a0 = r.hw[i] * sc[i], a1 = r.hw[i + 1] * sc[i + 1], b0 = (r.hw[i] + sw + 0.15) * sc[i], b1 = (r.hw[i + 1] + sw + 0.15) * sc[i + 1];
+                    double ie0 = r.e[i] + sd * nx[i] * a0, in0 = r.n[i] + sd * ny[i] * a0, ie1 = r.e[i + 1] + sd * nx[i + 1] * a1, in1 = r.n[i + 1] + sd * ny[i + 1] * a1;
+                    double oe0 = r.e[i] + sd * nx[i] * b0, on0 = r.n[i] + sd * ny[i] * b0, oe1 = r.e[i + 1] + sd * nx[i + 1] * b1, on1 = r.n[i + 1] + sd * ny[i + 1] * b1;
+                    quad(1, r.e[i], r.n[i], z0, r.e[i + 1], r.n[i + 1], z1, ie1, in1, z1, ie0, in0, z0, asph);
+                    quad(1, ie0, in0, z0 + CURB, ie1, in1, z1 + CURB, oe1, on1, z1 + CURB, oe0, on0, z0 + CURB, PAVE);
+                    if (sd > 0) wall(1, ie1, in1, z1, z1 + CURB, ie0, in0, z0, z0 + CURB, CURBC); else wall(1, ie0, in0, z0, z0 + CURB, ie1, in1, z1, z1 + CURB, CURBC);
+                }
+            } else
             quad(1, le[i], ln[i], z0, le[i + 1], ln[i + 1], z1, re[i + 1], rnn[i + 1], z1, re[i], rnn[i], z0, asph);
             quad(1, re[i], rnn[i], z0 - 0.9, re[i + 1], rnn[i + 1], z1 - 0.9, le[i + 1], ln[i + 1], z1 - 0.9, le[i], ln[i], z0 - 0.9, CONC);   // spodek
             wall(1, le[i + 1], ln[i + 1], z1 - 0.9, z1 + 0.15, le[i], ln[i], z0 - 0.9, z0 + 0.15, CONC);
             wall(1, re[i], rnn[i], z0 - 0.9, z0 + 0.15, re[i + 1], rnn[i + 1], z1 - 0.9, z1 + 0.15, CONC);
-            wall(1, le[i], ln[i], z0 + 0.15, z0 + 1.05, le[i + 1], ln[i + 1], z1 + 0.15, z1 + 1.05, RAIL);          // zábradlí (oboustranně)
-            wall(1, le[i + 1], ln[i + 1], z1 + 0.15, z1 + 1.05, le[i], ln[i], z0 + 0.15, z0 + 1.05, RAIL);
-            wall(1, re[i], rnn[i], z0 + 0.15, z0 + 1.05, re[i + 1], rnn[i + 1], z1 + 0.15, z1 + 1.05, RAIL);
-            wall(1, re[i + 1], rnn[i + 1], z1 + 0.15, z1 + 1.05, re[i], rnn[i], z0 + 0.15, z0 + 1.05, RAIL);
+            double rb = sw > 0 ? CURB : 0.15;
+            wall(1, le[i], ln[i], z0 + rb, z0 + rb + 0.95, le[i + 1], ln[i + 1], z1 + rb, z1 + rb + 0.95, RAIL);          // zábradlí / svodidla (oboustranně)
+            wall(1, le[i + 1], ln[i + 1], z1 + rb, z1 + rb + 0.95, le[i], ln[i], z0 + rb, z0 + rb + 0.95, RAIL);
+            wall(1, re[i], rnn[i], z0 + rb, z0 + rb + 0.95, re[i + 1], rnn[i + 1], z1 + rb, z1 + rb + 0.95, RAIL);
+            wall(1, re[i + 1], rnn[i + 1], z1 + rb, z1 + rb + 0.95, re[i], rnn[i], z0 + rb, z0 + rb + 0.95, RAIL);
         }
     }
 
@@ -861,6 +1030,111 @@ public final class RoadNet {
                 for (int q = 0; q < 4; q++) { double[] a = c[q], b = c[(q + 1) % 4]; wall(1, a[0], a[1], g - 0.5, top, b[0], b[1], g - 0.5, top, CONC); }
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------ parkující auta
+
+    /** Místa, kde může stát auto: stání u uliček parkovišť, plochy parkovišť (řady), kraj obytných ulic.
+     *  {e, n, kurz [rad, směr přídě], délka, šířka, referenční asfalt e, n}. */
+    public List<double[]> parkSlots(double maxDist) {
+        List<double[]> out = new ArrayList<double[]>(); double[] nv = new double[5];
+        Q q = new Q();
+        for (int ri = 0; ri < roads.size(); ri++) {
+            R r = roads.get(ri);
+            if (!r.flat || Double.isNaN(r.z[0])) continue;
+            boolean aisle = r.service == 1, street = r.kind == 4 && r.service == 0 && (r.sl[r.k / 2] > 0 || r.sr[r.k / 2] > 0);
+            if (!aisle && !street) continue;
+            double step = aisle ? 2.5 : 5.6;
+            for (double st = step / 2; st < r.s[r.k - 1]; st += step) {
+                int j = 0; while (j + 1 < r.k - 1 && r.s[j + 1] < st) j++;
+                double L = Math.max(1e-6, r.s[j + 1] - r.s[j]), t = (st - r.s[j]) / L;
+                double e = r.e[j] + (r.e[j + 1] - r.e[j]) * t, n = r.n[j] + (r.n[j + 1] - r.n[j]) * t;
+                if (Math.hypot(e - cx, n - cy) > maxDist || r.nearJ[j]) continue;
+                nrm(r, j, nv); double hd = Math.atan2(nv[3], nv[4]);           // kurz podél silnice (od severu)
+                for (int sd = -1; sd <= 1; sd += 2) {
+                    if (aisle) {
+                        double pk = sd > 0 ? r.pl[j] : r.pr[j]; if (pk < 4.2) continue;
+                        double off = r.hw[j] + 2.4, pe = e + sd * nv[0] * off, pn = n + sd * nv[1] * off;
+                        if (probe(pe, pn, Double.NaN, q).type != PARK) continue;
+                        out.add(new double[] { pe, pn, hd + sd * Math.PI / 2, 4.4, 1.85, e, n });
+                    } else {
+                        if (r.hw[j] < 2.9) continue;                              // úzká ulice: nestojí se
+                        double off = r.hw[j] - 1.05, pe = e + sd * nv[0] * off, pn = n + sd * nv[1] * off;
+                        if (otherRoad(ri, pe, pn)) continue;
+                        out.add(new double[] { pe, pn, hd + (sd > 0 ? Math.PI : 0), 4.4, 1.85, e - sd * nv[0] * 0.8, n - sd * nv[1] * 0.8 });
+                    }
+                }
+            }
+        }
+        for (Poly a : areas) {                                                // plocha parkoviště: řady stání podél nejdelší hrany
+            if (a.type != 1 || Math.hypot((a.x0 + a.x1) / 2 - cx, (a.y0 + a.y1) / 2 - cy) > maxDist) continue;
+            int m = a.e.length, bi = 0; double bl = 0;
+            for (int i = 0; i < m; i++) { int j = (i + 1) % m; double l = Math.hypot(a.e[j] - a.e[i], a.n[j] - a.n[i]); if (l > bl) { bl = l; bi = i; } }
+            double ux = (a.e[(bi + 1) % m] - a.e[bi]) / bl, uy = (a.n[(bi + 1) % m] - a.n[bi]) / bl, vx = -uy, vy = ux;
+            double lo = 1e9, hi = -1e9, lo2 = 1e9, hi2 = -1e9;
+            for (int i = 0; i < m; i++) { double pu = a.e[i] * ux + a.n[i] * uy, pv = a.e[i] * vx + a.n[i] * vy; lo = Math.min(lo, pu); hi = Math.max(hi, pu); lo2 = Math.min(lo2, pv); hi2 = Math.max(hi2, pv); }
+            if ((hi - lo) * (hi2 - lo2) > 40000) continue;
+            for (double pv = lo2 + 3.2; pv < hi2 - 2; pv += 5.6) for (double pu = lo + 1.5; pu < hi - 1.2; pu += 2.6) {
+                double pe = pu * ux + pv * vx, pn = pu * uy + pv * vy;
+                if (!a.inside(pe, pn) || inBuilding(pe, pn)) continue;
+                if (probe(pe, pn, Double.NaN, q).type == ROAD) continue;
+                out.add(new double[] { pe, pn, Math.atan2(vx, vy), 4.4, 1.85, pe + vx * 4, pn + vy * 4 });
+            }
+        }
+        return out;
+    }
+
+    /** Auta, která jsou vidět na ortofotu: v místě stání se barva liší od asfaltu (a není zelená) → auto té barvy.
+     *  {e, n, kurz, barva}. Bez ortofota nic. */
+    public List<double[]> parkedCars(Ortho o, double maxDist, int max) {
+        List<double[]> out = new ArrayList<double[]>();
+        for (double[] sl : parkSlots(maxDist)) {
+            if (out.size() >= max) break;
+            int ref = o.rgb(sl[5], sl[6]); if (ref == 0) continue;
+            double se = Math.sin(sl[2]), ce = Math.cos(sl[2]);
+            int diff = 0, tot = 0, green = 0; int[] cs = new int[15];
+            for (int a = -2; a <= 2; a++) for (int b = -1; b <= 1; b++) {
+                double along = a * sl[3] * 0.18, across = b * sl[4] * 0.3;
+                int c = o.rgb(sl[0] + se * along + ce * across, sl[1] + ce * along - se * across); if (c == 0) continue;
+                tot++;
+                int r = (c >> 16) & 255, g = (c >> 8) & 255, bb = c & 255;
+                if (g > r + 18 && g > bb + 12) { green++; continue; }
+                int d = Math.abs(r - ((ref >> 16) & 255)) + Math.abs(g - ((ref >> 8) & 255)) + Math.abs(bb - (ref & 255));
+                if (d > 55) cs[diff++] = c;
+            }
+            if (tot < 10 || green * 3 > tot || diff * 5 < tot * 2) continue;
+            int[] ls = Arrays.copyOf(cs, diff); Integer[] ix = new Integer[diff]; for (int i = 0; i < diff; i++) ix[i] = ls[i];
+            Arrays.sort(ix, new java.util.Comparator<Integer>() { public int compare(Integer p, Integer q) { return lumi(p) - lumi(q); } });
+            int c = ix[diff / 2];
+            out.add(new double[] { sl[0], sl[1], sl[2], c | 0xFF000000 });
+        }
+        return out;
+    }
+    static int lumi(int c) { return ((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255); }
+
+    /** Bod na ose chodníku: silnice, staničení, strana → {e, n, kurz}; null = tam chodník není. */
+    public double[] walkPoint(int ri, double st, int side) {
+        if (ri < 0 || ri >= roads.size()) return null;
+        R r = roads.get(ri); if (!r.flat || st < 0 || st > r.s[r.k - 1]) return null;
+        int j = 0; while (j + 1 < r.k - 1 && r.s[j + 1] < st) j++;
+        double sw = side > 0 ? r.sl[j] : r.sr[j]; if (sw < 0.8) return null;
+        double[] nv = new double[5]; nrm(r, j, nv);
+        double L = Math.max(1e-6, r.s[j + 1] - r.s[j]), t = (st - r.s[j]) / L, off = r.hw[j] + sw * 0.55;
+        double e = r.e[j] + (r.e[j + 1] - r.e[j]) * t + side * nv[0] * off, n = r.n[j] + (r.n[j + 1] - r.n[j]) * t + side * nv[1] * off;
+        Q q = new Q(); if (probe(e, n, Double.NaN, q).type != WALK) return null;
+        return new double[] { e, n, Math.atan2(nv[3], nv[4]), r.s[r.k - 1] };
+    }
+    /** Silnice s chodníkem poblíž (index, staničení, strana) – pro chodce; null = žádná. */
+    public double[] walkStart(double e, double n, double rad, java.util.Random rnd) {
+        for (int tries = 0; tries < 40; tries++) {
+            int ri = rnd.nextInt(Math.max(1, roads.size())); if (ri >= roads.size()) return null;
+            R r = roads.get(ri); if (!r.flat) continue;
+            int j = rnd.nextInt(r.k); if (Math.hypot(r.e[j] - e, r.n[j] - n) > rad) continue;
+            int side = rnd.nextBoolean() ? 1 : -1;
+            if ((side > 0 ? r.sl[j] : r.sr[j]) < 0.8) side = -side;
+            if (walkPoint(ri, r.s[j], side) != null) return new double[] { ri, r.s[j], side };
+        }
+        return null;
     }
 
     public int roadCount() { return roads.size(); }

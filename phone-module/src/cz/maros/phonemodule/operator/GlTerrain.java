@@ -31,20 +31,25 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
      * do grafické paměti se nahraje jednou (VBO); každý snímek se jen posune o kotva − kamera.
      */
     public static final class Static {
-        final ByteBuffer data; final int n; int vbo, gen = -1; long used; volatile boolean dead;
+        final ByteBuffer data; final int n, stride; int vbo, gen = -1; long used; volatile boolean dead;
         /** > 0: kreslit jako body (mračno), velikost bodu ve světě [m] – na obrazovce podle vzdálenosti. */
         public float pointM;
         /** Posun hloubky (silnice nad terénem): 0 žádný, 1 plochy, 2 vozovky a chodníky, 3 značení. */
         public int offset;
-        public Static(float[] xyz, int[] col, int n) {
-            this.n = n;
-            data = ByteBuffer.allocateDirect(Math.max(1, n) * 16).order(ByteOrder.nativeOrder());
+        public Static(float[] xyz, int[] col, int n) { this(xyz, col, null, n); }
+        /** uv (2 na vrchol, může být null): fasády – x = okna podél stěny, y = patra od přízemí (záporné = sokl). */
+        public Static(float[] xyz, int[] col, float[] uv, int n) {
+            this.n = n; stride = uv != null ? 24 : 16;
+            data = ByteBuffer.allocateDirect(Math.max(1, n) * stride).order(ByteOrder.nativeOrder());
             for (int i = 0; i < n; i++) {
                 data.putFloat(xyz[3 * i]); data.putFloat(xyz[3 * i + 1]); data.putFloat(xyz[3 * i + 2]);
                 int c = col[i]; data.put((byte) (c >> 16)); data.put((byte) (c >> 8)); data.put((byte) c); data.put((byte) (c >>> 24));
+                if (uv != null) { data.putFloat(uv[2 * i]); data.putFloat(uv[2 * i + 1]); }
             }
             data.position(0);
         }
+        /** Už je v grafické paměti (dá se kreslit bez nahrávání). */
+        public boolean uploaded() { return vbo != 0 && !dead; }
         /** Uvolnit grafickou paměť (síť se už nekreslí). */
         public void release() { dead = true; }
         public int vertices() { return n; }
@@ -54,6 +59,9 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     public static final class Frame {
         /** Statické sítě v tomto snímku a jejich posun (kotva − kamera). */
         Static[] st = new Static[32]; float[] sto = new float[32 * 3]; int nst;
+        /** Sítě jen nahrát do grafické paměti (zatím nekreslit) – nová síť silnic, než se vymění za starou. */
+        Static[] up = new Static[16]; int nup;
+        public void addUpload(Static s) { if (s == null || s.n == 0 || s.uploaded()) return; if (nup == up.length) up = java.util.Arrays.copyOf(up, nup * 2); up[nup++] = s; }
         public void addStatic(Static s, double ae, double an, double au) {
             if (s == null || s.n == 0) return;
             if (nst == st.length) { st = java.util.Arrays.copyOf(st, nst * 2); sto = java.util.Arrays.copyOf(sto, nst * 6); }
@@ -80,7 +88,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             nv += (m + 1) * (m + 1);
         }
 
-        void clear() { nv = 0; for (int i = 0; i < nt; i++) bmp[i] = null; nt = 0; ncv = 0; nrv = 0; ncn = 0; near = false; for (int i = 0; i < nst; i++) st[i] = null; nst = 0; }
+        void clear() { nv = 0; for (int i = 0; i < nt; i++) bmp[i] = null; nt = 0; ncv = 0; nrv = 0; ncn = 0; near = false; for (int i = 0; i < nst; i++) st[i] = null; nst = 0; for (int i = 0; i < nup; i++) up[i] = null; nup = 0; }
 
         /** Interier: dum a postava/vozidlo uvnitr se kresli az po smazani hloubky – teren (svah nad podlahou) je pak nezakryje. */
         public boolean near;
@@ -314,18 +322,23 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     // statické sítě (budovy): posun uO = kotva − kamera
     private static final String VS_ST =
             "uniform mat4 uM; uniform vec2 uFd; uniform vec3 uO; attribute vec3 aP; attribute vec4 aC; varying vec4 vC; varying float vF;" +
-            "uniform float uPs; varying vec2 vS; void main(){ vec3 p = aP + uO; vC = aC; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0);" +
+            "uniform float uPs; varying vec2 vS; attribute vec2 aU; varying vec2 vU; void main(){ vec3 p = aP + uO; vC = aC; vU = aU; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0);" +
             " vS = vec2(aP.x + aP.y * 0.618, aP.z); gl_PointSize = clamp(uPs / max(0.3, length(p)), 1.5, 7.0); }";
     /** Statické sítě: stěny budov (alfa 254) dostanou okna a římsy po patrech – fasáda bez textur, počítaná v grafickém čipu. */
     private static final String FS_ST =
             "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
-            "uniform vec3 uFog; varying vec4 vC; varying float vF; varying vec2 vS;" +
+            "uniform vec3 uFog; varying vec4 vC; varying float vF; varying vec2 vS; varying vec2 vU;" +
             "void main(){ vec3 c = vC.rgb;" +
-            " if (vC.a > 0.985 && vC.a < 0.998) { float fl = fract(vS.y / 3.1), al = fract(vS.x / 2.7);" +
-            "  if (fl > 0.34 && fl < 0.82 && al > 0.2 && al < 0.8) { float k = fract(sin(floor(vS.x / 2.7) * 12.9898 + floor(vS.y / 3.1) * 78.233) * 43758.5);" +
-            "   c = mix(vec3(0.20, 0.27, 0.35), vec3(0.55, 0.62, 0.70), k * 0.5 + 0.25 * (fl - 0.34)); if (k > 0.93) c = vec3(0.95, 0.85, 0.55); }" +
-            "  else if (fl < 0.07) c *= 0.82; }" +
+            " if (vC.a > 0.985 && vC.a < 0.998) {" +
+            "  if (vU.y < 0.0) c *= 0.72;" +                                                     // sokl
+            "  else if (vU.x >= 0.0) { float fl = fract(vU.y), al = fract(vU.x); vec2 cell = floor(vU);" +
+            "   float k = fract(sin(cell.x * 12.9898 + cell.y * 78.233) * 43758.5);" +
+            "   if (fl > 0.30 && fl < 0.80 && al > 0.24 && al < 0.76) {" +
+            "    if (al < 0.28 || al > 0.72 || fl < 0.34 || fl > 0.76) c = mix(c, vec3(0.93, 0.92, 0.88), 0.7);" +   // rám okna
+            "    else { c = mix(vec3(0.16, 0.21, 0.27), vec3(0.42, 0.50, 0.58), 0.35 + 0.45 * (fl - 0.34) + 0.2 * k); if (k > 0.94) c = vec3(0.92, 0.82, 0.55); if (abs(al - 0.5) < 0.012) c *= 0.75; } }" +
+            "   else if (fl > 0.94) c *= 0.88; else if (fl > 0.26 && fl < 0.30 && al > 0.2 && al < 0.8) c *= 0.85; } }" +   // římsa mezi patry, parapet
             " gl_FragColor = vec4(mix(c, uFog, vF), 1.0); }";
+    private int stU = -1, upBytes;
     private int progSt, stP, stC, stM, stFd, stFog, stO, stPs, glGen;
     private final java.util.ArrayList<Static> statics = new java.util.ArrayList<Static>();
     private long frameNo;
@@ -353,7 +366,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             cP = GLES20.glGetAttribLocation(progC, "aP"); cC = GLES20.glGetAttribLocation(progC, "aC");
             cM = GLES20.glGetUniformLocation(progC, "uM"); cFd = GLES20.glGetUniformLocation(progC, "uFd"); cFog = GLES20.glGetUniformLocation(progC, "uFog");
             progSt = prog(VS_ST, FS_ST);
-            stP = GLES20.glGetAttribLocation(progSt, "aP"); stC = GLES20.glGetAttribLocation(progSt, "aC");
+            stP = GLES20.glGetAttribLocation(progSt, "aP"); stC = GLES20.glGetAttribLocation(progSt, "aC"); stU = GLES20.glGetAttribLocation(progSt, "aU");
             stM = GLES20.glGetUniformLocation(progSt, "uM"); stFd = GLES20.glGetUniformLocation(progSt, "uFd"); stFog = GLES20.glGetUniformLocation(progSt, "uFog"); stO = GLES20.glGetUniformLocation(progSt, "uO"); stPs = GLES20.glGetUniformLocation(progSt, "uPs");
             error = null;
         } catch (Throwable t) { error = String.valueOf(t.getMessage()); }
@@ -441,7 +454,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
 
     /** Statické sítě (budovy po dlaždicích) z VBO: nahrání jen poprvé, pak jen posun; nepoužívané se uvolní. */
     private void statics(Frame f) {
-        frameNo++;
+        frameNo++; upBytes = 0;
         if (f.nst > 0) {
             GLES20.glEnable(GLES20.GL_DEPTH_TEST);
             GLES20.glDepthFunc(GLES20.GL_LEQUAL);
@@ -456,16 +469,14 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
                 Static s = f.st[i];
                 if (s.dead) continue;
                 if (s.gen != glGen || s.vbo == 0) {
-                    int[] b = new int[1]; GLES20.glGenBuffers(1, b, 0); s.vbo = b[0]; s.gen = glGen;
-                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, s.vbo);
-                    s.data.position(0);
-                    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, s.n * 16, s.data, GLES20.GL_STATIC_DRAW);
-                    if (!statics.contains(s)) statics.add(s);
+                    if (upBytes > UP_FRAME) continue;                                  // nahrát jindy (bez záseku), teď nekreslit
+                    upload(s);
                 }
                 s.used = frameNo;
                 GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, s.vbo);
-                GLES20.glVertexAttribPointer(stP, 3, GLES20.GL_FLOAT, false, 16, 0);
-                GLES20.glVertexAttribPointer(stC, 4, GLES20.GL_UNSIGNED_BYTE, true, 16, 12);
+                GLES20.glVertexAttribPointer(stP, 3, GLES20.GL_FLOAT, false, s.stride, 0);
+                GLES20.glVertexAttribPointer(stC, 4, GLES20.GL_UNSIGNED_BYTE, true, s.stride, 12);
+                if (stU >= 0) { if (s.stride == 24) { GLES20.glEnableVertexAttribArray(stU); GLES20.glVertexAttribPointer(stU, 2, GLES20.GL_FLOAT, false, 24, 16); } else { GLES20.glDisableVertexAttribArray(stU); GLES20.glVertexAttrib2f(stU, -1f, -1f); } }
                 GLES20.glUniform3f(stO, f.sto[i * 3], f.sto[i * 3 + 1], f.sto[i * 3 + 2]);
                 if (s.pointM > 0) { GLES20.glUniform1f(stPs, s.pointM * f.F); GLES20.glDrawArrays(GLES20.GL_POINTS, 0, s.n); }
                 else if (s.offset > 0) {
@@ -477,9 +488,16 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
                 verts += s.n;
             }
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
-            GLES20.glDisableVertexAttribArray(stP); GLES20.glDisableVertexAttribArray(stC);
+            GLES20.glDisableVertexAttribArray(stP); GLES20.glDisableVertexAttribArray(stC); if (stU >= 0) GLES20.glDisableVertexAttribArray(stU);
             staticVerts = verts;
         }
+        for (int i = 0; i < f.nup; i++) {                                           // připravované sítě: nahrát po kouscích
+            Static s = f.up[i];
+            if (s.dead || s.gen == glGen && s.vbo != 0) { if (!s.dead) s.used = frameNo; continue; }
+            if (upBytes > UP_FRAME) break;
+            upload(s); s.used = frameNo;
+        }
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         // uvolnit VBO zrušených nebo dlouho nepoužitých sítí (~10 s)
         for (int i = statics.size() - 1; i >= 0; i--) {
             Static s = statics.get(i);
@@ -489,6 +507,16 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             }
         }
         staticMeshes = statics.size();
+    }
+
+    static final int UP_FRAME = 1500000;                                            // ~1,5 MB do grafické paměti za snímek
+    private void upload(Static s) {
+        int[] b = new int[1]; GLES20.glGenBuffers(1, b, 0); s.vbo = b[0]; s.gen = glGen;
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, s.vbo);
+        s.data.position(0);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, s.n * s.stride, s.data, GLES20.GL_STATIC_DRAW);
+        if (!statics.contains(s)) statics.add(s);
+        upBytes += s.n * s.stride;
     }
 
     /** Silnice (s posunem hloubky, at neprobliknou terenem) a barevne trojuhelniky sceny (pruhledne az nakonec – poradi z UI). */

@@ -409,6 +409,23 @@ public class OsmLayer {
         return 6;                                            // pesi, cyklo, schody
     }
 
+    /** building:colour (#rrggbb nebo název) → decentní pastelová barva fasády; 0 = neuvedeno. */
+    static int colour(String v) {
+        v = v.trim().toLowerCase(java.util.Locale.ROOT);
+        if (v.length() == 0) return 0;
+        int c;
+        if (v.startsWith("#") && (v.length() == 7 || v.length() == 4)) {
+            try { if (v.length() == 4) v = "#" + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2) + v.charAt(3) + v.charAt(3); c = Integer.parseInt(v.substring(1), 16); } catch (Exception e) { return 0; }
+        } else {
+            String[] nm = { "white", "beige", "yellow", "cream", "orange", "red", "pink", "brown", "grey", "gray", "green", "blue", "lightgrey", "lightgray", "darkgrey", "darkgray", "ivory", "tan", "salmon", "maroon", "olive", "khaki", "black" };
+            int[] cv = { 0xEFEDE8, 0xE6D7B8, 0xEEDC9A, 0xF0E6C8, 0xE8B37A, 0xC8756A, 0xE8C4C0, 0xA98466, 0xC9C9C6, 0xC9C9C6, 0xBFD0B0, 0xB8C8D8, 0xD8D8D5, 0xD8D8D5, 0x8E8E8C, 0x8E8E8C, 0xF1EEDC, 0xD2B48C, 0xE3A893, 0x9C5A50, 0xB5B27A, 0xD8CC96, 0x5A5A5A };
+            c = -1; for (int i = 0; i < nm.length; i++) if (v.equals(nm[i])) { c = cv[i]; break; }
+            if (c < 0) return 0;
+        }
+        int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+        r = (r * 3 + 255) / 4; g = (g * 3 + 255) / 4; b = (b * 3 + 255) / 4;                  // pastelově, ne křiklavě
+        return 0xFF000000 | r << 16 | g << 8 | b;
+    }
     /** Chodník z OSM: sidewalk=both/left/right/no/separate (i sidewalk:left/right/both=yes/no/separate); -1 = neuvedeno. */
     static int sidewalk(JSONObject tg) {
         String v = tg.optString("sidewalk", "");
@@ -472,6 +489,8 @@ public class OsmLayer {
                 b.minH = num(tg.optString("min_height", null), 0);
                 b.color = bt.equals("church") || bt.equals("cathedral") ? 0xFFD9CBB0 : bt.equals("industrial") || bt.equals("warehouse") ? 0xFFB8BCC2
                         : bt.equals("garage") || bt.equals("garages") || bt.equals("shed") ? 0xFFB0A898 : 0xFFE3D6C2;
+                int oc = colour(tg.optString("building:colour", ""));
+                if (oc != 0) b.color = oc;
                 finish(b);
                 t.b.add(b);
             } else if (tg.has("railway") && !tg.has("highway")) {
@@ -608,7 +627,7 @@ public class OsmLayer {
         DataOutputStream o = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp)));
         try {
             double ox = t.tx * (double) TILE_W, oy = t.ty * (double) TILE_W;
-            o.writeInt(0x4F534D34);
+            o.writeInt(0x4F534D35);
             o.writeInt(t.b.size());
             for (Bld b : t.b) {
                 o.writeFloat(b.h); o.writeFloat(b.minH); o.writeInt(b.color); o.writeShort(b.x.length);
@@ -640,10 +659,10 @@ public class OsmLayer {
         DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f), 65536));
         try {
             int magic = in.readInt();
-            if (magic != 0x4F534D32 && magic != 0x4F534D33 && magic != 0x4F534D34) throw new Exception("format");   // starsi format (bez nazvu) se stahne znovu
+            if (magic != 0x4F534D32 && magic != 0x4F534D33 && magic != 0x4F534D34 && magic != 0x4F534D35) throw new Exception("format");   // starsi format (bez nazvu) se stahne znovu
             Tile t = new Tile(tx, ty);
-            boolean v4 = magic == 0x4F534D34, noRail = magic == 0x4F534D32;
-            t.old = !v4;                                                           // starsi: pouzije se a prepocita z ulozene odpovedi / dostahne
+            boolean v4 = magic >= 0x4F534D34, noRail = magic == 0x4F534D32;
+            t.old = magic != 0x4F534D35;                                           // starší: přepočítá se z uložené odpovědi (barvy fasád…)                                                           // starsi: pouzije se a prepocita z ulozene odpovedi / dostahne
             double ox = tx * (double) TILE_W, oy = ty * (double) TILE_W;
             int nb = in.readInt();
             for (int k = 0; k < nb; k++) {

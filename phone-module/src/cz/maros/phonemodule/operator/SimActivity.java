@@ -444,6 +444,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         top.addView(bChase);
         bModel = btn("Vložit model", new Runnable() { public void run() { pickModel(); } });
         top.addView(bModel);
+        top.addView(btn("Spawnpointy", new Runnable() { public void run() { spawnDialog(); } }));
         top.addView(btn("Obrana", new Runnable() { public void run() { defenseDialog(); } }));
         if (route != null) {
             bRouteAp = btn("Trasa AP", new Runnable() { public void run() { sim.toggleRouteAp(); bRouteAp.setBackgroundColor(sim.routeAp ? 0xCC6A1B9A : 0x99101820); } });
@@ -585,6 +586,64 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             w -= nC;
             if (w < placed.size()) { sim.placingCloud = placed.get(w).c; sim.placing = null; if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); } showModelBar(true); return; }
             startActivity(new android.content.Intent(SimActivity.this, ModelsActivity.class));
+        } }).show();
+    }
+    /** Správce míst: vložené modely, mračna a krajiny + uložené spawnpointy – teleport dovnitř / vedle, skrýt, upravit, smazat. */
+    private void spawnDialog() {
+        final java.util.List<SimBase.CloudPlace> cs = new java.util.ArrayList<SimBase.CloudPlace>(sim.cloudPlaces);
+        final java.util.List<SimBase.Spawn> sp = new java.util.ArrayList<SimBase.Spawn>(sim.spawns);
+        String[] it = new String[cs.size() + sp.size() + 1];
+        int k = 0;
+        it[k++] = "＋ Uložit spawnpoint tady (poloha, výška, směr, " + SimView.MODE_NAME[sim.mode == SimView.FREE ? SimView.CAR : sim.mode] + ")";
+        for (SimBase.CloudPlace c : cs) {
+            double[] o = sim.en(c.lat, c.lon); double dd = Math.hypot(o[0] - sim.e, o[1] - sim.n);
+            String ic = c.isPark() ? "🏁" : c.isMesh() ? (SimBase.landscape(c.vox) ? "🏞" : "🗺") : "☁";
+            it[k++] = ic + " " + c.name + (c.hidden ? "  (skryté)" : "") + (!Double.isNaN(c.spX) ? "  · má spawn uvnitř" : "") + String.format(java.util.Locale.US, "  · %s", dd < 1000 ? Math.round(dd) + " m" : String.format(java.util.Locale.US, "%.1f km", dd / 1000));
+        }
+        for (SimBase.Spawn s3 : sp) it[k++] = "📍 " + s3.name + "  (" + SimView.MODE_NAME[s3.mode] + ")";
+        new AlertDialog.Builder(this).setTitle("Spawnpointy – modely, mračna, místa").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
+            if (w == 0) {
+                final android.widget.EditText et = new android.widget.EditText(SimActivity.this); et.setText("Místo " + (sim.spawns.size() + 1));
+                new AlertDialog.Builder(SimActivity.this).setTitle("Název spawnpointu").setView(et).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d1, int w1) {
+                    sim.spawnHere(et.getText().toString().trim().length() > 0 ? et.getText().toString().trim() : "Místo"); toast("Spawnpoint uložen"); } }).setNegativeButton("Zrušit", null).show();
+                return;
+            }
+            w--;
+            if (w < cs.size()) { placeMenu(cs.get(w)); return; }
+            spawnMenu(sp.get(w - cs.size()));
+        } }).show();
+    }
+    static final int[] ENTER_MODES = { SimView.CAR, SimView.WALK, SimView.DRONE, SimView.FPV, SimView.RC, SimView.ROBOT, SimView.BIKE, SimView.MOTO };
+    static final String[] ENTER_NAMES = { "Autem", "Pěšky", "Dron s kamerou", "FPV dron", "RC auto", "Robot (SLAM, lidar)", "Kolo", "Motorka" };
+    private void placeMenu(final SimBase.CloudPlace c) {
+        boolean land = SimBase.landscape(c.vox);
+        final String[] it = { "Teleport dovnitř…" + (!Double.isNaN(c.spX) ? " (na spawnpoint)" : ""), "Teleport vedle – " + (land ? "a najet do krajiny" : "a vejít / vjet") + "…", "Nastavit spawn uvnitř sem (kde teď jsem)",
+                c.hidden ? "Zobrazit" : "Skrýt (nekreslí se, nenaráží se)", "Sladit výšku s terénem (najet do něj bez schodu)", "Upravit polohu a velikost", "Odebrat ze simulace" };
+        new AlertDialog.Builder(this).setTitle(c.name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
+            if (w == 0 || w == 1) {
+                if (c.st == null && !c.isPark()) { toast("Ještě se připravuje…"); return; }
+                final boolean in = w == 0;
+                new AlertDialog.Builder(SimActivity.this).setTitle(in ? "Dovnitř „" + c.name + "“" : "Vedle „" + c.name + "“").setItems(ENTER_NAMES, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d1, int w1) {
+                    if (c.hidden) { c.hidden = false; sim.saveCloudPlaces(); }
+                    if (in) sim.enterCloud(c, ENTER_MODES[w1]); else sim.besideCloud(c, ENTER_MODES[w1]);
+                    showModelBar(false); help(); } }).show();
+            } else if (w == 2) { sim.setCloudSpawn(c); toast("Spawn uvnitř „" + c.name + "“ uložen – Teleport dovnitř tě sem vrátí"); }
+            else if (w == 3) { c.hidden = !c.hidden; sim.saveCloudPlaces(); sim.invalidate(); toast(c.hidden ? "Skryto" : "Zobrazeno"); }
+            else if (w == 4) { sim.fitLand(c); sim.saveCloudPlaces(); sim.invalidate(); }
+            else if (w == 5) { sim.placingCloud = c; sim.placing = null; if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); } showModelBar(true); }
+            else { sim.cloudPlaces.remove(c); if (c.st != null) c.st.release(); if (sim.placingCloud == c) sim.placingCloud = null; sim.saveCloudPlaces(); toast("Odebráno ze simulace"); }
+        } }).show();
+    }
+    private void spawnMenu(final SimBase.Spawn s3) {
+        String[] it = new String[ENTER_NAMES.length + 2];
+        it[0] = "Teleport (" + SimView.MODE_NAME[s3.mode] + ")";
+        for (int i = 0; i < ENTER_NAMES.length; i++) it[i + 1] = "Teleport – " + ENTER_NAMES[i];
+        it[it.length - 1] = "Smazat";
+        new AlertDialog.Builder(this).setTitle(s3.name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
+            if (w == 0) sim.goSpawn(s3, s3.mode);
+            else if (w <= ENTER_NAMES.length) sim.goSpawn(s3, ENTER_MODES[w - 1]);
+            else { sim.spawns.remove(s3); sim.saveSpawns(); toast("Smazáno"); return; }
+            showModelBar(false); help();
         } }).show();
     }
     static final class CloudPlace0 { final SimBase.CloudPlace c; CloudPlace0(SimBase.CloudPlace c) { this.c = c; } }
