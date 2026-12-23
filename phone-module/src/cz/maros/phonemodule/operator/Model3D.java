@@ -55,10 +55,16 @@ public final class Model3D {
     // ---------------------------------------------------------------- animace dílů (kola, řízení, pérování, kormidla)
     public static final int P_WHEEL = 1, P_SURF = 2;
     /** Kanály ovládacích ploch: 0 křidélko levé, 1 křidélko pravé, 2 výškovka, 3 směrovka. */
-    public static final int CH_AIL_L = 0, CH_AIL_R = 1, CH_ELEV = 2, CH_RUD = 3;
+    public static final int CH_AIL_L = 0, CH_AIL_R = 1, CH_ELEV = 2, CH_RUD = 3, CH_EVN_L = 4, CH_EVN_R = 5, CH_ELEV_L = 6;
     /** Stav animace pro příští draw(): ujetá dráha [m], natočení předních kol [rad], výchylky ploch [rad], pérování kol [m] (PL, PP, ZL, ZP). */
-    public static boolean animOn; public static double animOdo, animSteer; public static final double[] animSurf = new double[4], animSusp = new double[4];
-    public static void anim(double odo, double steer, double ail, double elev, double rud) { animOn = true; animOdo = odo; animSteer = steer; animSurf[0] = ail; animSurf[1] = ail; animSurf[2] = elev; animSurf[3] = rud; java.util.Arrays.fill(animSusp, 0); }
+    public static boolean animOn; public static double animOdo, animSteer; public static final double[] animSurf = new double[8], animSusp = new double[4];
+    /** Osy závěsů vedou od kořene ke konci: na levé straně míří doleva, takže stejný úhel = opačná výchylka (křidélka);
+     *  výškovka a elevony mají proto na levé straně opačné znaménko. */
+    public static void anim(double odo, double steer, double ail, double elev, double rud) {
+        animOn = true; animOdo = odo; animSteer = steer;
+        animSurf[0] = ail; animSurf[1] = ail; animSurf[2] = elev; animSurf[3] = rud; animSurf[4] = ail - elev; animSurf[5] = ail + elev; animSurf[6] = -elev;
+        java.util.Arrays.fill(animSusp, 0);
+    }
     public static void animOff() { animOn = false; }
     private static double[] pm = new double[0];                                 // 12 čísel na díl: matice 3×3 + posun
     /** Matice dílů pro aktuální stav animace. */
@@ -74,7 +80,7 @@ public final class Model3D {
                 double[] steer = { cs, -ss, 0, ss, cs, 0, 0, 0, 1 };             // natočení kolem svislé osy
                 R = mul(steer, spin); dz = animSusp[(m.pCh[t] >> 1) & 3];
             } else {
-                double a = animSurf[m.pCh[t] & 3], ux = m.pAx[t * 3], uy = m.pAx[t * 3 + 1], uz = m.pAx[t * 3 + 2], c = Math.cos(a), s2 = Math.sin(a), k = 1 - c;
+                double a = animSurf[m.pCh[t] & 7], ux = m.pAx[t * 3], uy = m.pAx[t * 3 + 1], uz = m.pAx[t * 3 + 2], c = Math.cos(a), s2 = Math.sin(a), k = 1 - c;
                 R = new double[] { c + ux * ux * k, ux * uy * k - uz * s2, ux * uz * k + uy * s2, uy * ux * k + uz * s2, c + uy * uy * k, uy * uz * k - ux * s2, uz * ux * k - uy * s2, uz * uy * k + ux * s2, c + uz * uz * k };
             }
             int o = t * 12; System.arraycopy(R, 0, pm, o, 9);
@@ -290,6 +296,29 @@ public final class Model3D {
             return end();
         }
 
+        /**
+         * Ovládací plocha za odtokovou hranou křídla (stejné parametry jako wing): od podílu rozpětí f0 do f1, hloubka depth.
+         * Závěs vede po odtokové hraně, kanál ch (křidélko / výškovka / elevon).
+         */
+        Builder ctrlWing(int ch, double xLE, double y, double z, double cr, double ct, double span, double sweep, double dih, double f0, double f1, double depth, double th, int c) {
+            double s = Math.abs(span), ts = Math.tan(Math.toRadians(sweep)), td = Math.tan(Math.toRadians(dih));
+            double ax = xLE - f0 * s * ts - (cr + (ct - cr) * f0), ay = y + span * f0, az = z + f0 * s * td;
+            double bx = xLE - f1 * s * ts - (cr + (ct - cr) * f1), by = y + span * f1, bz = z + f1 * s * td;
+            double sp = span * (f1 - f0), sw = Math.toDegrees(Math.atan2(ax - bx, Math.abs(sp)));
+            surfPart(ch, ax, ay, az, bx - ax, by - ay, bz - az);
+            wing(ax - 0.005 * Math.max(1, cr), ay, az, depth, depth * 0.85, sp, sw, dih, th, c);
+            return untag();
+        }
+        /** Směrovka za odtokovou hranou kýlu (parametry jako fin), od podílu výšky f0 do f1. */
+        Builder ctrlFin(int ch, double xLE, double y, double z, double cr, double ct, double h, double sweep, double f0, double f1, double depth, double th, int c) {
+            double ts = Math.tan(Math.toRadians(sweep));
+            double ax = xLE - f0 * h * ts - (cr + (ct - cr) * f0), az = z + f0 * h, bx = xLE - f1 * h * ts - (cr + (ct - cr) * f1), bz = z + f1 * h;
+            double hh = h * (f1 - f0), sw = Math.toDegrees(Math.atan2(ax - bx, hh));
+            surfPart(ch, ax, y, az, bx - ax, 0, bz - az);
+            fin(ax - 0.005 * Math.max(1, cr), y, az, depth, depth * 0.85, hh, sw, th, c);
+            return untag();
+        }
+
         Mesh mesh() { return new Mesh(this); }
     }
 
@@ -481,13 +510,16 @@ public final class Model3D {
         b.tubeX(-0.78, 0.75, 1.75, -0.8, 0.75, 1.75, 0, 1, 16, 0x55CFD8DC, 0x55CFD8DC);   // vrtule 6"
         b.wing(-5.0, 0.1, 1.15, 1.05, 0.7, 1.9, 8, 0, 0.08, FW).wing(-5.0, -0.1, 1.15, 1.05, 0.7, -1.9, 8, 0, 0.08, FW);
         b.fin(-4.9, 0, 1.2, 1.15, 0.6, 1.5, 32, 0.08, FB);
+        b.ctrlWing(CH_AIL_R, 1.9, 0.35, 1.45, 2.0, 1.25, 7.15, 1, 3, 0.45, 0.9, 0.45, 0.06, FB).ctrlWing(CH_AIL_L, 1.9, -0.35, 1.45, 2.0, 1.25, -7.15, 1, 3, 0.45, 0.9, 0.45, 0.06, FB);
+        b.ctrlWing(CH_ELEV, -5.0, 0.1, 1.15, 1.05, 0.7, 1.9, 8, 0, 0.0, 1.0, 0.35, 0.05, FB).ctrlWing(CH_ELEV_L, -5.0, -0.1, 1.15, 1.05, 0.7, -1.9, 8, 0, 0.0, 1.0, 0.35, 0.05, FB);
+        b.ctrlFin(CH_RUD, -4.9, 0, 1.2, 1.15, 0.6, 1.5, 32, 0.05, 1.0, 0.4, 0.05, FW);
         M_BIXLER = b.mesh();
         // ---- Toro 300 (Telink, ČR): EPP samokřídlo, rozpětí 0,92 m, šíp, winglety, elevony, tlačná vrtule 8" – zde silný brushless
         b = new Builder();
         int TY = 0xFFFFD600, TR = 0xFFE53935;
         b.wing(2.3, 0, 0.42, 3.3, 1.35, 4.6, 28, 0, 0.3, TY).wing(2.3, 0, 0.42, 3.3, 1.35, -4.6, 28, 0, 0.3, TY);
         double tw = Math.tan(Math.toRadians(28));
-        b.wing(-0.45 - 0.5 * tw, 0.5, 0.42, 0.6, 0.45, 4.1, 28, 0, 0.12, TR).wing(-0.45 - 0.5 * tw, -0.5, 0.42, 0.6, 0.45, -4.1, 28, 0, 0.12, TR);   // elevony
+        b.ctrlWing(CH_EVN_R, 2.3, 0, 0.42, 3.3, 1.35, 4.6, 28, 0, 0.1, 0.92, 0.6, 0.1, TR).ctrlWing(CH_EVN_L, 2.3, 0, 0.42, 3.3, 1.35, -4.6, 28, 0, 0.1, 0.92, 0.6, 0.1, TR);   // elevony (křidélka + výškovka)
         b.loft(2.75, 0, 0.55, 0.25, 0.25, 1.2, 0, 0.6, 0.75, 0.5, 0xFF263238);       // pouzdro baterie
         b.loft(1.2, 0, 0.6, 0.75, 0.5, -0.9, 0, 0.6, 0.45, 0.4, 0xFF263238);
         b.tubeX(-0.9, 0.22, 0.6, -1.25, 0.18, 0.6, 0, 1, 10, 0xFF9E9E9E, 0xFF424242);   // brushless motor vzadu
@@ -512,6 +544,9 @@ public final class Model3D {
         }
         b.wing(-3.7, 0.1, 1.55, 1.35, 0.8, 1.9, 6, 0, 0.1, CB).wing(-3.7, -0.1, 1.55, 1.35, 0.8, -1.9, 6, 0, 0.1, CB);
         b.fin(-3.6, 0, 1.75, 1.5, 0.75, 1.4, 25, 0.1, CB);
+        b.ctrlWing(CH_AIL_R, 2.2, 2.1, 0.58, 2.25, 1.05, 3.4, 4, 9, 0.35, 0.92, 0.45, 0.08, CD).ctrlWing(CH_AIL_L, 2.2, -2.1, 0.58, 2.25, 1.05, -3.4, 4, 9, 0.35, 0.92, 0.45, 0.08, CD);
+        b.ctrlWing(CH_ELEV, -3.7, 0.1, 1.55, 1.35, 0.8, 1.9, 6, 0, 0.0, 1.0, 0.4, 0.06, CD).ctrlWing(CH_ELEV_L, -3.7, -0.1, 1.55, 1.35, 0.8, -1.9, 6, 0, 0.0, 1.0, 0.4, 0.06, CD);
+        b.ctrlFin(CH_RUD, -3.6, 0, 1.75, 1.5, 0.75, 1.4, 25, 0.05, 1.0, 0.45, 0.06, CD);
         b.beam(-3.9, 0, 1.3, -4.0, 0, 0.1, 0.05, 0.05, 0xFF607D8B).cylY(-4.0, 0.1, -0.05, 0.05, 0.1, 8, TIRE, DGRAY);
         M_CORSAIR = b.mesh();
         M_TREX450 = trex(1.0, 0xFFFF8F00);
@@ -912,6 +947,20 @@ public final class Model3D {
         b.cylY(-2.52, 0.4, 0.5, 0.72, 0.07, 8, 0xFF9E9E9E, BLACK).cylY(-2.52, 0.4, -0.72, -0.5, 0.07, 8, 0xFF9E9E9E, BLACK);  // ovalne vyfuky
         b.box(-2.3, 0, 1.0, 0.25, 1.3, 0.03, car);                                               // spoiler na vika
         b.box(0.95, 1.03, 1.03, 0.12, 0.18, 0.1, CB).box(0.95, -1.03, 1.03, 0.12, 0.18, 0.1, CB);
+        // detaily podle skutečného auta: kliky, spáry dveří, prahy, sloupky, SPZ, mlhovky, stěrače, ploutvička antény, zaoblení kapoty
+        for (int sd = -1; sd <= 1; sd += 2) {
+            b.box(0.25, sd * 0.978, 0.98, 0.18, 0.02, 0.035, 0xFFB0B4B8).box(-0.95, sd * 0.978, 0.98, 0.18, 0.02, 0.035, 0xFFB0B4B8);   // kliky
+            b.box(0.55, sd * 0.977, 0.85, 0.012, 0.01, 0.62, CB).box(-0.55, sd * 0.977, 0.85, 0.012, 0.01, 0.62, CB).box(-1.62, sd * 0.977, 0.85, 0.012, 0.01, 0.62, CB);   // spáry
+            b.box(-0.1, sd * 0.96, 0.36, 2.2, 0.06, 0.1, CB);                                   // prah
+            b.box(-0.35, sd * 0.722, 1.18, 0.08, 0.025, 0.3, CB);                                 // B-sloupek
+            b.box(2.47, sd * 0.62, 0.36, 0.03, 0.16, 0.06, LAMP);                                 // mlhovky
+            b.loft(1.3, sd * 0.9, 0.95, 0.15, 0.06, 2.4, sd * 0.84, 0.86, 0.14, 0.05, car);      // zaoblená hrana kapoty
+            b.beam(1.40, sd * 0.05, 0.99, 1.33, sd * 0.62, 1.04, 0.02, 0.012, BLACK);            // stěrač
+        }
+        b.box(2.53, 0, 0.62, 0.015, 0.52, 0.12, 0xFFF5F5F5).box(2.536, -0.23, 0.62, 0.006, 0.05, 0.11, 0xFF1565C0);   // SPZ vpředu
+        b.box(-2.535, 0, 0.66, 0.015, 0.52, 0.12, 0xFFF5F5F5).box(-2.541, -0.23, 0.66, 0.006, 0.05, 0.11, 0xFF1565C0);
+        b.loft(-0.75, 0, 1.45, 0.06, 0.08, -0.45, 0, 1.43, 0.05, 0.02, CB);                    // ploutvička antény
+        b.box(2.45, 0, 0.27, 0.06, 1.6, 0.05, CB);                                               // spodní spoiler
         M_CAR = b.mesh();
         b = new Builder();                                                                       // interier (ridic vlevo)
         b.loft(0.62, 0, 0.86, 1.6, 0.18, 1.02, 0, 0.92, 1.6, 0.06, 0xFF262626);                  // palubni deska
@@ -957,7 +1006,9 @@ public final class Model3D {
             b.box(-8.72, sd * 0.68, zc, 0.04, 0.8, 0.45, 0xFF2B2B2B);
         }
         b.wing(2.4, 1.7, zc - 0.1, 6.2, 1.2, 5.1, 42, -2, 0.3, JG).wing(2.4, -1.7, zc - 0.1, 6.2, 1.2, -5.1, 42, -2, 0.3, JG);
-        b.wing(-5.4, 1.2, zc - 0.05, 2.9, 1.0, 2.7, 42, 0, 0.16, JD).wing(-5.4, -1.2, zc - 0.05, 2.9, 1.0, -2.7, 42, 0, 0.16, JD);
+        b.surfPart(CH_EVN_R, -6.4, 1.2, zc - 0.05, 0, 1, 0).wing(-5.4, 1.2, zc - 0.05, 2.9, 1.0, 2.7, 42, 0, 0.16, JD).untag();       // celopohyblivé stabilizátory (výškovka + klonění)
+        b.surfPart(CH_EVN_L, -6.4, -1.2, zc - 0.05, 0, -1, 0).wing(-5.4, -1.2, zc - 0.05, 2.9, 1.0, -2.7, 42, 0, 0.16, JD).untag();
+        b.ctrlWing(CH_AIL_R, 2.4, 1.7, zc - 0.1, 6.2, 1.2, 5.1, 42, -2, 0.45, 0.95, 0.55, 0.08, JD).ctrlWing(CH_AIL_L, 2.4, -1.7, zc - 0.1, 6.2, 1.2, -5.1, 42, -2, 0.45, 0.95, 0.55, 0.08, JD);
         b.finCant(-3.6, 1.5, zc + 0.5, 3.4, 1.3, 2.6, 40, 0.16, 28, JD).finCant(-3.6, -1.5, zc + 0.5, 3.4, 1.3, 2.6, 40, 0.16, 28, JD);
         for (double[] q : JET_MSL) b.box(q[0], q[1], q[2] + 0.22, 1.2, 0.06, 0.25, JD);            // zavesy
         for (double[] q : JET_BOMB) b.box(q[0], q[1], q[2] + 0.3, 1.4, 0.08, 0.3, JD);
