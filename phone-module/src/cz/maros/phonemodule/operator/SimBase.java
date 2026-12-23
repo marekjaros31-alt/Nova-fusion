@@ -1527,10 +1527,69 @@ abstract class SimBase extends View implements TileCache.Listener {
     final List<OsmLayer.Bld> blds = new ArrayList<OsmLayer.Bld>();
     float[] bx = new float[0], by = new float[0], tx2 = new float[0], ty2 = new float[0];
 
+    // ------------------------------------------------------------ OpenGL: budovy dlaždice jako statická síť (VBO)
+    static final class BldMesh { GlTerrain.Static st; double ae, an; int nb, propVer, nan, tries; boolean ter; long at; }
+    final java.util.HashMap<OsmLayer.Tile, BldMesh> bldMeshes = new java.util.HashMap<OsmLayer.Tile, BldMesh>();
+    int bldPropVer;
+    float[] smXyz = new float[3 * 4096]; int[] smCol = new int[4096]; int smN;
+    void smV(double e0, double n0, double u0, double ae, double an, int c) {
+        if (smN == smCol.length) { smXyz = java.util.Arrays.copyOf(smXyz, smXyz.length * 2); smCol = java.util.Arrays.copyOf(smCol, smCol.length * 2); }
+        smXyz[3 * smN] = (float) (e0 - ae); smXyz[3 * smN + 1] = (float) (n0 - an); smXyz[3 * smN + 2] = (float) u0; smCol[smN++] = c;
+    }
+    /** Budovy všech viditelných dlaždic do GPU: síť dlaždice se staví jen při změně (donačtení, terén, nemovitosti), nejvýš 1 za snímek. */
+    void glBuildings() {
+        if (!bldOn || gs == null) return;
+        long now = lastT; boolean built = false;
+        int pv = props != null ? props.version : 0;
+        java.util.HashSet<OsmLayer.Tile> live = new java.util.HashSet<OsmLayer.Tile>(osmTiles);
+        for (OsmLayer.Tile t : osmTiles) {
+            if (t.b.isEmpty()) continue;
+            BldMesh m = bldMeshes.get(t);
+            boolean stale = m == null || m.nb != t.b.size() || m.propVer != pv || m.ter != terrainOn || m.nan > 0 && m.tries < 12 && now - m.at > 3000;   // výšky terénu se donačítají (nejvýš 12×)
+            if (stale && !built) { BldMesh nm = buildBldMesh(t, pv); nm.tries = m != null && m.nb == nm.nb && m.propVer == pv ? m.tries + 1 : 0; if (m != null && m.st != null) m.st.release(); bldMeshes.put(t, nm); m = nm; built = true; }
+            if (m != null && m.st != null) gs.addStatic(m.st, m.ae, m.an, 0);
+        }
+        java.util.Iterator<java.util.Map.Entry<OsmLayer.Tile, BldMesh>> it = bldMeshes.entrySet().iterator();
+        while (it.hasNext()) { java.util.Map.Entry<OsmLayer.Tile, BldMesh> en = it.next(); if (!live.contains(en.getKey())) { if (en.getValue().st != null) en.getValue().st.release(); it.remove(); } }
+    }
+    BldMesh buildBldMesh(OsmLayer.Tile t, int pv) {
+        BldMesh m = new BldMesh(); m.nb = t.b.size(); m.propVer = pv; m.ter = terrainOn; m.at = lastT;
+        OsmLayer.Bld b0 = t.b.get(0); m.ae = be(b0.cx); m.an = bn(b0.cy);
+        boolean anyProp = !propList().isEmpty();
+        double sa = LIGHT_AZ * D2R, lx = Math.sin(sa), ly = Math.cos(sa);
+        smN = 0;
+        for (int bi = 0; bi < m.nb; bi++) {
+            OsmLayer.Bld b = t.b.get(bi);
+            if (anyProp && inProp(be(b.cx), bn(b.cy), 0) != null) continue;      // místo ní model nemovitosti
+            double base = terrainOn ? OsmLayer.base(b, dem) : Double.NaN;
+            if (Double.isNaN(base)) { base = Double.isNaN(h0) ? 0 : h0; if (terrainOn) m.nan++; }
+            double top = base + b.h, bot = base + b.minH;
+            int n2 = b.x.length;
+            for (int i = 0; i < n2; i++) {
+                int j = (i + 1) % n2;
+                double e1 = be(b.x[i]), n1 = bn(b.y[i]), e2 = be(b.x[j]), nn2 = bn(b.y[j]);
+                double de = e2 - e1, dn = nn2 - n1, len = Math.hypot(de, dn);
+                if (len < 1e-6) continue;
+                double ne = b.ccw ? dn / len : -dn / len, nN = b.ccw ? -de / len : de / len;
+                int c = shade(b.color, 0.6 + 0.5 * Math.max(-0.25, ne * lx + nN * ly));
+                smV(e1, n1, bot, m.ae, m.an, c); smV(e2, nn2, bot, m.ae, m.an, c); smV(e2, nn2, top, m.ae, m.an, c);
+                smV(e1, n1, bot, m.ae, m.an, c); smV(e2, nn2, top, m.ae, m.an, c); smV(e1, n1, top, m.ae, m.an, c);
+            }
+            if (re.length < n2) { re = new double[n2]; rn = new double[n2]; rh = new double[n2]; }
+            for (int i = 0; i < n2; i++) { re[i] = be(b.x[i]); rn[i] = bn(b.y[i]); }
+            if (b.roof == null) b.roof = GlTerrain.Frame.triangulate(re, rn, n2);
+            int rc = shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1);
+            for (int k = 0; k + 2 < b.roof.length; k += 3) for (int q = 0; q < 3; q++) { int v = b.roof[k + q]; smV(re[v], rn[v], top, m.ae, m.an, rc); }
+        }
+        m.st = new GlTerrain.Static(smXyz, smCol, smN);
+        return m;
+    }
+
     void drawScene(Canvas c) {
         blds.clear();
         boolean anyProp = !propList().isEmpty();
-        if (bldOn) for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Bld b : t.b) if (Math.hypot(be(b.cx) - cx, bn(b.cy) - cy) < osmR && (!anyProp || inProp(be(b.cx), bn(b.cy), 0) == null)) blds.add(b);
+        if (gs != null) glBuildings();                                       // GPU: budovy z VBO po dlaždicích, ne po jedné
+        if (bldOn && gs == null) for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Bld b : t.b) if (Math.hypot(be(b.cx) - cx, bn(b.cy) - cy) < osmR && (!anyProp || inProp(be(b.cx), bn(b.cy), 0) == null)) blds.add(b);
         Collections.sort(blds, new Comparator<OsmLayer.Bld>() {
             public int compare(OsmLayer.Bld a, OsmLayer.Bld b) {
                 return Double.compare(Math.hypot(be(b.cx) - cx, bn(b.cy) - cy), Math.hypot(be(a.cx) - cx, bn(a.cy) - cy));

@@ -26,8 +26,35 @@ import javax.microedition.khronos.opengles.GL10;
  */
 public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Renderer {
 
+    /**
+     * Statická síť (budovy jedné dlaždice): vrcholy relativně ke kotvě (x, y, z float + barva RGBA bajty = 16 B),
+     * do grafické paměti se nahraje jednou (VBO); každý snímek se jen posune o kotva − kamera.
+     */
+    public static final class Static {
+        final ByteBuffer data; final int n; int vbo, gen = -1; long used; volatile boolean dead;
+        public Static(float[] xyz, int[] col, int n) {
+            this.n = n;
+            data = ByteBuffer.allocateDirect(Math.max(1, n) * 16).order(ByteOrder.nativeOrder());
+            for (int i = 0; i < n; i++) {
+                data.putFloat(xyz[3 * i]); data.putFloat(xyz[3 * i + 1]); data.putFloat(xyz[3 * i + 2]);
+                int c = col[i]; data.put((byte) (c >> 16)); data.put((byte) (c >> 8)); data.put((byte) c); data.put((byte) (c >>> 24));
+            }
+            data.position(0);
+        }
+        /** Uvolnit grafickou paměť (síť se už nekreslí). */
+        public void release() { dead = true; }
+        public int vertices() { return n; }
+    }
+
     /** Jeden snimek: kamera a dlazdice (vrcholy x, y, z relativne ke kamere [m], u, v). */
     public static final class Frame {
+        /** Statické sítě v tomto snímku a jejich posun (kotva − kamera). */
+        Static[] st = new Static[32]; float[] sto = new float[32 * 3]; int nst;
+        public void addStatic(Static s, double ae, double an, double au) {
+            if (s == null || s.n == 0) return;
+            if (nst == st.length) { st = java.util.Arrays.copyOf(st, nst * 2); sto = java.util.Arrays.copyOf(sto, nst * 6); }
+            st[nst] = s; sto[nst * 3] = (float) (ae - oe); sto[nst * 3 + 1] = (float) (an - on); sto[nst * 3 + 2] = (float) (au - ou); nst++;
+        }
         public float[] v = new float[5 * 4096];
         public int nv;
         Bitmap[] bmp = new Bitmap[256];
@@ -49,7 +76,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             nv += (m + 1) * (m + 1);
         }
 
-        void clear() { nv = 0; for (int i = 0; i < nt; i++) bmp[i] = null; nt = 0; ncv = 0; nrv = 0; ncn = 0; near = false; }
+        void clear() { nv = 0; for (int i = 0; i < nt; i++) bmp[i] = null; nt = 0; ncv = 0; nrv = 0; ncn = 0; near = false; for (int i = 0; i < nst; i++) st[i] = null; nst = 0; }
 
         /** Interier: dum a postava/vozidlo uvnitr se kresli az po smazani hloubky – teren (svah nad podlahou) je pak nezakryje. */
         public boolean near;
@@ -280,6 +307,14 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             "precision mediump float; uniform vec3 uFog; varying vec4 vC; varying float vF;" +
             "void main(){ gl_FragColor = vec4(mix(vC.rgb, uFog, vF), vC.a); }";
     private int progC, cP, cC, cM, cFd, cFog;
+    // statické sítě (budovy): posun uO = kotva − kamera
+    private static final String VS_ST =
+            "uniform mat4 uM; uniform vec2 uFd; uniform vec3 uO; attribute vec3 aP; attribute vec4 aC; varying vec4 vC; varying float vF;" +
+            "void main(){ vec3 p = aP + uO; vC = aC; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0); }";
+    private int progSt, stP, stC, stM, stFd, stFog, stO, glGen;
+    private final java.util.ArrayList<Static> statics = new java.util.ArrayList<Static>();
+    private long frameNo;
+    public volatile int staticVerts, staticMeshes;
     private FloatBuffer cb, rb, nb;
     private int progT, progS, aP, aT, uM, uS, uFog, uFd, sP, sC, sR, sTop, sHor, sGnd;
     private FloatBuffer vb, quad;
@@ -290,6 +325,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
 
     public void onSurfaceCreated(GL10 unused, EGLConfig cfg) {
         tex.clear();                                                      // novy kontext: stare textury neplati
+        glGen++; statics.clear();                                         // i VBO statických sítí
         try {
             progT = prog(VS_T, FS_T); progS = prog(VS_S, FS_S);
             aP = GLES20.glGetAttribLocation(progT, "aP"); aT = GLES20.glGetAttribLocation(progT, "aT");
@@ -301,6 +337,9 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             progC = prog(VS_C, FS_C);
             cP = GLES20.glGetAttribLocation(progC, "aP"); cC = GLES20.glGetAttribLocation(progC, "aC");
             cM = GLES20.glGetUniformLocation(progC, "uM"); cFd = GLES20.glGetUniformLocation(progC, "uFd"); cFog = GLES20.glGetUniformLocation(progC, "uFog");
+            progSt = prog(VS_ST, FS_C);
+            stP = GLES20.glGetAttribLocation(progSt, "aP"); stC = GLES20.glGetAttribLocation(progSt, "aC");
+            stM = GLES20.glGetUniformLocation(progSt, "uM"); stFd = GLES20.glGetUniformLocation(progSt, "uFd"); stFog = GLES20.glGetUniformLocation(progSt, "uFog"); stO = GLES20.glGetUniformLocation(progSt, "uO");
             error = null;
         } catch (Throwable t) { error = String.valueOf(t.getMessage()); }
     }
@@ -319,6 +358,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             if (f == null || error != null) return;
             sky(f);
             terrain(f);
+            statics(f);
             colored(f);
         } catch (Throwable t) { error = t.getClass().getSimpleName() + ": " + t.getMessage(); }
         finally { synchronized (lock) { drawing = null; } }
@@ -382,6 +422,52 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             while (it.hasNext() && k < del.length) { del[k++] = it.next().getValue()[0]; it.remove(); }
             GLES20.glDeleteTextures(k, del, 0);
         }
+    }
+
+    /** Statické sítě (budovy po dlaždicích) z VBO: nahrání jen poprvé, pak jen posun; nepoužívané se uvolní. */
+    private void statics(Frame f) {
+        frameNo++;
+        if (f.nst > 0) {
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+            GLES20.glDepthFunc(GLES20.GL_LEQUAL);
+            GLES20.glDisable(GLES20.GL_BLEND);
+            GLES20.glUseProgram(progSt);
+            GLES20.glUniformMatrix4fv(stM, 1, false, f.mat, 0);
+            GLES20.glUniform2f(stFd, f.fog0, f.fog1);
+            GLES20.glUniform3fv(stFog, 1, HOR, 0);
+            GLES20.glEnableVertexAttribArray(stP); GLES20.glEnableVertexAttribArray(stC);
+            int verts = 0;
+            for (int i = 0; i < f.nst; i++) {
+                Static s = f.st[i];
+                if (s.dead) continue;
+                if (s.gen != glGen || s.vbo == 0) {
+                    int[] b = new int[1]; GLES20.glGenBuffers(1, b, 0); s.vbo = b[0]; s.gen = glGen;
+                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, s.vbo);
+                    s.data.position(0);
+                    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, s.n * 16, s.data, GLES20.GL_STATIC_DRAW);
+                    if (!statics.contains(s)) statics.add(s);
+                }
+                s.used = frameNo;
+                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, s.vbo);
+                GLES20.glVertexAttribPointer(stP, 3, GLES20.GL_FLOAT, false, 16, 0);
+                GLES20.glVertexAttribPointer(stC, 4, GLES20.GL_UNSIGNED_BYTE, true, 16, 12);
+                GLES20.glUniform3f(stO, f.sto[i * 3], f.sto[i * 3 + 1], f.sto[i * 3 + 2]);
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, s.n);
+                verts += s.n;
+            }
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+            GLES20.glDisableVertexAttribArray(stP); GLES20.glDisableVertexAttribArray(stC);
+            staticVerts = verts;
+        }
+        // uvolnit VBO zrušených nebo dlouho nepoužitých sítí (~10 s)
+        for (int i = statics.size() - 1; i >= 0; i--) {
+            Static s = statics.get(i);
+            if (s.dead || frameNo - s.used > 600) {
+                if (s.vbo != 0 && s.gen == glGen) GLES20.glDeleteBuffers(1, new int[] { s.vbo }, 0);
+                s.vbo = 0; s.gen = -1; statics.remove(i);
+            }
+        }
+        staticMeshes = statics.size();
     }
 
     /** Silnice (s posunem hloubky, at neprobliknou terenem) a barevne trojuhelniky sceny (pruhledne az nakonec – poradi z UI). */
