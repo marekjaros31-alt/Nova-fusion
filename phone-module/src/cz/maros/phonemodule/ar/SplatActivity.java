@@ -58,6 +58,8 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     static final String CW = "https://huggingface.co/cakewalk/splat-data/resolve/main/", NV = "http://developer.download.nvidia.com/ProGraphics/nvpro-samples/";
     /** Kvalitní scény: INRIA 3DGS (Mip-NeRF 360, Tanks and Temples) z ukázek prohlížeče antimatter15, a skeny 3ds-scan.de (CC BY-SA 4.0). */
     static final String[][] SAMPLES = {
+            { "★ MAROS FPV park – závodní okruh 8 bran, bando, budovy (vestavěná mapa, bez stahování)", "builtin:park", "builtin:park" },
+            { "Herní mapa three.js – collision-world (MIT, 92 kB)", "https://threejs.org/examples/models/gltf/collision-world.glb", "collision-world.glb" },
             { "Vlak – nádraží venku (33 MB)", CW + "train.splat", "train.splat" },
             { "Náklaďák na ulici (81 MB)", CW + "truck.splat", "truck.splat" },
             { "Pokoj (51 MB)", CW + "room.splat", "room.splat" },
@@ -84,7 +86,8 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         String name; int n; float[] pos; IntBuffer tex; int texH;
         float cx, cy, cz, radius;
         float vox; LongSet solid; float[] sample;
-        byte[] alpha; float[] size; volatile boolean[] keep; volatile int kept;   // čištění: průhlednost, velikost, které splaty kreslit                         // kolize: obsazené kostky (jednotky souboru), vzorek poloh
+        byte[] alpha; float[] size; volatile boolean[] keep; volatile int kept;   // čištění: průhlednost, velikost, které splaty kreslit
+        MeshMap mesh; boolean metric;                                       // síťová mapa (herní mapa, GLB, vestavěný FPV park) – v metrech, z nahoru                         // kolize: obsazené kostky (jednotky souboru), vzorek poloh
     }
 
     /** Množina long bez boxingu (otevřené adresování). */
@@ -127,7 +130,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         FrameLayout root = new FrameLayout(this);
         gl = new GLSurfaceView(this);
         gl.setEGLContextClientVersion(3);
-        gl.setEGLConfigChooser(8, 8, 8, 8, 0, 0);
+        gl.setEGLConfigChooser(8, 8, 8, 8, 16, 0);
         gl.setPreserveEGLContextOnPause(true);
         gl.setRenderer(this);
         gl.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
@@ -167,7 +170,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     private final Runnable tick = new Runnable() { public void run() {
         if (!alive) return;
         Scene s = scene;
-        status.setText(s == null ? state : String.format(Locale.US, "%s · %,d splatů%s · %s · %s", s.name, s.n, s.keep != null && s.kept < s.n ? String.format(Locale.US, " (kreslí se %,d)", s.kept) : "",
+        status.setText(s == null ? state : String.format(Locale.US, "%s · %,d %s%s · %s · %s", s.name, s.n, s.mesh != null ? "trojúhelníků" : "splatů", s.keep != null && s.kept < s.n ? String.format(Locale.US, " (kreslí se %,d)", s.kept) : "",
                 fly ? "LET: levá páčka = výška + otáčení, pravá = dopředu + do stran" : "1 prst otáčí, 2 prsty přiblíží a posunou, dvojklik = celá scéna", state));
         h.postDelayed(this, 500);
     } };
@@ -181,7 +184,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     static File dir() { File f = new File(Environment.getExternalStorageDirectory(), "MAROS/splat"); f.mkdirs(); return f; }
 
     private void openMenu() {
-        String[] it = { "Ukázky ke stažení (Koloseum, Tádž Mahal, město z dronu…)", "Soubor z telefonu (MAROS/splat, Download)…", "Ze zadané adresy (.splat / .ply)…" };
+        String[] it = { "Mapy a ukázky (FPV park, herní mapa, scény ke stažení)…", "Soubor z telefonu – splat .splat/.ply, herní mapa .glb/.obj/.zip (MAROS/splat, Stažené)…", "Ze zadané adresy (.splat / .ply / .glb / .zip)…" };
         new AlertDialog.Builder(this).setTitle("Otevřít splat").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) samplesDialog(); else if (w == 1) filesDialog(); else urlDialog();
         } }).show();
@@ -189,8 +192,9 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void samplesDialog() {
         String[] it = new String[SAMPLES.length];
-        for (int i = 0; i < it.length; i++) { File f = local(SAMPLES[i][2]); it[i] = SAMPLES[i][0] + (f.isFile() ? "  ✓ staženo" : ""); }
+        for (int i = 0; i < it.length; i++) { File f = local(SAMPLES[i][2]); it[i] = SAMPLES[i][0] + (!SAMPLES[i][1].startsWith("builtin:") && f.isFile() ? "  ✓ staženo" : ""); }
         new AlertDialog.Builder(this).setTitle("Ukázky ke stažení (Wi-Fi doporučeno)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (SAMPLES[w][1].startsWith("builtin:")) { loadMesh(MeshMap.park(), "MAROS FPV park"); return; }
             File f = local(SAMPLES[w][2]);
             if (f.isFile()) load(f); else download(SAMPLES[w][1], new File(dir(), SAMPLES[w][2]));
         } }).setNegativeButton("Zavřít", null).show();
@@ -225,7 +229,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         final ArrayList<File> fs = new ArrayList<File>();
         for (File dd : new File[] { dir(), Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }) {
             File[] l = dd.listFiles(); if (l == null) continue; Arrays.sort(l);
-            for (File f : l) { String n = f.getName().toLowerCase(Locale.ROOT); if (f.isFile() && (n.endsWith(".splat") || n.endsWith(".ply") || n.endsWith(".zip") && dd != dir())) fs.add(f); }
+            for (File f : l) { String n = f.getName().toLowerCase(Locale.ROOT); if (f.isFile() && (n.endsWith(".splat") || n.endsWith(".ply") || n.endsWith(".glb") || n.endsWith(".obj") || n.endsWith(".zip") && dd != dir())) fs.add(f); }
         }
         if (fs.isEmpty()) { toast("V MAROS/splat ani ve Stažených není žádný .splat / .ply. Ze Scaniverse exportuj splat jako PLY (soubory .spz převede superspl.at/convert)."); return; }
         String[] it = new String[fs.size()];
@@ -238,7 +242,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         new AlertDialog.Builder(this).setTitle("Adresa splatu").setView(e).setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             String u = e.getText().toString().trim(); if (u.length() == 0) return;
             String n = u.substring(u.lastIndexOf('/') + 1); if (n.indexOf('?') > 0) n = n.substring(0, n.indexOf('?'));
-            String nl = n.toLowerCase(Locale.ROOT); if (!nl.endsWith(".splat") && !nl.endsWith(".ply") && !nl.endsWith(".zip")) n = n + ".splat";
+            String nl = n.toLowerCase(Locale.ROOT); if (!nl.endsWith(".splat") && !nl.endsWith(".ply") && !nl.endsWith(".zip") && !nl.endsWith(".glb") && !nl.endsWith(".obj")) n = n + ".splat";
             download(u, new File(dir(), n));
         } }).setNegativeButton("Zrušit", null).show();
     }
@@ -259,7 +263,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     private float thr, flightT, bestSpeed, crashT, groundH; private int crashes; private boolean armed;
     static final float G = 9.81f, TWR = 5f, KD = 0.045f, CAM_TILT = 25f, RATE_C = 200f, RATE_MAX = 670f;
     private int scaleIdx() { Scene s = scene; return s == null ? 1 : prefs.getInt("scale." + s.name, 1); }
-    private float mPerUnit() { Scene s = scene; return s == null ? 1 : SCALES[scaleIdx()] / s.radius; }
+    private float mPerUnit() { Scene s = scene; return s == null ? 1 : s.metric ? 1 : SCALES[scaleIdx()] / s.radius; }
     private void scaleMenu() {
         final Scene s = scene; if (s == null) return;
         new AlertDialog.Builder(this).setTitle("Jak velká je scéna (poloměr)").setSingleChoiceItems(SCALE_NAME, scaleIdx(), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
@@ -282,6 +286,15 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         float lift = groundH - cH + 2f / mPerUnit();
         dp[0] = s.cx + u[0] * lift; dp[1] = s.cy + u[1] * lift; dp[2] = s.cz + u[2] * lift;
         for (int k = 0; k < 400 && hit(s, dp); k++) for (int a = 0; a < 3; a++) dp[a] += u[a] * s.vox;   // ven z geometrie
+        if (s.mesh != null && s.mesh.hasSpawn) {                             // FPV park: za první bránou, čelem k ní
+            dp[0] = s.mesh.spawnX; dp[1] = s.mesh.spawnY; dp[2] = s.mesh.spawnZ; groundH = 0;
+            double a = Math.toRadians(s.mesh.spawnYaw); fYaw = 0;
+            float[] f0 = { (float) Math.cos(a), (float) Math.sin(a), 0 };
+            System.arraycopy(u, 0, by, 0, 3); System.arraycopy(f0, 0, bz, 0, 3);
+            float[] r0 = cross(bz, by); norm(r0); System.arraycopy(r0, 0, bx, 0, 3);
+            dv[0] = dv[1] = dv[2] = 0; thr = 0; stickL[1] = 1; flightT = 0; crashT = 0; armed = true; nextGate = 0; lapStart = -1;
+            return;
+        }
         float[] f = dirFrom(fYaw, 0);
         System.arraycopy(u, 0, by, 0, 3); System.arraycopy(f, 0, bz, 0, 3);
         float[] r = cross(bz, by); norm(r); System.arraycopy(r, 0, bx, 0, 3);
@@ -320,24 +333,45 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             float hgt = np[0] * u[0] + np[1] * u[1] + np[2] * u[2];
             boolean ground = hgt < groundH;
             if (ground || hit(s, np)) {
-                if (vm > 7f) { crashes++; crashT = 1.2f; state = "HAVÁRIE " + Math.round(vm * 3.6f) + " km/h"; return; }
+                if (vm > 7f) { crashes++; crashT = 1.2f; lapStart = -1; nextGate = 0; state = "HAVÁRIE " + Math.round(vm * 3.6f) + " km/h"; return; }
                 for (int i = 0; i < 3; i++) dv[i] *= -0.25f;                 // pomalý dotek: odraz
                 if (ground) { float vu = dv[0] * u[0] + dv[1] * u[1] + dv[2] * u[2]; if (vu < 0) for (int i = 0; i < 3; i++) dv[i] -= u[i] * vu; }
                 continue;
             }
+            if (s.mesh != null && s.mesh.ng > 0) checkGate(s.mesh, dp, np);
             System.arraycopy(np, 0, dp, 0, 3);
         }
         if (thr > 0.05f) flightT += dt;
+        raceT += dt;
         float vkm = (float) Math.sqrt(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]) * 3.6f; if (vkm > bestSpeed) bestSpeed = vkm;
         state = "";
     }
+    // závod: brány po pořadí, čas kola
+    private int nextGate, laps; private float lapStart = -1, lastLap, bestLap; private float raceT;
+    private void checkGate(MeshMap m, float[] p0, float[] p1) {
+        int o = nextGate * 8; float cx = m.gates[o], cy = m.gates[o + 1], cz = m.gates[o + 2], nx = m.gates[o + 3], ny = m.gates[o + 4], w = m.gates[o + 5], hh = m.gates[o + 6];
+        float d0 = (p0[0] - cx) * nx + (p0[1] - cy) * ny, d1 = (p1[0] - cx) * nx + (p1[1] - cy) * ny;
+        if (!(d0 < 0 && d1 >= 0)) return;
+        float lat = -(p1[0] - cx) * ny + (p1[1] - cy) * nx, vert = p1[2] - cz;
+        if (Math.abs(lat) > w || Math.abs(vert) > hh) return;
+        if (nextGate == 0) {
+            if (lapStart >= 0) { lastLap = raceT - lapStart; laps++; if (bestLap == 0 || lastLap < bestLap) bestLap = lastLap; }
+            lapStart = raceT;
+        }
+        nextGate = (nextGate + 1) % m.ng;
+    }
+
     /** OSD pro overlay: plyn, rychlost, výška, čas, havárie. */
     String osd() {
         Scene s = scene; if (s == null || !acro) return null;
         float[] u = basis()[2]; float hm = ((dp[0] * u[0] + dp[1] * u[1] + dp[2] * u[2]) - groundH) * mPerUnit();
         float v = (float) Math.sqrt(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]) * 3.6f;
-        return String.format(Locale.US, "PLYN %3d %%   %3.0f km/h   VÝŠKA %4.1f m   ČAS %d:%02d   MAX %3.0f km/h   HAVÁRIE %d%s", Math.round(thr * 100), v, hm,
-                (int) flightT / 60, (int) flightT % 60, bestSpeed, crashes, crashT > 0 ? "   ✖ HAVÁRIE" : "");
+        String race = "";
+        if (s.mesh != null && s.mesh.ng > 0)
+            race = String.format(Locale.US, "   BRÁNA %d/%d   KOLO %s   POSLEDNÍ %s   NEJLEPŠÍ %s", nextGate + 1, s.mesh.ng,
+                    lapStart < 0 ? "–" : String.format(Locale.US, "%.1f s", raceT - lapStart), lastLap > 0 ? String.format(Locale.US, "%.1f s", lastLap) : "–", bestLap > 0 ? String.format(Locale.US, "%.1f s", bestLap) : "–");
+        return String.format(Locale.US, "PLYN %3d %%   %3.0f km/h   VÝŠKA %4.1f m   ČAS %d:%02d   HAVÁRIE %d%s%s", Math.round(thr * 100), v, hm,
+                (int) flightT / 60, (int) flightT % 60, crashes, race, crashT > 0 ? "   ✖ HAVÁRIE" : "");
     }
 
     private void setFly(boolean on) {
@@ -413,10 +447,20 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         state = "načítám " + f.getName() + "…";
         new Thread(new Runnable() { public void run() {
             try {
-                if (f.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) {     // ZIP: rozbalit splat; ZIP v MAROS/splat pak smazat
+                String fl = f.getName().toLowerCase(Locale.ROOT);
+                if (fl.endsWith(".zip")) {                                     // ZIP: splat rozbalit; jinak herní mapa (GLB/OBJ uvnitř)
                     state = "rozbaluji " + f.getName() + "…";
-                    File out = unzip(f); if (f.getParentFile().equals(dir())) f.delete();
-                    final File o2 = out; h.post(new Runnable() { public void run() { load(o2); } }); return;
+                    File out = null; try { out = unzip(f); } catch (Exception noSplat) { out = null; }
+                    if (out != null) { if (f.getParentFile().equals(dir())) f.delete(); final File o2 = out; h.post(new Runnable() { public void run() { load(o2); } }); return; }
+                }
+                if (fl.endsWith(".glb") || fl.endsWith(".obj") || fl.endsWith(".zip") || fl.endsWith(".gltf")) {
+                    state = "načítám mapu " + f.getName() + "…";
+                    byte[] data = new byte[(int) f.length()]; DataInputStream di = new DataInputStream(new FileInputStream(f)); di.readFully(data); di.close();
+                    cz.maros.phonemodule.operator.PropModel pm = cz.maros.phonemodule.operator.PropModel.load(f.getName(), data, TEX, 1.0, true);
+                    if (pm.tris() > 400000) pm = pm.simplify(400000);
+                    MeshMap mm = new MeshMap(); mm.v = pm.v; mm.col = pm.col; mm.nt = pm.tris();
+                    final MeshMap m2 = mm; final String nm = f.getName();
+                    h.post(new Runnable() { public void run() { loadMesh(m2, nm); } }); return;
                 }
                 long max = Math.max(200000, Math.min(1500000, Runtime.getRuntime().maxMemory() / 80));   // ~80 B/splat na haldě i v textuře
                 tmpA = new float[(int) max]; tmpS = new float[(int) max];
@@ -439,6 +483,60 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
                 final String m = state; h.post(new Runnable() { public void run() { toast(m); } });
             }
         } }).start();
+    }
+
+    static final cz.maros.phonemodule.operator.PropModel.Tex TEX = new cz.maros.phonemodule.operator.PropModel.Tex() {
+        public int[] decode(byte[] img, int[] wh) {
+            try {
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options(); o.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeByteArray(img, 0, img.length, o);
+                int sc = 1; while (Math.max(o.outWidth, o.outHeight) / sc > 256) sc *= 2;
+                o = new android.graphics.BitmapFactory.Options(); o.inSampleSize = sc;
+                android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeByteArray(img, 0, img.length, o); if (b == null) return null;
+                wh[0] = b.getWidth(); wh[1] = b.getHeight(); int[] px = new int[wh[0] * wh[1]]; b.getPixels(px, 0, wh[0], 0, 0, wh[0], wh[1]); b.recycle(); return px;
+            } catch (Throwable t) { return null; }
+        }
+    };
+
+    /** Síťová mapa → scéna: vrcholy jako body pro střed / start, kolizní kostky z trojúhelníků (0,35 m). */
+    private void loadMesh(final MeshMap mm, final String name) {
+        state = "připravuji mapu " + name + "…";
+        new Thread(new Runnable() { public void run() {
+            try {
+                Scene s = new Scene(); s.name = name; s.mesh = mm; s.metric = true;
+                s.n = mm.nt * 3; s.pos = java.util.Arrays.copyOf(mm.v, mm.nt * 9);
+                center(s); s.n = mm.nt;
+                buildSolidMesh(s);
+                final Scene s2 = s;
+                h.post(new Runnable() { public void run() {
+                    upMode = prefs.getInt("up." + s2.name, 2);
+                    pending = s2; state = ""; setFly(false); fitScene(s2);
+                    if (mm.ng > 0) toast("Pohled ▾ → FREESTYLE DRON: start u žluté plošiny, prolétej brány 1–8 po směru, měří se čas kola");
+                } });
+            } catch (Throwable t) { state = "mapa nejde připravit: " + t; }
+        } }).start();
+    }
+    static void buildSolidMesh(Scene s) {
+        MeshMap m = s.mesh; float area = 0;
+        for (int t = 0; t < m.nt; t++) area += triArea(m.v, t * 9);
+        s.vox = Math.max(0.35f, (float) Math.sqrt(area * 16 / 2e7));      // nejvýš ~20 milionů vzorků
+        LongSet set = new LongSet(Math.max(4096, (int) Math.min(8e6, area / (s.vox * s.vox) * 2)));
+        float st = s.vox * 0.5f;
+        for (int t = 0; t < m.nt; t++) {
+            int o = t * 9; float ax = m.v[o], ay = m.v[o + 1], az = m.v[o + 2];
+            float ux = m.v[o + 3] - ax, uy = m.v[o + 4] - ay, uz = m.v[o + 5] - az, wx = m.v[o + 6] - ax, wy = m.v[o + 7] - ay, wz = m.v[o + 8] - az;
+            int n1 = Math.max(1, (int) Math.ceil(Math.sqrt(ux * ux + uy * uy + uz * uz) / st)), n2 = Math.max(1, (int) Math.ceil(Math.sqrt(wx * wx + wy * wy + wz * wz) / st));
+            for (int i = 0; i <= n1; i++) for (int j = 0; j <= n2 - i * n2 / n1; j++) {
+                float a = i / (float) n1, b = j / (float) n2; if (a + b > 1.0001f) continue;
+                float x = ax + ux * a + wx * b, y = ay + uy * a + wy * b, z = az + uz * a + wz * b;
+                set.add(key((int) Math.floor(x / s.vox), (int) Math.floor(y / s.vox), (int) Math.floor(z / s.vox)));
+            }
+        }
+        s.solid = set;
+    }
+    static float triArea(float[] v, int o) {
+        float ux = v[o + 3] - v[o], uy = v[o + 4] - v[o + 1], uz = v[o + 5] - v[o + 2], wx = v[o + 6] - v[o], wy = v[o + 7] - v[o + 1], wz = v[o + 8] - v[o + 2];
+        float cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx; return 0.5f * (float) Math.sqrt(cx * cx + cy * cy + cz * cz);
     }
 
     /** .splat: 32 B na splat – poloha 3×f32, měřítko 3×f32, barva RGBA u8, rotace u8 ×4 (w, x, y, z; (b − 128) / 128). */
@@ -598,6 +696,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             synchronized (sortLock) { v = sortView; s = scene; }
             boolean force; synchronized (sortLock) { force = forceSort; forceSort = false; }
             if (v == null || s == null || (!force && s == lastS && last != null && sameView(v, last))) { try { Thread.sleep(8); } catch (InterruptedException e) { return; } continue; }
+            if (s.mesh != null) { try { Thread.sleep(30); } catch (InterruptedException e) { return; } last = null; continue; }
             boolean[] keep = s.keep; int nk = keep != null ? s.kept : s.n;
             int n = s.n; if (depth.length < n) depth = new int[n];
             float mn = Float.MAX_VALUE, mx = -Float.MAX_VALUE; float[] p = s.pos;
@@ -674,7 +773,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         FloatBuffer q = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer(); q.put(new float[] { -2, -2, 2, -2, 2, 2, -2, 2 }).position(0);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadBuf); GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 32, q, GLES30.GL_STATIC_DRAW);
         int[] t = new int[1]; GLES30.glGenTextures(1, t, 0); texId = t[0];
-        uploaded = null; uploadedN = -1;
+        uploaded = null; uploadedN = -1; meshProg = 0; meshFor = null;   // nový GL kontext
     }
 
     @Override public void onSurfaceChanged(GL10 g, int w, int hh) { vw = w; vh = hh; GLES30.glViewport(0, 0, w, hh); }
@@ -702,6 +801,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         float zn = Math.max(0.01f, s.radius * 0.002f), zf = s.radius * 200;
         Arrays.fill(proj, 0);
         proj[0] = 2 * fx / vw; proj[5] = -2 * fy / vh; proj[10] = zf / (zf - zn); proj[11] = 1; proj[14] = -(zf * zn) / (zf - zn);
+        if (s.mesh != null) { drawMesh(s, eye); return; }
         synchronized (sortLock) { sortView = view.clone(); }
         // nahrát data scény
         if (uploaded != s) {
@@ -744,6 +844,56 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         GLES30.glVertexAttribIPointer(aIdx, 1, GLES30.GL_INT, 0, 0); GLES30.glVertexAttribDivisor(aIdx, 1);
         GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_FAN, 0, 4, uploadedN);
         GLES30.glDisableVertexAttribArray(aPos); GLES30.glDisableVertexAttribArray(aIdx);
+    }
+
+    // ------------------------------------------------------------ síťová mapa (GLES3): osvětlení od slunce, mlha k obloze
+    private int meshProg, meshBuf, meshN; private Scene meshFor;
+    static final String MVS = "#version 300 es\nprecision highp float;\nuniform mat4 projection, view; uniform float fogDist;\n"
+            + "in vec3 p; in vec3 n; in vec4 c; out vec3 vc; out float fogf;\n"
+            + "void main(){ vec4 cam = view * vec4(p, 1.0); gl_Position = projection * cam;\n"
+            + " vec3 sun = normalize(vec3(0.35, -0.45, 0.82)); float l = 0.42 + 0.58 * abs(dot(normalize(n), sun));\n"
+            + " vc = c.rgb * l; fogf = clamp(length(cam.xyz) / fogDist, 0.0, 1.0); }\n";
+    static final String MFS = "#version 300 es\nprecision mediump float;\nin vec3 vc; in float fogf; out vec4 o;\n"
+            + "void main(){ vec3 sky = vec3(0.62, 0.78, 0.95); o = vec4(mix(vc, sky, fogf * fogf), 1.0); }\n";
+    private void drawMesh(Scene s, float[] eye) {
+        if (meshProg == 0) {
+            meshProg = GLES30.glCreateProgram();
+            GLES30.glAttachShader(meshProg, shader(GLES30.GL_VERTEX_SHADER, MVS)); GLES30.glAttachShader(meshProg, shader(GLES30.GL_FRAGMENT_SHADER, MFS));
+            GLES30.glBindAttribLocation(meshProg, 0, "p"); GLES30.glBindAttribLocation(meshProg, 1, "n"); GLES30.glBindAttribLocation(meshProg, 2, "c");
+            GLES30.glLinkProgram(meshProg);
+            int[] b = new int[1]; GLES30.glGenBuffers(1, b, 0); meshBuf = b[0];
+        }
+        if (meshFor != s) {                                                   // nahrát: poloha, normála trojúhelníku, barva (28 B na vrchol)
+            MeshMap m = s.mesh; ByteBuffer bb = ByteBuffer.allocateDirect(m.nt * 3 * 28).order(ByteOrder.nativeOrder());
+            for (int t = 0; t < m.nt; t++) {
+                int o = t * 9;
+                float ux = m.v[o + 3] - m.v[o], uy = m.v[o + 4] - m.v[o + 1], uz = m.v[o + 5] - m.v[o + 2], wx = m.v[o + 6] - m.v[o], wy = m.v[o + 7] - m.v[o + 1], wz = m.v[o + 8] - m.v[o + 2];
+                float nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz); if (nl > 0) { nx /= nl; ny /= nl; nz /= nl; }
+                int c = m.col[t];
+                for (int k = 0; k < 3; k++) {
+                    bb.putFloat(m.v[o + 3 * k]); bb.putFloat(m.v[o + 3 * k + 1]); bb.putFloat(m.v[o + 3 * k + 2]); bb.putFloat(nx); bb.putFloat(ny); bb.putFloat(nz);
+                    bb.put((byte) (c >> 16)); bb.put((byte) (c >> 8)); bb.put((byte) c); bb.put((byte) 255);
+                }
+            }
+            bb.position(0);
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, meshBuf); GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bb.capacity(), bb, GLES30.GL_STATIC_DRAW);
+            meshN = m.nt * 3; meshFor = s;
+        }
+        GLES30.glClearColor(0.62f, 0.78f, 0.95f, 1); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST); GLES30.glDepthFunc(GLES30.GL_LEQUAL); GLES30.glDisable(GLES30.GL_BLEND); GLES30.glDisable(GLES30.GL_CULL_FACE);
+        GLES30.glUseProgram(meshProg);
+        float[] pr = proj.clone(); float zn = 0.05f, zf = Math.max(400, s.radius * 6);                  // OpenGL hloubka −1..1
+        pr[10] = (zf + zn) / (zf - zn); pr[14] = -2 * zf * zn / (zf - zn);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(meshProg, "projection"), 1, false, pr, 0);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(meshProg, "view"), 1, false, view, 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(meshProg, "fogDist"), Math.max(150, s.radius * 4));
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, meshBuf);
+        GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 28, 0); GLES30.glVertexAttribDivisor(0, 0);
+        GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 28, 12); GLES30.glVertexAttribDivisor(1, 0);
+        GLES30.glEnableVertexAttribArray(2); GLES30.glVertexAttribPointer(2, 4, GLES30.GL_UNSIGNED_BYTE, true, 28, 24); GLES30.glVertexAttribDivisor(2, 0);
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, meshN);
+        GLES30.glDisableVertexAttribArray(0); GLES30.glDisableVertexAttribArray(1); GLES30.glDisableVertexAttribArray(2);
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST);
     }
 
     /** Let dronem: levá páčka = stoupání (svisle) a otáčení (vodorovně), pravá = dopředu / dozadu a do stran; rychlost podle velikosti scény. */
