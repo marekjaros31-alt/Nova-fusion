@@ -299,6 +299,7 @@ abstract class SimFlight extends SimBase {
      * s třecí elipsou (smyk, přetáčivost na plyn), přenos zatížení, srážky s budovami jako tuhé těleso (odraz + roztočení)
      * a s policejními auty v honičce. Páčky: nahoru plyn, dolů brzda (stojí → couvání), volant pravou nebo levou vodorovně.
      */
+    double carThr, carBrk;
     void stepCarDyn(double dt) {
         VehicleDyn d = pcar;
         double psi = (90 - yaw) * D2R;
@@ -313,12 +314,24 @@ abstract class SimFlight extends SimBase {
         }
         double[] sf = surfaceGrip(e, n);                                      // asfalt drží, tráva a polňačka kloužou
         double kk = Math.min(1, dt / 0.25); d.mu += (sf[0] - d.mu) * kk; d.crr += (sf[1] - d.crr) * kk;
-        double steerIn = Math.abs(rx) > 0.05 ? rx : lx;
-        d.steerCmd = -steerIn;
-        if (ly > 0.02) { if (d.vx < -0.5) { d.brake = ly; d.throttle = 0; } else { d.reverse = false; d.throttle = ly; d.brake = 0; } }
-        else if (ly < -0.02) { if (d.vx > 0.5 && !d.reverse) { d.brake = -ly; d.throttle = 0; } else { d.reverse = true; d.throttle = -ly * 0.7; d.brake = 0; } }
-        else { d.throttle = 0; d.brake = Math.abs(d.vx) < 0.8 ? 0.3 : 0.02; }
-        d.handbrake = ly < -0.95 && d.vx > 8;                                 // brzda na doraz ve větší rychlosti = ruční (smyk)
+        double steerIn = SimBase.dz(Math.abs(rx) > 0.05 ? rx : lx, 0.04);
+        double si = Math.signum(steerIn) * (0.3 * Math.abs(steerIn) + 0.7 * steerIn * steerIn);   // jemně kolem středu, naplno na kraji
+        double lyd = SimBase.dz(ly, 0.03), thrT = 0, brkT = 0;
+        if (lyd > 0) { if (d.vx < -0.5) brkT = lyd; else { d.reverse = false; thrT = Math.pow(lyd, 1.4); } }
+        else if (lyd < 0) { if (d.vx > 0.5 && !d.reverse) brkT = -lyd; else if (Math.abs(d.vx) < 0.6 || d.reverse) { d.reverse = true; thrT = -lyd * 0.7; } else brkT = -lyd; }
+        else brkT = Math.abs(d.vx) < 0.8 ? 0.3 : 0.02;
+        carThr += (thrT - carThr) * Math.min(1, dt / 0.1); carBrk += (brkT - carBrk) * Math.min(1, dt / 0.06);   // plyn a brzda plynule (bez cukání)
+        d.handbrake = ly < -0.95 && d.vx > 8 && Math.abs(steerIn) > 0.6;        // ruční jen brzda na doraz + volant na doraz (smyk záměrně)
+        double cmd = -si;
+        if (d.vx > 4 && !d.handbrake) {                                       // stabilizace: protismyk a omezení přetáčivosti
+            double beta = Math.atan2(d.vy, d.vx);
+            if (Math.abs(beta) > 0.07) cmd += clamp(beta / d.maxSteer * 0.9, -0.6, 0.6);
+            double rMax = d.mu * G / d.vx * 1.15;
+            if (Math.abs(d.r) > rMax && Math.signum(d.r) == Math.signum(cmd)) cmd *= 0.6;
+        }
+        d.steerCmd = clamp(cmd, -1, 1);
+        double tcs = !d.handbrake && d.slipR > 1.08 ? clamp(1 - (d.slipR - 1.08) * 2.5, 0.35, 1) : 1;   // protiprokluz
+        d.throttle = carThr * tcs; d.brake = carBrk;
         final double gU = u;
         VehicleDyn.Ground gr = new VehicleDyn.Ground() {
             public double slopeX(double x, double y) { return (floorAt(x + 1, y, gU) - floorAt(x - 1, y, gU)) / 2; }

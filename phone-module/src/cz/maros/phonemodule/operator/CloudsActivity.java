@@ -132,12 +132,13 @@ public class CloudsActivity extends Activity {
         if (c != null) iv.setImageBitmap(c); else { synchronized (pending) { pending.add(new Object[] { key, iv, f }); } startWorker(); }
     }
     private void menu(final File f) {
-        final String[] it = { "Otevřít / upravit (laso, zředění, šum)", "Spojit s dalšími mračny…", "Přejmenovat…", "Smazat soubor", "Vložit do simulace (kam se díváš)" };
+        final String[] it = { "Otevřít / upravit (laso, zředění, šum)", "Spojit s dalšími mračny…", "Přejmenovat…", "Smazat soubor", "Vložit do simulace (kam se díváš)", "Vyjmout z mapy a simulace (soubor zůstane)" };
         new AlertDialog.Builder(this).setTitle(f.getName()).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             if (w == 0) startActivity(CloudEditActivity.open(CloudsActivity.this, f.getAbsolutePath()));
             else if (w == 1) mergeDialog(f);
             else if (w == 2) renameDialog(f);
             else if (w == 4) { Intent i = new Intent(CloudsActivity.this, SimActivity.class); i.putExtra("placeCloud", f.getAbsolutePath()); startActivity(i); }
+            else if (w == 5) { int n = SimBase.removePlaced(CloudsActivity.this, f); toast(n > 0 ? "Vyjmuto z mapy a simulace (" + n + "×)" : "V mapě ani v simulaci nebylo"); }
             else new AlertDialog.Builder(CloudsActivity.this).setMessage("Smazat " + f.getName() + " z telefonu? Nejde vrátit.").setPositiveButton("Smazat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x2, int w2) { if (!f.delete()) toast("Nejde smazat"); fill(); } }).setNegativeButton("Zrušit", null).show();
         } }).show();
     }

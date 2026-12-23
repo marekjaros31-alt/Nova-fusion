@@ -655,6 +655,29 @@ abstract class SimBase extends View implements TileCache.Listener {
         cloudPlaces.add(c); placingCloud = c; placing = null; saveCloudPlaces();
         msg("Mračno „" + name + "“ se načítá – posouvej a otáčej tlačítky nahoře, Hotovo uloží");
     }
+    /** Po návratu z panelů: vložená mračna a modely načíst znovu, když je někdo vyjmul. */
+    public void reloadCloudPlacesIfChanged() {
+        java.util.HashSet<String> keep = new java.util.HashSet<String>();
+        try { org.json.JSONArray a = new org.json.JSONArray(prefs.getString("sim.clouds", "[]")); for (int i = 0; i < a.length(); i++) keep.add(a.getJSONObject(i).optString("path")); } catch (Exception e) { return; }
+        for (CloudPlace c : cloudPlaces) if (!keep.contains(c.path)) { cloudPlaces.remove(c); if (c.st != null) c.st.release(); if (placingCloud == c) placingCloud = null; }
+        propVer = -1; postInvalidate();
+    }
+    /** Vyjmout soubor z mapy a simulace (vložená mračna / modely jako mapa, umístěné domy z něj); vrací počet. Simulace nemusí běžet. */
+    public static int removePlaced(Context ctx, java.io.File f) {
+        int k = 0;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("operator_map", Context.MODE_PRIVATE);
+            org.json.JSONArray a = new org.json.JSONArray(sp.getString("sim.clouds", "[]")), b = new org.json.JSONArray();
+            String p0 = f.getAbsolutePath();
+            for (int i = 0; i < a.length(); i++) { String pt = a.getJSONObject(i).optString("path"); if (pt.equals(p0) || pt.equals("mesh:" + p0)) k++; else b.put(a.getJSONObject(i)); }
+            if (k > 0) sp.edit().putString("sim.clouds", b.toString()).commit();
+        } catch (Exception e) { }
+        try {
+            Props st = PropertyActivity.store(ctx);
+            for (Props.Prop q : st.all()) if (q.placed() && f.getName().equals(q.file)) { q.lat = Double.NaN; q.lon = Double.NaN; st.save(q); k++; }
+        } catch (Exception e) { }
+        return k;
+    }
     public void cloudHere() { CloudPlace c = placingCloud; if (c == null) return; double[] q = lookPoint(), ll = llOf(q[0], q[1]); c.lat = ll[0]; c.lon = ll[1]; c.landFit = false; saveCloudPlaces(); postInvalidate(); }
     public void removePlacingCloud() { CloudPlace c = placingCloud; if (c == null) return; cloudPlaces.remove(c); if (c.st != null) c.st.release(); placingCloud = null; saveCloudPlaces(); }
     /** Kotva mračna: (e, n, výška spodku). */
@@ -1215,7 +1238,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         }
         if (mode == WALK) { pitch = 0; roll = 0; }                          // chodec stoji rovne
         if (twoWheel()) roll = clamp(Math.atan(spd * wrate * D2R / G) / D2R, -45, 45);     // naklon v zatacce
-        animPhase = (animPhase + Math.abs(spd) * dt / (mode == BIKE ? 5.0 : 0.7) * Math.PI * (mode == BIKE ? 2 : 1)) % (Math.PI * 2);
+        animPhase = (animPhase + Math.abs(spd) * dt / (mode == BIKE ? 5.0 : 0.7 * (1 + Math.max(0, Math.abs(spd) - 1.6) / 3.2)) * Math.PI * (mode == BIKE ? 2 : 1)) % (Math.PI * 2);   // při běhu delší krok
         double at = mode == WALK ? Math.min(1, Math.abs(spd) / 1.1) : 0;
         animAmp += (at - animAmp) * Math.min(1, dt * 6);
         stepShots(dt);
@@ -3734,12 +3757,37 @@ abstract class SimBase extends View implements TileCache.Listener {
     }
 
     /** Chodec: levá packa = vpred / vzad a ukrok, prava packa do stran nebo tah po obrazovce = otaceni. */
+    /** Sprint (tlačítko, nebo páčka na doraz chvíli držená); po zastavení se vypne. */
+    public boolean walkSprint; double walkHold, walkYawRate;
+    static double dz(double v, double d) { double a = Math.abs(v); return a < d ? 0 : Math.signum(v) * (a - d) / (1 - d); }
+    public boolean sprinting() { return mode == WALK && (walkSprint || walkHold > 0.45) && Math.abs(spd) > 2.5; }
     void stepWalk(double dt) {
-        yaw = (yaw + rx * 110 * dt + 360) % 360;
-        double fw = Math.abs(ly) < 0.08 ? 0 : ly, st = Math.abs(lx) < 0.12 ? 0 : lx;
-        double vfT = fw * (fw > 0 ? 2.0 : 0.9), vsT = st * 1.0;
-        walkVf += clamp(vfT - walkVf, -4 * dt, 4 * dt);
-        walkVs += clamp(vsT - walkVs, -4 * dt, 4 * dt);
+        double fx0 = dz(lx, 0.10), fy0 = dz(ly, 0.08), rxs = dz(rx, 0.06), ry0 = dz(ry, 0.1);
+        double mag = Math.min(1, Math.hypot(fx0, fy0));
+        if (mag > 0.93) walkHold += dt; else walkHold = 0;
+        if (mag < 0.1 && Math.hypot(walkVf, walkVs) < 0.4) walkSprint = false;
+        boolean sprint = walkSprint || walkHold > 0.45;
+        double v = sprint ? 6.8 * Math.max(0.6, mag) : mag < 0.72 ? 1.6 * mag / 0.72 : 1.6 + (mag - 0.72) / 0.28 * 1.8;   // chůze → klus → sprint
+        double vfT, vsT;
+        if (view != 1 && view != 2) {                                        // 3. osoba: páčka vůči kameře (jako v GTA), postava se natočí po směru
+            vsT = 0;
+            if (mag > 0.05) {
+                double want = cyaw + Math.atan2(fx0, fy0) / D2R, err = wrap180(want - yaw);
+                double turn = clamp(err, -(sprint ? 420 : 600) * dt, (sprint ? 420 : 600) * dt);
+                yaw = (yaw + turn + 360) % 360; walkYawRate = turn / Math.max(1e-3, dt);
+                vfT = v * Math.max(0, Math.cos(wrap180(want - yaw) * D2R));
+            } else { vfT = 0; walkYawRate = 0; }
+            if (rxs != 0) { gOff += rxs * 150 * dt; gTouchT = SystemClock.uptimeMillis(); }   // pravá páčka = obíhání kamery
+            if (ry0 != 0) lookPitch = clamp(lookPitch + ry0 * 70 * dt, -35, 70);
+        } else {                                                             // 1. osoba / shora: dopředu, úkrok, otáčení pravou páčkou
+            double tgt = Math.signum(rxs) * (0.35 * Math.abs(rxs) + 0.65 * rxs * rxs) * (sprint ? 95 : 150);
+            walkYawRate += (tgt - walkYawRate) * (1 - Math.exp(-dt / 0.08));
+            yaw = (yaw + walkYawRate * dt + 360) % 360;
+            vfT = fy0 >= 0 ? v * (mag > 0 ? fy0 / mag : 0) : fy0 * 1.3; vsT = fx0 * (sprint ? 2.2 : 1.4);
+        }
+        double acc = sprint ? 5.5 : 7, dec = 10;
+        walkVf += clamp(vfT - walkVf, -(vfT < walkVf ? dec : acc) * dt, (vfT > walkVf ? acc : dec) * dt);
+        walkVs += clamp(vsT - walkVs, -dec * dt, dec * dt);
         double sn = Math.sin(yaw * D2R), cs = Math.cos(yaw * D2R);
         double dx = (walkVf * sn + walkVs * cs) * dt, dy = (walkVf * cs - walkVs * sn) * dt;
         int k = Math.max(1, (int) Math.ceil(Math.hypot(dx, dy) / 0.05));
@@ -3759,7 +3807,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         double hv = Math.hypot(walkVf, walkVs);
         spd = walkVf < 0 ? -hv : hv;
         ve_ = (walkVf * sn + walkVs * cs); vn_ = (walkVf * cs - walkVs * sn); vu_ = 0;
-        onGround = true; pitch = 0; roll = 0; wrate = rx * 110;
+        onGround = true; pitch = 0; roll = 0; wrate = walkYawRate;
     }
 
     /** Start chodce / robota mimo budovy a zdi (spirala do 300 m). */

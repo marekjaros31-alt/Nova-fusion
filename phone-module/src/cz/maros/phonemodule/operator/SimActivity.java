@@ -364,7 +364,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final android.widget.ScrollView menuScroll = new android.widget.ScrollView(this);
         menuScroll.addView(top);
         menuScroll.setVisibility(View.GONE);
-        topBox.addView(btn("☰ Menu", new Runnable() { public void run() { menuScroll.setVisibility(menuScroll.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); } }));
+        topBox.addView(btn("☰ Menu", new Runnable() { public void run() { menuScroll.setVisibility(menuScroll.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); menuLayout(); } }));
         bRealSw = btn("Robot: VIRTUÁLNÍ", new Runnable() { public void run() { toggleReal(); } });   // hlavní přepínač virtuální / reálný robot
         topBox.addView(bRealSw);
         int menuMaxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.6);   // menu scrolluje, ať nepřeteče přes ovládání
@@ -397,10 +397,13 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                     : "Řídíš prostředek – cílem náletu je on"); } });
         bJump = btn("Skok", new Runnable() { public void run() { sim.figJump(); } });
         bRun = btn("Běh", new Runnable() { public void run() { sim.figRun = !sim.figRun; } });
+        bSprint = btn("🏃 Sprint", new Runnable() { public void run() { sim.walkSprint = !sim.walkSprint; bSprint.setBackgroundColor(sim.walkSprint ? 0xCC2E7D32 : 0x99101820); } });
         bRifle = btn("Puška", new Runnable() { public void run() { sim.figFire(0); } });
         bJav = btn("Javelin", new Runnable() { public void run() { sim.figFire(1); } });
         bPvo = btn("PVO", new Runnable() { public void run() { sim.figFire(2); } });
-        top.addView(bHand); top.addView(bHeli); top.addView(bFig); top.addView(bJump); top.addView(bRun); top.addView(bRifle); top.addView(bJav); top.addView(bPvo);
+        top.addView(bHand); top.addView(bHeli); top.addView(bFig);
+        actBox = new LinearLayout(this); actBox.setOrientation(LinearLayout.VERTICAL);   // akce chodce a zbraně: vlastní sloupec nad pravou páčkou, ne v menu
+        actBox.addView(bJump); actBox.addView(bRun); actBox.addView(bSprint); actBox.addView(bRifle); actBox.addView(bJav); actBox.addView(bPvo);
         final android.widget.Button bCam = btn("Kamera", new Runnable() { public void run() {   // klepnutí = další kamera (jako V v GTA), podržení = výběr
             if (SimView.camMode(sim.mode) || sim.mode == SimView.FREE) { cameraDialog(); return; }
             sim.view = sim.nextView(); sim.viewChanged(); sim.savePrefs();
@@ -493,8 +496,11 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         bMsl.setBackgroundColor(0xCCB71C1C); bBomb.setBackgroundColor(0xCC5D4037); bGuided.setBackgroundColor(0xCCF57F17);
         weapons.addView(bGuided); weapons.addView(bMsl); weapons.addView(bBomb);
         FrameLayout.LayoutParams wl = new FrameLayout.LayoutParams((int) (104 * d), -2, Gravity.BOTTOM | Gravity.RIGHT);
-        wl.setMargins(0, 0, (int) (14 * d), js + (int) (24 * d));
+        wl.setMargins(0, 0, (int) (124 * d), js + (int) (24 * d));                 // vedle sloupce akcí operátora (nepřekrývají se)
         root.addView(weapons, wl);
+        FrameLayout.LayoutParams al2 = new FrameLayout.LayoutParams((int) (104 * d), -2, Gravity.BOTTOM | Gravity.RIGHT);
+        al2.setMargins(0, 0, (int) (14 * d), js + (int) (24 * d));
+        root.addView(actBox, al2);
         LinearLayout cm = new LinearLayout(this);
         cm.setOrientation(LinearLayout.VERTICAL);
         bTarget = btn("Cíl", new Runnable() { public void run() { sim.target = 1 - sim.target; sim.savePrefs(); help(); } });
@@ -524,8 +530,14 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     private Button bSound, bMsl, bBomb, bGuided, bRaid, bChase, bData;
     private View menuBox;
-    private LinearLayout weapons;
-    private Button bDrone, bHand, bHeli, bFig, bJump, bRun, bRifle, bJav, bPvo;
+    private LinearLayout weapons, actBox;
+    /** Otevřené menu (vpravo nahoře) by se překrývalo se zbraněmi a akcemi nad pravou páčkou: ty se zatím schovají. */
+    private void menuLayout() {
+        boolean open = menuBox != null && menuBox.getVisibility() == View.VISIBLE;
+        if (actBox != null) actBox.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (weapons != null) weapons.setVisibility(!open && (sim.mode == SimView.JET || sim.mode == SimView.HELI) && sim.rcK >= 0.99 ? View.VISIBLE : View.GONE);
+    }
+    private Button bDrone, bHand, bHeli, bFig, bJump, bRun, bRifle, bJav, bPvo, bSprint;
 
     /** Popisky tlacitek vyzbroje (pocty). */
     private void arms() {
@@ -1848,6 +1860,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             bFig.setVisibility(sim.fig && sim.mode != SimView.WALK ? View.VISIBLE : View.GONE); bFig.setText(sim.figCtl ? "Řídit model" : "Řídit operátora");
             bJump.setVisibility(sim.fig && sim.figCtl && sim.mode != SimView.WALK ? View.VISIBLE : View.GONE);
             bRun.setVisibility(sim.fig && sim.figCtl && sim.mode != SimView.WALK ? View.VISIBLE : View.GONE); bRun.setBackgroundColor(sim.figRun ? 0xCC2E7D32 : 0x99101820);
+            bSprint.setVisibility(sim.mode == SimView.WALK ? View.VISIBLE : View.GONE); bSprint.setBackgroundColor(sim.walkSprint || sim.sprinting() ? 0xCC2E7D32 : 0x99101820);
             int wv = sim.fig ? View.VISIBLE : View.GONE;                          // zbraně operátora vždy, když je ve scéně (bez řízení se otočí k cíli sám)
             bRifle.setVisibility(wv); bJav.setVisibility(wv); bPvo.setVisibility(wv);
         }
@@ -1857,7 +1870,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void help() {
         sensors();
         boolean free = sim.mode == SimView.FREE, plane = sim.mode == SimView.PLANE || sim.mode == SimView.JET, cam = SimView.camMode(sim.mode);
-        if (weapons != null) weapons.setVisibility((sim.mode == SimView.JET || sim.mode == SimView.HELI) && sim.rcK >= 0.99 ? View.VISIBLE : View.GONE);
+        boolean mOpen = menuBox != null && menuBox.getVisibility() == View.VISIBLE;
+        if (weapons != null) weapons.setVisibility(!mOpen && (sim.mode == SimView.JET || sim.mode == SimView.HELI) && sim.rcK >= 0.99 ? View.VISIBLE : View.GONE);
         if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE && !sim.fpv ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
         arms();
         joyL.setVisibility(cam ? View.GONE : View.VISIBLE); joyR.setVisibility(cam ? View.GONE : View.VISIBLE);
@@ -1886,7 +1900,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             case SimView.JET: h = "Páka výkonu vlevo · pravá: výškovka a křidélka · Raketa / Bomba vpravo · po přistání a zastavení se výzbroj doplní"; break;
             case SimView.HELI: if (sim.isRcModel()) { h = sim.heli3D ? "3D: levá kolektiv ± (dolů = záporný tah, let na zádech) a vyrovnávací rotor · pravá: klopení a klonění (rychlosti otáčení, nevyrovná se)" : "Stabilizace: levá kolektiv (stoupání) a otáčení · pravá: náklon vpřed / do stran, po puštění se vyrovná"; break; }
                 h = "Levá: kolektiv (nahoru/dolů) a pedály (otáčení) · pravá: cyklika (vpřed, do stran) · Rakety / Kanón vpravo · zelený kruh = kam míří zbraně"; break;
-            case SimView.WALK: h = "Levá: chůze vpřed / vzad · do stran: otáčení · pohled zezadu nebo z očí (Pohled)"; break;
+            case SimView.WALK: h = "Levá páčka: směr vůči kameře (jako v GTA) – trochu chůze, víc klus, na doraz chvíli = sprint (nebo tlačítko Sprint) · pravá: kamera kolem · z očí: levá vpřed / úkrok, pravá otáčení"; break;
             case SimView.BIKE: h = "Levá: šlapání / brzda · pravá do stran: řízení (kolo se v zatáčce nakloní)"; break;
             case SimView.MOTO: h = "Levá: plyn / brzda · pravá do stran: řízení (náklon v zatáčce)"; break;
             default: h = "Levá: plyn / brzda / couvání · pravá do stran: řízení";
@@ -2038,6 +2052,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (sim != null && started) sim.reloadCloudPlacesIfChanged();           // v panelu modelů / mračen mohlo být něco vyjmuto z mapy
         if (glv != null) glv.onResume();
         if (audio != null && started) audio.start();
         sensors();
