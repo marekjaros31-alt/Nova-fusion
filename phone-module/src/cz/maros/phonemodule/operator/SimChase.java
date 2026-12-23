@@ -92,7 +92,7 @@ abstract class SimChase extends SimCombat {
         super.drawRaid(c);
         drawChase(c);
     }
-    private final float[] cp = new float[2];
+    private final float[] cp = new float[3];
     void drawChase(Canvas c) {
         ChaseAi a = ai; if (!chase || a == null) return;
         double[] l = sunVec();
@@ -147,7 +147,7 @@ abstract class SimChase extends SimCombat {
         double sy = Math.sin(hdg * D2R), cyh = Math.cos(hdg * D2R);
         double ae = a.he + sy * 1.8, an = a.hn + cyh * 1.8, au = a.hu + 0.45;                 // reflektor pod přídí
         double r = Math.max(1.5, sp[3] * Math.tan(ChaseAi.BEAM));
-        float[] ap = new float[2]; if (!proj(ae, an, au, ap)) return;
+        float[] ap = new float[3]; if (!proj(ae, an, au, ap)) return;
         int nseg = 20; float[] xs = new float[nseg], ys = new float[nseg]; int ok = 0;
         for (int i = 0; i < nseg; i++) {
             double t = 2 * Math.PI * i / nseg, e1 = sp[0] + r * Math.cos(t), n1 = sp[1] + r * Math.sin(t);
