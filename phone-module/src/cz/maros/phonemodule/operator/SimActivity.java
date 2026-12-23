@@ -560,9 +560,13 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         new Thread(new Runnable() { public void run() {
             String err = null; Props.Prop made = null;
             try {
-                java.io.File f = new java.io.File(path); byte[] data = new byte[(int) f.length()];
+                java.io.File f = new java.io.File(path);
+                long mx = Runtime.getRuntime().maxMemory();
+                if (f.length() > mx / 3) throw new Exception(String.format(java.util.Locale.US, "soubor má %.0f MB, telefon na něj nemá paměť (max asi %.0f MB)", f.length() / 1048576.0, mx / 3 / 1048576.0));
+                byte[] data = new byte[(int) f.length()];
                 java.io.FileInputStream in = new java.io.FileInputStream(f); try { int o = 0, r; while (o < data.length && (r = in.read(data, o, data.length - o)) > 0) o += r; } finally { in.close(); }
-                PropModel m = PropModel.load(f.getName(), data, PropertyActivity.TEX, 0, true);
+                PropModel m = PropModel.load(f.getName(), data, PropertyActivity.TEX, 0, true); data = null;
+                if (m.tris() > 150000) m = m.simplify(150000);                     // fotogrammetrie mívá miliony trojúhelníků – do simulace stačí 150 tisíc
                 made = PropertyActivity.store(SimActivity.this).add(name, f.getName(), m);
             } catch (Throwable t) { err = t.getMessage() != null ? t.getMessage() : t.toString(); }
             final String e2 = err; final Props.Prop p2 = made;

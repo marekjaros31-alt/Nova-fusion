@@ -283,6 +283,37 @@ abstract class SimBase extends View implements TileCache.Listener {
     /** Dum; vraci true, kdyz se do nej (z-buffer) nakreslil i chodec. */
     final double[] ge3 = new double[3], gn3 = new double[3], gu3 = new double[3];
 
+    /** Model nemovitosti jako statická síť GPU (pevné plochy, stínování jen podle Slunce); přestaví se při změně polohy / modelu / dveří. */
+    static final class PropStatic { GlTerrain.Static st; PropModel pm; double lat, lon, yaw, base; }
+    final java.util.HashMap<PropModel, PropStatic> propStatics = new java.util.HashMap<PropModel, PropStatic>();   // podle modelu (plný / zjednodušený zvlášť)
+    long propStaticSweep;
+    /** Statické sítě modelů, které už nejsou v mapě (smazané, přesunuté jinam, jiné dveře), z grafické paměti pryč. */
+    void sweepPropStatics() {
+        if (lastT - propStaticSweep < 2000) return; propStaticSweep = lastT;
+        java.util.HashSet<PropModel> live = new java.util.HashSet<PropModel>();
+        for (Props.Prop q : propList()) { live.add(q.rModel()); live.add(q.rLod()); }
+        java.util.Iterator<java.util.Map.Entry<PropModel, PropStatic>> it = propStatics.entrySet().iterator();
+        while (it.hasNext()) { java.util.Map.Entry<PropModel, PropStatic> en = it.next(); if (!live.contains(en.getKey())) { if (en.getValue().st != null) en.getValue().st.release(); it.remove(); } }
+    }
+    PropStatic buildPropStatic(Props.Prop q, PropModel pm, double base, double ca, double sa, double lx, double ly, double lz) {
+        PropStatic ps = new PropStatic(); ps.pm = pm; ps.lat = q.lat; ps.lon = q.lon; ps.yaw = q.yaw; ps.base = base;
+        int nt = pm.tris(); smN = 0;
+        for (int t = 0; t < nt; t++) {
+            if (pm.kind.length > t && pm.kind[t] == PropModel.K_GLASS) continue;
+            int o3 = t * 9;
+            double ux = pm.v[o3 + 3] - pm.v[o3], uy = pm.v[o3 + 4] - pm.v[o3 + 1], uz = pm.v[o3 + 5] - pm.v[o3 + 2], wx = pm.v[o3 + 6] - pm.v[o3], wy = pm.v[o3 + 7] - pm.v[o3 + 1], wz = pm.v[o3 + 8] - pm.v[o3 + 2];
+            double nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nzz = ux * wy - uy * wx, nl = Math.sqrt(nx * nx + ny * ny + nzz * nzz);
+            double sh = nl < 1e-12 ? 0.8 : 0.62 + 0.38 * Math.abs((nx * lx + ny * ly + nzz * lz) / nl);
+            int cc = (Model3D.shade(pm.col[t], sh) & 0x00FFFFFF) | 0xFF000000;
+            for (int k = 0; k < 3; k++) {
+                double x = pm.v[o3 + k * 3], y = pm.v[o3 + k * 3 + 1];
+                smV(x * ca + y * sa, -x * sa + y * ca, pm.v[o3 + k * 3 + 2], 0, 0, cc);
+            }
+        }
+        ps.st = new GlTerrain.Static(smXyz, smCol, smN);
+        return ps;
+    }
+
     boolean drawProp(Canvas c, final Props.Prop q) {
         q.doors(getContext()); q.doorsChanged();
         double[] l = sunVec();
@@ -321,7 +352,17 @@ abstract class SimBase extends View implements TileCache.Listener {
                 gs.near = interior;
                 double cutG = camIn2 ? Double.NaN : cut;
                 int nt = pm.tris();
-                for (int pass = 0; pass < 2; pass++)                              // 0 = pevné plochy, 1 = sklo (průhledně, nakonec – je vidět ven)
+                boolean useStatic = !interior && Double.isNaN(cutG);               // zvenku: pevné plochy ze statické sítě v grafické paměti
+                if (useStatic) {
+                    PropStatic ps = propStatics.get(pm);
+                    if (ps == null || ps.lat != q.lat || ps.lon != q.lon || ps.yaw != q.yaw || Math.abs(ps.base - base) > 0.01) {
+                        if (ps != null && ps.st != null) ps.st.release();
+                        ps = buildPropStatic(q, pm, base, ca, sa, lx, ly, l[2]); propStatics.put(pm, ps);
+                    }
+                    sweepPropStatics();
+                    gs.addStatic(ps.st, o[0], o[1], base);
+                }
+                for (int pass = useStatic ? 1 : 0; pass < 2; pass++)              // 0 = pevné plochy, 1 = sklo (průhledně, nakonec – je vidět ven)
                 for (int t = 0; t < nt; t++) {
                     boolean glass = pm.kind.length > t && pm.kind[t] == PropModel.K_GLASS;
                     if (glass != (pass == 1)) continue;
