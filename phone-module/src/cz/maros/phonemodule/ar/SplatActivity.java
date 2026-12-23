@@ -1,0 +1,625 @@
+package cz.maros.phonemodule.ar;
+
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.opengl.GLES30;
+import android.opengl.GLSurfaceView;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Locale;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+/**
+ * Prohlížeč 3D gaussian splatů (OpenGL ES 3): .splat (antimatter15) a .ply (INRIA 3DGS – Scaniverse, Brush, LichtFeld, Postshot).
+ * Vykreslení jako antimatter15/splat: střed a 3D kovariance každého splatu v textuře RGBA32UI (2 texely), jeden instanční
+ * čtverec na splat, 2D elipsa z projekce kovariance ve vertex shaderu, řazení zepředu dozadu (counting sort 16 bit) ve vlákně
+ * na pozadí, skládání „pod“ (ONE_MINUS_DST_ALPHA). Pohledy: obíhání prstem, nebo let dronem (dvě páčky, FPV).
+ * Ukázky se stahují do MAROS/splat (dataset stpete2/splat na Hugging Face, licence MIT).
+ */
+public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
+    static final String HF = "https://huggingface.co/datasets/stpete2/splat/resolve/main/";
+    static final String[][] SAMPLES = {
+            { "Koloseum (Řím)", "colosseum_photo.splat" },
+            { "Město z dronu", "town_drone.splat" },
+            { "Tádž Mahal", "taj_mahal.splat" },
+            { "Katedrála sv. Pavla (Londýn)", "st_pauls.splat" },
+            { "Braniborská brána (Berlín)", "brandenburg_photo.splat" },
+            { "Buckinghamský palác", "buckingham_photo.splat" },
+            { "Grand-Place (Brusel)", "grandplace_photo.splat" },
+            { "Kostel", "church.splat" },
+            { "Fontána", "fountain.splat" },
+            { "Stadion (video)", "stadium_frame.splat" },
+    };
+
+    private GLSurfaceView gl;
+    private final Handler h = new Handler();
+    private TextView status;
+    private Button viewBtn;
+    private float d;
+    private SharedPreferences prefs;
+    private volatile String state = "Otevři ukázku nebo vlastní soubor (Otevřít ▾)";
+
+    // ---- data scény (po načtení neměnná)
+    private volatile Scene scene, pending;
+    static final class Scene {
+        String name; int n; float[] pos; IntBuffer tex; int texH;
+        float cx, cy, cz, radius;
+    }
+
+    // ---- kamera: orientace „nahoru“ v souřadnicích souboru, obíhání / let
+    private int upMode;                                                  // 0 = −Y (COLMAP), 1 = +Y, 2 = +Z, 3 = −Z
+    static final String[] UP_NAME = { "−Y nahoru (COLMAP, výchozí)", "+Y nahoru", "+Z nahoru", "−Z nahoru" };
+    private volatile boolean fly;
+    private volatile float yaw = 30, pitch = 20, dist = 5, tx, ty, tz;       // obíhání
+    private volatile float ex, ey, ez, fYaw, fPitch;                      // let: poloha a natočení
+    private final float[] stickL = new float[2], stickR = new float[2];   // −1..1
+    private long lastFrameNs;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        d = getResources().getDisplayMetrics().density;
+        prefs = getSharedPreferences("splat", MODE_PRIVATE);
+        FrameLayout root = new FrameLayout(this);
+        gl = new GLSurfaceView(this);
+        gl.setEGLContextClientVersion(3);
+        gl.setEGLConfigChooser(8, 8, 8, 8, 0, 0);
+        gl.setPreserveEGLContextOnPause(true);
+        gl.setRenderer(this);
+        gl.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        root.addView(gl);
+        sticks = new Sticks(this); sticks.setVisibility(View.GONE);
+        root.addView(sticks, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setBackgroundColor(0x99000000);
+        btn(bar, "Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } });
+        btn(bar, "Otevřít ▾", 0xFF00897B, new Runnable() { public void run() { openMenu(); } });
+        viewBtn = btn(bar, "Obíhání ▾", 0xFF1565C0, new Runnable() { public void run() { viewMenu(); } });
+        btn(bar, "Nahoru ▾", 0xFF6D4C41, new Runnable() { public void run() { upMenu(); } });
+        root.addView(bar, new FrameLayout.LayoutParams(-1, (int) (48 * d), Gravity.TOP));
+        status = new TextView(this); status.setTextColor(Color.WHITE); status.setTextSize(12); status.setBackgroundColor(0x88000000); status.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
+        root.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        setContentView(root);
+        initTouch();
+        sorter = new Thread(new Runnable() { public void run() { sortLoop(); } }, "splat-sort"); sorter.start();
+        h.post(tick);
+        String f = getIntent().getStringExtra("file"); if (f != null) load(new File(f));
+        else if (!prefs.getBoolean("seen", false)) { prefs.edit().putBoolean("seen", true).apply(); h.postDelayed(new Runnable() { public void run() { samplesDialog(); } }, 400); }
+    }
+
+    /** Podpora: Android 4.3+ a OpenGL ES 3. */
+    public static boolean supported(Context c) {
+        if (android.os.Build.VERSION.SDK_INT < 18) return false;
+        try { return ((ActivityManager) c.getSystemService(ACTIVITY_SERVICE)).getDeviceConfigurationInfo().reqGlEsVersion >= 0x30000; } catch (Throwable e) { return false; }
+    }
+
+    private Button btn(LinearLayout bar, String t, int col, final Runnable r) {
+        Button b = new Button(this); b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1); lp.leftMargin = (int) (2 * d); bar.addView(b, lp); return b;
+    }
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    private final Runnable tick = new Runnable() { public void run() {
+        if (!alive) return;
+        Scene s = scene;
+        status.setText(s == null ? state : String.format(Locale.US, "%s · %,d splatů · %s · %s", s.name, s.n,
+                fly ? "LET: levá páčka = výška + otáčení, pravá = dopředu + do stran" : "1 prst otáčí, 2 prsty přiblíží a posunou, dvojklik = celá scéna", state));
+        h.postDelayed(this, 500);
+    } };
+
+    @Override protected void onResume() { super.onResume(); gl.onResume(); }
+    @Override protected void onPause() { gl.onPause(); super.onPause(); }
+    private volatile boolean alive = true; private Thread sorter;
+    @Override protected void onDestroy() { alive = false; h.removeCallbacks(tick); if (sorter != null) sorter.interrupt(); super.onDestroy(); }
+
+    // ------------------------------------------------------------ nabídky
+    static File dir() { File f = new File(Environment.getExternalStorageDirectory(), "MAROS/splat"); f.mkdirs(); return f; }
+
+    private void openMenu() {
+        String[] it = { "Ukázky ke stažení (Koloseum, Tádž Mahal, město z dronu…)", "Soubor z telefonu (MAROS/splat, Download)…", "Ze zadané adresy (.splat / .ply)…" };
+        new AlertDialog.Builder(this).setTitle("Otevřít splat").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) samplesDialog(); else if (w == 1) filesDialog(); else urlDialog();
+        } }).show();
+    }
+
+    private void samplesDialog() {
+        String[] it = new String[SAMPLES.length];
+        for (int i = 0; i < it.length; i++) { File f = new File(dir(), SAMPLES[i][1]); it[i] = SAMPLES[i][0] + (f.isFile() ? "  ✓ staženo (" + f.length() / (1 << 20) + " MB)" : ""); }
+        new AlertDialog.Builder(this).setTitle("Ukázky – dataset stpete2/splat (MIT)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            File f = new File(dir(), SAMPLES[w][1]);
+            if (f.isFile()) load(f); else download(HF + SAMPLES[w][1], f);
+        } }).setNegativeButton("Zavřít", null).show();
+    }
+
+    private void filesDialog() {
+        final ArrayList<File> fs = new ArrayList<File>();
+        for (File dd : new File[] { dir(), Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }) {
+            File[] l = dd.listFiles(); if (l == null) continue; Arrays.sort(l);
+            for (File f : l) { String n = f.getName().toLowerCase(Locale.ROOT); if (f.isFile() && (n.endsWith(".splat") || n.endsWith(".ply"))) fs.add(f); }
+        }
+        if (fs.isEmpty()) { toast("V MAROS/splat ani ve Stažených není žádný .splat / .ply. Ze Scaniverse exportuj splat jako PLY (soubory .spz převede superspl.at/convert)."); return; }
+        String[] it = new String[fs.size()];
+        for (int i = 0; i < it.length; i++) it[i] = fs.get(i).getName() + "  (" + fs.get(i).length() / (1 << 20) + " MB)";
+        new AlertDialog.Builder(this).setTitle("Soubor splatu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { load(fs.get(w)); } }).show();
+    }
+
+    private void urlDialog() {
+        final EditText e = new EditText(this); e.setHint("https://…/scena.splat"); e.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this).setTitle("Adresa splatu").setView(e).setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            String u = e.getText().toString().trim(); if (u.length() == 0) return;
+            String n = u.substring(u.lastIndexOf('/') + 1); if (n.indexOf('?') > 0) n = n.substring(0, n.indexOf('?'));
+            if (!n.toLowerCase(Locale.ROOT).endsWith(".splat") && !n.toLowerCase(Locale.ROOT).endsWith(".ply")) n = n + ".splat";
+            download(u, new File(dir(), n));
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private void viewMenu() {
+        String[] it = { (fly ? "" : "✓ ") + "Obíhání kolem scény", (fly ? "✓ " : "") + "Let dronem (FPV, dvě páčky)", "Celá scéna (vycentrovat)" };
+        new AlertDialog.Builder(this).setTitle("Pohled").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) setFly(false); else if (w == 1) setFly(true); else { setFly(false); fit(); }
+        } }).show();
+    }
+    private void setFly(boolean on) {
+        if (on && !fly) {                                                    // let začíná tam, kde je kamera obíhání
+            float[] e = orbitEye(); ex = e[0]; ey = e[1]; ez = e[2]; fYaw = yaw + 180; fPitch = -pitch;
+        }
+        fly = on; sticks.setVisibility(on ? View.VISIBLE : View.GONE);
+        viewBtn.setText(on ? "Let ▾" : "Obíhání ▾");
+    }
+    private void upMenu() {
+        new AlertDialog.Builder(this).setTitle("Která osa souboru je nahoru").setSingleChoiceItems(UP_NAME, upMode, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            upMode = w; Scene s = scene; if (s != null) prefs.edit().putInt("up." + s.name, w).apply(); dd.dismiss();
+        } }).show();
+    }
+
+    // ------------------------------------------------------------ stažení a načtení
+    private void download(final String url, final File to) {
+        final AlertDialog wait = new AlertDialog.Builder(this).setTitle("Stahuji").setMessage(to.getName()).setCancelable(false).show();
+        new Thread(new Runnable() { public void run() {
+            String err = null; File part = new File(to.getPath() + ".part");
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(15000); c.setReadTimeout(60000); c.setInstanceFollowRedirects(true);
+                int code = c.getResponseCode();
+                for (int hop = 0; hop < 5 && (code == 301 || code == 302 || code == 303 || code == 307 || code == 308); hop++) {   // přesměrování i na jiný server (CDN)
+                    String loc = c.getHeaderField("Location"); c.disconnect();
+                    c = (HttpURLConnection) new URL(new URL(url), loc).openConnection(); c.setConnectTimeout(15000); c.setReadTimeout(60000); code = c.getResponseCode();
+                }
+                if (code != 200) throw new Exception("HTTP " + code);
+                final long total = c.getContentLength();
+                InputStream in = new BufferedInputStream(c.getInputStream(), 1 << 16); OutputStream out = new FileOutputStream(part);
+                byte[] buf = new byte[1 << 16]; long got = 0, lastUi = 0; int r;
+                while ((r = in.read(buf)) > 0) {
+                    out.write(buf, 0, r); got += r;
+                    if (System.currentTimeMillis() - lastUi > 300) { lastUi = System.currentTimeMillis(); final long g2 = got;
+                        h.post(new Runnable() { public void run() { wait.setMessage(to.getName() + "\n" + (g2 >> 20) + (total > 0 ? " / " + (total >> 20) : "") + " MB"); } }); }
+                }
+                out.close(); in.close(); c.disconnect();
+                if (!part.renameTo(to)) throw new Exception("nejde uložit do " + to.getParent());
+            } catch (Throwable t) { err = t.getMessage() != null ? t.getMessage() : t.toString(); part.delete(); }
+            final String e2 = err;
+            h.post(new Runnable() { public void run() {
+                try { wait.dismiss(); } catch (Throwable ignored) { }
+                if (e2 != null) toast("Stažení selhalo: " + e2); else load(to);
+            } });
+        } }).start();
+    }
+
+    private void load(final File f) {
+        state = "načítám " + f.getName() + "…";
+        new Thread(new Runnable() { public void run() {
+            try {
+                long max = Math.max(200000, Math.min(1500000, Runtime.getRuntime().maxMemory() / 80));   // ~80 B/splat na haldě i v textuře
+                Scene s = f.getName().toLowerCase(Locale.ROOT).endsWith(".ply") ? readPly(f, (int) max) : readSplat(f, (int) max);
+                s.name = f.getName();
+                center(s);
+                final Scene s2 = s;
+                h.post(new Runnable() { public void run() {
+                    upMode = prefs.getInt("up." + s2.name, 0);
+                    pending = s2; state = "";
+                    setFly(false); fitScene(s2);
+                } });
+            } catch (Throwable t) {
+                state = "nejde načíst: " + (t.getMessage() != null ? t.getMessage() : t.toString());
+                final String m = state; h.post(new Runnable() { public void run() { toast(m); } });
+            }
+        } }).start();
+    }
+
+    /** .splat: 32 B na splat – poloha 3×f32, měřítko 3×f32, barva RGBA u8, rotace u8 ×4 (w, x, y, z; (b − 128) / 128). */
+    static Scene readSplat(File f, int max) throws Exception {
+        long n = f.length() / 32; if (n == 0) throw new Exception("prázdný soubor");
+        int keep = (int) Math.min(n, max);
+        Scene s = new Scene(); s.n = keep; s.pos = new float[keep * 3]; allocTex(s);
+        DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f), 1 << 16));
+        byte[] rec = new byte[32]; ByteBuffer bb = ByteBuffer.wrap(rec).order(ByteOrder.LITTLE_ENDIAN);
+        float[] sc = new float[3], q = new float[4]; int j = 0; long acc = 0;
+        try {
+            for (long i = 0; i < n && j < keep; i++) {
+                in.readFully(rec);
+                acc += keep; if (acc < n && n > keep) continue; if (n > keep) acc -= n;   // rovnoměrný výběr, když je splatů víc než paměť
+                float x = bb.getFloat(0), y = bb.getFloat(4), z = bb.getFloat(8);
+                sc[0] = bb.getFloat(12); sc[1] = bb.getFloat(16); sc[2] = bb.getFloat(20);
+                int rgba = (rec[24] & 255) | (rec[25] & 255) << 8 | (rec[26] & 255) << 16 | (rec[27] & 255) << 24;
+                for (int k = 0; k < 4; k++) q[k] = ((rec[28 + k] & 255) - 128) / 128f;
+                put(s, j++, x, y, z, sc, q, rgba);
+            }
+        } catch (EOFException ignored) { } finally { in.close(); }
+        s.n = j; return s;
+    }
+
+    /** PLY z 3DGS: x y z, f_dc_0..2, opacity, scale_0..2 (log), rot_0..3 (w x y z); vše float32, little endian. */
+    static Scene readPly(File f, int max) throws Exception {
+        DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f), 1 << 16));
+        try {
+            StringBuilder hd = new StringBuilder(); ArrayList<String> props = new ArrayList<String>(); long n = 0; boolean le = false, inVertex = false;
+            while (true) {
+                StringBuilder line = new StringBuilder(); int c;
+                while ((c = in.read()) >= 0 && c != '\n') line.append((char) c);
+                if (c < 0) throw new Exception("hlavička PLY bez konce");
+                String l = line.toString().trim(); hd.append(l).append('\n');
+                if (l.startsWith("format")) le = l.contains("binary_little_endian");
+                else if (l.startsWith("element")) { String[] p = l.split("\\s+"); inVertex = p[1].equals("vertex"); if (inVertex) n = Long.parseLong(p[2]); }
+                else if (l.startsWith("property") && inVertex) {
+                    String[] p = l.split("\\s+");
+                    if (!p[1].equals("float") && !p[1].equals("float32")) throw new Exception("PLY má vlastnost " + p[2] + " typu " + p[1] + " – komprimovaný PLY převeď na běžný (superspl.at/convert)");
+                    props.add(p[2]);
+                }
+                else if (l.equals("end_header")) break;
+            }
+            if (!le) throw new Exception("jen binary_little_endian PLY");
+            int ix = props.indexOf("x"), idc = props.indexOf("f_dc_0"), iop = props.indexOf("opacity"), isc = props.indexOf("scale_0"), irt = props.indexOf("rot_0");
+            if (ix < 0 || idc < 0 || iop < 0 || isc < 0 || irt < 0) throw new Exception("tohle PLY není gaussian splat (chybí f_dc / opacity / scale / rot) – síť z 3D skeneru otevři v Nemovitostech");
+            int np = props.size(); int keep = (int) Math.min(n, max);
+            Scene s = new Scene(); s.n = keep; s.pos = new float[keep * 3]; allocTex(s);
+            byte[] rec = new byte[np * 4]; ByteBuffer bb = ByteBuffer.wrap(rec).order(ByteOrder.LITTLE_ENDIAN);
+            float[] sc = new float[3], q = new float[4]; final float SH_C0 = 0.28209479177387814f; int j = 0; long acc = 0;
+            for (long i = 0; i < n && j < keep; i++) {
+                in.readFully(rec);
+                acc += keep; if (acc < n && n > keep) continue; if (n > keep) acc -= n;
+                float x = bb.getFloat(ix * 4), y = bb.getFloat(ix * 4 + 4), z = bb.getFloat(ix * 4 + 8);
+                int r = c255(0.5f + SH_C0 * bb.getFloat(idc * 4)), g = c255(0.5f + SH_C0 * bb.getFloat(idc * 4 + 4)), b = c255(0.5f + SH_C0 * bb.getFloat(idc * 4 + 8));
+                int a = c255(1f / (1f + (float) Math.exp(-bb.getFloat(iop * 4))));
+                for (int k = 0; k < 3; k++) sc[k] = (float) Math.exp(bb.getFloat((isc + k) * 4));
+                float ql = 0; for (int k = 0; k < 4; k++) { q[k] = bb.getFloat((irt + k) * 4); ql += q[k] * q[k]; }
+                ql = (float) Math.sqrt(ql); if (ql > 0) for (int k = 0; k < 4; k++) q[k] /= ql;
+                put(s, j++, x, y, z, sc, q, r | g << 8 | b << 16 | a << 24);
+            }
+            s.n = j; return s;
+        } finally { in.close(); }
+    }
+    static int c255(float v) { int i = (int) (v * 255f + 0.5f); return i < 0 ? 0 : i > 255 ? 255 : i; }
+
+    static void allocTex(Scene s) {
+        s.texH = (s.n + 1023) / 1024;                                         // 1024 splatů na řádek = 2048 texelů
+        s.tex = ByteBuffer.allocateDirect(2048 * s.texH * 4 * 4).order(ByteOrder.nativeOrder()).asIntBuffer();
+    }
+
+    /** Zápis splatu j: texel 2j = (x, y, z, –), texel 2j+1 = (Σ00 Σ01, Σ02 Σ11, Σ12 Σ22 jako half2, RGBA). Σ = 4·(R S)(R S)ᵀ jako antimatter15. */
+    static void put(Scene s, int j, float x, float y, float z, float[] sc, float[] q, int rgba) {
+        s.pos[3 * j] = x; s.pos[3 * j + 1] = y; s.pos[3 * j + 2] = z;
+        float w = q[0], a = q[1], b = q[2], c = q[3];
+        float m0 = (1 - 2 * (b * b + c * c)) * sc[0], m1 = 2 * (a * b + w * c) * sc[0], m2 = 2 * (a * c - w * b) * sc[0];
+        float m3 = 2 * (a * b - w * c) * sc[1], m4 = (1 - 2 * (a * a + c * c)) * sc[1], m5 = 2 * (b * c + w * a) * sc[1];
+        float m6 = 2 * (a * c + w * b) * sc[2], m7 = 2 * (b * c - w * a) * sc[2], m8 = (1 - 2 * (a * a + b * b)) * sc[2];
+        float s0 = m0 * m0 + m3 * m3 + m6 * m6, s1 = m0 * m1 + m3 * m4 + m6 * m7, s2 = m0 * m2 + m3 * m5 + m6 * m8;
+        float s3 = m1 * m1 + m4 * m4 + m7 * m7, s4 = m1 * m2 + m4 * m5 + m7 * m8, s5 = m2 * m2 + m5 * m5 + m8 * m8;
+        int o = j * 8;
+        s.tex.put(o, Float.floatToRawIntBits(x)); s.tex.put(o + 1, Float.floatToRawIntBits(y)); s.tex.put(o + 2, Float.floatToRawIntBits(z)); s.tex.put(o + 3, 0);
+        s.tex.put(o + 4, half2(4 * s0, 4 * s1)); s.tex.put(o + 5, half2(4 * s2, 4 * s3)); s.tex.put(o + 6, half2(4 * s4, 4 * s5)); s.tex.put(o + 7, rgba);
+    }
+    static int half2(float a, float b) { return (half(a) & 0xFFFF) | (half(b) << 16); }
+    /** float32 → float16 (zaokrouhlení, přetečení na ±∞, podtečení na 0). */
+    static int half(float f) {
+        int x = Float.floatToRawIntBits(f), sign = (x >>> 16) & 0x8000, e = ((x >>> 23) & 0xFF) - 127 + 15, m = x & 0x7FFFFF;
+        if (e <= 0) { if (e < -10) return sign; m |= 0x800000; int t = 14 - e; return sign | ((m + (1 << (t - 1))) >> t); }
+        if (e >= 31) return sign | 0x7C00;
+        int hm = (m + 0x1000) >> 13; if ((hm & 0x400) != 0) { hm = 0; e++; if (e >= 31) return sign | 0x7C00; }
+        return sign | (e << 10) | hm;
+    }
+
+    /** Střed = medián, poloměr = 80. percentil vzdálenosti (odolné vůči létajícím splatům). */
+    static void center(Scene s) {
+        int n = s.n, st = Math.max(1, n / 20000), k = 0; float[] xs = new float[n / st + 1], ys = new float[xs.length], zs = new float[xs.length];
+        for (int i = 0; i < n; i += st) { xs[k] = s.pos[3 * i]; ys[k] = s.pos[3 * i + 1]; zs[k] = s.pos[3 * i + 2]; k++; }
+        float[] a = Arrays.copyOf(xs, k), b = Arrays.copyOf(ys, k), c = Arrays.copyOf(zs, k); Arrays.sort(a); Arrays.sort(b); Arrays.sort(c);
+        s.cx = a[k / 2]; s.cy = b[k / 2]; s.cz = c[k / 2];
+        float[] dd = new float[k]; for (int i = 0; i < k; i++) { float dx = xs[i] - s.cx, dy = ys[i] - s.cy, dz = zs[i] - s.cz; dd[i] = (float) Math.sqrt(dx * dx + dy * dy + dz * dz); }
+        Arrays.sort(dd); s.radius = Math.max(0.1f, dd[(int) (k * 0.8f)]);
+    }
+
+    private void fit() { Scene s = scene != null ? scene : pending; if (s != null) fitScene(s); }
+    private void fitScene(Scene s) { tx = s.cx; ty = s.cy; tz = s.cz; dist = s.radius * 1.6f; yaw = 30; pitch = 20; }
+
+    // ------------------------------------------------------------ kamera (OpenCV: x vpravo, y dolů, z dopředu)
+    private float[] up() { switch (upMode) { case 1: return new float[] { 0, 1, 0 }; case 2: return new float[] { 0, 0, 1 }; case 3: return new float[] { 0, 0, -1 }; default: return new float[] { 0, -1, 0 }; } }
+    /** Dva vodorovné směry kolmé na „nahoru“. */
+    private float[][] basis() {
+        float[] u = up(); float[] e1 = Math.abs(u[0]) < 0.9f ? new float[] { 1, 0, 0 } : new float[] { 0, 1, 0 };
+        float[] e2 = cross(u, e1); norm(e2); e1 = cross(e2, u); norm(e1);
+        return new float[][] { e1, e2, u };
+    }
+    private float[] dirFrom(float yawDeg, float pitchDeg) {
+        float[][] B = basis(); double y = Math.toRadians(yawDeg), p = Math.toRadians(pitchDeg);
+        float c = (float) Math.cos(p), s = (float) Math.sin(p), cy = (float) Math.cos(y), sy = (float) Math.sin(y);
+        return new float[] { c * (cy * B[0][0] + sy * B[1][0]) + s * B[2][0], c * (cy * B[0][1] + sy * B[1][1]) + s * B[2][1], c * (cy * B[0][2] + sy * B[1][2]) + s * B[2][2] };
+    }
+    private float[] orbitEye() { float[] v = dirFrom(yaw, pitch); return new float[] { tx + dist * v[0], ty + dist * v[1], tz + dist * v[2] }; }
+    static float[] cross(float[] a, float[] b) { return new float[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] }; }
+    static void norm(float[] v) { float l = (float) Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); if (l > 1e-9f) { v[0] /= l; v[1] /= l; v[2] /= l; } }
+
+    /** view (sloupcově): řádky = vpravo, dolů, dopředu. */
+    private void buildView(float[] m, float[] eye, float[] fwd) {
+        float[] u = up(); norm(fwd);
+        float[] r = cross(fwd, u); if (r[0] * r[0] + r[1] * r[1] + r[2] * r[2] < 1e-8f) r = basis()[1]; norm(r);
+        float[] dn = cross(fwd, r);
+        m[0] = r[0]; m[4] = r[1]; m[8] = r[2]; m[12] = -(r[0] * eye[0] + r[1] * eye[1] + r[2] * eye[2]);
+        m[1] = dn[0]; m[5] = dn[1]; m[9] = dn[2]; m[13] = -(dn[0] * eye[0] + dn[1] * eye[1] + dn[2] * eye[2]);
+        m[2] = fwd[0]; m[6] = fwd[1]; m[10] = fwd[2]; m[14] = -(fwd[0] * eye[0] + fwd[1] * eye[1] + fwd[2] * eye[2]);
+        m[3] = 0; m[7] = 0; m[11] = 0; m[15] = 1;
+    }
+
+    // ------------------------------------------------------------ řazení (vlákno na pozadí)
+    private final Object sortLock = new Object();
+    private float[] sortView;                                            // požadavek: view matice
+    private int[] sortedOut; private Scene sortedFor;                    // výsledek pro GL
+    private void sortLoop() {
+        int[] counts = new int[65536]; int[] depth = new int[0]; float[] dz = new float[0]; int[][] outs = new int[2][]; int k2 = 0;
+        float[] last = null; Scene lastS = null;
+        while (alive) {
+            float[] v; Scene s;
+            synchronized (sortLock) { v = sortView; s = scene; }
+            if (v == null || s == null || (s == lastS && last != null && sameView(v, last))) { try { Thread.sleep(8); } catch (InterruptedException e) { return; } continue; }
+            int n = s.n; if (depth.length < n) depth = new int[n];
+            float mn = Float.MAX_VALUE, mx = -Float.MAX_VALUE; float[] p = s.pos;
+            float a = v[2], b = v[6], c = v[10];
+            if (dz.length < n) dz = new float[n];
+            for (int i = 0; i < n; i++) { float z = a * p[3 * i] + b * p[3 * i + 1] + c * p[3 * i + 2]; dz[i] = z; if (z < mn) mn = z; if (z > mx) mx = z; }
+            float k = 65535f / Math.max(1e-6f, mx - mn);
+            Arrays.fill(counts, 0);
+            for (int i = 0; i < n; i++) { int q = (int) ((dz[i] - mn) * k); depth[i] = q; counts[q]++; }
+            for (int i = 1; i < 65536; i++) counts[i] += counts[i - 1];
+            k2 ^= 1; if (outs[k2] == null || outs[k2].length != n) outs[k2] = new int[n];   // dvě pole střídavě, GL kopíruje pod zámkem
+            int[] out = outs[k2];
+            for (int i = n - 1; i >= 0; i--) out[--counts[depth[i]]] = i;      // vzestupně = zepředu dozadu
+            synchronized (sortLock) { sortedOut = out; sortedFor = s; }
+            last = v; lastS = s;
+        }
+    }
+    static boolean sameView(float[] a, float[] b) { for (int i = 0; i < 16; i++) if (Math.abs(a[i] - b[i]) > 0.002f * (i >= 12 ? 10 : 1)) return false; return true; }
+
+    // ------------------------------------------------------------ GL
+    private int prog, texId, quadBuf, idxBuf, uploadedN = -1; private Scene uploaded; private int vw, vh;
+    private int uProj, uView, uFocal, uViewport, aPos, aIdx;
+    private final float[] proj = new float[16], view = new float[16]; private IntBuffer idxData;
+
+    static final String VS = "#version 300 es\nprecision highp float; precision highp int;\n"
+            + "uniform highp usampler2D u_tex; uniform mat4 projection, view; uniform vec2 focal; uniform vec2 viewport;\n"
+            + "in vec2 position; in int index; out vec4 vColor; out vec2 vPosition;\n"
+            + "void main(){\n"
+            + " uvec4 cen = texelFetch(u_tex, ivec2((uint(index) & 0x3ffu) << 1, uint(index) >> 10), 0);\n"
+            + " vec4 cam = view * vec4(uintBitsToFloat(cen.xyz), 1.0);\n"
+            + " vec4 pos2d = projection * cam;\n"
+            + " float clip = 1.2 * pos2d.w;\n"
+            + " if (pos2d.z < -clip || pos2d.x < -clip || pos2d.x > clip || pos2d.y < -clip || pos2d.y > clip || cam.z < 0.05) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }\n"
+            + " uvec4 cov = texelFetch(u_tex, ivec2(((uint(index) & 0x3ffu) << 1) | 1u, uint(index) >> 10), 0);\n"
+            + " vec2 u1 = unpackHalf2x16(cov.x), u2 = unpackHalf2x16(cov.y), u3 = unpackHalf2x16(cov.z);\n"
+            + " mat3 Vrk = mat3(u1.x, u1.y, u2.x, u1.y, u2.y, u3.x, u2.x, u3.x, u3.y);\n"
+            + " mat3 J = mat3(focal.x / cam.z, 0., -(focal.x * cam.x) / (cam.z * cam.z), 0., -focal.y / cam.z, (focal.y * cam.y) / (cam.z * cam.z), 0., 0., 0.);\n"
+            + " mat3 T = transpose(mat3(view)) * J;\n"
+            + " mat3 cov2d = transpose(T) * Vrk * T;\n"
+            + " float mid = (cov2d[0][0] + cov2d[1][1]) / 2.0;\n"
+            + " float radius = length(vec2((cov2d[0][0] - cov2d[1][1]) / 2.0, cov2d[0][1]));\n"
+            + " float l1 = mid + radius, l2 = mid - radius;\n"
+            + " if (l2 < 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }\n"
+            + " vec2 diag = normalize(vec2(cov2d[0][1], l1 - cov2d[0][0]));\n"
+            + " vec2 major = min(sqrt(2.0 * l1), 1024.0) * diag;\n"
+            + " vec2 minor = min(sqrt(2.0 * l2), 1024.0) * vec2(diag.y, -diag.x);\n"
+            + " vColor = clamp(pos2d.z / pos2d.w + 1.0, 0.0, 1.0) * vec4(float(cov.w & 0xffu), float((cov.w >> 8) & 0xffu), float((cov.w >> 16) & 0xffu), float((cov.w >> 24) & 0xffu)) / 255.0;\n"
+            + " vPosition = position;\n"
+            + " vec2 vCenter = vec2(pos2d) / pos2d.w;\n"
+            + " gl_Position = vec4(vCenter + position.x * major / viewport + position.y * minor / viewport, 0.0, 1.0);\n"
+            + "}\n";
+    static final String FS = "#version 300 es\nprecision highp float;\nin vec4 vColor; in vec2 vPosition; out vec4 fragColor;\n"
+            + "void main(){ float A = -dot(vPosition, vPosition); if (A < -4.0) discard; float B = exp(A) * vColor.a; fragColor = vec4(B * vColor.rgb, B); }\n";
+
+    static int shader(int type, String src) {
+        int s = GLES30.glCreateShader(type); GLES30.glShaderSource(s, src); GLES30.glCompileShader(s);
+        int[] ok = new int[1]; GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0);
+        if (ok[0] == 0) throw new RuntimeException("shader: " + GLES30.glGetShaderInfoLog(s));
+        return s;
+    }
+
+    @Override public void onSurfaceCreated(GL10 g, EGLConfig cfg) {
+        try {
+            prog = GLES30.glCreateProgram();
+            GLES30.glAttachShader(prog, shader(GLES30.GL_VERTEX_SHADER, VS)); GLES30.glAttachShader(prog, shader(GLES30.GL_FRAGMENT_SHADER, FS));
+            GLES30.glLinkProgram(prog);
+            int[] ok = new int[1]; GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, ok, 0);
+            if (ok[0] == 0) throw new RuntimeException("link: " + GLES30.glGetProgramInfoLog(prog));
+        } catch (final Throwable t) { state = "GPU: " + t.getMessage(); h.post(new Runnable() { public void run() { toast(state); } }); prog = 0; return; }
+        uProj = GLES30.glGetUniformLocation(prog, "projection"); uView = GLES30.glGetUniformLocation(prog, "view");
+        uFocal = GLES30.glGetUniformLocation(prog, "focal"); uViewport = GLES30.glGetUniformLocation(prog, "viewport");
+        aPos = GLES30.glGetAttribLocation(prog, "position"); aIdx = GLES30.glGetAttribLocation(prog, "index");
+        int[] b = new int[2]; GLES30.glGenBuffers(2, b, 0); quadBuf = b[0]; idxBuf = b[1];
+        FloatBuffer q = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer(); q.put(new float[] { -2, -2, 2, -2, 2, 2, -2, 2 }).position(0);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadBuf); GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 32, q, GLES30.GL_STATIC_DRAW);
+        int[] t = new int[1]; GLES30.glGenTextures(1, t, 0); texId = t[0];
+        uploaded = null; uploadedN = -1;
+    }
+
+    @Override public void onSurfaceChanged(GL10 g, int w, int hh) { vw = w; vh = hh; GLES30.glViewport(0, 0, w, hh); }
+
+    @Override public void onDrawFrame(GL10 g) {
+        long now = System.nanoTime(); float dt = lastFrameNs == 0 ? 0 : Math.min(0.1f, (now - lastFrameNs) / 1e9f); lastFrameNs = now;
+        GLES30.glClearColor(0, 0, 0, 0); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
+        Scene p = pending; if (p != null) { pending = null; synchronized (sortLock) { scene = p; sortedOut = null; } }
+        Scene s = scene; if (s == null || prog == 0 || vw == 0) return;
+        if (fly) stepFly(dt, s);
+        // kamera
+        float[] eye, fwd;
+        if (fly) { eye = new float[] { ex, ey, ez }; fwd = dirFrom(fYaw, fPitch); }
+        else { eye = orbitEye(); fwd = new float[] { tx - eye[0], ty - eye[1], tz - eye[2] }; }
+        buildView(view, eye, fwd);
+        float fy = vh / 2f / (float) Math.tan(Math.toRadians(30)), fx = fy;   // svislé zorné pole 60°
+        float zn = Math.max(0.01f, s.radius * 0.002f), zf = s.radius * 200;
+        Arrays.fill(proj, 0);
+        proj[0] = 2 * fx / vw; proj[5] = -2 * fy / vh; proj[10] = zf / (zf - zn); proj[11] = 1; proj[14] = -(zf * zn) / (zf - zn);
+        synchronized (sortLock) { sortView = view.clone(); }
+        // nahrát data scény
+        if (uploaded != s) {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+            s.tex.position(0);
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32UI, 2048, s.texH, 0, GLES30.GL_RGBA_INTEGER, GLES30.GL_UNSIGNED_INT, s.tex);
+            uploaded = s; uploadedN = -1;
+        }
+        int no = 0;
+        synchronized (sortLock) {
+            int[] order = sortedFor == s ? sortedOut : null; sortedOut = null;
+            if (order != null) {
+                if (idxData == null || idxData.capacity() < order.length) idxData = ByteBuffer.allocateDirect(order.length * 4).order(ByteOrder.nativeOrder()).asIntBuffer();
+                idxData.position(0); idxData.put(order, 0, order.length); idxData.position(0); no = order.length;
+            }
+        }
+        if (no > 0) {
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, idxBuf);
+            if (no != uploadedN) GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, no * 4, idxData, GLES30.GL_DYNAMIC_DRAW);
+            else GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, no * 4, idxData);
+            uploadedN = no;
+        }
+        if (uploadedN <= 0) return;
+        GLES30.glUseProgram(prog);
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST);
+        GLES30.glEnable(GLES30.GL_BLEND);
+        GLES30.glBlendFuncSeparate(GLES30.GL_ONE_MINUS_DST_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE_MINUS_DST_ALPHA, GLES30.GL_ONE);   // zepředu dozadu
+        GLES30.glUniformMatrix4fv(uProj, 1, false, proj, 0); GLES30.glUniformMatrix4fv(uView, 1, false, view, 0);
+        GLES30.glUniform2f(uFocal, fx, fy); GLES30.glUniform2f(uViewport, vw, vh);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId);
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "u_tex"), 0);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadBuf); GLES30.glEnableVertexAttribArray(aPos);
+        GLES30.glVertexAttribPointer(aPos, 2, GLES30.GL_FLOAT, false, 0, 0); GLES30.glVertexAttribDivisor(aPos, 0);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, idxBuf); GLES30.glEnableVertexAttribArray(aIdx);
+        GLES30.glVertexAttribIPointer(aIdx, 1, GLES30.GL_INT, 0, 0); GLES30.glVertexAttribDivisor(aIdx, 1);
+        GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_FAN, 0, 4, uploadedN);
+        GLES30.glDisableVertexAttribArray(aPos); GLES30.glDisableVertexAttribArray(aIdx);
+    }
+
+    /** Let dronem: levá páčka = stoupání (svisle) a otáčení (vodorovně), pravá = dopředu / dozadu a do stran; rychlost podle velikosti scény. */
+    private void stepFly(float dt, Scene s) {
+        float sp = s.radius * 0.6f;
+        fYaw -= stickL[0] * 90 * dt;
+        fPitch = Math.max(-80, Math.min(80, fPitch));
+        float[][] B = basis(); float[] f = dirFrom(fYaw, 0), r = cross(f, B[2]); norm(r);
+        float fw = -stickR[1] * sp * dt, st = stickR[0] * sp * dt, upv = -stickL[1] * sp * dt;
+        ex += f[0] * fw + r[0] * st + B[2][0] * upv; ey += f[1] * fw + r[1] * st + B[2][1] * upv; ez += f[2] * fw + r[2] * st + B[2][2] * upv;
+    }
+
+    // ------------------------------------------------------------ dotyk
+    private ScaleGestureDetector scaleDet; private float lx, ly; private int lastCount; private long lastTap;
+    private void initTouch() {
+        scaleDet = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScale(ScaleGestureDetector g) { if (!fly) dist = Math.max(0.05f, dist / g.getScaleFactor()); return true; }
+        });
+        gl.setOnTouchListener(new View.OnTouchListener() { @Override public boolean onTouch(View v, MotionEvent e) {
+            if (fly) {                                                       // v letu: táhnutí mimo páčky = sklon kamery
+                if (e.getActionMasked() == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1) fPitch = Math.max(-80, Math.min(80, fPitch - (e.getY() - ly) * 0.2f));
+                ly = e.getY(); return true;
+            }
+            scaleDet.onTouchEvent(e);
+            int n = e.getPointerCount(); float mx = 0, my = 0;
+            for (int i = 0; i < n; i++) { mx += e.getX(i); my += e.getY(i); } mx /= n; my /= n;
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) { long now = System.currentTimeMillis(); if (now - lastTap < 300) fit(); lastTap = now; }
+            if (a == MotionEvent.ACTION_MOVE && n == lastCount) {
+                if (n == 1) { yaw -= (mx - lx) * 0.3f; pitch = Math.max(-85, Math.min(85, pitch + (my - ly) * 0.3f)); }
+                else {
+                    float k = dist / Math.max(1, vh) * 1.2f;
+                    float[] eye = orbitEye(), f = new float[] { tx - eye[0], ty - eye[1], tz - eye[2] }; norm(f);
+                    float[] r = cross(f, up()); norm(r); float[] dn = cross(f, r);
+                    float dx = -(mx - lx) * k, dy = -(my - ly) * k;
+                    tx += r[0] * dx + dn[0] * dy; ty += r[1] * dx + dn[1] * dy; tz += r[2] * dx + dn[2] * dy;
+                }
+            }
+            lx = mx; ly = my; lastCount = (a == MotionEvent.ACTION_POINTER_UP || a == MotionEvent.ACTION_UP) ? -1 : n;
+            return true;
+        } });
+    }
+
+    // ------------------------------------------------------------ páčky (let)
+    private Sticks sticks;
+    final class Sticks extends View {
+        final Paint pr = new Paint(Paint.ANTI_ALIAS_FLAG), pk = new Paint(Paint.ANTI_ALIAS_FLAG);
+        int idL = -1, idR = -1;
+        Sticks(Context c) { super(c); pr.setStyle(Paint.Style.STROKE); pr.setStrokeWidth(2 * d); pr.setColor(0x99FFFFFF); pk.setColor(0xCCFFB300); }
+        float R() { return Math.min(getWidth(), getHeight()) * 0.16f; }
+        float cx(boolean left) { return left ? R() * 1.4f : getWidth() - R() * 1.4f; }
+        float cy() { return getHeight() - R() * 1.5f; }
+        @Override protected void onDraw(Canvas c) {
+            float r = R();
+            for (int s = 0; s < 2; s++) { boolean l = s == 0; float[] st = l ? stickL : stickR;
+                c.drawCircle(cx(l), cy(), r, pr); c.drawCircle(cx(l) + st[0] * r, cy() + st[1] * r, r * 0.28f, pk); }
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked(), pi = e.getActionIndex(), id = e.getPointerId(pi);
+            if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
+                boolean left = e.getX(pi) < getWidth() / 2f;
+                if (Math.abs(e.getY(pi) - cy()) > R() * 1.6f) return false;   // mimo páčky – pustit k pohledu
+                if (left) idL = id; else idR = id;
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_POINTER_UP || a == MotionEvent.ACTION_CANCEL) {
+                if (id == idL || a == MotionEvent.ACTION_CANCEL) { idL = -1; stickL[0] = 0; stickL[1] = 0; }
+                if (id == idR || a == MotionEvent.ACTION_CANCEL) { idR = -1; stickR[0] = 0; stickR[1] = 0; }
+            }
+            for (int i = 0; i < e.getPointerCount(); i++) {
+                int pid = e.getPointerId(i); if (a == MotionEvent.ACTION_POINTER_UP && i == pi) continue;
+                boolean l = pid == idL; if (!l && pid != idR) continue;
+                float[] st = l ? stickL : stickR; float r = R();
+                st[0] = Math.max(-1, Math.min(1, (e.getX(i) - cx(l)) / r)); st[1] = Math.max(-1, Math.min(1, (e.getY(i) - cy()) / r));
+            }
+            invalidate();
+            return idL >= 0 || idR >= 0;
+        }
+    }
+}

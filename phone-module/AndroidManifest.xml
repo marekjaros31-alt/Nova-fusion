@@ -204,6 +204,10 @@
             android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTop"
             android:theme="@android:style/Theme.Material.Light.Dialog.Alert" />
         <activity
+            android:name=".ar.SplatActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="sensorLandscape" />
+        <activity
             android:name=".ar.ArScanActivity"
             android:label="MAROS 3D sken ARCore"
             android:exported="false"

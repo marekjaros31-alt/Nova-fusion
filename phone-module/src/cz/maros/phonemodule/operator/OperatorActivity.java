@@ -729,7 +729,8 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 "INAV dron – telemetrie, konfigurace, mise a autonomie, řízení (Sensor Hub Drone)",
                 "Obraz – kamera modulu nebo ESP32-CAM 1/2/3…",
                 "Lidary a ToF – nastavení a diagnostika (dron, LiDAR Bridge, podvozek, hlava)",
-                "Vize – objekty, optická odometrie, vizuální SLAM, 3D sken, mapa, trasy v obraze"
+                "Vize – objekty, optická odometrie, vizuální SLAM, 3D sken, mapa, trasy v obraze",
+                "3D památky – gaussian splaty (Koloseum, město z dronu, vlastní skeny), let dronem"
         };
         new AlertDialog.Builder(this).setTitle("MAROS Operátor").setItems(items, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
@@ -781,6 +782,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                     case 31: videoSource(); break;
                     case 32: sensorsPanel(); break;
                     case 33: visionPanel(); break;
+                    case 34: openSplats(); break;
                     case 16: {
                         final String[] modes = { "auto", "always", "system" };
                         new AlertDialog.Builder(OperatorActivity.this).setTitle("Displej modulu")
@@ -1134,6 +1136,15 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 });
             }
         }).show();
+    }
+
+    /** Prohlížeč gaussian splatů (OpenGL ES 3, třída v balíku ar – překládá se proti novějšímu Androidu). */
+    private void openSplats() {
+        boolean ok = false;
+        try { ok = cz.maros.phonemodule.CompatAccess.sdk() >= 18 && (Boolean) Class.forName("cz.maros.phonemodule.ar.SplatActivity").getMethod("supported", android.content.Context.class).invoke(null, this); }
+        catch (Throwable ignored) { }
+        if (!ok) { hud.showToast("Gaussian splaty potřebují Android 4.3+ a OpenGL ES 3"); return; }
+        startActivity(new Intent().setClassName(this, "cz.maros.phonemodule.ar.SplatActivity"));
     }
 
     private void switchToModule() {
