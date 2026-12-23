@@ -62,6 +62,18 @@ public class OsmLayer {
         /** Mezipaměť pro OpenGL: zhuštěná osa po ~8 m v (e, n) a terén pod ní; obnovuje se jen občas (terén se donačítá). */
         public double[] gE, gN, gG; public int gK = -1; public long gAt; public boolean gTer; public double gOx = Double.NaN;
         public boolean shDone;
+        /** Chodník podle OSM: -1 = neuvedeno (dopočítá se podle zástavby), jinak bity 1 vlevo, 2 vpravo, 8 = zakreslený zvlášť. */
+        public int sidewalk = -1;
+        /** service: 1 = ulička parkoviště, 2 = vjezd, 3 = průchod/alej. */
+        public int service, layer;
+        public boolean tunnel, track, unpaved, footSidewalk;
+        private long key;
+        /** Klíč podle souřadnic (stejná cesta z více dlaždic má stejný). */
+        public long key() { if (key == 0) key = RoadNet.wayKey(x, y) | 1; return key; }
+    }
+    /** Plocha: 1 = parkoviště, 2 = pěší zóna / náměstí (px z20, uzavřený obrys bez opakování prvního bodu). */
+    public static final class Area {
+        public double[] x, y; public int type; public double x0, y0, x1, y1;
     }
 
     /** Teren pod budovou (uklada se, az jsou vyskova data). */
@@ -104,7 +116,9 @@ public class OsmLayer {
         public final List<Bld> b = new ArrayList<Bld>();
         public final List<Road> r = new ArrayList<Road>();
         public final List<Road> rail = new ArrayList<Road>();     // koleje: kind RAIL / TRAM (odděleně, silnice se nemění)
-        public boolean old;                                      // ze starsiho formatu bez kolejí (dostahne se)
+        public boolean old;                                      // ze starsiho formatu (prepocita se z ulozene odpovedi / dostahne)
+        public boolean noPark;                                   // zpracováno ze staré odpovědi bez parkovišť (na pozadí se stáhne znovu)
+        public final List<Area> area = new ArrayList<Area>();   // parkoviště a náměstí
         public volatile int roofVer; public volatile boolean roofTried;    // barvy střech z ortofota (SimBase.RoofSampler)
         Tile(int x, int y) { tx = x; ty = y; }
         private volatile BldGrid grid;
@@ -291,7 +305,7 @@ public class OsmLayer {
                     continue;
                 }
             }
-            if (t.old) synchronized (mem) { if (!upgrade.contains(k) && upgrade.size() < 400) upgrade.add(k); }
+            if (t.old || t.noPark) synchronized (mem) { if (!upgrade.contains(k) && upgrade.size() < 400) upgrade.add(k); }
             synchronized (mem) {
                 mem.put(k, t);
                 while (mem.size() > MEM) { Iterator<Long> it = mem.keySet().iterator(); it.next(); it.remove(); }
@@ -305,9 +319,11 @@ public class OsmLayer {
     private static double lat(double wy) { double n = Math.PI - 2 * Math.PI * wy / (256.0 * (1 << ZW)); return Math.toDegrees(Math.atan(Math.sinh(n))); }
 
     private File rawFile(int tx, int ty) { return new File(dir, "raw/" + Z + "_" + tx + "_" + ty + ".json.gz"); }
+    /** Odpověď novějšího dotazu (i parkoviště a náměstí). */
+    private File rawFile2(int tx, int ty) { return new File(dir, "raw2/" + Z + "_" + tx + "_" + ty + ".json.gz"); }
 
     private void saveRaw(int tx, int ty, byte[] raw) {
-        File f = rawFile(tx, ty), tmp = new File(f.getPath() + ".tmp");
+        File f = rawFile2(tx, ty), tmp = new File(f.getPath() + ".tmp");
         try {
             f.getParentFile().mkdirs();
             java.util.zip.GZIPOutputStream o = new java.util.zip.GZIPOutputStream(new FileOutputStream(tmp));
@@ -318,21 +334,24 @@ public class OsmLayer {
 
     /** Dlazdice z ulozene puvodni odpovedi Overpass (po zmene formatu nebo zpracovani v kodu); null = neni. */
     private Tile fromRaw(int tx, int ty) {
-        File f = rawFile(tx, ty);
+        File f = rawFile2(tx, ty); boolean v2 = f.exists();
+        if (!v2) f = rawFile(tx, ty);
         if (!f.exists()) return null;
         try {
             java.util.zip.GZIPInputStream in = new java.util.zip.GZIPInputStream(new BufferedInputStream(new FileInputStream(f)));
             ByteArrayOutputStream bo = new ByteArrayOutputStream(1 << 16);
             byte[] buf = new byte[16384];
             try { for (int r; (r = in.read(buf)) > 0; ) bo.write(buf, 0, r); } finally { in.close(); }
-            return parse(new JSONObject(bo.toString("UTF-8")), tx, ty);
+            Tile t = parse(new JSONObject(bo.toString("UTF-8")), tx, ty);
+            t.noPark = !v2;
+            return t;
         } catch (Throwable t) { return null; }
     }
 
     private Tile download(int tx, int ty) throws Exception {
         double w = lon(tx * (double) TILE_W), e = lon((tx + 1) * (double) TILE_W), n = lat(ty * (double) TILE_W), s = lat((ty + 1) * (double) TILE_W);
         String bb = String.format(java.util.Locale.US, "%.6f,%.6f,%.6f,%.6f", s, w, n, e);
-        String q = "[out:json][timeout:60];(way[\"building\"](" + bb + ");way[\"highway\"](" + bb + ");way[\"railway\"~\"^(rail|tram|light_rail|narrow_gauge)$\"](" + bb + "););out geom qt;";
+        String q = "[out:json][timeout:60];(way[\"building\"](" + bb + ");way[\"highway\"](" + bb + ");way[\"amenity\"=\"parking\"](" + bb + ");way[\"railway\"~\"^(rail|tram|light_rail|narrow_gauge)$\"](" + bb + "););out geom qt;";
         Exception last = null;
         for (String ep : ENDPOINTS) {
             HttpURLConnection c = null;
@@ -390,6 +409,21 @@ public class OsmLayer {
         return 6;                                            // pesi, cyklo, schody
     }
 
+    /** Chodník z OSM: sidewalk=both/left/right/no/separate (i sidewalk:left/right/both=yes/no/separate); -1 = neuvedeno. */
+    static int sidewalk(JSONObject tg) {
+        String v = tg.optString("sidewalk", "");
+        int s = -1;
+        if (v.equals("both") || v.equals("yes")) s = 3; else if (v.equals("left")) s = 1; else if (v.equals("right")) s = 2; else if (v.equals("no") || v.equals("none")) s = 0; else if (v.equals("separate")) s = 8;
+        String b = tg.optString("sidewalk:both", ""), l = tg.optString("sidewalk:left", ""), r = tg.optString("sidewalk:right", "");
+        if (b.length() > 0) s = b.equals("yes") ? 3 : b.equals("separate") ? 8 : 0;
+        if (l.length() > 0 || r.length() > 0) {
+            int q = s < 0 || s == 8 ? 0 : s; boolean sep = false;
+            if (l.equals("yes")) q |= 1; else if (l.equals("no")) q &= ~1; else if (l.equals("separate")) { q &= ~1; sep = true; }
+            if (r.equals("yes")) q |= 2; else if (r.equals("no")) q &= ~2; else if (r.equals("separate")) { q &= ~2; sep = true; }
+            s = q | (sep ? 8 : 0);
+        }
+        return s;
+    }
     private static final float[] KIND_W = { 14, 10, 8, 7, 6, 3.5f, 2 };
     public static final int RAIL = 7, TRAM = 8;
 
@@ -413,6 +447,17 @@ public class OsmLayer {
                 xs[m] = w[0]; ys[m] = w[1]; m++;
             }
             if (m < 2) continue;
+            boolean closed = m >= 4 && xs[0] == xs[m - 1] && ys[0] == ys[m - 1];
+            String hw0 = tg.optString("highway", "");
+            if (!tg.has("building") && closed && ("parking".equals(tg.optString("amenity")) && !"underground".equals(tg.optString("parking")) && !"multi-storey".equals(tg.optString("parking")) && !"rooftop".equals(tg.optString("parking"))
+                    || "yes".equals(tg.optString("area")) && (hw0.equals("pedestrian") || hw0.equals("footway")))) {
+                Area a = new Area(); a.type = tg.has("amenity") ? 1 : 2;
+                a.x = java.util.Arrays.copyOf(xs, m - 1); a.y = java.util.Arrays.copyOf(ys, m - 1);
+                a.x0 = a.y0 = Double.MAX_VALUE; a.x1 = a.y1 = -Double.MAX_VALUE;
+                for (int q = 0; q < a.x.length; q++) { a.x0 = Math.min(a.x0, a.x[q]); a.x1 = Math.max(a.x1, a.x[q]); a.y0 = Math.min(a.y0, a.y[q]); a.y1 = Math.max(a.y1, a.y[q]); }
+                t.area.add(a);
+                continue;
+            }
             if (tg.has("building")) {
                 if (m >= 4 && xs[0] == xs[m - 1] && ys[0] == ys[m - 1]) m--;     // uzavreny: posledni = prvni
                 if (m < 3) continue;
@@ -449,9 +494,19 @@ public class OsmLayer {
                 r.kind = roadKind(h);
                 float lanes = num(tg.optString("lanes", null), -1);
                 r.w = num(tg.optString("width", null), lanes > 0 && r.kind <= 4 ? Math.max(KIND_W[r.kind] * 0.6f, lanes * 3.25f) : KIND_W[r.kind]);
-                r.bridge = "yes".equals(tg.optString("bridge"));
+                r.bridge = "yes".equals(tg.optString("bridge")) || "viaduct".equals(tg.optString("bridge"));
                 String nm = tg.optString("name", "").trim(), ref = tg.optString("ref", "").trim();
                 r.name = nm.length() > 0 ? nm : ref;
+                String tu = tg.optString("tunnel", "");
+                r.tunnel = tu.equals("yes") || tu.equals("building_passage");
+                r.layer = (int) num(tg.optString("layer", null), 0) * (tg.optString("layer", "").trim().startsWith("-") ? -1 : 1);
+                r.track = h.equals("track");
+                String sf = tg.optString("surface", "");
+                r.unpaved = r.track && !sf.equals("asphalt") && !sf.equals("paved") && !sf.equals("concrete") || sf.equals("unpaved") || sf.equals("gravel") || sf.equals("fine_gravel") || sf.equals("dirt") || sf.equals("ground") || sf.equals("grass") || sf.equals("compacted") || sf.equals("earth") || sf.equals("mud") || sf.equals("sand");
+                String sv = tg.optString("service", "");
+                r.service = sv.equals("parking_aisle") ? 1 : sv.equals("driveway") ? 2 : sv.equals("alley") ? 3 : 0;
+                r.footSidewalk = "sidewalk".equals(tg.optString("footway"));
+                r.sidewalk = sidewalk(tg);
                 finish(r);
                 t.r.add(r);
             }
@@ -529,13 +584,13 @@ public class OsmLayer {
 
     private void upgradeOne(long k) {
         int tx = (int) (k >> 32), ty = (int) k;
-        synchronized (mem) { Tile cur = mem.get(k); if (cur == null || !cur.old) return; }      // mezitim vypadla z pameti
+        boolean wasOld;
+        synchronized (mem) { Tile cur = mem.get(k); if (cur == null || !cur.old && !cur.noPark) return; wasOld = cur.old; }      // mezitim vypadla z pameti
         try {
-            Tile t = fromRaw(tx, ty);
-            boolean net = t == null;
-            if (net) t = download(tx, ty);
+            Tile t = wasOld ? fromRaw(tx, ty) : null;
+            if (t != null && t.noPark) { Tile d2 = null; try { d2 = download(tx, ty); downloaded++; } catch (Throwable ignored) { } if (d2 != null) t = d2; }
+            else if (t == null) { t = download(tx, ty); downloaded++; }
             write(new File(dir, Z + "_" + tx + "_" + ty + ".bin"), t);
-            if (net) downloaded++;
             synchronized (mem) { if (mem.containsKey(k)) mem.put(k, t); }
             if (listener != null) listener.onTile();
             backoffUntil = System.currentTimeMillis() + 1500;                                    // setrne k Overpass
@@ -553,7 +608,7 @@ public class OsmLayer {
         DataOutputStream o = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp)));
         try {
             double ox = t.tx * (double) TILE_W, oy = t.ty * (double) TILE_W;
-            o.writeInt(0x4F534D33);
+            o.writeInt(0x4F534D34);
             o.writeInt(t.b.size());
             for (Bld b : t.b) {
                 o.writeFloat(b.h); o.writeFloat(b.minH); o.writeInt(b.color); o.writeShort(b.x.length);
@@ -561,7 +616,9 @@ public class OsmLayer {
             }
             o.writeInt(t.r.size());
             for (Road r : t.r) {
-                o.writeFloat(r.w); o.writeByte(r.kind); o.writeBoolean(r.bridge); o.writeUTF(r.name.length() > 200 ? r.name.substring(0, 200) : r.name); o.writeShort(r.x.length);
+                o.writeFloat(r.w); o.writeByte(r.kind); o.writeBoolean(r.bridge); o.writeUTF(r.name.length() > 200 ? r.name.substring(0, 200) : r.name);
+                o.writeByte((r.tunnel ? 1 : 0) | (r.track ? 2 : 0) | (r.unpaved ? 4 : 0) | (r.footSidewalk ? 8 : 0)); o.writeByte(r.sidewalk); o.writeByte(r.service); o.writeByte(r.layer);
+                o.writeShort(r.x.length);
                 for (int i = 0; i < r.x.length; i++) { o.writeFloat((float) (r.x[i] - ox)); o.writeFloat((float) (r.y[i] - oy)); }
             }
             o.writeInt(t.rail.size());
@@ -569,6 +626,12 @@ public class OsmLayer {
                 o.writeByte(r.kind); o.writeBoolean(r.bridge); o.writeUTF(r.name.length() > 200 ? r.name.substring(0, 200) : r.name); o.writeShort(r.x.length);
                 for (int i = 0; i < r.x.length; i++) { o.writeFloat((float) (r.x[i] - ox)); o.writeFloat((float) (r.y[i] - oy)); }
             }
+            o.writeInt(t.area.size());
+            for (Area a : t.area) {
+                o.writeByte(a.type); o.writeShort(a.x.length);
+                for (int i = 0; i < a.x.length; i++) { o.writeFloat((float) (a.x[i] - ox)); o.writeFloat((float) (a.y[i] - oy)); }
+            }
+            o.writeBoolean(t.noPark);
         } finally { o.close(); }
         tmp.renameTo(f);
     }
@@ -577,9 +640,10 @@ public class OsmLayer {
         DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f), 65536));
         try {
             int magic = in.readInt();
-            if (magic != 0x4F534D32 && magic != 0x4F534D33) throw new Exception("format");   // starsi format (bez nazvu) se stahne znovu
+            if (magic != 0x4F534D32 && magic != 0x4F534D33 && magic != 0x4F534D34) throw new Exception("format");   // starsi format (bez nazvu) se stahne znovu
             Tile t = new Tile(tx, ty);
-            t.old = magic == 0x4F534D32;                                           // bez kolejí: pouzije se a na pozadi dostahne
+            boolean v4 = magic == 0x4F534D34, noRail = magic == 0x4F534D32;
+            t.old = !v4;                                                           // starsi: pouzije se a prepocita z ulozene odpovedi / dostahne
             double ox = tx * (double) TILE_W, oy = ty * (double) TILE_W;
             int nb = in.readInt();
             for (int k = 0; k < nb; k++) {
@@ -595,13 +659,14 @@ public class OsmLayer {
             for (int k = 0; k < nr; k++) {
                 Road r = new Road();
                 r.w = in.readFloat(); r.kind = in.readByte(); r.bridge = in.readBoolean(); r.name = in.readUTF();
+                if (v4) { int fl = in.readByte(); r.tunnel = (fl & 1) != 0; r.track = (fl & 2) != 0; r.unpaved = (fl & 4) != 0; r.footSidewalk = (fl & 8) != 0; r.sidewalk = in.readByte(); r.service = in.readByte(); r.layer = in.readByte(); }
                 int n = in.readShort() & 0xFFFF;
                 r.x = new double[n]; r.y = new double[n];
                 for (int i = 0; i < n; i++) { r.x[i] = ox + in.readFloat(); r.y[i] = oy + in.readFloat(); }
                 finish(r);
                 t.r.add(r);
             }
-            if (!t.old) {
+            if (!noRail) {
                 int nl = in.readInt();
                 for (int k = 0; k < nl; k++) {
                     Road r = new Road();
@@ -612,6 +677,16 @@ public class OsmLayer {
                     finish(r);
                     t.rail.add(r);
                 }
+            }
+            if (v4) {
+                int na = in.readInt();
+                for (int k = 0; k < na; k++) {
+                    Area a = new Area(); a.type = in.readByte(); int n = in.readShort() & 0xFFFF;
+                    a.x = new double[n]; a.y = new double[n]; a.x0 = a.y0 = Double.MAX_VALUE; a.x1 = a.y1 = -Double.MAX_VALUE;
+                    for (int i = 0; i < n; i++) { a.x[i] = ox + in.readFloat(); a.y[i] = oy + in.readFloat(); a.x0 = Math.min(a.x0, a.x[i]); a.x1 = Math.max(a.x1, a.x[i]); a.y0 = Math.min(a.y0, a.y[i]); a.y1 = Math.max(a.y1, a.y[i]); }
+                    t.area.add(a);
+                }
+                t.noPark = in.readBoolean();
             }
             return t;
         } finally { in.close(); }

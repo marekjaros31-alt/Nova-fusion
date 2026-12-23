@@ -34,6 +34,8 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
         final ByteBuffer data; final int n; int vbo, gen = -1; long used; volatile boolean dead;
         /** > 0: kreslit jako body (mračno), velikost bodu ve světě [m] – na obrazovce podle vzdálenosti. */
         public float pointM;
+        /** Posun hloubky (silnice nad terénem): 0 žádný, 1 plochy, 2 vozovky a chodníky, 3 značení. */
+        public int offset;
         public Static(float[] xyz, int[] col, int n) {
             this.n = n;
             data = ByteBuffer.allocateDirect(Math.max(1, n) * 16).order(ByteOrder.nativeOrder());
@@ -331,8 +333,8 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     private FloatBuffer cb, rb, nb;
     private int progT, progS, aP, aT, uM, uS, uFog, uFd, sP, sC, sR, sTop, sHor, sGnd;
     private FloatBuffer vb, quad;
-    private final ShortBuffer[] idx = new ShortBuffer[17];
-    private final int[] idxN = new int[17];
+    private final ShortBuffer[] idx = new ShortBuffer[33];
+    private final int[] idxN = new int[33];
     private final LinkedHashMap<Bitmap, int[]> tex = new LinkedHashMap<Bitmap, int[]>(256, 0.75f, true);
     private static final int TEX_MAX = 320, UPLOAD_MAX = 48;
 
@@ -466,6 +468,11 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
                 GLES20.glVertexAttribPointer(stC, 4, GLES20.GL_UNSIGNED_BYTE, true, 16, 12);
                 GLES20.glUniform3f(stO, f.sto[i * 3], f.sto[i * 3 + 1], f.sto[i * 3 + 2]);
                 if (s.pointM > 0) { GLES20.glUniform1f(stPs, s.pointM * f.F); GLES20.glDrawArrays(GLES20.GL_POINTS, 0, s.n); }
+                else if (s.offset > 0) {
+                    GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL); GLES20.glPolygonOffset(-1.5f * s.offset, -6f * s.offset);
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, s.n);
+                    GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL);
+                }
                 else GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, s.n);
                 verts += s.n;
             }

@@ -82,6 +82,29 @@ public class DemCache {
         return heightWorld(w[0], w[1]);
     }
 
+    /** Čtení výšek z jiného vlákna (vlastní poslední dlaždice – nesdílí {@link #last} s kreslením). */
+    public static final class Sampler {
+        private final DemCache d; public Sampler(DemCache d) { this.d = d; }
+        private float[] lt; private int ltx = -1, lty = -1;
+        public double heightWorld(double wx, double wy) {
+            int n = 1 << Z;
+            double px = wx - 0.5, py = wy - 0.5;
+            int x0 = (int) Math.floor(px), y0 = (int) Math.floor(py);
+            double fx = px - x0, fy = py - y0;
+            double h00 = s(x0, y0, n), h10 = s(x0 + 1, y0, n), h01 = s(x0, y0 + 1, n), h11 = s(x0 + 1, y0 + 1, n);
+            if (Double.isNaN(h00) || Double.isNaN(h10) || Double.isNaN(h01) || Double.isNaN(h11)) return Double.isNaN(h00) ? Double.NaN : h00;
+            return (h00 * (1 - fx) + h10 * fx) * (1 - fy) + (h01 * (1 - fx) + h11 * fx) * fy;
+        }
+        private double s(int px, int py, int ntiles) {
+            int tx = px >> 8, ty = py >> 8;
+            if (ty < 0 || ty >= ntiles) return Double.NaN;
+            float[] t;
+            if (tx == ltx && ty == lty && lt != null) t = lt;
+            else { t = d.tile(((tx % ntiles) + ntiles) % ntiles, ty); if (t == null) return Double.NaN; lt = t; ltx = tx; lty = ty; }
+            return t[(py - ty * 256) * 256 + (px - tx * 256)];
+        }
+    }
+
     private float[] last;
     private int lastTx = -1, lastTy = -1;
 

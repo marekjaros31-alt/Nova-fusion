@@ -289,8 +289,8 @@ abstract class SimFlight extends SimBase {
         e = ne; n = nn; ve_ = nve; vn_ = nvn;
         u = g; onGround = true;
         double L = Math.max(0.3, size() * 0.5);                             // sklon podle terenu pod vozidlem
-        pitch = Math.atan2(ground(e + L * s, n + L * c) - ground(e - L * s, n - L * c), 2 * L) / D2R;
-        roll = Math.atan2(ground(e - L * c * 0.5, n + L * s * 0.5) - ground(e + L * c * 0.5, n - L * s * 0.5), L) / D2R;
+        pitch = Math.atan2(floorAt(e + L * s, n + L * c, u) - floorAt(e - L * s, n - L * c, u), 2 * L) / D2R;     // i na mostě (ne podle údolí)
+        roll = Math.atan2(floorAt(e - L * c * 0.5, n + L * s * 0.5, u) - floorAt(e + L * c * 0.5, n - L * s * 0.5, u), L) / D2R;
         spd = vl;
     }
 
@@ -321,8 +321,8 @@ abstract class SimFlight extends SimBase {
         d.handbrake = ly < -0.95 && d.vx > 8;                                 // brzda na doraz ve větší rychlosti = ruční (smyk)
         final double gU = u;
         VehicleDyn.Ground gr = new VehicleDyn.Ground() {
-            public double slopeX(double x, double y) { return (ground(x + 1, y) - ground(x - 1, y)) / 2; }
-            public double slopeY(double x, double y) { return (ground(x, y + 1) - ground(x, y - 1)) / 2; }
+            public double slopeX(double x, double y) { return (floorAt(x + 1, y, gU) - floorAt(x - 1, y, gU)) / 2; }
+            public double slopeY(double x, double y) { return (floorAt(x, y + 1, gU) - floorAt(x, y - 1, gU)) / 2; }
         };
         VehicleDyn.Solid sol = new VehicleDyn.Solid() { public boolean inside(double x, double y) { double g = surfaceAt(x, y, gU); return hitsBuilding(x, y, g + 0.15, g + 1.1, 0); } };
         int sub = Math.max(1, (int) Math.ceil(dt / 0.006)); double h = dt / sub, imp = 0;
@@ -336,8 +336,8 @@ abstract class SimFlight extends SimBase {
         e = d.x; n = d.y; yaw = ((90 - d.psi / D2R) % 360 + 360) % 360; ve_ = d.ve(); vn_ = d.vn(); wrate = -d.r / D2R; spd = d.vx;
         double g = surfaceAt(e, n, u); u = g; onGround = true;
         double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R), L = 2.2;
-        pitch = Math.atan2(ground(e + L * s, n + L * c) - ground(e - L * s, n - L * c), 2 * L) / D2R - clamp(d.ax * 0.25, -3, 3);
-        roll = Math.atan2(ground(e - L * c * 0.5, n + L * s * 0.5) - ground(e + L * c * 0.5, n - L * s * 0.5), L) / D2R + clamp(-d.ay * 0.45, -5, 5);
+        pitch = Math.atan2(floorAt(e + L * s, n + L * c, u) - floorAt(e - L * s, n - L * c, u), 2 * L) / D2R - clamp(d.ax * 0.25, -3, 3);
+        roll = Math.atan2(floorAt(e - L * c * 0.5, n + L * s * 0.5, u) - floorAt(e + L * c * 0.5, n - L * s * 0.5, u), L) / D2R + clamp(-d.ay * 0.45, -5, 5);
         slip = (float) clamp(Math.max(d.slipF, d.slipR) - 1, 0, 1) + (d.handbrake ? 0.5f : 0);
     }
 

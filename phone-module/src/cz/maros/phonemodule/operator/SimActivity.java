@@ -1881,7 +1881,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     private void layers() {
         SimTrees tr = sim.trees;
-        final String[] names = { "Letecká mapa (místo OSM)", "Silnice", "3D budovy (i srážky)", "Výškový terén", "Skutečný letecký provoz (ADS-B)",
+        final String[] names = { "Letecká mapa (místo OSM)", "Silnice, chodníky a parkoviště" + (sim.rnInfo.length() > 0 ? " (" + sim.rnInfo + ")" : ""), "3D budovy (i srážky)", "Výškový terén", "Skutečný letecký provoz (ADS-B)",
                 "Stromy – přídavná vrstva (" + (tr == null ? "načítá se" : tr.n == 0 ? "žádný soubor" : tr.n + " stromů") + ")" };
         final boolean[] on = { sim.aerial, sim.roadsOn, sim.bldOn, sim.terrainOn, sim.airOn, sim.treesOn };
         new AlertDialog.Builder(this).setTitle("Vrstvy simulace").setMultiChoiceItems(names, on, new DialogInterface.OnMultiChoiceClickListener() {

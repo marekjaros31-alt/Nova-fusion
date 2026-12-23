@@ -213,8 +213,17 @@ abstract class SimBase extends View implements TileCache.Listener {
     double wx(double ee) { return ox + ee * k20; }
     double wy(double nn) { return oy - nn * k20; }
 
-    /** Teren [m n. m.]; dokud data nejsou, vyska startu (nebo 0). */
+    /** Povrch [m n. m.]: terén upravený silniční sítí (vozovka, chodník, parkoviště, násyp / zářez u silnice). */
     public double ground(double ee, double nn) {
+        double h = groundRaw(ee, nn);
+        RnHold rh = rnOk();
+        if (rh == null) return h;
+        RoadNet.Q q = rnQ.get(); rh.net.probe(ee, nn, h, q);
+        return Double.isNaN(q.surf) ? h : q.surf;
+    }
+
+    /** Teren [m n. m.] bez silnic; dokud data nejsou, vyska startu (nebo 0). */
+    public double groundRaw(double ee, double nn) {
         boolean far = Math.abs(ee - cx) + Math.abs(nn - cy) > 8000 && Math.abs(ee - e) + Math.abs(nn - n) > 8000;
         double h;
         dem.peekOnly = far;                                                 // vzdaleny teren: jen co uz je v pameti
@@ -267,6 +276,8 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     double floorAt(double ee, double nn, double hh) {
         double fl = floorAt0(ee, nn, hh);
+        RnHold rh = rnOk();
+        if (rh != null) { double dk = rh.net.deck(ee, nn, hh); if (!Double.isNaN(dk) && dk > fl) fl = dk; }      // most / nadjezd
         if (cloudPlaces.isEmpty()) return fl;
         double cf = cloudFloor(ee, nn, hh);
         return Double.isNaN(cf) ? fl : Math.max(fl, cf);
@@ -963,6 +974,13 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     /** Povrch pod autem z OSM silnic: {přilnavost μ, valivý odpor}. Asfalt 1,25 (sportovní pneu za sucha), štěrk/polní cesta 0,85, tráva a pole 0,6. */
     double[] surfaceGrip(double ee, double nn) {
+        RnHold rh = rnOk();
+        if (rh != null) {
+            RoadNet.Q q = rh.net.probe(ee, nn, groundRaw(ee, nn), new RoadNet.Q());
+            if (q.type == RoadNet.ROAD) return new double[] { 1.25, 0.011 };
+            if (q.type != RoadNet.OUT) return new double[] { 1.1, 0.012 };                 // chodník, parkoviště, náměstí
+            if (q.alpha > 0.6) return new double[] { 0.95, 0.018 };                       // krajnice, násyp
+        }
         if (osm == null) return new double[] { 1.1, 0.013 };
         double x = wx(ee), y = wy(nn), best = 1e9; int bk = 9;
         List<OsmLayer.Tile> ts = osm.around(x, y, 40 * k20);
@@ -988,8 +1006,10 @@ abstract class SimBase extends View implements TileCache.Listener {
         SimTrees t = trees; if (!treesOn || t == null || t.n == 0) return false;
         double x = ee * k20 + ox, y = oy - nn * k20;
         t.near(x, y, (rr + 8) * k20, treeTmp);
+        RnHold rh = rnOk();
         for (int q : treeTmp) {
             double d = Math.hypot(t.wx[q] - x, t.wy[q] - y) / k20; if (d > rr + t.r[q] + 0.5) continue;
+            if (rh != null && rh.net.paved(be(t.wx[q]), bn(t.wy[q]), 0.4)) continue;
             double g = ground(be(t.wx[q]), bn(t.wy[q])), top = g + t.h[q], cb = g + t.crownBase(q);
             double trunk = 0.14 + 0.018 * t.h[q];
             if (d < trunk + rr && z0 < top && z1 > g) return true;
@@ -1499,6 +1519,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         }
         sky(c);
         zbReset();
+        roadNetTick();
         drawGround(c);
         if (gl != null) skyDots(c);
         osmVisible();
@@ -1689,6 +1710,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         double agl = Math.max(0, cz - ground(cx, cy));
         double rmax = clamp(1500 + agl * 15, 1500, 30000) * (detail == 0 ? 0.6 : detail == 2 ? 1.3 : 1);
         int cap = Math.min(220, TileCache.MEM / 2);
+        rnTerBudget = 4;
         collectAll(root, maxL, rmax, lodHold);
         if (tileList.size() > cap) {                                        // prilis mnoho: hrubsi hned (ne diry)
             for (int pass = 0; pass < 3 && tileList.size() > cap; pass++) { lodHold *= 1.35; collectAll(root, maxL, rmax, lodHold); }
@@ -1818,6 +1840,12 @@ abstract class SimBase extends View implements TileCache.Listener {
     void mesh(Canvas c, Bitmap b, float sl, float st, float sr, float sb, double e0, double n0, double L, double dist) {
         int m = dist < L * 2 ? 8 : dist < L * 6 ? 4 : 2;
         float[] gh = terrainOn ? grid.get(gLvl, gTx, gTy, m) : null;
+        RnHold rh = gh != null && dist < 450 ? rnOk() : null;
+        if (rh != null && Math.hypot(clamp(rh.net.cx, e0, e0 + L) - rh.net.cx, clamp(rh.net.cy, n0 - L, n0) - rh.net.cy) < rh.net.radius) {
+            int m2 = m; while (m2 < 32 && L / m2 > 3.2) m2 *= 2;
+            float[] g2 = rnTerrain(rh, gLvl, gTx, gTy, m2, e0, n0, L);           // terén srovnaný pod silnicemi (jemnější síť)
+            if (g2 != null) { m = m2; gh = g2; }
+        }
         double hDef = Double.isNaN(h0) ? 0 : h0;
         final GlTerrain.Frame gf = glF;
         int go = gf != null ? gf.reserve(m) : 0;
@@ -1884,6 +1912,153 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (bs == null) { bs = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); shaders.put(b, bs); }
         meshPaint.setShader(bs);
         c.drawVertices(Canvas.VertexMode.TRIANGLES, nvOut * 2, mv, 0, mt, 0, null, 0, mi, 0, ni, meshPaint);
+    }
+
+    // ---- silniční síť: povrch silnic, chodníků a parkovišť (jezdí se po něm), terén srovnaný pod silnicí, síť na GPU
+    /** Hotová síť a počátek souřadnic, pro který platí. */
+    static final class RnHold { final RoadNet net; final double ox, oy, k; final int ver; RnHold(RoadNet n, double a, double b, double c, int v) { net = n; ox = a; oy = b; k = c; ver = v; } }
+    volatile RnHold rnHold;
+    static final double RN_R = 900;
+    static final java.util.concurrent.atomic.AtomicInteger RN_VER = new java.util.concurrent.atomic.AtomicInteger(1);
+    final ThreadLocal<RoadNet.Q> rnQ = new ThreadLocal<RoadNet.Q>() { protected RoadNet.Q initialValue() { return new RoadNet.Q(); } };
+    volatile boolean rnBusy; long rnAt, rnSigAt; int rnTileSig, rnDemVer = -1; boolean rnTer;
+    volatile int rnFitVer; int rnFitUsed = -1; public boolean rnOrtho = true;
+    final java.util.Map<Long, Float> rnFit = java.util.Collections.synchronizedMap(new java.util.HashMap<Long, Float>());
+    final List<GlTerrain.Static> rnSt = new ArrayList<GlTerrain.Static>(); final List<double[]> rnStA = new ArrayList<double[]>();
+    volatile Object[] rnNew; boolean rnStReady;
+    public volatile String rnInfo = "";
+
+    RnHold rnOk() { RnHold h = rnHold; return h != null && h.ox == ox && h.oy == oy && h.k == k20 ? h : null; }
+
+    /** Jednou za snímek: převzít hotovou síť, případně spustit novou stavbu (posun kamery, nová data, ortofoto). */
+    void roadNetTick() {
+        if (!roadsOn || osm == null) {
+            if (rnHold != null) { rnHold = null; for (GlTerrain.Static st : rnSt) st.release(); rnSt.clear(); rnStA.clear(); rnStReady = false; }
+            return;
+        }
+        Object[] nw = rnNew;
+        if (nw != null) {
+            rnNew = null;
+            for (GlTerrain.Static st : rnSt) st.release(); rnSt.clear(); rnStA.clear();
+            @SuppressWarnings("unchecked") List<Object[]> l = (List<Object[]>) nw[1];
+            for (Object[] o : l) { rnSt.add((GlTerrain.Static) o[0]); rnStA.add((double[]) o[1]); }
+            rnHold = (RnHold) nw[0]; rnStReady = true;
+        }
+        if (rnBusy) return;
+        long now = lastT;
+        RnHold h = rnHold;
+        boolean need = h == null || h.ox != ox || h.oy != oy || h.k != k20 || Math.hypot(cx - h.net.cx, cy - h.net.cy) > 300 || rnTer != terrainOn;
+        if (!need && now - rnSigAt > 1200) {
+            rnSigAt = now; int sig = 0;
+            for (OsmLayer.Tile t : osm.around(wx(cx), wy(cy), RN_R * k20)) sig = sig * 31 + System.identityHashCode(t);
+            need = sig != rnTileSig;
+        }
+        if (!need && dem.version != rnDemVer && now - rnAt > 6000) need = true;
+        if (!need && rnFitVer != rnFitUsed && now - rnAt > 2500) need = true;
+        if (!need || now - rnAt < 800) return;
+        startRoadNet();
+    }
+
+    void startRoadNet() {
+        final double ox0 = ox, oy0 = oy, k = k20, ccx = cx, ccy = cy, hDef = Double.isNaN(h0) ? 0 : h0;
+        final boolean ter = terrainOn, glOn = gl != null;
+        final List<OsmLayer.Tile> ts = osm.around(wx(cx), wy(cy), RN_R * k20);
+        int sig = 0; for (OsmLayer.Tile t : ts) sig = sig * 31 + System.identityHashCode(t);
+        rnTileSig = sig; rnDemVer = dem.version; rnAt = lastT; rnTer = terrainOn; rnFitUsed = rnFitVer;
+        final java.util.HashMap<Long, Float> fitSnap; synchronized (rnFit) { fitSnap = new java.util.HashMap<Long, Float>(rnFit); }
+        rnBusy = true;
+        Thread th = new Thread(new Runnable() { public void run() {
+            try {
+                final DemCache.Sampler sm = new DemCache.Sampler(dem);
+                RoadNet.Dem dm = new RoadNet.Dem() { public double h(double e, double n) { if (!ter) return hDef; double v = sm.heightWorld((ox0 + e * k) / 32, (oy0 - n * k) / 32); return v; } };
+                double lim = (RN_R + 250) * k, wx0 = ox0 + ccx * k, wy0 = oy0 - ccy * k;
+                List<RoadNet.Way> ways = new ArrayList<RoadNet.Way>(); List<RoadNet.Poly> areas = new ArrayList<RoadNet.Poly>(), blds = new ArrayList<RoadNet.Poly>();
+                for (OsmLayer.Tile t : ts) {
+                    for (OsmLayer.Road r : t.r) {
+                        if (r.x1 < wx0 - lim || r.x0 > wx0 + lim || r.y1 < wy0 - lim || r.y0 > wy0 + lim) continue;
+                        RoadNet.Way w = new RoadNet.Way(); int m = r.x.length;
+                        w.e = new double[m]; w.n = new double[m];
+                        for (int i = 0; i < m; i++) { w.e[i] = (r.x[i] - ox0) / k; w.n[i] = -(r.y[i] - oy0) / k; }
+                        w.w = r.w; w.kind = r.kind; w.bridge = r.bridge; w.tunnel = r.tunnel; w.track = r.track; w.unpaved = r.unpaved; w.footSidewalk = r.footSidewalk;
+                        w.sidewalk = r.sidewalk; w.service = r.service; w.layer = r.layer; w.key = r.key(); w.src = r;
+                        ways.add(w);
+                    }
+                    for (OsmLayer.Area a : t.area) {
+                        if (a.x1 < wx0 - lim || a.x0 > wx0 + lim || a.y1 < wy0 - lim || a.y0 > wy0 + lim) continue;
+                        double[] e = new double[a.x.length], n = new double[a.x.length];
+                        for (int i = 0; i < e.length; i++) { e[i] = (a.x[i] - ox0) / k; n[i] = -(a.y[i] - oy0) / k; }
+                        areas.add(new RoadNet.Poly(e, n, a.type));
+                    }
+                    for (OsmLayer.Bld b : t.b) {
+                        if (b.x1 < wx0 - lim || b.x0 > wx0 + lim || b.y1 < wy0 - lim || b.y0 > wy0 + lim || b.minH > 2.5) continue;   // podloubí / most nad ulicí: ne
+                        double[] e = new double[b.x.length], n = new double[b.x.length];
+                        for (int i = 0; i < e.length; i++) { e[i] = (b.x[i] - ox0) / k; n[i] = -(b.y[i] - oy0) / k; }
+                        blds.add(new RoadNet.Poly(e, n, 0));
+                    }
+                }
+                long t0 = System.currentTimeMillis();
+                RoadNet net = RoadNet.build(ways, areas, blds, dm, fitSnap, ccx, ccy, RN_R);
+                List<Object[]> st = new ArrayList<Object[]>(); int tris = 0;
+                if (glOn) for (RoadNet.Chunk c : net.mesh(dm, 380000)) {
+                    GlTerrain.Static s2 = new GlTerrain.Static(c.xyz, c.col, c.n); s2.offset = c.layer + 1;
+                    st.add(new Object[] { s2, new double[] { c.ae, c.an } }); tris += c.n / 3;
+                }
+                RnHold hd = new RnHold(net, ox0, oy0, k, RN_VER.incrementAndGet());
+                rnInfo = String.format(Locale.US, "%d úseků, %d k trojúhelníků, %d ms, šířka z ortofota u %d", net.roadCount(), tris / 1000, System.currentTimeMillis() - t0, fitSnap.size());
+                rnNew = new Object[] { hd, st };
+                postInvalidate();
+                if (rnOrtho && aerial) {                                              // šířky vozovek z ortofota (jen co ještě není)
+                    int got = net.fitOrtho(orthoSampler(ox0, oy0, k), 600);
+                    if (got > 0) { synchronized (rnFit) { rnFit.putAll(net.fit); } rnFitVer++; }
+                }
+            } catch (Throwable e) { rnInfo = "chyba: " + e; }
+            finally { rnBusy = false; }
+        } }, "road-net");
+        th.setPriority(Thread.MIN_PRIORITY); th.start();
+    }
+
+    /** Ortofoto z18 (~0,4 m/px) pro měření šířek: dlaždice z mezipaměti / sítě, posledních 24 v paměti. */
+    RoadNet.Ortho orthoSampler(final double ox0, final double oy0, final double k) {
+        final double la = lat0, lo = lon0;
+        final TileCache.Source src = la > 48.5 && la < 51.1 && lo > 12 && lo < 18.9 ? TileCache.CUZK : TileCache.ESRI;
+        final java.util.LinkedHashMap<Long, int[]> lru = new java.util.LinkedHashMap<Long, int[]>(32, 0.75f, true);
+        final int Z = 18, F = 1 << (20 - Z);
+        return new RoadNet.Ortho() { public int rgb(double e, double n) {
+            double zx = (ox0 + e * k) / F, zy = (oy0 - n * k) / F; int tx = (int) Math.floor(zx / 256), ty = (int) Math.floor(zy / 256);
+            long key = ((long) tx << 32) ^ (ty & 0xFFFFFFFFL);
+            int[] a = lru.get(key);
+            if (a == null && !lru.containsKey(key)) {
+                android.graphics.Bitmap bm = TreeGen.tile(src, Z, tx, ty, tiles);
+                if (bm != null && bm.getWidth() == 256 && bm.getHeight() == 256) { a = new int[65536]; bm.getPixels(a, 0, 256, 0, 0, 256, 256); }
+                if (bm != null) bm.recycle();
+                lru.put(key, a);
+                if (lru.size() > 24) { java.util.Iterator<Long> it = lru.keySet().iterator(); it.next(); it.remove(); }
+            }
+            if (a == null) return 0;
+            int ix = (int) (zx - tx * 256), iy = (int) (zy - ty * 256);
+            return ix < 0 || iy < 0 || ix > 255 || iy > 255 ? 0 : a[iy * 256 + ix] | 0xFF000000;
+        } };
+    }
+
+    // terén pod silnicemi: výšky jemnější sítě dlaždice upravené sítí (mezipaměť, nejvýš pár nových za snímek)
+    final java.util.LinkedHashMap<Long, Object[]> rnTerC = new java.util.LinkedHashMap<Long, Object[]>(128, 0.75f, true);
+    int rnTerBudget;
+    float[] rnTerrain(RnHold rh, int lvl, int tx, int ty, int m, double e0, double n0, double L) {
+        long key = ((long) lvl << 52) | ((long) m << 46) | ((long) tx << 23) | (ty & 0x7FFFFF);
+        Object[] c = rnTerC.get(key);
+        if (c != null && (Integer) c[1] == rh.ver && (Integer) c[2] == dem.version) return (float[]) c[0];
+        if (rnTerBudget <= 0) return c != null && (Integer) c[1] != -1 ? (float[]) c[0] : null;
+        rnTerBudget--;
+        float[] base = grid.get(lvl, tx, ty, m);
+        float[] h = new float[base.length];
+        RoadNet.Q q = rnQ.get();
+        for (int j = 0; j <= m; j++) for (int i = 0; i <= m; i++) {
+            int v = j * (m + 1) + i; double b = base[v];
+            h[v] = Float.isNaN(base[v]) ? Float.NaN : (float) rh.net.terrain(e0 + L * i / m, n0 - L * j / m, b, q);
+        }
+        rnTerC.put(key, new Object[] { h, rh.ver, dem.version });
+        if (rnTerC.size() > 260) { java.util.Iterator<Long> it = rnTerC.keySet().iterator(); it.next(); it.remove(); }
+        return h;
     }
 
     // ---- OSM
@@ -1953,6 +2128,11 @@ abstract class SimBase extends View implements TileCache.Listener {
     final float[] rs2 = new float[2];
 
     void drawRoads(Canvas c) {
+        RnHold rh = rnOk();
+        if (gs != null && rh != null) for (int i = 0; i < rnSt.size(); i++) {
+            double[] a = rnStA.get(i);
+            if (Math.hypot(a[0] + 100 - cx, a[1] + 100 - cy) < osmR + 400) gs.addStatic(rnSt.get(i), a[0], a[1], 0);
+        }
         p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
         double hDef = Double.isNaN(h0) ? 0 : h0;
         labR.clear(); labX.clear(); labY.clear();
@@ -1970,7 +2150,10 @@ abstract class SimBase extends View implements TileCache.Listener {
                 int nn2 = r.sx.length;
                 if (lab && lsx.length < nn2) { lsx = new float[nn2]; lsy = new float[nn2]; }
                 double pxc = 0, pyc = 0, pzc = -1;                  // predchozi bod v souradnicich kamery
-                if (gs != null) { glRoad(r, kind, hDef); if (!lab) continue; }   // GPU: souvisly pas na terenu; na plátně jen silnice s popiskem
+                if (gs != null) {                                                // GPU: souvisly pas na terenu; na plátně jen silnice s popiskem
+                    if (rh == null || !rnStReady || r.tunnel || !rh.net.has(r.key())) glRoad(r, kind, hDef);
+                    if (!lab) continue;
+                }
                 for (int i = 0; i < nn2; i++) {
                     double ee = be(r.sx[i]), nn = bn(r.sy[i]), h = terrainOn && !Float.isNaN(r.sh[i]) ? r.sh[i] : hDef;
                     toCam(ee, nn, h + 0.3, rc, 0);
@@ -2019,7 +2202,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     float[] bx = new float[0], by = new float[0], tx2 = new float[0], ty2 = new float[0];
 
     // ------------------------------------------------------------ OpenGL: budovy dlaždice jako statická síť (VBO)
-    static final class TreeMesh { GlTerrain.Static st; double ae, an, gSum; int tris, ver; long at; }
+    static final class TreeMesh { GlTerrain.Static st; double ae, an, gSum; int tris, ver, rnv; long at; }
     final java.util.HashMap<Long, TreeMesh> treeMeshes = new java.util.HashMap<Long, TreeMesh>();
     volatile boolean treeMeshesClear;
     final java.util.HashMap<Long, int[]> treeChunks = new java.util.HashMap<Long, int[]>(); int treeChunkVer = -1; SimTrees treeChunkOf;
@@ -2049,7 +2232,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         for (long[] v : vis) {
             int[] ids = treeChunks.get(v[0]); if (tris + ids.length * 40 > TREE_TRIS && tris > 0) break;
             TreeMesh m = treeMeshes.get(v[0]);
-            boolean stale = m == null || m.ver != t.version || lastT - m.at > 3000 && Math.abs(groundSum(t, ids) - m.gSum) > 0.5 * Math.min(ids.length, 16);
+            RnHold rq = rnOk();
+            boolean stale = m == null || m.ver != t.version || m.rnv != (rq != null ? rq.ver : 0) || lastT - m.at > 3000 && Math.abs(groundSum(t, ids) - m.gSum) > 0.5 * Math.min(ids.length, 16);
             if (m != null && stale && m.ver == t.version) m.at = lastT;
             if (stale && !built) { TreeMesh nm = buildTreeMesh(t, ids, v[0]); if (m != null && m.st != null) m.st.release(); treeMeshes.put(v[0], nm); m = nm; built = true; }
             if (m != null && m.st != null) { gs.addStatic(m.st, m.ae, m.an, 0); tris += m.tris; live.add(v[0]); }
@@ -2063,8 +2247,10 @@ abstract class SimBase extends View implements TileCache.Listener {
         m.ae = be(t.wx[ids[0]]); m.an = bn(t.wy[ids[0]]);
         double sa = LIGHT_AZ * D2R, lx = Math.sin(sa), ly = Math.cos(sa);
         smN = 0;
+        RnHold rh = rnOk(); m.rnv = rh != null ? rh.ver : 0;
         for (int i : ids) {
             double e0 = be(t.wx[i]), n0 = bn(t.wy[i]), g = ground(e0, n0), hh = t.h[i], rr = t.r[i], cb = t.crownBase(i);
+            if (rh != null && rh.net.paved(e0, n0, 0.4)) continue;                    // zatoulaný strom na silnici / chodníku
             int hs = i * 1103515245 + 12345; double rot = (hs >>> 8 & 1023) / 1023.0 * Math.PI, var = 0.85 + (hs >>> 18 & 255) / 255.0 * 0.3;
             boolean con = t.kind[i] == 1;
             int base = con ? 0xFF2C5A33 : ((hs >>> 3 & 3) == 0 ? 0xFF557A2A : 0xFF3F7A30);
