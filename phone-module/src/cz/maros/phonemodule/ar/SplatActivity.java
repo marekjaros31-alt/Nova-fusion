@@ -57,7 +57,14 @@ import javax.microedition.khronos.opengles.GL10;
 public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     static final String CW = "https://huggingface.co/cakewalk/splat-data/resolve/main/", NV = "http://developer.download.nvidia.com/ProGraphics/nvpro-samples/";
     /** Kvalitní scény: INRIA 3DGS (Mip-NeRF 360, Tanks and Temples) z ukázek prohlížeče antimatter15, a skeny 3ds-scan.de (CC BY-SA 4.0). */
+    static final String DB = "https://huggingface.co/datasets/dylanebert/3dgs/resolve/main/";
     static final String[][] SAMPLES = {
+            { "★ Kuchyň s Lego buldozerem – barevná, plná kvalita (59 MB)", "https://huggingface.co/ernestchu/splat-data/resolve/main/kitchen.splat", "kitchen.splat" },
+            { "★ Sponza – atrium paláce, model Crytek (glTF s texturami, ~60 MB)", "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Sponza/glTF/Sponza.gltf", "sponza.zip" },
+            { "Bonsaj na stole – barevný interiér", DB + "bonsai/bonsai-7k.splat", "bonsai-7k.splat" },
+            { "Pult s ovocem a hrnky", DB + "counter/counter-7k.splat", "counter-7k.splat" },
+            { "Herna s hračkami", DB + "playroom/playroom-7k.splat", "playroom-7k.splat" },
+            { "Květiny na louce", DB + "flowers/flowers-7k.splat", "flowers-7k.splat" },
             { "★ MAROS FPV park – závodní okruh 8 bran, bando, budovy (vestavěná mapa, bez stahování)", "builtin:park", "builtin:park" },
             { "Herní mapa three.js – collision-world (MIT, 92 kB)", "https://threejs.org/examples/models/gltf/collision-world.glb", "collision-world.glb" },
             { "Vlak – nádraží venku (33 MB)", CW + "train.splat", "train.splat" },
@@ -196,12 +203,17 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         new AlertDialog.Builder(this).setTitle("Ukázky ke stažení (Wi-Fi doporučeno)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (SAMPLES[w][1].startsWith("builtin:")) { loadMesh(MeshMap.park(), "MAROS FPV park"); return; }
             File f = local(SAMPLES[w][2]);
-            if (f.isFile()) load(f); else download(SAMPLES[w][1], new File(dir(), SAMPLES[w][2]));
+            if (f.isFile()) load(f);
+            else if (SAMPLES[w][1].endsWith(".gltf")) downloadGltf(SAMPLES[w][1], f);
+            else download(SAMPLES[w][1], new File(dir(), SAMPLES[w][2]));
         } }).setNegativeButton("Zavřít", null).show();
     }
 
     /** Stažený soubor (ZIP se po stažení rozbalí na .ply se stejným jménem). */
-    static File local(String name) { return new File(dir(), name.endsWith(".zip") ? name.substring(0, name.length() - 4) + ".ply" : name); }
+    static File local(String name) {
+        if (name.equals("sponza.zip")) return new File(dir(), name);           // síťová mapa zůstává jako ZIP
+        return new File(dir(), name.endsWith(".zip") ? name.substring(0, name.length() - 4) + ".ply" : name);
+    }
 
     /** Ze ZIPu vybere splat: největší .ply / .splat (u výstupu 3DGS má přednost point_cloud/iteration_30000), uloží ho vedle ZIPu. */
     static File unzip(File zip) throws Exception {
@@ -441,6 +453,43 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
                 if (e2 != null) toast("Stažení selhalo: " + e2); else load(to);
             } });
         } }).start();
+    }
+
+    /** glTF s externími soubory: stáhne .gltf, buffery a textury (relativní adresy) a složí je do ZIPu, který umí načíst model. */
+    private void downloadGltf(final String url, final File zipOut) {
+        final AlertDialog wait = new AlertDialog.Builder(this).setTitle("Stahuji model").setMessage(zipOut.getName()).setCancelable(false).show();
+        new Thread(new Runnable() { public void run() {
+            String err = null; File part = new File(zipOut.getPath() + ".part");
+            try {
+                byte[] g = fetch(url);
+                org.json.JSONObject j = new org.json.JSONObject(new String(g, "UTF-8"));
+                ArrayList<String> uris = new ArrayList<String>();
+                for (String key : new String[] { "buffers", "images" }) {
+                    org.json.JSONArray a = j.optJSONArray(key); if (a == null) continue;
+                    for (int i = 0; i < a.length(); i++) { String u = a.optJSONObject(i).optString("uri", ""); if (u.length() > 0 && !u.startsWith("data:") && !uris.contains(u)) uris.add(u); }
+                }
+                java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(new FileOutputStream(part));
+                String base = url.substring(0, url.lastIndexOf('/') + 1), name = url.substring(url.lastIndexOf('/') + 1);
+                z.putNextEntry(new java.util.zip.ZipEntry(name)); z.write(g); z.closeEntry();
+                for (int i = 0; i < uris.size(); i++) {
+                    final String msg = zipOut.getName() + "\nsoubor " + (i + 1) + " / " + uris.size();
+                    h.post(new Runnable() { public void run() { wait.setMessage(msg); } });
+                    String u = uris.get(i);
+                    byte[] b = fetch(base + u.replace(" ", "%20"));
+                    z.putNextEntry(new java.util.zip.ZipEntry(java.net.URLDecoder.decode(u, "UTF-8"))); z.write(b); z.closeEntry();
+                }
+                z.close();
+                if (!part.renameTo(zipOut)) throw new Exception("nejde uložit");
+            } catch (Throwable t) { err = t.getMessage() != null ? t.getMessage() : t.toString(); part.delete(); }
+            final String e2 = err;
+            h.post(new Runnable() { public void run() { try { wait.dismiss(); } catch (Throwable ignored) { } if (e2 != null) toast("Stažení selhalo: " + e2); else load(zipOut); } });
+        } }).start();
+    }
+    static byte[] fetch(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(); c.setConnectTimeout(15000); c.setReadTimeout(60000);
+        if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode() + " " + url.substring(url.lastIndexOf('/') + 1));
+        InputStream in = c.getInputStream(); java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); byte[] b = new byte[1 << 16]; int r;
+        while ((r = in.read(b)) > 0) o.write(b, 0, r); in.close(); c.disconnect(); return o.toByteArray();
     }
 
     private void load(final File f) {
