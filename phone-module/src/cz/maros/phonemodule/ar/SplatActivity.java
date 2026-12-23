@@ -58,7 +58,16 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     static final String CW = "https://huggingface.co/cakewalk/splat-data/resolve/main/", NV = "http://developer.download.nvidia.com/ProGraphics/nvpro-samples/";
     /** Kvalitní scény: INRIA 3DGS (Mip-NeRF 360, Tanks and Temples) z ukázek prohlížeče antimatter15, a skeny 3ds-scan.de (CC BY-SA 4.0). */
     static final String DB = "https://huggingface.co/datasets/dylanebert/3dgs/resolve/main/";
+    static final String SP = "https://sparkjs.dev/assets/splats/";
     static final String[][] SAMPLES = {
+            { "★ Cesium ion – splatový tileset s LOD (3D Tiles, potřeba token)…", "tiles:ion", "tiles:ion" },
+            { "★ Zasněžená ulice – SPZ (Spark / World Labs)", SP + "snow-street.spz", "snow-street.spz" },
+            { "★ Údolí – krajina, SPZ", SP + "valley.spz", "valley.spz" },
+            { "Malovaná ložnice – celý pokoj, SPZ (World Labs Marble)", "https://storage.googleapis.com/forge-dev-public/painted_bedroom.spz", "painted_bedroom.spz" },
+            { "Šedá ložnice – celý pokoj, SPZ (World Labs Marble)", "https://storage.googleapis.com/forge-dev-public/marble-scenes/greyscale-room.spz", "greyscale-room.spz" },
+            { "Kovárna – interiér, SPZ", SP + "forge.spz", "forge.spz" },
+            { "Krb – interiér, SPZ", SP + "fireplace.spz", "fireplace.spz" },
+            { "Iglú v dálce – SPZ", SP + "distant-igloo.spz", "distant-igloo.spz" },
             { "★ Kuchyň s Lego buldozerem – barevná, plná kvalita (59 MB)", "https://huggingface.co/ernestchu/splat-data/resolve/main/kitchen.splat", "kitchen.splat" },
             { "★ Sponza – atrium paláce, model Crytek (glTF s texturami, ~60 MB)", "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Sponza/glTF/Sponza.gltf", "sponza.zip" },
             { "Bonsaj na stole – barevný interiér", DB + "bonsai/bonsai-7k.splat", "bonsai-7k.splat" },
@@ -77,6 +86,8 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             { "Fontána na náměstí, Francie – 3ds-scan.de, CC BY-SA 4.0 (ZIP)", NV + "fountain_place.zip", "fountain_place.zip" },
             { "Fontána Sindelfingen – 3ds-scan.de, CC BY-SA 4.0 (ZIP)", NV + "fountain_sindelfingen.zip", "fountain_sindelfingen.zip" },
             { "Plyšák – malý test (9 MB)", CW + "plush.splat", "plush.splat" },
+            { "Motýl – malý test SPZ (Niantic formát)", SP + "butterfly.spz", "butterfly.spz" },
+            { "Hlava robota – SPZ", SP + "robot-head.spz", "robot-head.spz" },
     };
 
     private GLSurfaceView gl;
@@ -191,9 +202,10 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     static File dir() { File f = new File(Environment.getExternalStorageDirectory(), "MAROS/splat"); f.mkdirs(); return f; }
 
     private void openMenu() {
-        String[] it = { "Mapy a ukázky (FPV park, herní mapa, scény ke stažení)…", "Soubor z telefonu – splat .splat/.ply, herní mapa .glb/.obj/.zip (MAROS/splat, Stažené)…", "Ze zadané adresy (.splat / .ply / .glb / .zip)…" };
-        new AlertDialog.Builder(this).setTitle("Otevřít splat").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
-            if (w == 0) samplesDialog(); else if (w == 1) filesDialog(); else urlDialog();
+        String[] it = { "Mapy a ukázky (SPZ scény, FPV park, Sponza…)…", "Cesium / 3D Tiles – splatový tileset (ion asset nebo tileset.json)…", "Sketchfab – model podle odkazu (Palace of Fine Arts, památky, města…)…",
+                "Soubor z telefonu – .spz / .splat / .ply / .glb / .obj / .zip (MAROS/splat, Stažené)…", "Ze zadané adresy (.spz / .ply / .glb / tileset.json…)…" };
+        new AlertDialog.Builder(this).setTitle("Otevřít").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w == 0) samplesDialog(); else if (w == 1) tilesDialog(); else if (w == 2) sketchfabDialog(); else if (w == 3) filesDialog(); else urlDialog();
         } }).show();
     }
 
@@ -202,6 +214,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         for (int i = 0; i < it.length; i++) { File f = local(SAMPLES[i][2]); it[i] = SAMPLES[i][0] + (!SAMPLES[i][1].startsWith("builtin:") && f.isFile() ? "  ✓ staženo" : ""); }
         new AlertDialog.Builder(this).setTitle("Ukázky ke stažení (Wi-Fi doporučeno)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (SAMPLES[w][1].startsWith("builtin:")) { loadMesh(MeshMap.park(), "MAROS FPV park"); return; }
+            if (SAMPLES[w][1].startsWith("tiles:")) { tilesDialog(); return; }
             File f = local(SAMPLES[w][2]);
             if (f.isFile()) load(f);
             else if (SAMPLES[w][1].endsWith(".gltf")) downloadGltf(SAMPLES[w][1], f);
@@ -223,13 +236,14 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             java.util.Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
             while (en.hasMoreElements()) {
                 java.util.zip.ZipEntry e = en.nextElement(); String n = e.getName().toLowerCase(Locale.ROOT);
-                if (e.isDirectory() || n.endsWith("input.ply") || !(n.endsWith(".ply") || n.endsWith(".splat"))) continue;
+                if (e.isDirectory() || n.endsWith("input.ply") || !(n.endsWith(".ply") || n.endsWith(".splat") || n.endsWith(".spz"))) continue;
                 int prio = n.contains("iteration_30000") ? 2 : n.contains("point_cloud") ? 1 : 0;
                 if (prio > bestPrio || prio == bestPrio && e.getSize() > bestSize) { best = e.getName(); bestSize = e.getSize(); bestPrio = prio; }
             }
             if (best == null) throw new Exception("v ZIPu není žádný .ply ani .splat");
             String base = zip.getName(); if (base.toLowerCase(Locale.ROOT).endsWith(".zip")) base = base.substring(0, base.length() - 4);
-            File out = new File(zip.getParentFile(), base + (best.toLowerCase(Locale.ROOT).endsWith(".splat") ? ".splat" : ".ply"));
+            String bl = best.toLowerCase(Locale.ROOT);
+            File out = new File(zip.getParentFile(), base + (bl.endsWith(".splat") ? ".splat" : bl.endsWith(".spz") ? ".spz" : ".ply"));
             InputStream in = z.getInputStream(z.getEntry(best)); OutputStream o = new FileOutputStream(out);
             byte[] buf = new byte[1 << 16]; int r; while ((r = in.read(buf)) > 0) o.write(buf, 0, r);
             o.close(); in.close();
@@ -241,22 +255,74 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         final ArrayList<File> fs = new ArrayList<File>();
         for (File dd : new File[] { dir(), Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }) {
             File[] l = dd.listFiles(); if (l == null) continue; Arrays.sort(l);
-            for (File f : l) { String n = f.getName().toLowerCase(Locale.ROOT); if (f.isFile() && (n.endsWith(".splat") || n.endsWith(".ply") || n.endsWith(".glb") || n.endsWith(".obj") || n.endsWith(".zip") && dd != dir())) fs.add(f); }
+            for (File f : l) { String n = f.getName().toLowerCase(Locale.ROOT); if (f.isFile() && (n.endsWith(".splat") || n.endsWith(".ply") || n.endsWith(".spz") || n.endsWith(".glb") || n.endsWith(".gltf") || n.endsWith(".obj") || n.endsWith(".zip") && dd != dir())) fs.add(f); }
         }
-        if (fs.isEmpty()) { toast("V MAROS/splat ani ve Stažených není žádný .splat / .ply. Ze Scaniverse exportuj splat jako PLY (soubory .spz převede superspl.at/convert)."); return; }
+        if (fs.isEmpty()) { toast("V MAROS/splat ani ve Stažených není žádný .spz / .splat / .ply / .glb."); return; }
         String[] it = new String[fs.size()];
         for (int i = 0; i < it.length; i++) it[i] = fs.get(i).getName() + "  (" + fs.get(i).length() / (1 << 20) + " MB)";
         new AlertDialog.Builder(this).setTitle("Soubor splatu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { load(fs.get(w)); } }).show();
     }
 
     private void urlDialog() {
-        final EditText e = new EditText(this); e.setHint("https://…/scena.splat"); e.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        final EditText e = new EditText(this); e.setHint("https://…/scena.spz | .glb | tileset.json"); e.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         new AlertDialog.Builder(this).setTitle("Adresa splatu").setView(e).setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             String u = e.getText().toString().trim(); if (u.length() == 0) return;
             String n = u.substring(u.lastIndexOf('/') + 1); if (n.indexOf('?') > 0) n = n.substring(0, n.indexOf('?'));
-            String nl = n.toLowerCase(Locale.ROOT); if (!nl.endsWith(".splat") && !nl.endsWith(".ply") && !nl.endsWith(".zip") && !nl.endsWith(".glb") && !nl.endsWith(".obj")) n = n + ".splat";
+            String nl = n.toLowerCase(Locale.ROOT); if (nl.equals("tileset.json") || nl.endsWith(".json")) { loadTiles(u, null, "3D Tiles " + u.replaceAll("^https?://([^/]+)/.*$", "$1")); return; }
+            if (!nl.endsWith(".splat") && !nl.endsWith(".ply") && !nl.endsWith(".spz") && !nl.endsWith(".zip") && !nl.endsWith(".glb") && !nl.endsWith(".gltf") && !nl.endsWith(".obj")) n = n + ".splat";
             download(u, new File(dir(), n));
         } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    // ------------------------------------------------------------ Sketchfab (Download API, osobní API token uživatele)
+    static final String PALACE = "https://sketchfab.com/3d-models/palace-of-fine-arts-san-francisco-ca-a5e91dea48804b6c901d64483eb25b81";
+    private void sketchfabDialog() {
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
+        TextView t = new TextView(this);
+        t.setText("Odkaz na model na Sketchfabu (musí mít tlačítko Download). API token najdeš po přihlášení: sketchfab.com → Settings → Password & API → API Token. Token se uloží jen v tomto telefonu.");
+        l.addView(t);
+        final EditText url = new EditText(this); url.setHint("https://sketchfab.com/3d-models/…"); url.setText(prefs.getString("sf.last", PALACE)); url.setInputType(InputType.TYPE_TEXT_VARIATION_URI); l.addView(url);
+        final EditText tok = new EditText(this); tok.setHint("API token"); tok.setText(prefs.getString("sf.token", "")); l.addView(tok);
+        new AlertDialog.Builder(this).setTitle("Model ze Sketchfabu").setView(l).setPositiveButton("Stáhnout a letět", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            String u = url.getText().toString().trim(), k = tok.getText().toString().trim();
+            prefs.edit().putString("sf.last", u).putString("sf.token", k).apply();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9a-f]{32})").matcher(u);
+            if (!m.find()) { toast("V odkazu není ID modelu (32 znaků na konci adresy)"); return; }
+            if (k.length() < 10) { toast("Chybí API token ze Sketchfabu (Settings → Password & API)"); return; }
+            sketchfabDownload(m.group(1), k);
+        } }).setNeutralButton("Palace of Fine Arts", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            String k = tok.getText().toString().trim(); prefs.edit().putString("sf.token", k).putString("sf.last", PALACE).apply();
+            if (k.length() < 10) { toast("Nejdřív vlož API token ze Sketchfabu (Settings → Password & API)"); return; }
+            sketchfabDownload("a5e91dea48804b6c901d64483eb25b81", k);
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+    private void sketchfabDownload(final String uid, final String token) {
+        final File glb = new File(dir(), "sketchfab_" + uid + ".glb"), zip = new File(dir(), "sketchfab_" + uid + ".zip");
+        if (glb.isFile()) { load(glb); return; } if (zip.isFile()) { load(zip); return; }
+        state = "Sketchfab: zjišťuji odkaz ke stažení…";
+        new Thread(new Runnable() { public void run() {
+            String err = null, link = null; boolean isGlb = false;
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL("https://api.sketchfab.com/v3/models/" + uid + "/download").openConnection();
+                c.setRequestProperty("Authorization", "Token " + token); c.setConnectTimeout(15000); c.setReadTimeout(30000);
+                int code = c.getResponseCode();
+                if (code == 401) throw new Exception("neplatný API token");
+                if (code == 403) throw new Exception("model nejde stáhnout (autor nepovolil stažení)");
+                if (code != 200) throw new Exception("HTTP " + code);
+                InputStream in = c.getInputStream(); java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); byte[] b = new byte[8192]; int r;
+                while ((r = in.read(b)) > 0) o.write(b, 0, r); in.close();
+                org.json.JSONObject j = new org.json.JSONObject(o.toString("UTF-8"));
+                org.json.JSONObject g = j.optJSONObject("glb");
+                if (g != null && g.optString("url", "").length() > 0) { link = g.getString("url"); isGlb = true; }
+                else if (j.optJSONObject("gltf") != null) link = j.getJSONObject("gltf").getString("url");
+                if (link == null) throw new Exception("Sketchfab nenabízí GLB ani glTF");
+            } catch (Throwable t) { err = t.getMessage() != null ? t.getMessage() : t.toString(); }
+            final String e2 = err, l2 = link; final File out = isGlb ? glb : zip;
+            h.post(new Runnable() { public void run() {
+                if (e2 != null) { state = ""; toast("Sketchfab: " + e2); return; }
+                download(l2, out);                                              // stáhne a otevře jako mapu (GLB / ZIP s glTF)
+            } });
+        } }).start();
     }
 
     private void viewMenu() {
@@ -502,35 +568,106 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
                     File out = null; try { out = unzip(f); } catch (Exception noSplat) { out = null; }
                     if (out != null) { if (f.getParentFile().equals(dir())) f.delete(); final File o2 = out; h.post(new Runnable() { public void run() { load(o2); } }); return; }
                 }
+                long max = Math.max(200000, Math.min(1500000, Runtime.getRuntime().maxMemory() / 80));   // ~80 B/splat na haldě i v textuře
+                if (fl.endsWith(".spz") || ((fl.endsWith(".glb") || fl.endsWith(".gltf")) && f.length() < (1L << 30) && SplatFormats.isSplatGltf(head(f)))) {
+                    byte[] data = readAll(f);
+                    SplatFormats.Raw raw = fl.endsWith(".spz") ? SplatFormats.readSpzFile(data, (int) max) : SplatFormats.readSplatGltf(data, null, null, (int) max);
+                    data = null;
+                    finishSplat(fromRaw(raw), f.getName(), fl.endsWith(".spz") ? 0 : 1, false); return;
+                }
                 if (fl.endsWith(".glb") || fl.endsWith(".obj") || fl.endsWith(".zip") || fl.endsWith(".gltf")) {
                     state = "načítám mapu " + f.getName() + "…";
-                    byte[] data = new byte[(int) f.length()]; DataInputStream di = new DataInputStream(new FileInputStream(f)); di.readFully(data); di.close();
+                    byte[] data = readAll(f);
                     cz.maros.phonemodule.operator.PropModel pm = cz.maros.phonemodule.operator.PropModel.load(f.getName(), data, TEX, 1.0, true);
                     if (pm.tris() > 400000) pm = pm.simplify(400000);
                     MeshMap mm = new MeshMap(); mm.v = pm.v; mm.col = pm.col; mm.nt = pm.tris();
                     final MeshMap m2 = mm; final String nm = f.getName();
                     h.post(new Runnable() { public void run() { loadMesh(m2, nm); } }); return;
                 }
-                long max = Math.max(200000, Math.min(1500000, Runtime.getRuntime().maxMemory() / 80));   // ~80 B/splat na haldě i v textuře
                 tmpA = new float[(int) max]; tmpS = new float[(int) max];
                 Scene s = f.getName().toLowerCase(Locale.ROOT).endsWith(".ply") ? readPly(f, (int) max) : readSplat(f, (int) max);
-                s.name = f.getName();
-                center(s);
-                buildSolid(s, tmpA, tmpS);
-                s.alpha = new byte[s.n]; s.size = Arrays.copyOf(tmpS, s.n);
-                for (int i = 0; i < s.n; i++) s.alpha[i] = (byte) Math.round(tmpA[i] * 255);
-                tmpA = null; tmpS = null;
-                applyClean(s, prefs.getInt("clean", 1));
-                final Scene s2 = s;
-                h.post(new Runnable() { public void run() {
-                    upMode = prefs.getInt("up." + s2.name, 0);
-                    pending = s2; state = "";
-                    setFly(false); fitScene(s2);
-                } });
+                finishSplat(s, f.getName(), 0, false);
             } catch (Throwable t) {
+                tmpA = null; tmpS = null;
                 state = "nejde načíst: " + (t.getMessage() != null ? t.getMessage() : t.toString());
                 final String m = state; h.post(new Runnable() { public void run() { toast(m); } });
             }
+        } }).start();
+    }
+
+    /** Dokončení splatové scény (tmpA/tmpS naplněné při put): střed, kolize, čištění, předání do GL. */
+    private void finishSplat(Scene s, String name, int upDefault, boolean metric) {
+        s.name = name; s.metric = metric;
+        center(s);
+        buildSolid(s, tmpA, tmpS);
+        s.alpha = new byte[s.n]; s.size = Arrays.copyOf(tmpS, s.n);
+        for (int i = 0; i < s.n; i++) s.alpha[i] = (byte) Math.round(tmpA[i] * 255);
+        tmpA = null; tmpS = null;
+        applyClean(s, prefs.getInt("clean", 1));
+        final Scene s2 = s; final int ud = upDefault;
+        h.post(new Runnable() { public void run() {
+            upMode = prefs.getInt("up." + s2.name, ud);
+            pending = s2; state = "";
+            setFly(false); fitScene(s2);
+        } });
+    }
+    static Scene fromRaw(SplatFormats.Raw r) {
+        Scene s = new Scene(); s.n = r.n; s.pos = new float[r.n * 3]; allocTex(s);
+        tmpA = new float[r.n]; tmpS = new float[r.n];
+        float[] sc = new float[3], q = new float[4];
+        for (int i = 0; i < r.n; i++) {
+            sc[0] = r.s[3 * i]; sc[1] = r.s[3 * i + 1]; sc[2] = r.s[3 * i + 2];
+            q[0] = r.q[4 * i]; q[1] = r.q[4 * i + 1]; q[2] = r.q[4 * i + 2]; q[3] = r.q[4 * i + 3];
+            put(s, i, r.p[3 * i], r.p[3 * i + 1], r.p[3 * i + 2], sc, q, r.c[i]);
+        }
+        return s;
+    }
+    static byte[] readAll(File f) throws Exception { byte[] d = new byte[(int) f.length()]; DataInputStream di = new DataInputStream(new FileInputStream(f)); di.readFully(d); di.close(); return d; }
+    static byte[] head(File f) throws Exception {
+        DataInputStream di = new DataInputStream(new FileInputStream(f));
+        try { byte[] h = new byte[20]; di.readFully(h); int cl = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN).getInt(12);
+            if (h[0] != 'g' || h[1] != 'l') { byte[] d = new byte[(int) Math.min(f.length(), 1 << 20)]; System.arraycopy(h, 0, d, 0, 20); di.readFully(d, 20, d.length - 20); return d; }
+            byte[] d = new byte[20 + Math.max(0, Math.min(cl, 8 << 20))]; System.arraycopy(h, 0, d, 0, 20); di.readFully(d, 20, d.length - 20); return d;
+        } finally { di.close(); }
+    }
+
+    // ------------------------------------------------------------ Cesium ion / 3D Tiles se splaty
+    private void tilesDialog() {
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
+        TextView t = new TextView(this);
+        t.setText("Cesium ion: číslo assetu + tvůj přístupový token (zdarma: ion.cesium.com → Access Tokens). 4547222 = veřejný splatový tileset z návodu Cesia. Nebo vlož přímou adresu tileset.json (pak token nech prázdný, nebo ho použij jako Bearer).");
+        l.addView(t);
+        final EditText asset = new EditText(this); asset.setHint("ion asset ID nebo https://…/tileset.json"); asset.setText(prefs.getString("ion.asset", "4547222")); l.addView(asset);
+        final EditText tok = new EditText(this); tok.setHint("Cesium ion access token"); tok.setText(prefs.getString("ion.token", "")); l.addView(tok);
+        new AlertDialog.Builder(this).setTitle("3D Tiles – gaussian splaty").setView(l).setPositiveButton("Načíst", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            final String a = asset.getText().toString().trim(), k = tok.getText().toString().trim();
+            prefs.edit().putString("ion.asset", a).putString("ion.token", k).apply();
+            if (a.startsWith("http")) { loadTiles(a, k, "3D Tiles " + a.replaceAll("^https?://([^/]+)/.*$", "$1")); return; }
+            if (!a.matches("\\d+")) { toast("Zadej číslo assetu nebo adresu tileset.json"); return; }
+            if (k.length() < 20) { toast("Chybí Cesium ion token (ion.cesium.com → Access Tokens)"); return; }
+            state = "Cesium ion: asset " + a + "…";
+            new Thread(new Runnable() { public void run() {
+                try { final String[] ep = SplatFormats.ionEndpoint(Integer.parseInt(a), k);
+                    h.post(new Runnable() { public void run() { loadTiles(ep[0], ep[1], "ion " + a); } });
+                } catch (final Throwable e) { state = ""; h.post(new Runnable() { public void run() { toast("Cesium ion: " + e.getMessage()); } }); }
+            } }).start();
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+    private void loadTiles(final String url, final String bearer, final String name) {
+        final AlertDialog wait = new AlertDialog.Builder(this).setTitle("3D Tiles").setMessage(name).setCancelable(false).show();
+        new Thread(new Runnable() { public void run() {
+            String err = null;
+            try {
+                long max = Math.max(200000, Math.min(1500000, Runtime.getRuntime().maxMemory() / 80));
+                String key = url.split("\\?")[0];
+                File cache = new File(dir(), "tiles/" + Integer.toHexString(key.hashCode()));
+                SplatFormats.Raw raw = SplatFormats.loadTileset(url, SplatFormats.cached(cache, bearer), 60, (int) max, new SplatFormats.Progress() { public void msg(final String m) {
+                    h.post(new Runnable() { public void run() { wait.setMessage(name + "\n" + m); } }); } });
+                h.post(new Runnable() { public void run() { wait.setMessage(name + "\nskládám scénu…"); } });
+                finishSplat(fromRaw(raw), name, 2, true);
+            } catch (Throwable t) { tmpA = null; tmpS = null; err = t.getMessage() != null ? t.getMessage() : t.toString(); }
+            final String e2 = err;
+            h.post(new Runnable() { public void run() { try { wait.dismiss(); } catch (Throwable ignored) { } if (e2 != null) toast("3D Tiles: " + e2); } });
         } }).start();
     }
 
@@ -555,12 +692,17 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
                 Scene s = new Scene(); s.name = name; s.mesh = mm; s.metric = true;
                 s.n = mm.nt * 3; s.pos = java.util.Arrays.copyOf(mm.v, mm.nt * 9);
                 center(s); s.n = mm.nt;
+                float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+                for (int i = 0; i < mm.nt * 9; i += 3) { x0 = Math.min(x0, mm.v[i]); x1 = Math.max(x1, mm.v[i]); y0 = Math.min(y0, mm.v[i + 1]); y1 = Math.max(y1, mm.v[i + 1]); z0 = Math.min(z0, mm.v[i + 2]); z1 = Math.max(z1, mm.v[i + 2]); }
+                float ext = Math.max(x1 - x0, Math.max(y1 - y0, z1 - z0));
+                s.metric = mm.hasSpawn || (ext >= 5 && ext <= 3000);            // fotogrammetrie bez měřítka → měřítko jako u splatů
                 buildSolidMesh(s);
                 final Scene s2 = s;
                 h.post(new Runnable() { public void run() {
                     upMode = prefs.getInt("up." + s2.name, 2);
                     pending = s2; state = ""; setFly(false); fitScene(s2);
                     if (mm.ng > 0) toast("Pohled ▾ → FREESTYLE DRON: start u žluté plošiny, prolétej brány 1–8 po směru, měří se čas kola");
+                    else if (!s2.metric) toast("Model nemá skutečné rozměry – pro let nastav Pohled ▾ → Měřítko scény");
                 } });
             } catch (Throwable t) { state = "mapa nejde připravit: " + t; }
         } }).start();
@@ -568,7 +710,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     static void buildSolidMesh(Scene s) {
         MeshMap m = s.mesh; float area = 0;
         for (int t = 0; t < m.nt; t++) area += triArea(m.v, t * 9);
-        s.vox = Math.max(0.35f, (float) Math.sqrt(area * 16 / 2e7));      // nejvýš ~20 milionů vzorků
+        s.vox = Math.max(s.metric ? 0.35f : s.radius / 150f, (float) Math.sqrt(area * 16 / 2e7));      // nejvýš ~20 milionů vzorků
         LongSet set = new LongSet(Math.max(4096, (int) Math.min(8e6, area / (s.vox * s.vox) * 2)));
         float st = s.vox * 0.5f;
         for (int t = 0; t < m.nt; t++) {
@@ -931,11 +1073,11 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         GLES30.glClearColor(0.62f, 0.78f, 0.95f, 1); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
         GLES30.glEnable(GLES30.GL_DEPTH_TEST); GLES30.glDepthFunc(GLES30.GL_LEQUAL); GLES30.glDisable(GLES30.GL_BLEND); GLES30.glDisable(GLES30.GL_CULL_FACE);
         GLES30.glUseProgram(meshProg);
-        float[] pr = proj.clone(); float zn = 0.05f, zf = Math.max(400, s.radius * 6);                  // OpenGL hloubka −1..1
+        float[] pr = proj.clone(); float zn = s.metric ? 0.05f : s.radius * 0.002f, zf = s.metric ? Math.max(400, s.radius * 6) : s.radius * 20;   // OpenGL hloubka −1..1
         pr[10] = (zf + zn) / (zf - zn); pr[14] = -2 * zf * zn / (zf - zn);
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(meshProg, "projection"), 1, false, pr, 0);
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(meshProg, "view"), 1, false, view, 0);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(meshProg, "fogDist"), Math.max(150, s.radius * 4));
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(meshProg, "fogDist"), s.metric ? Math.max(150, s.radius * 4) : s.radius * 8);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, meshBuf);
         GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 28, 0); GLES30.glVertexAttribDivisor(0, 0);
         GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 28, 12); GLES30.glVertexAttribDivisor(1, 0);
