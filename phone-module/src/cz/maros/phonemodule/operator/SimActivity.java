@@ -551,11 +551,12 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         for (java.io.File f : sp) if (!cl.contains(f)) cl.add(f);                   // splaty (PLY) jako barevné body
         final java.util.List<CloudPlace0> placed = new java.util.ArrayList<CloudPlace0>();
         for (SimBase.CloudPlace c : sim.cloudPlaces) placed.add(new CloudPlace0(c));
-        int nIt = ps.size() + fs.size() + cl.size() + placed.size() + 2;
+        int nIt = ps.size() + fs.size() * 2 + cl.size() + placed.size() + 2;
         String[] it = new String[nIt]; int k = 0;
         it[k++] = "🏁 MAROS FPV park – závodní trať 12 bran, bando, power loop, dive věž (vestavěná)";
         for (Props.Prop p : ps) it[k++] = "🏠 " + p.name + (p.placed() ? "  (přesunout sem)" : "");
-        for (java.io.File f : fs) it[k++] = "📦 " + ModelsActivity.niceName(f) + "  (model)";
+        for (java.io.File f : fs) it[k++] = "📦 " + ModelsActivity.niceName(f) + "  (model / dům)";
+        for (java.io.File f : fs) it[k++] = "🗺 " + ModelsActivity.niceName(f) + "  (jako mapa – jezdit po něm, létat uvnitř)";
         for (java.io.File f : cl) it[k++] = "☁ " + f.getName() + "  (" + PointCloud.headerInfo(f) + ")";
         for (CloudPlace0 c : placed) it[k++] = "✎ " + c.c.name + "  (vložené mračno – upravit polohu)";
         it[k] = "Správce modelů s náhledy…";
@@ -569,6 +570,12 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             w--;
             if (w < nP) { placeProp(ps.get(w)); return; }
             w -= nP; if (w < nF) { placeFile(fs.get(w).getAbsolutePath(), ModelsActivity.niceName(fs.get(w))); return; }
+            w -= nF;
+            if (w < nF) {
+                if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); }
+                sim.addCloud("mesh:" + fs.get(w).getAbsolutePath(), ModelsActivity.niceName(fs.get(w))); showModelBar(true);
+                toast("Model jako mapa – posuň / zvětši ho, pak Vstoupit… (autem, dronem, pěšky)"); return;
+            }
             w -= nF;
             if (w < nC) {
                 java.io.File f = cl.get(w);
@@ -644,8 +651,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final SimBase.CloudPlace c = sim.placingCloud;
         if (c == null) { toast("Vstoupit jde do vloženého mračna (☁)"); return; }
         if (c.st == null) { toast("Ještě se připravuje…"); return; }
-        final int[] modes = { SimView.WALK, SimView.DRONE, SimView.FPV, SimView.RC, SimView.ROBOT, SimView.BIKE };
-        String[] it = { "Pěšky (chůze)", "Dron s kamerou", "FPV dron", "RC auto", "Robot (SLAM, lidar)", "Kolo" };
+        final int[] modes = { SimView.CAR, SimView.WALK, SimView.DRONE, SimView.FPV, SimView.RC, SimView.ROBOT, SimView.BIKE, SimView.MOTO };
+        String[] it = { "Autem", "Pěšky (chůze)", "Dron s kamerou", "FPV dron", "RC auto", "Robot (SLAM, lidar)", "Kolo", "Motorka" };
         new AlertDialog.Builder(this).setTitle("Vstoupit do „" + c.name + "“ – podlahy a zdi jsou z bodů").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             sim.enterCloud(c, modes[w]); showModelBar(false); help();
         } }).show();
@@ -654,7 +661,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final String pc = getIntent().getStringExtra("placeCloud");
         if (pc != null) {
             getIntent().removeExtra("placeCloud");
-            sim.postDelayed(new Runnable() { public void run() { if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); } sim.addCloud(pc, new java.io.File(pc).getName().replaceFirst("\\.[^.]+$", "")); showModelBar(true); } }, 800);
+            sim.postDelayed(new Runnable() { public void run() { if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); } sim.addCloud(pc, new java.io.File(pc).getName().replaceFirst("\\.[^.]+$", "")); showModelBar(true); toast("Posuň / zvětši, pak Vstoupit… – autem, dronem, pěšky"); } }, 800);
             return;
         }
         final String pid = getIntent().getStringExtra("placeProp"), pf = getIntent().getStringExtra("placeFile");

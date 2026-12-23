@@ -773,18 +773,55 @@ public final class Model3D {
     }
 
     /** Skrin vozu verejne dopravy: delka L se stredem x, okna, dvere, kola. */
+    private static boolean coachRail;
     private static void coach(Builder b, double x, double L, double W, double H, double floor, int body, int band, int nAxles, boolean frontCab, boolean rearCab) {
-        b.box(x, 0, floor + H / 2, L, W, H, body);                                                         // skrin
-        b.box(x, W / 2 + 0.005, floor + H * 0.62, L * 0.92, 0.01, H * 0.42, GLASS);                         // okna bok
-        b.box(x, -W / 2 - 0.005, floor + H * 0.62, L * 0.92, 0.01, H * 0.42, GLASS);
-        b.box(x, W / 2 + 0.008, floor + H * 0.2, L * 0.98, 0.01, H * 0.1, band);                          // pruh
-        b.box(x, -W / 2 - 0.008, floor + H * 0.2, L * 0.98, 0.01, H * 0.1, band);
-        b.box(x, 0, floor + H + 0.06, L * 0.9, W * 0.8, 0.12, LGRAY);                                      // strecha
-        if (frontCab) { b.box(x + L / 2 + 0.005, 0, floor + H * 0.62, 0.01, W * 0.86, H * 0.5, GLASS); b.box(x + L / 2 + 0.01, W * 0.32, floor + H * 0.12, 0.01, 0.3, 0.12, LAMP).box(x + L / 2 + 0.01, -W * 0.32, floor + H * 0.12, 0.01, 0.3, 0.12, LAMP); }
-        if (rearCab) { b.box(x - L / 2 - 0.005, 0, floor + H * 0.62, 0.01, W * 0.8, H * 0.4, GLASS); b.box(x - L / 2 - 0.01, W * 0.34, floor + H * 0.14, 0.01, 0.25, 0.12, TAIL).box(x - L / 2 - 0.01, -W * 0.34, floor + H * 0.14, 0.01, 0.25, 0.12, TAIL); }
+        boolean rail = coachRail;                                                                       // tramvaj / vlak: podvozky místo pneumatik
+        double rr = Math.min(W, H) * 0.06;
+        b.box(x, 0, floor + H * 0.47, L, W, H * 0.94, body);                                               // skříň
+        b.loft(x - L / 2 + 0.05, 0, floor + H * 0.97, W * 0.86, H * 0.06, x + L / 2 - 0.05, 0, floor + H * 0.97, W * 0.86, H * 0.06, body);   // zaoblený přechod ke střeše
+        for (int sd = -1; sd <= 1; sd += 2) b.loft(x - L / 2, sd * (W / 2 - rr), floor + H * 0.94, rr * 2, rr * 2, x + L / 2, sd * (W / 2 - rr), floor + H * 0.94, rr * 2, rr * 2, body);
+        for (int sd = -1; sd <= 1; sd += 2) {
+            double yw = sd * (W / 2 + 0.005);
+            b.box(x, yw, floor + H * 0.62, L * 0.92, 0.01, H * 0.42, GLASS);                                // okna
+            int nw = Math.max(3, (int) Math.round(L / 1.6));
+            for (int k = 0; k <= nw; k++) b.box(x - L * 0.46 + L * 0.92 * k / nw, sd * (W / 2 + 0.009), floor + H * 0.62, 0.09, 0.01, H * 0.44, DGRAY);   // sloupky mezi okny
+            b.box(x, sd * (W / 2 + 0.008), floor + H * 0.2, L * 0.98, 0.01, H * 0.1, band);                 // pruh
+            b.box(x, sd * (W / 2 + 0.006), floor + H * 0.06, L * 0.99, 0.01, H * 0.05, DGRAY);               // spodní lišta
+        }
+        int nd = Math.max(1, (int) Math.round(L / 4.5));                                                    // dveře vpravo (y < 0 = vlevo, y > 0 = vpravo)
+        for (int k = 0; k < nd; k++) {
+            double dx = x - L / 2 + L * (k + 0.5) / nd;
+            b.box(dx, W / 2 + 0.012, floor + H * 0.45, 1.25, 0.01, H * 0.86, 0xFF37474F);                    // rám
+            b.box(dx - 0.31, W / 2 + 0.016, floor + H * 0.5, 0.56, 0.01, H * 0.72, GLASS).box(dx + 0.31, W / 2 + 0.016, floor + H * 0.5, 0.56, 0.01, H * 0.72, GLASS);
+        }
+        b.box(x, 0, floor + H + 0.06, L * 0.86, W * 0.72, 0.12, LGRAY);                                    // střecha / klimatizace
+        if (!rail) b.box(x - L * 0.3, 0, floor + H + 0.22, 1.8, W * 0.6, 0.22, LGRAY);
+        if (frontCab) {
+            double xf = x + L / 2;
+            b.box(xf + 0.005, 0, floor + H * 0.6, 0.01, W * 0.88, H * 0.56, GLASS);                          // čelní sklo
+            b.box(xf + 0.012, 0, floor + H * 0.9, 0.01, W * 0.7, H * 0.08, 0xFFFF8F00);                      // cílová tabule
+            b.box(xf + 0.01, W * 0.32, floor + H * 0.12, 0.01, 0.3, 0.12, LAMP).box(xf + 0.01, -W * 0.32, floor + H * 0.12, 0.01, 0.3, 0.12, LAMP);
+            b.box(xf + 0.03, 0, floor + H * 0.04, 0.06, W * 0.96, H * 0.06, DGRAY);                          // nárazník
+            b.beam(xf + 0.015, -W * 0.1, floor + H * 0.34, xf + 0.015, W * 0.25, floor + H * 0.6, 0.03, 0.015, BLACK);   // stěrač
+            if (!rail) for (int sd = -1; sd <= 1; sd += 2) { b.beam(xf - 0.1, sd * W / 2, floor + H * 0.8, xf + 0.25, sd * (W / 2 + 0.3), floor + H * 0.8, 0.04, 0.04, BLACK); b.box(xf + 0.28, sd * (W / 2 + 0.32), floor + H * 0.68, 0.06, 0.18, 0.36, BLACK); }   // zrcátka
+        }
+        if (rearCab) {
+            double xr = x - L / 2;
+            b.box(xr - 0.005, 0, floor + H * 0.62, 0.01, W * 0.8, H * 0.4, GLASS);
+            b.box(xr - 0.01, W * 0.34, floor + H * 0.14, 0.01, 0.25, 0.12, TAIL).box(xr - 0.01, -W * 0.34, floor + H * 0.14, 0.01, 0.25, 0.12, TAIL);
+            b.box(xr - 0.03, 0, floor + H * 0.04, 0.06, W * 0.96, H * 0.06, DGRAY);
+        }
         for (int i = 0; i < nAxles; i++) {
             double ax = x - L / 2 + L * (i + 0.5) / nAxles;
-            b.cylY(ax, 0.48, W / 2 - 0.3, W / 2 + 0.01, 0.48, 10, TIRE, DGRAY).cylY(ax, 0.48, -W / 2 - 0.01, -W / 2 + 0.3, 0.48, 10, TIRE, DGRAY);
+            if (rail) {                                                                                     // podvozek se dvěma dvojkolími
+                b.box(ax, 0, floor * 0.5 + 0.15, 2.6, W * 0.8, Math.max(0.3, floor * 0.6), 0xFF263238);
+                for (int k = -1; k <= 1; k += 2) for (int sd = -1; sd <= 1; sd += 2) b.wheel(ax + k * 0.9, 0.38, sd * W * 0.32, sd * W * 0.41, 0.38, false, sd > 0 ? 1 : 0, 0xFF3E3E3E, 0xFF6D6D6D, 0xFF9E9E9E);
+            } else {
+                boolean front = i == nAxles - 1 && frontCab;
+                b.wheel(ax, 0.5, W / 2 - 0.32, W / 2 + 0.01, 0.5, front, (front ? 0 : 2) + 1, TIRE, DGRAY, 0xFFB0B4B8);
+                b.wheel(ax, 0.5, -W / 2 + 0.32, -W / 2 - 0.01, 0.5, front, front ? 0 : 2, TIRE, DGRAY, 0xFFB0B4B8);
+                b.loft(ax - 0.75, 0, floor + 0.3, W + 0.04, 0.12, ax + 0.75, 0, floor + 0.3, W + 0.04, 0.12, body);   // podběhy
+            }
         }
     }
 
@@ -1010,6 +1047,12 @@ public final class Model3D {
         b.surfPart(CH_EVN_L, -6.4, -1.2, zc - 0.05, 0, -1, 0).wing(-5.4, -1.2, zc - 0.05, 2.9, 1.0, -2.7, 42, 0, 0.16, JD).untag();
         b.ctrlWing(CH_AIL_R, 2.4, 1.7, zc - 0.1, 6.2, 1.2, 5.1, 42, -2, 0.45, 0.95, 0.55, 0.08, JD).ctrlWing(CH_AIL_L, 2.4, -1.7, zc - 0.1, 6.2, 1.2, -5.1, 42, -2, 0.45, 0.95, 0.55, 0.08, JD);
         b.finCant(-3.6, 1.5, zc + 0.5, 3.4, 1.3, 2.6, 40, 0.16, 28, JD).finCant(-3.6, -1.5, zc + 0.5, 3.4, 1.3, 2.6, 40, 0.16, 28, JD);
+        for (int sd = -1; sd <= 1; sd += 2) {                                                       // směrovky na odtokové hraně skloněných kýlů
+            double xLE = -3.6, y = sd * 1.5, z = zc + 0.5, cr = 3.4, ct = 1.3, h = 2.6, ca = Math.toRadians(28);
+            double xt = xLE - h * Math.tan(Math.toRadians(40)), ax = xLE - cr, bx = xt - ct, by = y + sd * h * Math.sin(ca), bz = z + h * Math.cos(ca);
+            b.surfPart(CH_RUD, ax, y, z, bx - ax, by - y, bz - z);
+            b.finCant(ax - 0.01, y, z, 0.7, 0.45, h * 0.95, Math.toDegrees(Math.atan2(ax - bx, h)), 0.1, 28, JG).untag();
+        }
         for (double[] q : JET_MSL) b.box(q[0], q[1], q[2] + 0.22, 1.2, 0.06, 0.25, JD);            // zavesy
         for (double[] q : JET_BOMB) b.box(q[0], q[1], q[2] + 0.3, 1.4, 0.08, 0.3, JD);
         M_JET = b.mesh();
@@ -1090,12 +1133,14 @@ public final class Model3D {
         // ---- tramvaj (Skoda 13T / Vario: 3 clanky, ~31 m, 2,46 m, cervena s bilym pruhem)
         int tred = 0xFFC62828, cream = 0xFFF5F0E1;
         b = new Builder();
+        coachRail = true;
         coach(b, 10.6, 9.6, 2.46, 2.9, 0.4, tred, cream, 2, true, false);
         coach(b, 0, 10.4, 2.46, 2.9, 0.4, tred, cream, 2, false, false);
         coach(b, -10.6, 9.6, 2.46, 2.9, 0.4, tred, cream, 2, false, true);
         b.box(5.25, 0, 1.85, 0.8, 2.2, 2.6, DGRAY).box(-5.25, 0, 1.85, 0.8, 2.2, 2.6, DGRAY);           // mechy klouby
         b.beam(0, 0.5, 3.45, 0.9, 0, 4.4, 0.05, 0.05, BLACK).beam(0.9, 0, 4.4, 0, -0.5, 3.45, 0.05, 0.05, BLACK);   // sberac
         b.box(0.9, 0, 4.42, 0.12, 1.4, 0.04, DGRAY);
+        coachRail = false;
         M_TRAM = b.mesh();
         // ---- trolejbus (Skoda 27Tr, 12 m, zelena) se sberaci
         b = new Builder();
@@ -1112,10 +1157,12 @@ public final class Model3D {
         M_REGBUS = b.mesh();
         // ---- vlak (elektricka jednotka 2 vozy, 2 x 26 m, modrobila CD)
         b = new Builder();
+        coachRail = true;
         coach(b, 13.2, 26, 2.82, 3.2, 1.1, 0xFFE8ECEF, 0xFF1E5FB4, 2, true, false);
         coach(b, -13.2, 26, 2.82, 3.2, 1.1, 0xFFE8ECEF, 0xFF1E5FB4, 2, false, true);
         b.loft(26.2, 0, 2.7, 2.6, 3.0, 27.2, 0, 2.4, 1.6, 2.0, 0xFF1E5FB4);                              // nos
         b.beam(8, 0.6, 4.4, 9.2, 0, 5.4, 0.05, 0.05, BLACK).beam(9.2, 0, 5.4, 8, -0.6, 4.4, 0.05, 0.05, BLACK);
+        coachRail = false;
         M_TRAIN = b.mesh();
     }
 

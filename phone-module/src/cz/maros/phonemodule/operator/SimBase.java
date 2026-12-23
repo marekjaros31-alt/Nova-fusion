@@ -576,6 +576,9 @@ abstract class SimBase extends View implements TileCache.Listener {
         float[] sample;                                                               // pro kreslení bez OpenGL
         FpvPark park; volatile float[] psol, pgate; volatile int pnb, png;             // vestavěný FPV park: kvádry a brány v umístěném rámci
         public boolean isPark() { return path != null && path.startsWith("builtin:park"); }
+        public boolean isMesh() { return path != null && path.startsWith("mesh:"); }
+        float[] mtri; int[] mcol;                                                     // 3D model jako mapa: trojúhelníky kolem středu
+
     }
     /** Obsazené krychle mračna v umístěném rámci (posun od kotvy, otočení, měřítko): seřazené klíče + počty bodů. */
     static final class Vox {
@@ -612,7 +615,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 org.json.JSONObject o = a.getJSONObject(i); CloudPlace c = new CloudPlace();
                 c.path = o.getString("path"); c.name = o.optString("name", new java.io.File(c.path).getName());
                 c.lat = o.getDouble("lat"); c.lon = o.getDouble("lon"); c.alt = o.optDouble("alt", 0); c.yaw = o.optDouble("yaw", 0); c.scale = o.optDouble("scale", 1);
-                if (c.isPark() || new java.io.File(c.path).isFile()) cloudPlaces.add(c);
+                if (c.isPark() || new java.io.File(c.isMesh() ? c.path.substring(5) : c.path).isFile()) cloudPlaces.add(c);
             }
         } catch (Exception e) { }
     }
@@ -666,8 +669,9 @@ abstract class SimBase extends View implements TileCache.Listener {
     /** Načte body (jednou), otočí podle kurzu, zvětší, postaví síť bodů a mřížku srážek. */
     void buildCloud(CloudPlace c, double yaw, double sc) throws Exception {
         if (c.isPark()) { buildPark(c, yaw, sc); return; }
+        if (c.isMesh()) { buildMeshMap(c, yaw, sc); return; }
         if (c.raw == null) {
-            int lim = Math.max(800000, Math.min(4000000, prefs.getInt("sim.cloudPts", 0) > 0 ? prefs.getInt("sim.cloudPts", 0) : getContext().getSharedPreferences("maros_clouds", 0).getInt("maxPts", 3000000)));
+            int lim = Math.min(getContext().getSharedPreferences("maros_clouds", 0).getInt("maxPts", Integer.MAX_VALUE), PointCloud.memCap() / 2);   // bez limitu – jen co unese paměť (simulace drží body 2×)
             PointCloud pc = PointCloud.read(new java.io.File(c.path), lim, null);
             float[] b = pc.bounds(true); double mx = (b[0] + b[3]) / 2, my = (b[1] + b[4]) / 2, mz = b[2];
             float lo = b[2], hi = Math.max(b[5], b[2] + 1e-3f);
@@ -717,6 +721,43 @@ abstract class SimBase extends View implements TileCache.Listener {
         GlTerrain.Static old = c.st; c.st = st; c.psol = sol; c.pnb = p.nb; c.pgate = gt; c.png = p.ng; c.rawH = 16; c.pts = p.nt;
         c.builtYaw = yaw; c.builtScale = sc; if (old != null) old.release();
         raceNext = -1;
+    }
+    /** 3D model (GLB, OBJ, STL, síť z mračna) jako mapa: kreslí se trojúhelníky, srážky a podlahy z bodů na jeho plochách. */
+    void buildMeshMap(CloudPlace c, double yaw, double sc) throws Exception {
+        if (c.mtri == null) {
+            java.io.File f = new java.io.File(c.path.substring(5));
+            byte[] data = PointCloud.readAll(new java.io.FileInputStream(f));
+            PropModel pm = PropModel.load(f.getName(), data, PropertyActivity.TEX, 0, true); data = null;
+            if (pm.tris() > 400000) pm = pm.simplify(400000);
+            int nt = pm.tris(); float mnx = Float.MAX_VALUE, mny = Float.MAX_VALUE, mnz = Float.MAX_VALUE, mxx = -Float.MAX_VALUE, mxy = -Float.MAX_VALUE, mxz = -Float.MAX_VALUE;
+            for (int i = 0; i < nt * 3; i++) { float x = pm.v[3 * i], y = pm.v[3 * i + 1], z = pm.v[3 * i + 2]; mnx = Math.min(mnx, x); mxx = Math.max(mxx, x); mny = Math.min(mny, y); mxy = Math.max(mxy, y); mnz = Math.min(mnz, z); mxz = Math.max(mxz, z); }
+            float cx0 = (mnx + mxx) / 2, cy0 = (mny + mxy) / 2;
+            float[] t = new float[nt * 9]; for (int i = 0; i < nt * 3; i++) { t[3 * i] = pm.v[3 * i] - cx0; t[3 * i + 1] = pm.v[3 * i + 1] - cy0; t[3 * i + 2] = pm.v[3 * i + 2] - mnz; }
+            int[] cl = new int[nt]; for (int i = 0; i < nt; i++) cl[i] = pm.col[i] | 0xFF000000;
+            c.mtri = t; c.mcol = cl; c.rawH = mxz - mnz; c.pts = nt;
+        }
+        float[] t = c.mtri; int nt = c.mcol.length; double rot = -yaw * D2R, ca = Math.cos(rot) * sc, sa = Math.sin(rot) * sc;
+        float[] xyz = new float[nt * 9]; int[] col = new int[nt * 3]; double area = 0;
+        for (int i = 0; i < nt * 3; i++) { double x = t[3 * i], y = t[3 * i + 1]; xyz[3 * i] = (float) (x * ca - y * sa); xyz[3 * i + 1] = (float) (x * sa + y * ca); xyz[3 * i + 2] = (float) (t[3 * i + 2] * sc); col[i] = c.mcol[i / 3]; }
+        for (int i = 0; i < nt; i++) area += triArea(xyz, i);
+        double v = Math.max(0.18, Math.sqrt(4 * area / 3e6));                   // krychle srážek: do ~3 mil. vzorků
+        int cap = (int) Math.min(4000000, area / (v * v / 4) + nt * 3 + 16); float[] smp = new float[cap * 3]; int ns = 0;
+        java.util.Random rnd = new java.util.Random(7);
+        for (int i = 0; i < nt && ns < cap; i++) {
+            int k = (int) Math.min(400, Math.ceil(triArea(xyz, i) / (v * v / 4)));
+            for (int q = 0; q < Math.max(3, k) && ns < cap; q++) {
+                double r1 = rnd.nextDouble(), r2 = rnd.nextDouble(); if (q < 3) { r1 = q == 1 ? 1 : 0; r2 = q == 2 ? 1 : 0; } else if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; }
+                for (int d = 0; d < 3; d++) smp[3 * ns + d] = (float) (xyz[9 * i + d] + r1 * (xyz[9 * i + 3 + d] - xyz[9 * i + d]) + r2 * (xyz[9 * i + 6 + d] - xyz[9 * i + d]));
+                ns++;
+            }
+        }
+        Vox vx = Vox.build(smp, ns, v);
+        GlTerrain.Static st = new GlTerrain.Static(xyz, col, nt * 3);
+        GlTerrain.Static old = c.st; c.st = st; c.vox = vx; c.builtYaw = yaw; c.builtScale = sc; c.sample = null; if (old != null) old.release();
+    }
+    static double triArea(float[] p, int i) {
+        double ux = p[9 * i + 3] - p[9 * i], uy = p[9 * i + 4] - p[9 * i + 1], uz = p[9 * i + 5] - p[9 * i + 2], wx = p[9 * i + 6] - p[9 * i], wy = p[9 * i + 7] - p[9 * i + 1], wz = p[9 * i + 8] - p[9 * i + 2];
+        double ax = uy * wz - uz * wy, ay = uz * wx - ux * wz, az = ux * wy - uy * wx; return 0.5 * Math.sqrt(ax * ax + ay * ay + az * az);
     }
     /** Bod (místně vůči kotvě) v natočeném kvádru s rezervou rr. */
     static boolean inBox(float[] s, int b, double x, double y, double rr) {
@@ -2485,7 +2526,8 @@ abstract class SimBase extends View implements TileCache.Listener {
             if (!projVis(w[0], w[1], g + 1.5, pt)) continue;
             float sx = pt[0], sy = pt[1], zc = pt[2];
             double sc = Math.max(1, 18 * d * zc / (F * Transit.length(v.type)));
-            Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.transit(v.type), w[0], w[1], g, Double.isNaN(q[2]) ? 0 : q[2], 0, 0, sc, l[0], l[1], l[2]);
+            if (dd < 400) Model3D.anim(Math.hypot(v.ve, v.vn) * now / 1000.0, 0, 0, 0, 0);        // kola se točí podle rychlosti
+            try { Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.transit(v.type), w[0], w[1], g, Double.isNaN(q[2]) ? 0 : q[2], 0, 0, sc, l[0], l[1], l[2]); } finally { Model3D.animOff(); }
             if (dd < 800 && sx > -50 && sy > -50 && sx < W + 50 && sy < H + 50) {
                 txt.setColor(v.crossing || v == yieldVeh ? 0xFFFF8A80 : 0xFFFFFFFF);
                 c.drawText((v.synth ? "sim " : "") + Transit.typeName(v.type) + " " + v.label() + String.format(Locale.US, " · %.0f m", dd), sx + 10 * d, sy - 18 * d, txt);

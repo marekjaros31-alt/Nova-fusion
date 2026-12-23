@@ -104,7 +104,7 @@ public class CloudsActivity extends Activity {
         return b;
     }
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
-    private int maxPts() { return getSharedPreferences("maros_clouds", 0).getInt("maxPts", 3000000); }
+    private int maxPts() { return getSharedPreferences("maros_clouds", 0).getInt("maxPts", Integer.MAX_VALUE); }
 
     private void fill() {
         list.removeAllViews(); synchronized (pending) { pending.clear(); }
@@ -164,8 +164,8 @@ public class CloudsActivity extends Activity {
             } }).setNegativeButton("Zrušit", null).show();
     }
     private void limitDialog() {
-        final int[] v = { 1000000, 2000000, 3000000, 5000000, 8000000 };
-        String[] it = new String[v.length]; for (int i = 0; i < v.length; i++) it[i] = (v[i] == maxPts() ? "● " : "") + PointCloud.fmtCount(v[i]) + " bodů" + (v[i] >= 5000000 ? " (silný telefon)" : "");
+        final int[] v = { Integer.MAX_VALUE, 1000000, 3000000, 8000000, 20000000 };
+        String[] it = new String[v.length]; for (int i = 0; i < v.length; i++) it[i] = (v[i] == maxPts() ? "● " : "") + (v[i] == Integer.MAX_VALUE ? "Bez limitu – celé mračno (výchozí)" : PointCloud.fmtCount(v[i]) + " bodů");
         new AlertDialog.Builder(this).setTitle("Kolik bodů načíst (větší mračna se rovnoměrně zředí)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             getSharedPreferences("maros_clouds", 0).edit().putInt("maxPts", v[w]).commit();
         } }).show();
@@ -338,8 +338,8 @@ public class CloudsActivity extends Activity {
         } });
     }
     private void budgetDialog(final String title, final String url, final String name) {
-        final int[] v = { 500000, 1000000, 3000000, 6000000 };
-        String[] it = { "Náhled – 0,5 mil. bodů", "1 mil. bodů", "3 mil. bodů (doporučeno)", "6 mil. bodů (silný telefon, dlouho)" };
+        final int[] v = { 500000, 3000000, 10000000, 30000000, Integer.MAX_VALUE };
+        String[] it = { "Náhled – 0,5 mil. bodů", "3 mil. bodů", "10 mil. bodů", "30 mil. bodů", "Celé mračno bez limitu (u Florencie miliardy bodů – stáhne, co telefon unese)" };
         new AlertDialog.Builder(this).setTitle(title + " – kolik bodů stáhnout").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
             task("Stahuji " + title, new Job() { public String run(Prog pr) throws Exception {
                 PointCloud pc = PotreeFetch.load(url, v[w], PotreeFetch.HTTP, pp(pr));

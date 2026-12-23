@@ -117,7 +117,10 @@ public final class PointCloud {
         return s.endsWith(".ply") || s.endsWith(".pcd") || s.endsWith(".las") || s.endsWith(".laz") || s.endsWith(".xyz") || s.endsWith(".pts")
                 || s.endsWith(".txt") || s.endsWith(".csv") || s.endsWith(".asc") || s.endsWith(".xyzrgb");
     }
+    /** Kolik bodů se vejde do paměti aplikace (~24 B na bod s barvou, intenzitou a značkou smazání, polovina haldy). */
+    public static int memCap() { long m = Runtime.getRuntime().maxMemory(); return (int) Math.max(200000, Math.min(400000000L, m / 2 / 24)); }
     public static PointCloud read(File f, int maxPoints, Progress pr) throws IOException {
+        maxPoints = Math.min(maxPoints <= 0 ? Integer.MAX_VALUE : maxPoints, memCap());       // bez limitu = co unese paměť
         String s = f.getName().toLowerCase(Locale.ROOT);
         PointCloud pc = new PointCloud();
         pc.name = f.getName().replaceFirst("\\.[^.]+$", ""); pc.src = f.getAbsolutePath();

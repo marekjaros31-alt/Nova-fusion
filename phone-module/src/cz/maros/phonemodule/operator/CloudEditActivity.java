@@ -46,7 +46,7 @@ public class CloudEditActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         d = getResources().getDisplayMetrics().density;
-        maxPts = getSharedPreferences("maros_clouds", 0).getInt("maxPts", 3000000);
+        maxPts = getSharedPreferences("maros_clouds", 0).getInt("maxPts", Integer.MAX_VALUE);
         FrameLayout root = new FrameLayout(this);
         cv = new CloudView(this); root.addView(cv, new FrameLayout.LayoutParams(-1, -1));
         cv.onChange = new Runnable() { public void run() { } };
@@ -68,6 +68,7 @@ public class CloudEditActivity extends Activity {
         bar.addView(btn("Doladit ICP", new Runnable() { public void run() { icpDialog(); } }));
         bar.addView(btn("Celé", new Runnable() { public void run() { cv.fit(); } }));
         bar.addView(btn("Uložit…", new Runnable() { public void run() { saveDialog(); } }));
+        bar.addView(btn("Na 3D model…", new Runnable() { public void run() { meshDialog(); } }));
         bar.addView(btn("Zavřít", new Runnable() { public void run() { close(); } }));
         HorizontalScrollView hs = new HorizontalScrollView(this); hs.addView(bar); top.addView(hs);
         moveBar = new LinearLayout(this); moveBar.setBackgroundColor(0xB0201810); moveBar.setVisibility(View.GONE);
@@ -132,14 +133,14 @@ public class CloudEditActivity extends Activity {
         if (paths.length == 0) { info(); return; }
         final List<PointCloud> got = new ArrayList<PointCloud>();
         bg("Načítám mračno", new Job() { public String run(PointCloud.Progress pr) throws Exception {
-            int per = Math.max(200000, maxPts / Math.max(1, paths.length + (add ? cv.clouds.size() : 0)));
+            int per = maxPts == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.max(200000, maxPts / Math.max(1, paths.length + (add ? cv.clouds.size() : 0)));
             StringBuilder err = new StringBuilder();
             for (String p : paths) {
                 try { PointCloud pc = PointCloud.read(new File(p), per, pr); got.add(pc); }
                 catch (Exception e) { err.append(new File(p).getName()).append(": ").append(e.getMessage()).append('\n'); }
             }
             boolean thinned = false; for (PointCloud pc : got) if (pc.fileCount > pc.n) thinned = true;
-            return err.length() > 0 ? err.toString().trim() : thinned ? "Velké mračno: načteno zředěně (limit " + PointCloud.fmtCount(maxPts) + " bodů, mění se v seznamu mračen)" : null;
+            return err.length() > 0 ? err.toString().trim() : thinned ? "Velké mračno: načteno rovnoměrně zředěně na " + PointCloud.fmtCount(Math.min(maxPts, PointCloud.memCap())) + " bodů – víc se do paměti telefonu nevejde" : null;
         } }, new Runnable() { public void run() {
             if (got.isEmpty()) { if (cv.clouds.isEmpty()) finish(); return; }
             if (add) { for (PointCloud pc : got) cv.addCloud(pc); cv.active = cv.clouds.size() - 1; cv.colorMode = 3; cv.highlightActive = true; cv.markAll(); moveBar.setVisibility(View.VISIBLE); edited = true; }
@@ -276,6 +277,33 @@ public class CloudEditActivity extends Activity {
             bg("Ukládám", new Job() { public String run(PointCloud.Progress pr) throws Exception { long k = PointCloud.writePly(f, cv.clouds, pr); return "Uloženo " + PointCloud.fmtCount(k) + " bodů do " + f.getName(); } },
                new Runnable() { public void run() { edited = false; setResult(RESULT_OK); } });
         } }).setNegativeButton("Zrušit", null).show();
+    }
+
+    // ---------------------------------------------------------------- převod na 3D model (síť s barvami)
+    private void meshDialog() {
+        if (cv.clouds.isEmpty()) return;
+        final String[] it = { "Hrubý – rychle, málo ploch (velké scény, terén)", "Střední (doporučeno)", "Jemný – nejvíc detailu (malé předměty, místnosti)" };
+        new AlertDialog.Builder(this).setTitle("Potáhnout mračno sítí – uloží GLB, PLY a OBJ do MAROS/models").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
+            final String nm = cv.clouds.get(0).name.replaceAll("[^\\p{L}\\p{N} ._-]", "_") + (cv.clouds.size() > 1 ? " spojené" : "") + " síť";
+            final File dir = new File(Environment.getExternalStorageDirectory(), "MAROS/models"); dir.mkdirs();
+            final File glb = CloudsActivity.uniq(new File(dir, nm + ".glb"));
+            final String[] made = { null };
+            bg("Převádím na 3D model", new Job() { public String run(PointCloud.Progress pr) throws Exception {
+                long cap = Math.min(12000000L, Runtime.getRuntime().maxMemory() / 10);           // ~7 B na krychli mřížky
+                double vx = CloudMesh.voxelFor(cv.clouds, w, cap);
+                CloudMesh m = CloudMesh.build(cv.clouds, vx, pr);
+                pr.step("Ukládám GLB, PLY, OBJ", 0.9);
+                String base = glb.getPath().replaceFirst("\\.glb$", "");
+                m.writeGlb(glb, nm); m.writePly(new File(base + ".ply")); m.writeObj(new File(base + ".obj"));
+                made[0] = glb.getAbsolutePath();
+                return String.format(Locale.US, "Hotovo: %s trojúhelníků (krychle %.1f cm) → MAROS/models/%s (+ .ply, .obj)", PointCloud.fmtCount(m.nt), vx * 100, glb.getName());
+            } }, new Runnable() { public void run() {
+                if (made[0] == null) return;
+                new AlertDialog.Builder(CloudEditActivity.this).setTitle("3D model hotový").setMessage("Najdeš ho ve 3D modelech. Vložit ho do simulace jako mapu a jezdit po něm / létat uvnitř?")
+                    .setPositiveButton("Do simulace", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { Intent i = new Intent(CloudEditActivity.this, SimActivity.class); i.putExtra("placeCloud", "mesh:" + made[0]); startActivity(i); } })
+                    .setNegativeButton("Později", null).show();
+            } });
+        } }).show();
     }
 
     // ---------------------------------------------------------------- laso (kreslení prstem)

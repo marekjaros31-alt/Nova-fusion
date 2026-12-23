@@ -61,6 +61,7 @@ public final class PotreeFetch {
     }
 
     public static PointCloud load(String url, int budget, Net net, PointCloud.Progress pr) throws Exception {
+        budget = Math.min(budget, PointCloud.memCap());
         String low = url.toLowerCase(Locale.ROOT);
         if (low.endsWith("metadata.json")) return load2(url, budget, net, pr);
         return load1(url, budget, net, pr);

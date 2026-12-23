@@ -220,9 +220,10 @@ public class ModelsActivity extends Activity {
         final boolean splat = splatFile(f.getName());
         final boolean ply = f.getName().toLowerCase(Locale.ROOT).endsWith(".ply");
         String[] it = splat ? (ply ? new String[] { "Otevřít v 3D památkách (let dronem)", "Otevřít jako mračno bodů (úpravy, spojování)" } : new String[] { "Otevřít v 3D památkách (let dronem)" })
-                : new String[] { "Vložit do mapy jako dům (Nemovitosti) a umístit…", "Vložit do simulace volnou kamerou (kam se díváš)", "Létat v něm v 3D památkách (freestyle dron)" };
+                : new String[] { "Vložit do mapy jako dům (Nemovitosti) a umístit…", "Vložit do simulace volnou kamerou (kam se díváš)", "Létat v něm v 3D památkách (freestyle dron)", "Do simulace jako mapa – jezdit po něm autem, létat uvnitř dronem" };
         new AlertDialog.Builder(this).setTitle(f.getName()).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (splat && w == 1) { startActivity(CloudEditActivity.open(ModelsActivity.this, f.getAbsolutePath())); return; }
+            if (!splat && w == 3) { Intent i = new Intent(ModelsActivity.this, SimActivity.class); i.putExtra("placeCloud", "mesh:" + f.getAbsolutePath()); startActivity(i); return; }
             if (splat || w == 2) { openSplat(f); return; }
             if (w == 0) { Intent i = new Intent(ModelsActivity.this, PropertyActivity.class); i.putExtra("importFile", f.getAbsolutePath()); i.putExtra("importName", niceName(f)); startActivity(i); }
             else { Intent i = new Intent(ModelsActivity.this, SimActivity.class); i.putExtra("placeFile", f.getAbsolutePath()); i.putExtra("placeName", niceName(f)); startActivity(i); }
