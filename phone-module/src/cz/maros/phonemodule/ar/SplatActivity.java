@@ -82,7 +82,8 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     static final class Scene {
         String name; int n; float[] pos; IntBuffer tex; int texH;
         float cx, cy, cz, radius;
-        float vox; LongSet solid; float[] sample;                         // kolize: obsazené kostky (jednotky souboru), vzorek poloh
+        float vox; LongSet solid; float[] sample;
+        byte[] alpha; float[] size; volatile boolean[] keep; volatile int kept;   // čištění: průhlednost, velikost, které splaty kreslit                         // kolize: obsazené kostky (jednotky souboru), vzorek poloh
     }
 
     /** Množina long bez boxingu (otevřené adresování). */
@@ -137,6 +138,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         btn(bar, "Otevřít ▾", 0xFF00897B, new Runnable() { public void run() { openMenu(); } });
         viewBtn = btn(bar, "Obíhání ▾", 0xFF1565C0, new Runnable() { public void run() { viewMenu(); } });
         btn(bar, "Nahoru ▾", 0xFF6D4C41, new Runnable() { public void run() { upMenu(); } });
+        btn(bar, "Vyčistit ▾", 0xFF455A64, new Runnable() { public void run() { cleanMenu(); } });
         root.addView(bar, new FrameLayout.LayoutParams(-1, (int) (48 * d), Gravity.TOP));
         status = new TextView(this); status.setTextColor(Color.WHITE); status.setTextSize(12); status.setBackgroundColor(0x88000000); status.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
         root.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -164,7 +166,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     private final Runnable tick = new Runnable() { public void run() {
         if (!alive) return;
         Scene s = scene;
-        status.setText(s == null ? state : String.format(Locale.US, "%s · %,d splatů · %s · %s", s.name, s.n,
+        status.setText(s == null ? state : String.format(Locale.US, "%s · %,d splatů%s · %s · %s", s.name, s.n, s.keep != null && s.kept < s.n ? String.format(Locale.US, " (kreslí se %,d)", s.kept) : "",
                 fly ? "LET: levá páčka = výška + otáčení, pravá = dopředu + do stran" : "1 prst otáčí, 2 prsty přiblíží a posunou, dvojklik = celá scéna", state));
         h.postDelayed(this, 500);
     } };
@@ -320,6 +322,28 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         fly = on; sticks.setVisibility(on ? View.VISIBLE : View.GONE);
         viewBtn.setText(on ? "Let ▾" : "Obíhání ▾");
     }
+    static final String[] CLEAN_NAME = { "Vypnuto (vše, i mlha a obloha)", "Mírně – bez obřích skvrn a vzdáleného pozadí (výchozí)", "Silně – jen ostré části stavby", "Velmi silně – jen jádro scény" };
+    /** Které splaty kreslit: bez příliš velkých (mlha, obloha), příliš průhledných a příliš vzdálených od středu. */
+    static void applyClean(Scene s, int lvl) {
+        float maxSize = lvl == 0 ? Float.MAX_VALUE : lvl == 1 ? s.radius * 0.25f : lvl == 2 ? s.radius * 0.08f : s.radius * 0.04f;
+        float maxDist = lvl == 0 ? Float.MAX_VALUE : lvl == 1 ? s.radius * 5f : lvl == 2 ? s.radius * 2.5f : s.radius * 1.5f;
+        int minA = lvl == 0 ? 0 : lvl == 1 ? 12 : lvl == 2 ? 50 : 90;
+        boolean[] k = new boolean[s.n]; int c = 0; float md2 = maxDist * maxDist;
+        for (int i = 0; i < s.n; i++) {
+            float dx = s.pos[3 * i] - s.cx, dy = s.pos[3 * i + 1] - s.cy, dz = s.pos[3 * i + 2] - s.cz;
+            boolean ok = s.size[i] <= maxSize && (s.alpha[i] & 255) >= minA && dx * dx + dy * dy + dz * dz <= md2;
+            k[i] = ok; if (ok) c++;
+        }
+        s.keep = k; s.kept = c;
+    }
+    private void cleanMenu() {
+        new AlertDialog.Builder(this).setTitle("Vyčistit scénu").setSingleChoiceItems(CLEAN_NAME, prefs.getInt("clean", 1), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            prefs.edit().putInt("clean", w).apply(); dd.dismiss();
+            final Scene s = scene; final int lv = w;
+            if (s != null) new Thread(new Runnable() { public void run() { applyClean(s, lv); synchronized (sortLock) { forceSort = true; } } }).start();
+        } }).show();
+    }
+
     private void upMenu() {
         new AlertDialog.Builder(this).setTitle("Která osa souboru je nahoru").setSingleChoiceItems(UP_NAME, upMode, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             upMode = w; Scene s = scene; if (s != null) prefs.edit().putInt("up." + s.name, w).apply(); dd.dismiss();
@@ -368,7 +392,11 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
                 Scene s = f.getName().toLowerCase(Locale.ROOT).endsWith(".ply") ? readPly(f, (int) max) : readSplat(f, (int) max);
                 s.name = f.getName();
                 center(s);
-                buildSolid(s, tmpA, tmpS); tmpA = null; tmpS = null;
+                buildSolid(s, tmpA, tmpS);
+                s.alpha = new byte[s.n]; s.size = Arrays.copyOf(tmpS, s.n);
+                for (int i = 0; i < s.n; i++) s.alpha[i] = (byte) Math.round(tmpA[i] * 255);
+                tmpA = null; tmpS = null;
+                applyClean(s, prefs.getInt("clean", 1));
                 final Scene s2 = s;
                 h.post(new Runnable() { public void run() {
                     upMode = prefs.getInt("up." + s2.name, 0);
@@ -529,7 +557,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
 
     // ------------------------------------------------------------ řazení (vlákno na pozadí)
     private final Object sortLock = new Object();
-    private float[] sortView;                                            // požadavek: view matice
+    private float[] sortView; private boolean forceSort;                // požadavek: view matice
     private int[] sortedOut; private Scene sortedFor;                    // výsledek pro GL
     private void sortLoop() {
         int[] counts = new int[65536]; int[] depth = new int[0]; float[] dz = new float[0]; int[][] outs = new int[2][]; int k2 = 0;
@@ -537,7 +565,9 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         while (alive) {
             float[] v; Scene s;
             synchronized (sortLock) { v = sortView; s = scene; }
-            if (v == null || s == null || (s == lastS && last != null && sameView(v, last))) { try { Thread.sleep(8); } catch (InterruptedException e) { return; } continue; }
+            boolean force; synchronized (sortLock) { force = forceSort; forceSort = false; }
+            if (v == null || s == null || (!force && s == lastS && last != null && sameView(v, last))) { try { Thread.sleep(8); } catch (InterruptedException e) { return; } continue; }
+            boolean[] keep = s.keep; int nk = keep != null ? s.kept : s.n;
             int n = s.n; if (depth.length < n) depth = new int[n];
             float mn = Float.MAX_VALUE, mx = -Float.MAX_VALUE; float[] p = s.pos;
             float a = v[2], b = v[6], c = v[10];
@@ -545,11 +575,11 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             for (int i = 0; i < n; i++) { float z = a * p[3 * i] + b * p[3 * i + 1] + c * p[3 * i + 2]; dz[i] = z; if (z < mn) mn = z; if (z > mx) mx = z; }
             float k = 65535f / Math.max(1e-6f, mx - mn);
             Arrays.fill(counts, 0);
-            for (int i = 0; i < n; i++) { int q = (int) ((dz[i] - mn) * k); depth[i] = q; counts[q]++; }
+            for (int i = 0; i < n; i++) { if (keep != null && !keep[i]) continue; int q = (int) ((dz[i] - mn) * k); depth[i] = q; counts[q]++; }
             for (int i = 1; i < 65536; i++) counts[i] += counts[i - 1];
-            k2 ^= 1; if (outs[k2] == null || outs[k2].length != n) outs[k2] = new int[n];   // dvě pole střídavě, GL kopíruje pod zámkem
+            k2 ^= 1; if (outs[k2] == null || outs[k2].length != nk) outs[k2] = new int[nk];   // dvě pole střídavě, GL kopíruje pod zámkem
             int[] out = outs[k2];
-            for (int i = n - 1; i >= 0; i--) out[--counts[depth[i]]] = i;      // vzestupně = zepředu dozadu
+            for (int i = n - 1; i >= 0; i--) { if (keep != null && !keep[i]) continue; out[--counts[depth[i]]] = i; }      // vzestupně = zepředu dozadu
             synchronized (sortLock) { sortedOut = out; sortedFor = s; }
             last = v; lastS = s;
         }
@@ -562,14 +592,14 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     private final float[] proj = new float[16], view = new float[16]; private IntBuffer idxData;
 
     static final String VS = "#version 300 es\nprecision highp float; precision highp int;\n"
-            + "uniform highp usampler2D u_tex; uniform mat4 projection, view; uniform vec2 focal; uniform vec2 viewport;\n"
+            + "uniform highp usampler2D u_tex; uniform mat4 projection, view; uniform vec2 focal; uniform vec2 viewport; uniform float u_near;\n"
             + "in vec2 position; in int index; out vec4 vColor; out vec2 vPosition;\n"
             + "void main(){\n"
             + " uvec4 cen = texelFetch(u_tex, ivec2((uint(index) & 0x3ffu) << 1, uint(index) >> 10), 0);\n"
             + " vec4 cam = view * vec4(uintBitsToFloat(cen.xyz), 1.0);\n"
             + " vec4 pos2d = projection * cam;\n"
             + " float clip = 1.2 * pos2d.w;\n"
-            + " if (pos2d.z < -clip || pos2d.x < -clip || pos2d.x > clip || pos2d.y < -clip || pos2d.y > clip || cam.z < 0.05) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }\n"
+            + " if (pos2d.z < -clip || pos2d.x < -clip || pos2d.x > clip || pos2d.y < -clip || pos2d.y > clip || cam.z < u_near) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }\n"
             + " uvec4 cov = texelFetch(u_tex, ivec2(((uint(index) & 0x3ffu) << 1) | 1u, uint(index) >> 10), 0);\n"
             + " vec2 u1 = unpackHalf2x16(cov.x), u2 = unpackHalf2x16(cov.y), u3 = unpackHalf2x16(cov.z);\n"
             + " mat3 Vrk = mat3(u1.x, u1.y, u2.x, u1.y, u2.y, u3.x, u2.x, u3.x, u3.y);\n"
@@ -674,6 +704,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         GLES30.glBlendFuncSeparate(GLES30.GL_ONE_MINUS_DST_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE_MINUS_DST_ALPHA, GLES30.GL_ONE);   // zepředu dozadu
         GLES30.glUniformMatrix4fv(uProj, 1, false, proj, 0); GLES30.glUniformMatrix4fv(uView, 1, false, view, 0);
         GLES30.glUniform2f(uFocal, fx, fy); GLES30.glUniform2f(uViewport, vw, vh);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "u_near"), acro ? 0.25f / mPerUnit() : s.radius * 0.03f);   // splaty těsně u kamery (obří skvrny) nekreslit
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId);
         GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "u_tex"), 0);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadBuf); GLES30.glEnableVertexAttribArray(aPos);
