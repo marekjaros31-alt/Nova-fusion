@@ -418,6 +418,23 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             } }).show();
         } });
         top.addView(bRaid);
+        sim.chaseCars = mp.getInt("chase.cars", 3); sim.chaseHeli = mp.getBoolean("chase.heli", true);
+        bChase = btn("Honička", new Runnable() { public void run() {
+            String[] it = { sim.chase ? "Ukončit honičku" : "Spustit honičku", "Počet policejních aut: " + sim.chaseCars + "…", "Vrtulník s reflektorem: " + (sim.chaseHeli ? "ano" : "ne") };
+            new AlertDialog.Builder(SimActivity.this).setTitle("Honička s policií").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                if (w == 1) {
+                    final String[] n = { "1", "2", "3", "4", "5", "6" };
+                    new AlertDialog.Builder(SimActivity.this).setTitle("Policejních aut").setSingleChoiceItems(n, sim.chaseCars - 1, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                        sim.chaseCars = k + 1; mp.edit().putInt("chase.cars", k + 1).commit(); d2.dismiss(); if (sim.chase) sim.setChase(true);
+                    } }).show();
+                    return;
+                }
+                if (w == 2) { sim.chaseHeli = !sim.chaseHeli; mp.edit().putBoolean("chase.heli", sim.chaseHeli).commit(); if (sim.chase) sim.setChase(true); return; }
+                sim.setChase(!sim.chase);
+                bChase.setBackgroundColor(sim.chase ? 0xCC1565C0 : 0x99101820);
+            } }).show();
+        } });
+        top.addView(bChase);
         top.addView(btn("Obrana", new Runnable() { public void run() { defenseDialog(); } }));
         if (route != null) {
             bRouteAp = btn("Trasa AP", new Runnable() { public void run() { sim.toggleRouteAp(); bRouteAp.setBackgroundColor(sim.routeAp ? 0xCC6A1B9A : 0x99101820); } });
@@ -494,7 +511,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         audio.start();
     }
 
-    private Button bSound, bMsl, bBomb, bGuided, bRaid, bData;
+    private Button bSound, bMsl, bBomb, bGuided, bRaid, bChase, bData;
     private View menuBox;
     private LinearLayout weapons;
     private Button bDrone, bHand, bHeli, bFig, bJump, bRun, bRifle, bJav, bPvo;

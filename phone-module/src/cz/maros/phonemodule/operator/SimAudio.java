@@ -33,6 +33,9 @@ public class SimAudio implements Runnable {
     public volatile int bang;
     /** Sirena (cvicny nalet): kolisavy ton 350-750 Hz, perioda 8 s. */
     public volatile boolean siren;
+    /** Honička: policejní siréna (houkání 650–1250 Hz) a rotor vrtulníku – hlasitost 0..1, stereo −1..1. */
+    public volatile float police, policePan, rotor, rotorPan;
+    private double polPh, polT, rotPh; private float polG, rotG, rlp1, rlp2;
     private double sirPh, sirT;
     private float sirG;
     private int bangSeen;
@@ -70,6 +73,7 @@ public class SimAudio implements Runnable {
                     synth(jet, l, r);
                     impact(l, r);
                     siren(l, r);
+                    chase(l, r);
                 }
                 for (int i = 0; i < CH; i++) {
                     buf[i * 2] = clip(l[i] * volume); buf[i * 2 + 1] = clip(r[i] * volume);
@@ -89,6 +93,25 @@ public class SimAudio implements Runnable {
     }
 
     private float noise() { return rnd.nextFloat() * 2 - 1; }
+
+    private void chase(float[] l, float[] r) {
+        float tp = police * 0.3f, tr = rotor * 0.5f;
+        if (tp == 0 && tr == 0 && polG < 1e-4f && rotG < 1e-4f) { polG = rotG = 0; return; }
+        float pp = policePan, rp = rotorPan;
+        float pl = (float) Math.sqrt(0.5 * (1 - pp)), pr = (float) Math.sqrt(0.5 * (1 + pp)), ql = (float) Math.sqrt(0.5 * (1 - rp)), qr = (float) Math.sqrt(0.5 * (1 + rp));
+        for (int i = 0; i < l.length; i++) {
+            polG += (tp - polG) * 0.0004f; rotG += (tr - rotG) * 0.0004f;
+            polT += 1.0 / RATE;
+            double f = 650 + 600 * (0.5 - 0.5 * Math.cos(2 * Math.PI * polT / 2.6));
+            polPh += 2 * Math.PI * f / RATE; if (polPh > 2 * Math.PI) polPh -= 2 * Math.PI;
+            float sv = (float) (Math.sin(polPh) * 0.7 + Math.sin(3 * polPh) * 0.18) * polG;
+            rlp1 += (noise() - rlp1) * 0.08f; rlp2 += (rlp1 - rlp2) * 0.08f;           // tmavý šum
+            rotPh += 2 * Math.PI * 22 / RATE; if (rotPh > 2 * Math.PI) rotPh -= 2 * Math.PI;
+            float env = (float) Math.pow(0.5 + 0.5 * Math.sin(rotPh), 6);
+            float rv = rlp2 * 7 * (0.25f + env) * rotG;
+            l[i] += sv * pl + rv * ql; r[i] += sv * pr + rv * qr;
+        }
+    }
 
     private void siren(float[] l, float[] r) {
         float tg = siren ? 0.22f : 0;

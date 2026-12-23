@@ -34,6 +34,6 @@ import java.util.Locale;
  * Souradnice: metry vychod/sever od startu, vyska = metry nad morem.
  */
 /** 3D simulace operátora. Kód je rozdělený do vrstev: SimBase, SimFlight, SimPlace, SimRobot, SimCombat. */
-public class SimView extends SimCombat {
+public class SimView extends SimChase {
     public SimView(Context c, double lat, double lon) { super(c, lat, lon); }
 }

@@ -991,6 +991,55 @@ public final class Model3D {
         return (col & 0xFF000000) | (r << 16) | (g << 8) | b;
     }
 
+    // ============================================================ honička: policejní auto a policejní vrtulník (2 fáze majáků)
+    /** Policejní auto (kombi ~ 4,7 × 1,8 m, bílá, modrý a reflexní žlutozelený pruh, maják); A / B = střídání modrých světel. */
+    public static final Mesh M_POLICE_A, M_POLICE_B;
+    /** Policejní vrtulník (~ EC135, modrostříbrný); A / B = záblesk protisrážkových světel. Rotor: {@link #heliRotor} v měřítku 0,75. */
+    public static final Mesh M_PHELI_A, M_PHELI_B;
+    static final int P_ON = 0xFF2E6BFF, P_OFF = 0xFF0B1E52, P_NEON = 0xFFC6E000, P_BLUE = 0xFF0D47A1, P_HB = 0xFF1565C0, P_HS = 0xFFD5DDE2;
+    static Mesh police(boolean a) {
+        Builder b = new Builder();
+        b.loft(-2.35, 0, 0.62, 1.72, 0.46, -2.0, 0, 0.64, 1.8, 0.58, WHITE);                    // zadek
+        b.box(-0.2, 0, 0.64, 3.6, 1.8, 0.58, WHITE);                                             // spodek karoserie
+        b.loft(1.6, 0, 0.64, 1.8, 0.58, 2.35, 0, 0.56, 1.7, 0.4, WHITE);                         // předek
+        b.box(-0.25, 0.905, 0.6, 4.1, 0.012, 0.15, P_BLUE).box(-0.25, -0.905, 0.6, 4.1, 0.012, 0.15, P_BLUE);   // pruhy
+        b.box(-0.25, 0.907, 0.72, 4.1, 0.012, 0.08, P_NEON).box(-0.25, -0.907, 0.72, 4.1, 0.012, 0.08, P_NEON);
+        b.box(-0.75, 0, 1.17, 2.5, 1.6, 0.46, GLASS);                                            // kabina
+        b.loft(0.5, 0, 1.17, 1.6, 0.46, 1.25, 0, 0.95, 1.7, 0.03, GLASS);                       // čelní sklo
+        b.box(-0.8, 0, 1.42, 2.35, 1.56, 0.05, WHITE);                                           // střecha
+        b.box(-0.45, 0, 1.47, 0.36, 1.2, 0.05, BLACK);                                           // maják
+        b.box(-0.45, 0.32, 1.56, 0.3, 0.55, 0.13, a ? P_ON : P_OFF).box(-0.45, -0.32, 1.56, 0.3, 0.55, 0.13, a ? P_OFF : P_ON);
+        b.box(2.37, 0.16, 0.5, 0.02, 0.2, 0.06, a ? P_OFF : P_ON).box(2.37, -0.16, 0.5, 0.02, 0.2, 0.06, a ? P_ON : P_OFF);   // modrá v masce
+        b.box(2.33, 0.6, 0.72, 0.04, 0.34, 0.12, LAMP).box(2.33, -0.6, 0.72, 0.04, 0.34, 0.12, LAMP);
+        b.box(-2.36, 0.64, 0.78, 0.03, 0.26, 0.16, TAIL).box(-2.36, -0.64, 0.78, 0.03, 0.26, 0.16, TAIL);
+        b.box(-2.38, 0, 0.42, 0.06, 1.7, 0.14, BLACK).box(2.38, 0, 0.42, 0.06, 1.7, 0.14, BLACK);   // nárazníky
+        for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) b.cylY(sx * 1.4, 0.33, sy * 0.72, sy * 0.95, 0.33, 12, TIRE, RIM);
+        return b.mesh();
+    }
+    static Mesh policeHeli(boolean a) {
+        Builder b = new Builder();
+        b.loft(-1.4, 0, 1.0, 1.6, 0.9, 1.4, 0, 1.0, 1.7, 0.95, P_HB);                            // trup dole modrý
+        b.loft(-1.2, 0, 1.75, 1.5, 0.6, 1.1, 0, 1.75, 1.6, 0.6, P_HS);                           // horní stříbrná část
+        b.loft(1.4, 0, 1.25, 1.6, 1.45, 2.6, 0, 1.05, 0.7, 0.75, GLASS);                         // prosklená příď
+        b.box(-0.2, 0, 2.15, 1.4, 1.0, 0.22, P_HS);                                              // kapota motorů
+        b.cylZ(0.3, 0, 2.2, 2.32, 0.1, 8, BLACK);                                                // stožár rotoru (náboj 0,3 / 2,29)
+        b.loft(-1.4, 0, 1.4, 0.7, 0.6, -6.3, 0, 1.6, 0.26, 0.28, P_HB);                          // ocasní nosník
+        b.box(-2.6, 0, 1.5, 1.4, 0.56, 0.12, P_NEON);                                            // reflexní pruh
+        b.box(-6.3, 0, 1.95, 0.9, 0.12, 1.1, P_HB);                                              // ploutev
+        b.box(-4.9, 0, 1.55, 0.4, 2.0, 0.06, P_HS);                                              // stabilizátor
+        b.box(-4.9, 1.02, 1.55, 0.2, 0.05, 0.1, 0xFF00E676).box(-4.9, -1.02, 1.55, 0.2, 0.05, 0.1, 0xFFFF1744);   // poziční
+        b.box(-6.3, 0, 2.55, 0.2, 0.14, 0.08, a ? 0xFFFF5252 : 0xFF5A1010);                     // protisrážkový záblesk
+        b.box(-0.1, 0, 0.52, 0.3, 0.2, 0.06, a ? 0xFFFFFFFF : 0xFF6A6A6A);
+        for (int sd = -1; sd <= 1; sd += 2) {                                                    // ližiny
+            b.beam(-1.3, sd * 1.0, 0.06, 1.8, sd * 1.0, 0.06, 0.08, 0.08, BLACK);
+            b.beam(-0.7, sd * 0.6, 0.6, -0.7, sd * 1.0, 0.06, 0.06, 0.06, BLACK).beam(1.0, sd * 0.6, 0.6, 1.0, sd * 1.0, 0.06, 0.06, 0.06, BLACK);
+        }
+        b.box(1.7, 0, 0.45, 0.3, 0.3, 0.22, BLACK);                                              // reflektor pod přídí
+        b.box(1.86, 0, 0.45, 0.02, 0.24, 0.18, LAMP);
+        return b.mesh();
+    }
+    static { M_POLICE_A = police(true); M_POLICE_B = police(false); M_PHELI_A = policeHeli(true); M_PHELI_B = policeHeli(false); }
+
     /**
      * Nakresli model v (e, n, u) natoceny kurzem/klopenim/naklonem [st], zvetseny scale; kamera v (ce, cn, cu) pro odvracene steny;
      * (lx, ly, lz) = smer ke svetlu. Vola se z UI vlakna.
