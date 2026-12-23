@@ -401,7 +401,13 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         bJav = btn("Javelin", new Runnable() { public void run() { sim.figFire(1); } });
         bPvo = btn("PVO", new Runnable() { public void run() { sim.figFire(2); } });
         top.addView(bHand); top.addView(bHeli); top.addView(bFig); top.addView(bJump); top.addView(bRun); top.addView(bRifle); top.addView(bJav); top.addView(bPvo);
-        top.addView(btn("Kamera", new Runnable() { public void run() { cameraDialog(); } }));
+        final android.widget.Button bCam = btn("Kamera", new Runnable() { public void run() {   // klepnutí = další kamera (jako V v GTA), podržení = výběr
+            if (SimView.camMode(sim.mode) || sim.mode == SimView.FREE) { cameraDialog(); return; }
+            sim.view = sim.nextView(); sim.viewChanged(); sim.savePrefs();
+            android.widget.Toast.makeText(SimActivity.this, "Kamera: " + SimView.VIEW_NAME[sim.view] + (sim.view == 0 || sim.view == 3 ? "\nTah = obíhání i nahoru (za jízdy se vrátí za tebe), dva prsty = vzdálenost" : ""), android.widget.Toast.LENGTH_SHORT).show();
+        } });
+        bCam.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { cameraDialog(); return true; } });
+        top.addView(bCam);
         top.addView(btn("Reset", new Runnable() { public void run() { resetDialog(); } }));
         top.addView(btn("Vrstvy", new Runnable() { public void run() { layers(); } }));
         bSound = btn(audio.enabled ? "Zvuk ✓" : "Zvuk ✗", new Runnable() { public void run() {
@@ -1765,7 +1771,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             case SimView.MOTO: h = "Levá: plyn / brzda · pravá do stran: řízení (náklon v zatáčce)"; break;
             default: h = "Levá: plyn / brzda / couvání · pravá do stran: řízení";
         }
-        android.widget.Toast.makeText(this, sim.modeName() + (cam ? "" : " · pohled " + SimView.VIEW_NAME[sim.view]) + "\n" + h + (cam ? "" : "\nTažením po obrazovce obíháš kolem, dva prsty = vzdálenost"), android.widget.Toast.LENGTH_LONG).show();
+        android.widget.Toast.makeText(this, sim.modeName() + (cam ? "" : " · pohled " + SimView.VIEW_NAME[sim.view]) + "\n" + h + (cam ? "" : "\nTah po obrazovce = obíhání kolem (i nahoru), po puštění se za jízdy kamera vrátí za tebe; při stání sama obíhá. Dva prsty = vzdálenost. Kamera: klepnutí = další pohled, podržení = výběr"), android.widget.Toast.LENGTH_LONG).show();
     }
 
     private void cameraDialog() {

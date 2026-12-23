@@ -56,7 +56,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (mode == FPV) { fpv = true; mode = DRONE; }
         if (mode == RCPLANE) { setRcType(prefs.getInt("sim.rcPlane", RC_BIXLER)); mode = PLANE; }
         else if (mode == RCHELI) { setRcType(prefs.getInt("sim.rcHeli", RC_TREX450)); mode = HELI; }
-        if (view < 0 || view > 2) view = 0;
+        if (view < 0 || view >= VIEW_NAME.length) view = 0;
         if (airOn) air.setEnabled(true);
         transitOn = prefs.getBoolean("transit", true); transitSynth = prefs.getBoolean("sim.transitSynth", true);
         synthN = prefs.getInt("transit.synthN", 8);
@@ -123,7 +123,10 @@ abstract class SimBase extends View implements TileCache.Listener {
     public static final String[] MODE_NAME = { "Volná kamera", "Mavic (dron s kamerou)", "Robot (podvozek)", "RC auto 1:10", "Auto", "Letadlo",
             "Pozorovatel 10 m → skutečné letadlo", "Za skutečným letadlem (3. osoba)", "Z letadla na modul / operátora",
             "Telefon operátora (GPS + IMU)", "Kamera vzdáleného modulu", "Chodec (pěšky)", "Jízdní kolo", "Motorka", "Stíhačka (typ F-22)", "Bitevní vrtulník", "RC letadlo", "RC vrtulník", "FPV dron 5\" (freestyle, akro)" };
-    public static final String[] VIEW_NAME = { "3. osoba", "kokpit / FPV", "obíhání" };
+    public static final String[] VIEW_NAME = { "GTA – za objektem (při stání obíhá)", "1. osoba / kokpit / FPV", "volné obíhání", "GTA – 3. osoba daleko", "shora" };
+    /** Pořadí přepínače kamery (jako klávesa V v GTA): blízko → daleko → 1. osoba → shora → volné obíhání. */
+    public static final int[] VIEW_CYCLE = { 0, 3, 1, 4, 2 };
+    public int nextView() { for (int i = 0; i < VIEW_CYCLE.length; i++) if (VIEW_CYCLE[i] == view) return VIEW_CYCLE[(i + 1) % VIEW_CYCLE.length]; return 0; }
     public static boolean camMode(int m) { return m >= SPOT && m <= MODCAM; }
     /** Letadlo (Cessna nebo stihacka). */
     boolean airplane() { return mode == PLANE || mode == JET; }
@@ -831,20 +834,81 @@ abstract class SimBase extends View implements TileCache.Listener {
             double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
             cx = e + x2 * s + y1 * c; cy = n + x2 * c - y1 * s; cz = u + z2;
             cyaw = yaw; cpitch = mode == WALK ? -lookPitch : pitch + (mode == DRONE ? (fpv ? 25 : 0) : mode == CAR ? -4 : -3); croll = roll;
+            if (mode != WALK) {                                               // rozhlédnutí tahem, po puštění hlava zpět dopředu
+                if (!gTouch && (SystemClock.uptimeMillis() - gTouchT) > 900) { double k = 1 - Math.exp(-dt / 0.3); lookOffY -= lookOffY * k; lookOffP -= lookOffP * k; }
+                cyaw = (cyaw + lookOffY + 360) % 360; cpitch = clamp(cpitch + lookOffP, -85, 85);
+            }
             return;
         }
         double dist, hgt, yw;
+        double vv = mode == DRONE || mode == HELI ? Math.hypot(Math.hypot(ve_, vn_), vu_) : Math.max(Math.abs(spd), Math.hypot(ve_, vn_));
+        double sinceT = (SystemClock.uptimeMillis() - gTouchT) / 1000.0;
+        gFov += ((view == 1 ? 30 : 30 + Math.min(7, vv * 0.09)) - gFov) * (1 - Math.exp(-dt / 0.6));   // rychlost = širší záběr (jako v GTA)
+        if (Double.isNaN(chaseYaw) || Math.abs(e - cx) + Math.abs(n - cy) > 500) chaseYaw = yaw;
+        if (view == 4) {                                                      // shora: nad objektem, sever podle směru jízdy
+            chaseYaw = (chaseYaw + wrap180(yaw - chaseYaw) * (1 - Math.exp(-dt / 0.5)) + 360) % 360;
+            double base = mode == HELI ? 20 : mode == PLANE ? 22 : mode == CAR ? 9.5 : mode == DRONE ? 2.2 : mode == WALK ? 3.4 : mode == BIKE ? 4.2 : mode == MOTO ? 5 : mode == JET ? 36 : Math.max(1.4, sz * 3.2);
+            double th = Math.max(8, base * 3.4) * gZoom * (1 + Math.min(1.2, vv / 35));
+            if (gTopH < 0) gTopH = th; gTopH += (th - gTopH) * (1 - Math.exp(-dt / 0.8));
+            double a4 = 1 - Math.exp(-dt / 0.15); if (Math.abs(e - cx) + Math.abs(n - cy) > 500) a4 = 1;
+            double ty4 = chaseYaw + gOff;
+            double lead = Math.min(gTopH * 0.35, vv * 0.6);                      // kousek dopředu, ať je vidět, kam jedeš
+            double fe = e + lead * Math.sin(ty4 * D2R), fn = n + lead * Math.cos(ty4 * D2R);
+            cx += (fe - 0.05 * Math.sin(ty4 * D2R) - cx) * a4; cy += (fn - 0.05 * Math.cos(ty4 * D2R) - cy) * a4; cz += (u + gTopH - cz) * a4;
+            cz = Math.max(cz, ground(cx, cy) + 2);
+            cyaw = (ty4 + 360) % 360; cpitch = -88; croll = 0;
+            if (!gTouch && sinceT > 1.5) gOff -= wrap180(gOff) * (1 - Math.exp(-dt / 0.7));
+            return;
+        }
         if (view == 2) {
             if (orbDist < 0) orbDist = Math.max(2, sz * 3);
             dist = orbDist * Math.cos(orbPitch * D2R); hgt = orbDist * Math.sin(orbPitch * D2R); yw = orbYaw;
+        } else if (mode != WALK) {                                            // GTA: za objektem, tah = obíhání (i nahoru), po puštění se za jízdy vrátí za objekt, při stání obíhá
+            double R0 = mode == HELI ? 20 : mode == PLANE ? 22 : mode == CAR ? 9.5 : mode == DRONE ? 2.2 : mode == BIKE ? 4.2 : mode == MOTO ? 5 : mode == JET ? 36 : Math.max(1.4, sz * 3.2);
+            if (mk < 1) R0 = Math.max(2.2, R0 * mk * 1.4);
+            if (view == 3) R0 *= 1.9;
+            double el0 = Math.atan(airplane() ? 0.22 : 0.38) / D2R + (view == 3 ? 4 : 0);
+            boolean moving = vv > 1.2;
+            if (gTouch) gIdle = 0;
+            else {
+                gIdle = moving ? 0 : gIdle + dt;
+                if (gIdle > 4 && sinceT > 3) {                                // stojíš: kamera pomalu obíhá (filmový záběr)
+                    gOff = wrap180(gOff + 9 * dt);
+                    double elI = el0 + 8; gPitch = (Double.isNaN(gPitch) ? el0 : gPitch) + (elI - (Double.isNaN(gPitch) ? el0 : gPitch)) * (1 - Math.exp(-dt / 3));
+                } else if (moving && sinceT > (gIdle > 0 ? 0 : 1.1)) {        // jedeš: plynule zpět za objekt (rychleji, čím rychleji jedeš)
+                    double k = 1 - Math.exp(-dt / Math.max(0.35, 1.3 - vv * 0.04));
+                    gOff -= wrap180(gOff) * k;
+                    if (!Double.isNaN(gPitch)) { gPitch += (el0 - gPitch) * k; if (Math.abs(gPitch - el0) < 0.3) gPitch = Double.NaN; }
+                }
+            }
+            double kY = vv > 0.5 ? 1 - Math.exp(-dt / Math.max(0.12, 0.35 - vv * 0.006)) : 1 - Math.exp(-dt / 1.2);   // za jízdy drží směr, při stání skoro ne
+            chaseYaw = (chaseYaw + wrap180(yaw - chaseYaw) * kY + 360) % 360;
+            double el = Double.isNaN(gPitch) ? el0 : gPitch;
+            double R = R0 * gZoom * (1 + Math.min(0.3, vv / 110));
+            yw = chaseYaw + gOff;
+            double txx = e - R * Math.cos(el * D2R) * Math.sin(yw * D2R), tyy = n - R * Math.cos(el * D2R) * Math.cos(yw * D2R), tzz = u + eye + R * Math.sin(el * D2R);
+            double fr = camClear(e, n, u + eye, txx, tyy, tzz);               // dům za objektem: kamera se přiblíží (nejde skrz zeď)
+            double Rt = R * fr;
+            if (gR < 0 || Rt < gR) gR = Rt; else gR += (Rt - gR) * (1 - Math.exp(-dt / 0.6));
+            dist = gR * Math.cos(el * D2R); hgt = gR * Math.sin(el * D2R);
+            double tx = e - dist * Math.sin(yw * D2R), ty = n - dist * Math.cos(yw * D2R), tz = u + eye + hgt;
+            double a = 1 - Math.exp(-dt / (gTouch || gIdle > 4 ? 0.05 : 0.11));
+            if (Math.abs(tx - cx) + Math.abs(ty - cy) > 500) a = 1;
+            cx += (tx - cx) * a; cy += (ty - cy) * a; cz += (tz - cz) * a;
+            cz = Math.max(cz, ground(cx, cy) + 0.3);
+            double lz = u + eye * 0.7, hd = Math.hypot(e - cx, n - cy);
+            cyaw = Math.atan2(e - cx, n - cy) / D2R;
+            cpitch = Math.atan2(lz - cz, Math.max(0.01, hd)) / D2R;
+            croll = 0;
+            return;
         } else {
             dist = mode == HELI ? 20 : mode == PLANE ? 22 : mode == CAR ? 9.5 : mode == DRONE ? 2.2 : mode == WALK ? 3.4 : mode == BIKE ? 4.2 : mode == MOTO ? 5 : mode == JET ? 36 : Math.max(1.4, sz * 3.2);
             if (mk < 1) dist = Math.max(2.2, dist * mk * 1.4);                  // RC model: kamera blíž
             hgt = dist * (airplane() ? 0.22 : 0.38);
             if (mode == WALK) { double el = clamp(lookPitch + 6, -35, 75) * D2R; hgt = dist * Math.sin(el); dist *= Math.cos(el); }   // tah nahoru/dolu = vyska pohledu
-            if (Double.isNaN(chaseYaw) || Math.abs(e - cx) + Math.abs(n - cy) > 500) chaseYaw = yaw;
             chaseYaw = (chaseYaw + (((yaw - chaseYaw + 540) % 360) - 180) * (1 - Math.exp(-dt / 0.18)) + 360) % 360;   // drzi smer vozidla
             yw = chaseYaw;
+            if (view == 3) { dist *= 1.8; hgt *= 1.8; }
             if (mode == WALK) dist = walkCamDist(dist, yw);
         }
         double tx = e - dist * Math.sin(yw * D2R), ty = n - dist * Math.cos(yw * D2R), tz = u + eye + hgt;
@@ -863,7 +927,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     void setupCam() {
         sY = Math.sin(cyaw * D2R); cY = Math.cos(cyaw * D2R); sP = Math.sin(cpitch * D2R); cP = Math.cos(cpitch * D2R);
         sR = Math.sin(croll * D2R); cR = Math.cos(croll * D2R);
-        F = (H / 2.0) / Math.tan((mode == OPCAM || mode == MODCAM ? 24 : 30) * D2R);      // telefonni kamery maji uzsi zaber
+        F = (H / 2.0) / Math.tan((mode == OPCAM || mode == MODCAM ? 24 : mode == FREE || camMode(mode) ? 30 : gFov) * D2R);      // telefonni kamery maji uzsi zaber
     }
 
     final float[] pt = new float[3];
@@ -990,19 +1054,26 @@ abstract class SimBase extends View implements TileCache.Listener {
             double dd = Math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1));
             if (pd0 > 0 && dd > 10) {
                 double f = pd0 / dd;
-                if (mode != FREE) { if (orbDist < 0) orbDist = size() * 3; orbDist = clamp(orbDist * f, 0.5, 2000); view = 2; }
+                if (mode != FREE && view == 2) { if (orbDist < 0) orbDist = size() * 3; orbDist = clamp(orbDist * f, 0.5, 2000); }
+                else if (mode != FREE && view != 1) gZoom = clamp(gZoom * f, 0.35, 5);
             }
             pd0 = dd;
             return true;
         }
-        if (a == MotionEvent.ACTION_DOWN) { tx0 = ev.getX(); ty0 = ev.getY(); pd0 = -1; }
+        if (a == MotionEvent.ACTION_DOWN) { tx0 = ev.getX(); ty0 = ev.getY(); pd0 = -1; gTouch = true; gTouchT = SystemClock.uptimeMillis(); }
         else if (a == MotionEvent.ACTION_MOVE) {
             float dx = ev.getX() - tx0, dy = ev.getY() - ty0;
             tx0 = ev.getX(); ty0 = ev.getY();
             if (mode == FREE) { cyaw = (cyaw - dx * 0.25 + 360) % 360; cpitch = clamp(cpitch + dy * 0.25, -89, 89); }
-            else if (mode == WALK && view != 2) { yaw = (yaw + dx * 0.25 + 360) % 360; lookPitch = clamp(lookPitch + dy * 0.15, -60, 70); }   // jako v dome: tah = rozhlednout
-            else { view = 2; orbYaw = (orbYaw + dx * 0.4 + 360) % 360; orbPitch = clamp(orbPitch + dy * 0.3, -5, 85); }
-        } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_POINTER_UP) pd0 = -1;
+            else if (mode == WALK && (view == 0 || view == 1 || view == 3)) { yaw = (yaw + dx * 0.25 + 360) % 360; lookPitch = clamp(lookPitch + dy * 0.15, -60, 70); }   // jako v dome: tah = rozhlednout
+            else if (view == 2) { orbYaw = (orbYaw + dx * 0.4 + 360) % 360; orbPitch = clamp(orbPitch + dy * 0.3, -5, 85); }
+            else if (view == 1) { lookOffY = clamp(lookOffY + dx * 0.25, -160, 160); lookOffP = clamp(lookOffP + dy * 0.2, -60, 60); }
+            else {                                                            // GTA: obíhání kolem objektu (i nahoru)
+                gOff = wrap180(gOff + dx * 0.4);
+                if (view != 4) { double el0 = Math.atan(airplane() ? 0.22 : 0.38) / D2R + (view == 3 ? 4 : 0); gPitch = clamp((Double.isNaN(gPitch) ? el0 : gPitch) + dy * 0.3, -8, 82); }
+            }
+            gTouchT = SystemClock.uptimeMillis();
+        } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_POINTER_UP || a == MotionEvent.ACTION_CANCEL) { pd0 = -1; if (a != MotionEvent.ACTION_POINTER_UP) gTouch = false; gTouchT = SystemClock.uptimeMillis(); }
         return true;
     }
 
@@ -1010,6 +1081,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     public void viewChanged() {
         sYaw = Double.NaN;
         if (view == 2) { orbYaw = yaw; orbPitch = 20; orbDist = -1; }
+        gOff = 0; gPitch = Double.NaN; gIdle = 0; gR = -1; gTopH = -1; lookOffY = 0; lookOffP = 0;
 
     }
 
@@ -2551,6 +2623,19 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     // ------------------------------------------------------------ chodec: chuze jako v dome (plochy domu, schody, dvere)
     double chaseYaw = Double.NaN, lookPitch = 8, walkVf, walkVs;
+    // GTA kamera: posun kolem objektu tahem (vrací se za objekt), při stání pomalé obíhání, sevření prstů = vzdálenost
+    double gOff, gPitch = Double.NaN, gIdle, gZoom = 1, gR = -1, gFov = 30, gTopH = -1, lookOffY, lookOffP;
+    boolean gTouch; long gTouchT = -100000;
+    static double wrap180(double a) { a = (a + 540) % 360; if (a < 0) a += 360; return a - 180; }
+    /** Kamera v této vzdálenosti od bodu (te,tn,tz) směrem k (cx2,cy2,cz2) nenarazí do domu: vrátí podíl 0..1 volné cesty. */
+    double camClear(double te, double tn, double tz, double ex, double ey, double ez) {
+        if (!bldOn) return 1;
+        for (int k = 2; k <= 8; k++) {
+            double t = k / 8.0, pe = te + (ex - te) * t, pn = tn + (ey - tn) * t, pz = tz + (ez - tz) * t;
+            if (hitsBuilding(pe, pn, pz - 0.3, pz + 0.3, 0.35)) return Math.max(0.12, (k - 1.4) / 8.0);
+        }
+        return 1;
+    }
     final java.util.HashMap<Props.Prop, Walk> walks = new java.util.HashMap<Props.Prop, Walk>();
 
     Walk walkOf(Props.Prop q) {
