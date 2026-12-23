@@ -1856,20 +1856,53 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 sim.aerial = on[0]; sim.roadsOn = on[1]; sim.bldOn = on[2]; sim.terrainOn = on[3]; sim.airOn = on[4]; sim.treesOn = on[5];
                 sim.savePrefs(); sim.invalidate();
             }
-        }).setNeutralButton("Soubory stromů…", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { treeFiles(); } })
+        }).setNeutralButton("Stromy – pomocník…", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { treeFiles(); } })
           .setNegativeButton("Zrušit", null).show();
     }
     static final int REQ_TREES = 52;
     private void treeFiles() {
-        String info = sim.treesInfo == null || sim.treesInfo.isEmpty() ? "Načítá se…" : sim.treesInfo;
-        new AlertDialog.Builder(this).setTitle("Vrstva stromů")
-            .setMessage("Soubory se stromy se berou ze složek MAROS/layers a Stažené: vrstva „stromy ….json“ z PC aplikace MAROS (Zpracování → Najít stromy: výška vegetace z DMP − DMR a ortofoto) nebo GeoJSON s body stromů (např. z OSM / QGIS).\n\nNačteno: " + info)
-            .setPositiveButton("Přidat soubor…", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        String info = sim.treesInfo == null || sim.treesInfo.isEmpty() ? "načítá se…" : sim.treesInfo;
+        final String[] it = { "Najít stromy tady – pomocník (výšky ČÚZK + ortofoto)…", "Přidat soubor stromů (z PC / GeoJSON)…", "Načíst znovu", "Smazat vrstvy stromů…" };
+        new AlertDialog.Builder(this).setTitle("Stromy: " + info).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            if (w == 0) treeGenDialog();
+            else if (w == 1) {
                 android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT); i.setType("*/*"); i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
                 try { startActivityForResult(android.content.Intent.createChooser(i, "Vrstva stromů (.json / .geojson)"), REQ_TREES); } catch (Exception e) { toast("Zkopíruj soubor do MAROS/layers"); }
-            } })
-            .setNeutralButton("Načíst znovu", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { sim.loadTrees(); toast("Načítám stromy…"); } })
-            .setNegativeButton("Zavřít", null).show();
+            } else if (w == 2) { sim.loadTrees(); toast("Načítám stromy…"); }
+            else deleteTreeFiles();
+        } }).show();
+    }
+    private void deleteTreeFiles() {
+        final java.util.List<java.io.File> fs = SimTrees.find(new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/layers"));
+        if (fs.isEmpty()) { toast("V MAROS/layers nejsou žádné vrstvy stromů"); return; }
+        String[] it = new String[fs.size()]; final boolean[] ch = new boolean[fs.size()];
+        for (int i = 0; i < it.length; i++) it[i] = fs.get(i).getName();
+        new AlertDialog.Builder(this).setTitle("Smazat vrstvy stromů").setMultiChoiceItems(it, ch, new DialogInterface.OnMultiChoiceClickListener() { public void onClick(DialogInterface d2, int w, boolean v) { ch[w] = v; } })
+            .setPositiveButton("Smazat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w) { int k = 0; for (int i = 0; i < ch.length; i++) if (ch[i] && fs.get(i).delete()) k++; toast("Smazáno " + k); sim.loadTrees(); } })
+            .setNegativeButton("Zrušit", null).show();
+    }
+    /** Pomocník: najde stromy kolem vozidla / kamery a uloží je jako vrstvu (MAROS/layers). */
+    private void treeGenDialog() {
+        final double[] rad = { 250, 500, 1000, 1500 };
+        final String[] it = { "250 m kolem (rychlé)", "500 m kolem", "1 km kolem", "1,5 km kolem (dlouho, hodně dat)" };
+        new AlertDialog.Builder(this).setTitle("Najít stromy kolem tohoto místa").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+            final double lat = sim.posLat(), lon = sim.posLon();
+            final String name = String.format(java.util.Locale.US, "%.4f %.4f %.0f m", lat, lon, rad[w]);
+            final android.app.ProgressDialog pd = new android.app.ProgressDialog(SimActivity.this); pd.setTitle("Pomocník – stromy"); pd.setMessage("…"); pd.setCancelable(true);
+            final boolean[] cancel = { false };
+            pd.setOnCancelListener(new DialogInterface.OnCancelListener() { public void onCancel(DialogInterface x) { cancel[0] = true; } });
+            pd.show();
+            new Thread(new Runnable() { public void run() {
+                String msg;
+                try {
+                    TreeGen.Result r = TreeGen.run(lat, lon, rad[w], name, SharedMaps.tiles(), SharedMaps.osm(), new TreeGen.Progress() { public boolean step(final String s2) {
+                        runOnUiThread(new Runnable() { public void run() { pd.setMessage(s2); } }); return !cancel[0]; } });
+                    msg = "Nalezeno " + r.trees + " stromů (" + r.conifers + " jehličnatých) · " + r.method + (r.note.isEmpty() ? "" : " · " + r.note) + "\nUloženo: MAROS/layers/" + r.file;
+                } catch (Throwable t) { msg = cancel[0] ? "Zrušeno" : t instanceof OutOfMemoryError ? "Málo paměti – zkus menší okruh" : "Nejde: " + t.getMessage(); }
+                final String m2 = msg;
+                runOnUiThread(new Runnable() { public void run() { try { pd.dismiss(); } catch (Exception e) { } android.widget.Toast.makeText(SimActivity.this, m2, android.widget.Toast.LENGTH_LONG).show(); sim.treesOn = true; sim.savePrefs(); sim.loadTrees(); } });
+            } }, "tree-gen").start();
+        } }).show();
     }
     @Override protected void onActivityResult(int rq, int rs, android.content.Intent data) {
         super.onActivityResult(rq, rs, data);
