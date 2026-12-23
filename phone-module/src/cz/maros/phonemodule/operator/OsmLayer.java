@@ -44,6 +44,7 @@ public class OsmLayer {
         public boolean ccw;                                  // obrys proti smeru hodin (v E/N)
         public float base = Float.NaN;                       // teren pod budovou [m n. m.] (z vyskovych dat, jednou)
         public int[] roof;                                   // trojúhelníky střechy (OpenGL), spočítané jednou
+        public int roofCol;                                  // barva střechy z ortofota (0 = zatím neznámá)
     }
 
     /** Silnice: lomena cara (px z20), sirka [m], druh (0 dalnice .. 6 pesina), most. */
@@ -104,6 +105,7 @@ public class OsmLayer {
         public final List<Road> r = new ArrayList<Road>();
         public final List<Road> rail = new ArrayList<Road>();     // koleje: kind RAIL / TRAM (odděleně, silnice se nemění)
         public boolean old;                                      // ze starsiho formatu bez kolejí (dostahne se)
+        public volatile int roofVer; public volatile boolean roofTried;    // barvy střech z ortofota (SimBase.RoofSampler)
         Tile(int x, int y) { tx = x; ty = y; }
         private volatile BldGrid grid;
         /** Prostorový index budov (buňky ~32 m): dotaz „je tu budova?“ projde jen pár budov místo všech v dlaždici. */

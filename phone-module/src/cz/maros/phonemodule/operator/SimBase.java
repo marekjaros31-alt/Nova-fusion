@@ -1004,6 +1004,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     float slip;
 
     void step(double dt) {
+        wheelOdo += (onGround || mode == CAR || mode == RC || mode == ROBOT ? spd : 0) * dt;
         if (joyL != null) { boolean h = mode == DRONE && fpv; if (h != joyL.holdY) { joyL.holdY = h; joyL.setY(h ? -1 : 0); } }   // FPV: plyn zůstane, start na nule
         lx = joyL != null ? joyL.getX1() : 0; ly = joyL != null ? joyL.getY1() : 0;
         rx = joyR != null ? joyR.getX1() : 0; ry = joyR != null ? joyR.getY1() : 0;
@@ -1981,7 +1982,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     final java.util.HashMap<Long, TreeMesh> treeMeshes = new java.util.HashMap<Long, TreeMesh>();
     volatile boolean treeMeshesClear;
     final java.util.HashMap<Long, int[]> treeChunks = new java.util.HashMap<Long, int[]>(); int treeChunkVer = -1; SimTrees treeChunkOf;
-    static final double TREE_CHUNK = 150, TREE_VIEW = 750; static final int TREE_TRIS = 360000;
+    static final double TREE_CHUNK = 150, TREE_VIEW = 750; static final int TREE_TRIS = 520000;
     /** Stromy na GPU: statické sítě po čtvercích 150 m (nejbližší napřed, rozpočet trojúhelníků), jeden nový čtverec za snímek. */
     void glTrees() {
         SimTrees t = trees;
@@ -2005,7 +2006,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         java.util.Collections.sort(vis, new java.util.Comparator<long[]>() { public int compare(long[] a, long[] b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0; } });
         java.util.HashSet<Long> live = new java.util.HashSet<Long>(); int tris = 0; boolean built = false;
         for (long[] v : vis) {
-            int[] ids = treeChunks.get(v[0]); if (tris + ids.length * 18 > TREE_TRIS && tris > 0) break;
+            int[] ids = treeChunks.get(v[0]); if (tris + ids.length * 40 > TREE_TRIS && tris > 0) break;
             TreeMesh m = treeMeshes.get(v[0]);
             boolean stale = m == null || m.ver != t.version || lastT - m.at > 3000 && Math.abs(groundSum(t, ids) - m.gSum) > 0.5 * Math.min(ids.length, 16);
             if (m != null && stale && m.ver == t.version) m.at = lastT;
@@ -2027,34 +2028,42 @@ abstract class SimBase extends View implements TileCache.Listener {
             boolean con = t.kind[i] == 1;
             int base = con ? 0xFF2C5A33 : ((hs >>> 3 & 3) == 0 ? 0xFF557A2A : 0xFF3F7A30);
             double tr = 0.14 + 0.018 * hh;
-            // kmen: trojboký hranol
-            for (int k = 0; k < 3; k++) {
-                double a1 = rot + k * 2.094, a2 = a1 + 2.094, f = 0.7 + 0.4 * Math.max(0, Math.cos(a1 + 1.047 - sa));
-                int cc = shade(0xFF5B4632, f);
+            // kmen: pětiboký, zužující se ke koruně
+            for (int k = 0; k < 5; k++) {
+                double a1 = rot + k * 1.2566, a2 = a1 + 1.2566, f = 0.62 + 0.45 * Math.max(0, Math.sin(a1 + 0.63) * lx + Math.cos(a1 + 0.63) * ly);
+                int cc = shade(0xFF5B4632, f); double t2 = tr * 0.65, zt = g + cb + 0.4;
                 double ex1 = e0 + tr * Math.sin(a1), nx1 = n0 + tr * Math.cos(a1), ex2 = e0 + tr * Math.sin(a2), nx2 = n0 + tr * Math.cos(a2);
-                smV(ex1, nx1, g, m.ae, m.an, cc); smV(ex2, nx2, g, m.ae, m.an, cc); smV(ex2, nx2, g + cb + 0.3, m.ae, m.an, cc);
-                smV(ex1, nx1, g, m.ae, m.an, cc); smV(ex2, nx2, g + cb + 0.3, m.ae, m.an, cc); smV(ex1, nx1, g + cb + 0.3, m.ae, m.an, cc);
+                double ux1 = e0 + t2 * Math.sin(a1), uy1 = n0 + t2 * Math.cos(a1), ux2 = e0 + t2 * Math.sin(a2), uy2 = n0 + t2 * Math.cos(a2);
+                smV(ex1, nx1, g, m.ae, m.an, cc); smV(ex2, nx2, g, m.ae, m.an, cc); smV(ux2, uy2, zt, m.ae, m.an, cc);
+                smV(ex1, nx1, g, m.ae, m.an, cc); smV(ux2, uy2, zt, m.ae, m.an, cc); smV(ux1, uy1, zt, m.ae, m.an, cc);
             }
-            int K = 6;
-            if (con) {                                                        // jehličnan: dva kužely nad sebou
-                for (int lev = 0; lev < 2; lev++) {
-                    double zb = g + cb + (hh - cb) * (lev == 0 ? 0 : 0.42), zt = g + hh, rb = rr * (lev == 0 ? 1 : 0.68);
-                    if (lev == 0) zt = g + cb + (hh - cb) * 0.78;
+            int K = 8;
+            double[] jit = new double[K]; for (int k = 0; k < K; k++) jit[k] = 0.82 + ((hs >>> (k * 3 % 24)) & 7) / 7.0 * 0.32;   // nepravidelná koruna
+            if (con) {                                                        // jehličnan: tři patra kuželů
+                for (int lev = 0; lev < 3; lev++) {
+                    double zb = g + cb + (hh - cb) * (lev * 0.3), zt = g + cb + (hh - cb) * (lev == 2 ? 1.0 : 0.42 + lev * 0.3), rb = rr * (1 - lev * 0.27);
                     for (int k = 0; k < K; k++) {
-                        double a1 = rot + k * 2 * Math.PI / K, a2 = a1 + 2 * Math.PI / K, am = (a1 + a2) / 2;
-                        int cc = shade(base, var * (0.62 + 0.45 * Math.max(0, Math.sin(am) * lx + Math.cos(am) * ly) + 0.1 * lev));
-                        smV(e0 + rb * Math.sin(a1), n0 + rb * Math.cos(a1), zb, m.ae, m.an, cc); smV(e0 + rb * Math.sin(a2), n0 + rb * Math.cos(a2), zb, m.ae, m.an, cc); smV(e0, n0, zt, m.ae, m.an, cc);
+                        double a1 = rot + k * 2 * Math.PI / K, a2 = a1 + 2 * Math.PI / K, am = (a1 + a2) / 2, r1 = rb * jit[k], r2 = rb * jit[(k + 1) % K];
+                        int cc = shade(base, var * (0.6 + 0.45 * Math.max(0, Math.sin(am) * lx + Math.cos(am) * ly) + 0.08 * lev));
+                        smV(e0 + r1 * Math.sin(a1), n0 + r1 * Math.cos(a1), zb, m.ae, m.an, cc); smV(e0 + r2 * Math.sin(a2), n0 + r2 * Math.cos(a2), zb, m.ae, m.an, cc); smV(e0, n0, zt, m.ae, m.an, cc);
                     }
                 }
-            } else {                                                          // listnáč: koruna jako dvojitý jehlan se šestiúhelníkem
-                double zr = g + cb + (hh - cb) * 0.45, zb = g + cb, zt = g + hh;
+            } else {                                                          // listnáč: koruna ze tří prstenců (spodek, nejširší místo, vršek)
+                double z0 = g + cb, z1 = g + cb + (hh - cb) * 0.22, z2 = g + cb + (hh - cb) * 0.55, z3 = g + cb + (hh - cb) * 0.85, zt = g + hh;
+                double[] rz = { rr * 0.55, rr, rr * 0.72 }, zz = { z1, z2, z3 };
                 for (int k = 0; k < K; k++) {
                     double a1 = rot + k * 2 * Math.PI / K, a2 = a1 + 2 * Math.PI / K, am = (a1 + a2) / 2;
                     double sun = Math.max(0, Math.sin(am) * lx + Math.cos(am) * ly);
-                    int cu = shade(base, var * (0.75 + 0.45 * sun)), cd = shade(base, var * (0.5 + 0.3 * sun));
-                    double x1 = e0 + rr * Math.sin(a1), y1 = n0 + rr * Math.cos(a1), x2 = e0 + rr * Math.sin(a2), y2 = n0 + rr * Math.cos(a2);
-                    smV(x1, y1, zr, m.ae, m.an, cu); smV(x2, y2, zr, m.ae, m.an, cu); smV(e0, n0, zt, m.ae, m.an, cu);
-                    smV(x2, y2, zr, m.ae, m.an, cd); smV(x1, y1, zr, m.ae, m.an, cd); smV(e0, n0, zb, m.ae, m.an, cd);
+                    double j1 = jit[k], j2 = jit[(k + 1) % K];
+                    double[] xa = new double[3], ya = new double[3], xb = new double[3], yb = new double[3];
+                    for (int q = 0; q < 3; q++) { xa[q] = e0 + rz[q] * j1 * Math.sin(a1); ya[q] = n0 + rz[q] * j1 * Math.cos(a1); xb[q] = e0 + rz[q] * j2 * Math.sin(a2); yb[q] = n0 + rz[q] * j2 * Math.cos(a2); }
+                    int cB = shade(base, var * (0.45 + 0.25 * sun)), cM = shade(base, var * (0.62 + 0.4 * sun)), cU = shade(base, var * (0.72 + 0.45 * sun)), cT = shade(base, var * (0.82 + 0.4 * sun));
+                    smV(xa[0], ya[0], zz[0], m.ae, m.an, cB); smV(xb[0], yb[0], zz[0], m.ae, m.an, cB); smV(e0, n0, z0, m.ae, m.an, cB);            // spodek
+                    smV(xa[0], ya[0], zz[0], m.ae, m.an, cM); smV(xb[0], yb[0], zz[0], m.ae, m.an, cM); smV(xb[1], yb[1], zz[1], m.ae, m.an, cM);   // dolní pás
+                    smV(xa[0], ya[0], zz[0], m.ae, m.an, cM); smV(xb[1], yb[1], zz[1], m.ae, m.an, cM); smV(xa[1], ya[1], zz[1], m.ae, m.an, cM);
+                    smV(xa[1], ya[1], zz[1], m.ae, m.an, cU); smV(xb[1], yb[1], zz[1], m.ae, m.an, cU); smV(xb[2], yb[2], zz[2], m.ae, m.an, cU);   // horní pás
+                    smV(xa[1], ya[1], zz[1], m.ae, m.an, cU); smV(xb[2], yb[2], zz[2], m.ae, m.an, cU); smV(xa[2], ya[2], zz[2], m.ae, m.an, cU);
+                    smV(xa[2], ya[2], zz[2], m.ae, m.an, cT); smV(xb[2], yb[2], zz[2], m.ae, m.an, cT); smV(e0, n0, zt, m.ae, m.an, cT);            // vršek
                 }
             }
         }
@@ -2063,7 +2072,63 @@ abstract class SimBase extends View implements TileCache.Listener {
         return m;
     }
 
-    static final class BldMesh { GlTerrain.Static st; double ae, an; int nb, propVer, nan, tries; boolean ter; long at; }
+    static final class BldMesh { GlTerrain.Static st; double ae, an; int nb, propVer, nan, tries, roofVer; boolean ter; long at; }
+    // ---------------------------------------------------------------- barvy střech z ortofota (vzorky uvnitř půdorysu)
+    final java.util.concurrent.LinkedBlockingQueue<OsmLayer.Tile> roofQ = new java.util.concurrent.LinkedBlockingQueue<OsmLayer.Tile>();
+    Thread roofThread; public boolean roofOrtho = true;
+    void queueRoofs(OsmLayer.Tile t) {
+        if (!roofOrtho || t.roofTried || t.b.isEmpty()) return;
+        t.roofTried = true; roofQ.offer(t);
+        if (roofThread == null || !roofThread.isAlive()) {
+            roofThread = new Thread(new Runnable() { public void run() {
+                try { while (true) { OsmLayer.Tile q = roofQ.poll(30, java.util.concurrent.TimeUnit.SECONDS); if (q == null) return; sampleRoofs(q); postInvalidate(); } }
+                catch (InterruptedException e) { }
+            } }, "roof-colors");
+            roofThread.setPriority(Thread.MIN_PRIORITY); roofThread.start();
+        }
+    }
+    /** Ortofoto z17 (~0,8 m/px) pod dlaždicí budov: barva střechy = průměr středních jasů z bodů uvnitř obrysu. */
+    void sampleRoofs(OsmLayer.Tile t) {
+        double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+        for (OsmLayer.Bld b : t.b) { x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); }
+        final int Z = 17, F = 1 << (20 - Z);                                    // px z20 → px z17
+        int tx0 = (int) Math.floor(x0 / F / 256), tx1 = (int) Math.floor(x1 / F / 256), ty0 = (int) Math.floor(y0 / F / 256), ty1 = (int) Math.floor(y1 / F / 256);
+        if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 36) return;
+        double la = lat0, lo = lon0;
+        TileCache.Source src = la > 48.5 && la < 51.1 && lo > 12 && lo < 18.9 ? TileCache.CUZK : TileCache.ESRI;
+        java.util.HashMap<Long, int[]> px = new java.util.HashMap<Long, int[]>();
+        for (int ty = ty0; ty <= ty1; ty++) for (int tx = tx0; tx <= tx1; tx++) {
+            android.graphics.Bitmap bm = TreeGen.tile(src, Z, tx, ty, tiles);
+            if (bm == null && src != TileCache.ESRI) bm = TreeGen.tile(TileCache.ESRI, Z, tx, ty, tiles);
+            if (bm == null) continue;
+            int w = bm.getWidth(), h = bm.getHeight(); int[] a = new int[w * h]; bm.getPixels(a, 0, w, 0, 0, w, h); bm.recycle();
+            if (w != 256 || h != 256) continue;
+            px.put(((long) tx << 32) | (ty & 0xFFFFFFFFL), a);
+        }
+        if (px.isEmpty()) return;
+        int[] smp = new int[49];
+        for (OsmLayer.Bld b : t.b) {
+            int k = 0; int g = 7;
+            for (int i = 0; i < g; i++) for (int j = 0; j < g; j++) {
+                double x = b.x0 + (b.x1 - b.x0) * (i + 0.5) / g, y = b.y0 + (b.y1 - b.y0) * (j + 0.5) / g;
+                if (!OsmLayer.inside(b, x, y)) continue;
+                double zx = x / F, zy = y / F; int tx = (int) Math.floor(zx / 256), ty = (int) Math.floor(zy / 256);
+                int[] a = px.get(((long) tx << 32) | (ty & 0xFFFFFFFFL)); if (a == null) continue;
+                int ix = (int) (zx - tx * 256), iy = (int) (zy - ty * 256); if (ix < 0 || iy < 0 || ix > 255 || iy > 255) continue;
+                smp[k++] = a[iy * 256 + ix];
+            }
+            if (k < 2) continue;
+            Integer[] o = new Integer[k]; for (int i = 0; i < k; i++) o[i] = smp[i];
+            java.util.Arrays.sort(o, new Comparator<Integer>() { public int compare(Integer p1, Integer p2) { return lum(p1) - lum(p2); } });
+            int r = 0, gg = 0, bl = 0, m = 0;
+            for (int i = k / 4; i < Math.max(k / 4 + 1, k - k / 4); i++) { int c = o[i]; r += (c >> 16) & 255; gg += (c >> 8) & 255; bl += c & 255; m++; }
+            r /= m; gg /= m; bl /= m;
+            if (gg > r + 25 && gg > bl + 15) continue;                         // zelená = strom přes střechu, nechat výchozí
+            b.roofCol = 0xFF000000 | Math.min(255, (int) (r * 1.08)) << 16 | Math.min(255, (int) (gg * 1.08)) << 8 | Math.min(255, (int) (bl * 1.08));
+        }
+        t.roofVer++;
+    }
+    static int lum(int c) { return ((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255); }
     final java.util.HashMap<OsmLayer.Tile, BldMesh> bldMeshes = new java.util.HashMap<OsmLayer.Tile, BldMesh>();
     int bldPropVer;
     float[] smXyz = new float[3 * 4096]; int[] smCol = new int[4096]; int smN;
@@ -2080,7 +2145,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         for (OsmLayer.Tile t : osmTiles) {
             if (t.b.isEmpty()) continue;
             BldMesh m = bldMeshes.get(t);
-            boolean stale = m == null || m.nb != t.b.size() || m.propVer != pv || m.ter != terrainOn || m.nan > 0 && m.tries < 12 && now - m.at > 3000;   // výšky terénu se donačítají (nejvýš 12×)
+            queueRoofs(t);
+            boolean stale = m == null || m.nb != t.b.size() || m.propVer != pv || m.ter != terrainOn || m.roofVer != t.roofVer || m.nan > 0 && m.tries < 12 && now - m.at > 3000;   // výšky terénu se donačítají (nejvýš 12×)
             if (stale && !built) { BldMesh nm = buildBldMesh(t, pv); nm.tries = m != null && m.nb == nm.nb && m.propVer == pv ? m.tries + 1 : 0; if (m != null && m.st != null) m.st.release(); bldMeshes.put(t, nm); m = nm; built = true; }
             if (m != null && m.st != null) gs.addStatic(m.st, m.ae, m.an, 0);
         }
@@ -2088,7 +2154,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         while (it.hasNext()) { java.util.Map.Entry<OsmLayer.Tile, BldMesh> en = it.next(); if (!live.contains(en.getKey())) { if (en.getValue().st != null) en.getValue().st.release(); it.remove(); } }
     }
     BldMesh buildBldMesh(OsmLayer.Tile t, int pv) {
-        BldMesh m = new BldMesh(); m.nb = t.b.size(); m.propVer = pv; m.ter = terrainOn; m.at = lastT;
+        BldMesh m = new BldMesh(); m.nb = t.b.size(); m.propVer = pv; m.ter = terrainOn; m.at = lastT; m.roofVer = t.roofVer;
         OsmLayer.Bld b0 = t.b.get(0); m.ae = be(b0.cx); m.an = bn(b0.cy);
         boolean anyProp = !propList().isEmpty();
         double sa = LIGHT_AZ * D2R, lx = Math.sin(sa), ly = Math.cos(sa);
@@ -2106,14 +2172,14 @@ abstract class SimBase extends View implements TileCache.Listener {
                 double de = e2 - e1, dn = nn2 - n1, len = Math.hypot(de, dn);
                 if (len < 1e-6) continue;
                 double ne = b.ccw ? dn / len : -dn / len, nN = b.ccw ? -de / len : de / len;
-                int c = shade(b.color, 0.6 + 0.5 * Math.max(-0.25, ne * lx + nN * ly));
+                int c = (shade(b.color, 0.6 + 0.5 * Math.max(-0.25, ne * lx + nN * ly)) & 0x00FFFFFF) | (b.h >= 4 ? 0xFE000000 : 0xFF000000);   // alfa 254 = fasáda s okny
                 smV(e1, n1, bot, m.ae, m.an, c); smV(e2, nn2, bot, m.ae, m.an, c); smV(e2, nn2, top, m.ae, m.an, c);
                 smV(e1, n1, bot, m.ae, m.an, c); smV(e2, nn2, top, m.ae, m.an, c); smV(e1, n1, top, m.ae, m.an, c);
             }
             if (re.length < n2) { re = new double[n2]; rn = new double[n2]; rh = new double[n2]; }
             for (int i = 0; i < n2; i++) { re[i] = be(b.x[i]); rn[i] = bn(b.y[i]); }
             if (b.roof == null) b.roof = GlTerrain.Frame.triangulate(re, rn, n2);
-            int rc = shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1);
+            int rc = b.roofCol != 0 ? b.roofCol : shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1);
             for (int k = 0; k + 2 < b.roof.length; k += 3) for (int q = 0; q < 3; q++) { int v = b.roof[k + q]; smV(re[v], rn[v], top, m.ae, m.an, rc); }
         }
         m.st = new GlTerrain.Static(smXyz, smCol, smN);
@@ -2127,6 +2193,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (gs != null) glTrees();                                           // přídavná vrstva stromů
         glClouds();                                                          // vložená mračna bodů (bez OpenGL vzorek níž)
         if (gs == null && !cloudPlaces.isEmpty()) canvasClouds(c);
+        if (bldOn && gs == null) for (OsmLayer.Tile t : osmTiles) queueRoofs(t);
         if (bldOn && gs == null) for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Bld b : t.b) if (Math.hypot(be(b.cx) - cx, bn(b.cy) - cy) < osmR && (!anyProp || inProp(be(b.cx), bn(b.cy), 0) == null)) blds.add(b);
         Collections.sort(blds, new Comparator<OsmLayer.Bld>() {
             public int compare(OsmLayer.Bld a, OsmLayer.Bld b) {
@@ -2245,9 +2312,9 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (cz > top) {
             if (re.length < n2) { re = new double[n2]; rn = new double[n2]; rh = new double[n2]; }
             for (int i = 0; i < n2; i++) { re[i] = be(b.x[i]); rn[i] = bn(b.y[i]); rh[i] = top; }
-            if (gs != null) { if (b.roof == null) b.roof = GlTerrain.Frame.triangulate(re, rn, n2); gs.trisIdx(re, rn, rh, b.roof, shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1 * lit)); return; }
+            if (gs != null) { if (b.roof == null) b.roof = GlTerrain.Frame.triangulate(re, rn, n2); gs.trisIdx(re, rn, rh, b.roof, shade(b.roofCol != 0 ? b.roofCol : b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, (b.roofCol != 0 ? 1.0 : 1.1) * lit)); return; }
             if (polyPath(re, rn, rh, n2)) {
-                p.setStyle(Paint.Style.FILL); p.setColor(shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1 * lit)); c.drawPath(pth, p);
+                p.setStyle(Paint.Style.FILL); p.setColor(shade(b.roofCol != 0 ? b.roofCol : b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, (b.roofCol != 0 ? 1.0 : 1.1) * lit)); c.drawPath(pth, p);
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0x44000000); c.drawPath(pth, p);
             }
         }
@@ -2294,10 +2361,25 @@ abstract class SimBase extends View implements TileCache.Listener {
         drawVehicle2(c, m);
     }
 
+    double wheelOdo;
+    /** Pohyblivé díly vlastního vozidla: kola (kutálení, natočení, pérování), křidélka, výškovka, směrovka. */
+    void setAnim() {
+        double steer = 0, ail = 0, elev = 0, rud = 0, steerIn = Math.abs(rx) > 0.05 ? rx : lx;
+        if (mode == CAR && pcar != null) steer = -pcar.steer;
+        else if (mode == RC || mode == CAR) steer = steerIn * 0.45;
+        if (airplane() || mode == RCPLANE) { ail = clamp(rx, -1, 1) * 0.35; elev = clamp(-ry, -1, 1) * 0.35; rud = -clamp(lx, -1, 1) * 0.4; if (onGround) steer = lx * 0.35; }
+        Model3D.anim(wheelOdo, steer, ail, elev, rud);
+        if (mode == CAR && pcar != null) {                                     // pérování: kola zůstávají na zemi, karoserie se naklání
+            double pd = -clamp(pcar.ax * 0.25, -3, 3) * D2R, rd = clamp(-pcar.ay * 0.45, -5, 5) * D2R;
+            double[] wx = { 1.465, 1.465, -1.465, -1.465 }, wy = { -0.845, 0.845, -0.845, 0.845 };
+            for (int i = 0; i < 4; i++) Model3D.animSusp[i] = clamp(-(wx[i] * Math.sin(pd) - wy[i] * Math.sin(rd)), -0.1, 0.1);
+        }
+    }
     void drawVehicle2(Canvas c, Model3D.Mesh m) {
         double[] l = sunVec();
         double ms = modelScale();
-        Model3D.draw(c, p, pth, projector, cx, cy, cz, m, e, n, u, yaw, pitch, roll, ms, l[0], l[1], l[2], view == 1);
+        setAnim();
+        try { Model3D.draw(c, p, pth, projector, cx, cy, cz, m, e, n, u, yaw, pitch, roll, ms, l[0], l[1], l[2], view == 1); } finally { Model3D.animOff(); }
         if (mode == JET) {                                                    // podvozek nizko, vyzbroj na zavesech
             if (onGround || u - ground(e, n) < 40) Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_JET_GEAR, e, n, u, yaw, pitch, roll, 1, l[0], l[1], l[2]);
             for (int i = 0; i < 6; i++) {

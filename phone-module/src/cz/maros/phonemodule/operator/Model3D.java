@@ -27,6 +27,8 @@ public final class Model3D {
         final int[] st, cnt, col;
         final float[] nrm, ctr;   // normala a stred kazde steny
         public final float size;  // nejvetsi rozmer (pro urovne detailu)
+        /** Pohyblivé díly: číslo dílu u stěny (0 = pevná), druh, osa a kanál ovládání. */
+        final int[] tag; final int[] pKind, pCh; final float[] pPiv, pAx, pR; final int nPart;
         Mesh(Builder b) {
             int n = b.faces.size(), nv = 0;
             for (double[][] f : b.faces) nv += f.length;
@@ -43,7 +45,50 @@ public final class Model3D {
                 nrm[i * 3] = (float) nn[0]; nrm[i * 3 + 1] = (float) nn[1]; nrm[i * 3 + 2] = (float) nn[2];
             }
             size = mx - mn;
+            boolean any = false; for (int t : b.tags) if (t != 0) any = true;
+            if (any) { tag = new int[n]; for (int i = 0; i < n; i++) tag[i] = b.tags.get(i); } else tag = null;
+            nPart = b.nPart; pKind = java.util.Arrays.copyOf(b.pKind, nPart + 1); pCh = java.util.Arrays.copyOf(b.pCh, nPart + 1);
+            pPiv = java.util.Arrays.copyOf(b.pPiv, (nPart + 1) * 3); pAx = java.util.Arrays.copyOf(b.pAx, (nPart + 1) * 3); pR = java.util.Arrays.copyOf(b.pR, nPart + 1);
         }
+    }
+
+    // ---------------------------------------------------------------- animace dílů (kola, řízení, pérování, kormidla)
+    public static final int P_WHEEL = 1, P_SURF = 2;
+    /** Kanály ovládacích ploch: 0 křidélko levé, 1 křidélko pravé, 2 výškovka, 3 směrovka. */
+    public static final int CH_AIL_L = 0, CH_AIL_R = 1, CH_ELEV = 2, CH_RUD = 3;
+    /** Stav animace pro příští draw(): ujetá dráha [m], natočení předních kol [rad], výchylky ploch [rad], pérování kol [m] (PL, PP, ZL, ZP). */
+    public static boolean animOn; public static double animOdo, animSteer; public static final double[] animSurf = new double[4], animSusp = new double[4];
+    public static void anim(double odo, double steer, double ail, double elev, double rud) { animOn = true; animOdo = odo; animSteer = steer; animSurf[0] = ail; animSurf[1] = ail; animSurf[2] = elev; animSurf[3] = rud; java.util.Arrays.fill(animSusp, 0); }
+    public static void animOff() { animOn = false; }
+    private static double[] pm = new double[0];                                 // 12 čísel na díl: matice 3×3 + posun
+    /** Matice dílů pro aktuální stav animace. */
+    private static void partMats(Mesh m) {
+        if (pm.length < (m.nPart + 1) * 12) pm = new double[(m.nPart + 1) * 12];
+        for (int t = 1; t <= m.nPart; t++) {
+            double[] R;
+            double px = m.pPiv[t * 3], py = m.pPiv[t * 3 + 1], pz = m.pPiv[t * 3 + 2], dz = 0;
+            if (m.pKind[t] == P_WHEEL) {
+                double th = animOdo / Math.max(0.01, m.pR[t]), c = Math.cos(th), s2 = Math.sin(th);
+                double[] spin = { c, 0, s2, 0, 1, 0, -s2, 0, c };                // kutálení kolem osy y
+                double st = (m.pCh[t] & 1) != 0 ? animSteer : 0, cs = Math.cos(st), ss = Math.sin(st);
+                double[] steer = { cs, -ss, 0, ss, cs, 0, 0, 0, 1 };             // natočení kolem svislé osy
+                R = mul(steer, spin); dz = animSusp[(m.pCh[t] >> 1) & 3];
+            } else {
+                double a = animSurf[m.pCh[t] & 3], ux = m.pAx[t * 3], uy = m.pAx[t * 3 + 1], uz = m.pAx[t * 3 + 2], c = Math.cos(a), s2 = Math.sin(a), k = 1 - c;
+                R = new double[] { c + ux * ux * k, ux * uy * k - uz * s2, ux * uz * k + uy * s2, uy * ux * k + uz * s2, c + uy * uy * k, uy * uz * k - ux * s2, uz * ux * k - uy * s2, uz * uy * k + ux * s2, c + uz * uz * k };
+            }
+            int o = t * 12; System.arraycopy(R, 0, pm, o, 9);
+            pm[o + 9] = px - (R[0] * px + R[1] * py + R[2] * pz); pm[o + 10] = py - (R[3] * px + R[4] * py + R[5] * pz); pm[o + 11] = pz - (R[6] * px + R[7] * py + R[8] * pz) + dz;
+        }
+    }
+    private static double[] mul(double[] a, double[] b) { double[] r = new double[9]; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) r[3 * i + j] = a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j]; return r; }
+    private static final double[] lv = new double[3];
+    /** Vrchol / normála dílu t po animaci (místní souřadnice modelu). */
+    private static double[] loc(int t, double x, double y, double z, boolean normal) {
+        int o = t * 12;
+        lv[0] = pm[o] * x + pm[o + 1] * y + pm[o + 2] * z; lv[1] = pm[o + 3] * x + pm[o + 4] * y + pm[o + 5] * z; lv[2] = pm[o + 6] * x + pm[o + 7] * y + pm[o + 8] * z;
+        if (!normal) { lv[0] += pm[o + 9]; lv[1] += pm[o + 10]; lv[2] += pm[o + 11]; }
+        return lv;
     }
 
     static double[] newell(double[][] f) {
@@ -60,6 +105,30 @@ public final class Model3D {
     static final class Builder {
         final List<double[][]> faces = new ArrayList<double[][]>();
         final List<Integer> cols = new ArrayList<Integer>();
+        final List<Integer> tags = new ArrayList<Integer>(); int curTag;
+        int nPart; int[] pKind = new int[16], pCh = new int[16]; float[] pPiv = new float[48], pAx = new float[48], pR = new float[16];
+        /** Nový pohyblivý díl – stěny přidané do untag() k němu patří. Kolo: ch = bit 0 přední (řídí), bity 1–2 index kola. */
+        Builder wheelPart(double px, double py, double pz, double r, boolean front, int idx) { return newPart(P_WHEEL, (front ? 1 : 0) | (idx << 1), px, py, pz, 0, 1, 0, r); }
+        /** Ovládací plocha: závěs z bodu a podél osy (ax, ay, az), kanál ch. */
+        Builder surfPart(int ch, double px, double py, double pz, double ax, double ay, double az) { double l = Math.sqrt(ax * ax + ay * ay + az * az); return newPart(P_SURF, ch, px, py, pz, ax / l, ay / l, az / l, 0); }
+        Builder newPart(int kind, int ch, double px, double py, double pz, double ax, double ay, double az, double r) {
+            nPart++; int t = nPart;
+            if (t >= pKind.length) { pKind = java.util.Arrays.copyOf(pKind, t * 2); pCh = java.util.Arrays.copyOf(pCh, t * 2); pR = java.util.Arrays.copyOf(pR, t * 2); pPiv = java.util.Arrays.copyOf(pPiv, t * 6); pAx = java.util.Arrays.copyOf(pAx, t * 6); }
+            pKind[t] = kind; pCh[t] = ch; pR[t] = (float) r; pPiv[t * 3] = (float) px; pPiv[t * 3 + 1] = (float) py; pPiv[t * 3 + 2] = (float) pz; pAx[t * 3] = (float) ax; pAx[t * 3 + 1] = (float) ay; pAx[t * 3 + 2] = (float) az;
+            curTag = t; return this;
+        }
+        Builder untag() { curTag = 0; return this; }
+        /** Kolo jako pohyblivý díl: pneumatika (24 stran), ráfek, 5 paprsků a náboj na vnější straně – je vidět, že se točí. */
+        Builder wheel(double x, double z, double yIn, double yOut, double r, boolean front, int idx, int tire, int rim, int spoke) {
+            double sgn = Math.signum(yOut - yIn), yo = yOut + sgn * 0.002 * Math.max(1, r * 3);
+            wheelPart(x, (yIn + yOut) / 2, z, r, front, idx);
+            cylY(x, z, Math.min(yIn, yOut), Math.max(yIn, yOut), r, 24, tire, tire);
+            cylY(x, z, Math.min(yOut, yo), Math.max(yOut, yo), r * 0.72, 18, rim, rim);
+            double ys = yo + sgn * 0.002 * Math.max(1, r * 3), hw = r * 0.1;
+            for (int k = 0; k < 5; k++) { double a = k * 2 * Math.PI / 5; beam(x, ys, z, x + Math.cos(a) * r * 0.68, ys, z + Math.sin(a) * r * 0.68, hw, hw * 0.5, spoke); }
+            cylY(x, z, Math.min(ys, ys + sgn * hw), Math.max(ys, ys + sgn * hw), r * 0.16, 8, spoke, spoke);
+            return untag();
+        }
         private final List<double[][]> part = new ArrayList<double[][]>();
         private final List<Integer> pcol = new ArrayList<Integer>();
 
@@ -85,7 +154,7 @@ public final class Model3D {
                     for (int j = 0; j < f.length; j++) r[j] = f[f.length - 1 - j];
                     f = r;
                 }
-                faces.add(f); cols.add(pcol.get(i));
+                faces.add(f); cols.add(pcol.get(i)); tags.add(curTag);
             }
             part.clear(); pcol.clear();
             return this;
@@ -734,11 +803,21 @@ public final class Model3D {
         b.box(1.4, 5.52, 2.40, 1.1, 0.06, 0.12, RED).box(1.4, -5.52, 2.40, 1.1, 0.06, 0.12, GREEN);
         b.beam(1.2, 0.55, 1.05, 1.25, 2.6, 2.28, 0.07, 0.04, WHITE).beam(1.2, -0.55, 1.05, 1.25, -2.6, 2.28, 0.07, 0.04, WHITE);
         b.wing(-3.55, 0.1, 1.72, 1.05, 0.72, 1.75, 5, 0, 0.10, WHITE).wing(-3.55, -0.1, 1.72, 1.05, 0.72, -1.75, 5, 0, 0.10, WHITE);
+        // křidélka (za odtokovou hranou vnějšího křídla), výškovka a směrovka – pohyblivé
+        for (int sd = -1; sd <= 1; sd += 2) {
+            double y0 = 2.7, z0 = 2.25 + (y0 - 0.5) * Math.tan(Math.toRadians(1.7)), x0 = 1.95 - (1.62 - 0.5 * (y0 - 0.5) / 5 * 1.0) + 0.02;
+            b.surfPart(sd > 0 ? CH_AIL_R : CH_AIL_L, x0, sd * y0, z0, 0.2, sd * 2.2, 2.2 * Math.tan(Math.toRadians(1.7)));
+            b.wing(x0, sd * y0, z0, 0.30, 0.28, sd * 2.2, -5, 1.7, 0.06, 0xFFECEFF1).untag();
+            double ye = 0.12, xe = -3.55 - 1.05 + 0.02;
+            b.surfPart(CH_ELEV, xe, sd * ye, 1.72, 0.18 * sd, 1.63, 0);
+            b.wing(xe, sd * ye, 1.72, 0.34, 0.28, sd * 1.63, -6, 0, 0.05, 0xFFECEFF1).untag();
+        }
         b.fin(-3.0, 0, 1.92, 1.45, 0.75, 1.30, 35, 0.10, WHITE);
-        b.fin(-4.05, 0, 2.05, 0.55, 0.45, 1.05, 30, 0.11, RED);
+        b.surfPart(CH_RUD, -4.05, 0, 2.05, -1.05 * Math.tan(Math.toRadians(30)), 0, 1.05);
+        b.fin(-4.05, 0, 2.05, 0.55, 0.45, 1.05, 30, 0.11, RED).untag();
         b.beam(1.05, 0.5, 0.95, 0.95, 1.22, 0.30, 0.10, 0.05, GRAY).beam(1.05, -0.5, 0.95, 0.95, -1.22, 0.30, 0.10, 0.05, GRAY);
-        b.cylY(0.95, 0.24, 1.17, 1.33, 0.24, 10, TIRE, DGRAY).cylY(0.95, 0.24, -1.33, -1.17, 0.24, 10, TIRE, DGRAY);
-        b.beam(3.0, 0, 0.98, 3.12, 0, 0.26, 0.07, 0.07, GRAY).cylY(3.12, 0.20, -0.07, 0.07, 0.20, 10, TIRE, DGRAY);
+        b.wheel(0.95, 0.24, 1.17, 1.33, 0.24, false, 3, TIRE, WHITE, DGRAY).wheel(0.95, 0.24, -1.17, -1.33, 0.24, false, 2, TIRE, WHITE, DGRAY);
+        b.beam(3.0, 0, 0.98, 3.12, 0, 0.26, 0.07, 0.07, GRAY).wheel(3.12, 0.20, -0.07, 0.07, 0.20, true, 0, TIRE, WHITE, DGRAY);
         M_PLANE = b.mesh();
         b = new Builder();                                                                       // kokpit (pilot vlevo)
         b.loft(1.98, 0, 1.60, 1.05, 0.30, 2.12, 0, 1.62, 1.05, 0.26, 0xFF2B2B2B);               // pristrojova deska
@@ -785,7 +864,7 @@ public final class Model3D {
         b.box(0, 0, 0.125, 0.46, 0.30, 0.10, ORANGE).box(-0.02, 0, 0.185, 0.36, 0.26, 0.02, BLACK);
         b.box(0.24, 0, 0.10, 0.025, 0.29, 0.05, DGRAY).box(-0.24, 0, 0.10, 0.025, 0.29, 0.05, DGRAY);
         for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) {
-            b.cylY(sx * 0.16, 0.065, sy * 0.165, sy * 0.225, 0.065, 12, TIRE, GRAY);
+            b.wheel(sx * 0.16, 0.065, sy * 0.165, sy * 0.225, 0.065, false, (sx > 0 ? 0 : 2) + (sy > 0 ? 1 : 0), TIRE, GRAY, 0xFFFF9800);
         }
         b.cylZ(0.07, 0, 0.195, 0.235, 0.05, 12, 0xFF263238).cylZ(0.07, 0, 0.235, 0.25, 0.038, 10, BLACK);
         b.box(-0.13, 0, 0.27, 0.025, 0.025, 0.15, DGRAY).box(-0.13, 0, 0.375, 0.01, 0.075, 0.15, BLACK);
@@ -803,7 +882,7 @@ public final class Model3D {
         b.loft(0.055, 0, 0.11, 0.155, 0.035, 0.11, 0, 0.098, 0.17, 0.006, GLASS);
         b.box(-0.06, 0, 0.134, 0.09, 0.14, 0.006, rcBody);
         b.box(-0.205, 0, 0.14, 0.05, 0.2, 0.005, 0xFF0D47A1).box(-0.205, 0.07, 0.115, 0.03, 0.004, 0.045, 0xFF0D47A1).box(-0.205, -0.07, 0.115, 0.03, 0.004, 0.045, 0xFF0D47A1);
-        for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) b.cylY(sx * 0.13, 0.034, sy * 0.082, sy * 0.112, 0.034, 12, TIRE, RIM);
+        for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) b.wheel(sx * 0.13, 0.034, sy * 0.082, sy * 0.112, 0.034, sx > 0, (sx > 0 ? 0 : 2) + (sy > 0 ? 1 : 0), TIRE, RIM, 0xFFFFD600);
         b.box(0.225, 0.06, 0.055, 0.004, 0.03, 0.012, LAMP).box(0.225, -0.06, 0.055, 0.004, 0.03, 0.012, LAMP);
         b.box(-0.217, 0.07, 0.07, 0.004, 0.03, 0.012, TAIL).box(-0.217, -0.07, 0.07, 0.004, 0.03, 0.012, TAIL);
         M_RC = b.mesh();
@@ -822,8 +901,8 @@ public final class Model3D {
         b.box(-0.35, 0.73, 1.33, 1.6, 0.03, 0.04, CB).box(-0.35, -0.73, 1.33, 1.6, 0.03, 0.04, CB);   // cerne listy
         for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) {
             b.loft(sx * 1.465 - 0.5, sy * 0.92, 0.72, 0.12, 0.28, sx * 1.465 + 0.5, sy * 0.92, 0.72, 0.12, 0.28, car);   // rozsirene blatniky
-            b.cylY(sx * 1.465, 0.36, sy * 0.72, sy * 0.97, 0.36, 16, TIRE, 0xFF2A2A2A);
-            b.cylY(sx * 1.465, 0.36, sy * 0.97, sy * 0.975, 0.27, 12, 0xFF3A3D40, 0xFF3A3D40);  // tmave disky
+            b.wheel(sx * 1.465, 0.36, sy * 0.72, sy * 0.97, 0.36, sx > 0, (sx > 0 ? 0 : 2) + (sy > 0 ? 1 : 0), TIRE, 0xFF3A3D40, 0xFFB0B4B8);   // kolo 21": tmavý disk, světlé paprsky
+            b.cylY(sx * 1.465, 0.36, sy * 0.70, sy * 0.72, 0.2, 10, 0xFF8D2A1E, 0xFF8D2A1E);   // brzdový kotouč a třmen
         }
         b.box(2.45, 0.66, 0.78, 0.04, 0.42, 0.06, LAMP).box(2.45, -0.66, 0.78, 0.04, 0.42, 0.06, LAMP);   // uzke svetlomety
         b.box(2.5, 0, 0.5, 0.03, 1.2, 0.3, CB);                                                  // velka cerna mrizka a sani
@@ -1032,7 +1111,10 @@ public final class Model3D {
         b.box(2.33, 0.6, 0.72, 0.04, 0.34, 0.12, LAMP).box(2.33, -0.6, 0.72, 0.04, 0.34, 0.12, LAMP);
         b.box(-2.36, 0.64, 0.78, 0.03, 0.26, 0.16, TAIL).box(-2.36, -0.64, 0.78, 0.03, 0.26, 0.16, TAIL);
         b.box(-2.38, 0, 0.42, 0.06, 1.7, 0.14, BLACK).box(2.38, 0, 0.42, 0.06, 1.7, 0.14, BLACK);   // nárazníky
-        for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) b.cylY(sx * 1.4, 0.33, sy * 0.72, sy * 0.95, 0.33, 12, TIRE, RIM);
+        for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) b.wheel(sx * 1.4, 0.33, sy * 0.72, sy * 0.95, 0.33, sx > 0, (sx > 0 ? 0 : 2) + (sy > 0 ? 1 : 0), TIRE, RIM, 0xFFE0E0E0);
+        b.box(0.55, 0.92, 1.08, 0.12, 0.16, 0.09, BLACK).box(0.55, -0.92, 1.08, 0.12, 0.16, 0.09, BLACK);   // zrcátka
+        b.box(-0.3, 0.902, 0.95, 0.04, 0.01, 0.4, 0xFF263238).box(-0.3, -0.902, 0.95, 0.04, 0.01, 0.4, 0xFF263238);   // spáry dveří
+        b.box(0.9, 0.902, 0.95, 0.04, 0.01, 0.4, 0xFF263238).box(0.9, -0.902, 0.95, 0.04, 0.01, 0.4, 0xFF263238);
         return b.mesh();
     }
     static Mesh policeHeli(boolean a) {
@@ -1083,18 +1165,21 @@ public final class Model3D {
         double sr = Math.sin(roll * D2R), cr = Math.cos(roll * D2R), spi = Math.sin(pitch * D2R), cp = Math.cos(pitch * D2R);
         double sy = Math.sin(yaw * D2R), cy = Math.cos(yaw * D2R);
         int nf = m.st.length;
+        final boolean an = animOn && m.tag != null;
+        if (an) partMats(m);
         final GlTerrain.Frame g = gl;
         if (g != null) {                                                        // GPU: hloubku resi graficky cip, bez razeni
             for (int f = 0; f < nf; f++) {
                 if (inside && m.col[f] == GLASS) continue;
-                double[] w = tr(m.nrm[f * 3], m.nrm[f * 3 + 1], m.nrm[f * 3 + 2], sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw);
+                int tg = an ? m.tag[f] : 0;
+                double[] w = tg == 0 ? tr(m.nrm[f * 3], m.nrm[f * 3 + 1], m.nrm[f * 3 + 2], sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw) : trL(tg, m.nrm, f * 3, true, sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw);
                 double wx = w[0], wy = w[1], wz = w[2];
-                double[] cc = tr(m.ctr[f * 3], m.ctr[f * 3 + 1], m.ctr[f * 3 + 2], sr, cr, spi, cp, sy, cy, scale, e, n, u, tc);
+                double[] cc = tg == 0 ? tr(m.ctr[f * 3], m.ctr[f * 3 + 1], m.ctr[f * 3 + 2], sr, cr, spi, cp, sy, cy, scale, e, n, u, tc) : trL(tg, m.ctr, f * 3, false, sr, cr, spi, cp, sy, cy, scale, e, n, u, tc);
                 if (wx * (ce - cc[0]) + wy * (cn - cc[1]) + wz * (cu - cc[2]) <= 0) continue;     // odvracene steny
                 int s0 = m.st[f], cnt = m.cnt[f];
                 if (ge.length < cnt) { ge = new double[cnt * 2]; gn = new double[cnt * 2]; gu = new double[cnt * 2]; }
                 for (int i = 0; i < cnt; i++) {
-                    double[] q = tr(m.v[(s0 + i) * 3], m.v[(s0 + i) * 3 + 1], m.v[(s0 + i) * 3 + 2], sr, cr, spi, cp, sy, cy, scale, e, n, u, tc);
+                    double[] q = tg == 0 ? tr(m.v[(s0 + i) * 3], m.v[(s0 + i) * 3 + 1], m.v[(s0 + i) * 3 + 2], sr, cr, spi, cp, sy, cy, scale, e, n, u, tc) : trL(tg, m.v, (s0 + i) * 3, false, sr, cr, spi, cp, sy, cy, scale, e, n, u, tc);
                     ge[i] = q[0]; gn[i] = q[1]; gu[i] = q[2];
                 }
                 g.poly(ge, gn, gu, cnt, shade(m.col[f], 0.58 + 0.5 * Math.max(-0.25, wx * lx + wy * ly + wz * lz)));
@@ -1105,8 +1190,9 @@ public final class Model3D {
         int vis = 0;
         for (int f = 0; f < nf; f++) {
             if (inside && m.col[f] == GLASS) continue;
-            double[] w = tr(m.nrm[f * 3], m.nrm[f * 3 + 1], m.nrm[f * 3 + 2], sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw);
-            double[] cc = tr(m.ctr[f * 3], m.ctr[f * 3 + 1], m.ctr[f * 3 + 2], sr, cr, spi, cp, sy, cy, scale, e, n, u, tc);
+            int tg = an ? m.tag[f] : 0;
+            double[] w = tg == 0 ? tr(m.nrm[f * 3], m.nrm[f * 3 + 1], m.nrm[f * 3 + 2], sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw) : trL(tg, m.nrm, f * 3, true, sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw);
+            double[] cc = tg == 0 ? tr(m.ctr[f * 3], m.ctr[f * 3 + 1], m.ctr[f * 3 + 2], sr, cr, spi, cp, sy, cy, scale, e, n, u, tc) : trL(tg, m.ctr, f * 3, false, sr, cr, spi, cp, sy, cy, scale, e, n, u, tc);
             if (w[0] * (ce - cc[0]) + w[1] * (cn - cc[1]) + w[2] * (cu - cc[2]) <= 0) continue;
             order[vis] = f;
             depth[vis] = (cc[0] - ce) * (cc[0] - ce) + (cc[1] - cn) * (cc[1] - cn) + (cc[2] - cu) * (cc[2] - cu);
@@ -1127,16 +1213,16 @@ public final class Model3D {
         }
         p.setStyle(Paint.Style.FILL);
         for (int k = 0; k < vis; k++) {
-            int f = order[k], s0 = m.st[f], cnt = m.cnt[f];
+            int f = order[k], s0 = m.st[f], cnt = m.cnt[f], tg = an ? m.tag[f] : 0;
             if (sp.length < cnt * 2) sp = new float[cnt * 2];
             boolean ok = true;
             for (int i = 0; i < cnt && ok; i++) {
-                double[] q = tr(m.v[(s0 + i) * 3], m.v[(s0 + i) * 3 + 1], m.v[(s0 + i) * 3 + 2], sr, cr, spi, cp, sy, cy, scale, e, n, u, tc);
+                double[] q = tg == 0 ? tr(m.v[(s0 + i) * 3], m.v[(s0 + i) * 3 + 1], m.v[(s0 + i) * 3 + 2], sr, cr, spi, cp, sy, cy, scale, e, n, u, tc) : trL(tg, m.v, (s0 + i) * 3, false, sr, cr, spi, cp, sy, cy, scale, e, n, u, tc);
                 ok = pr.proj(q[0], q[1], q[2], pt);
                 sp[i * 2] = pt[0]; sp[i * 2 + 1] = pt[1];
             }
             if (!ok) continue;
-            double[] w = tr(m.nrm[f * 3], m.nrm[f * 3 + 1], m.nrm[f * 3 + 2], sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw);
+            double[] w = tg == 0 ? tr(m.nrm[f * 3], m.nrm[f * 3 + 1], m.nrm[f * 3 + 2], sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw) : trL(tg, m.nrm, f * 3, true, sr, cr, spi, cp, sy, cy, 1, 0, 0, 0, tw);
             double lam = w[0] * lx + w[1] * ly + w[2] * lz;
             pth.reset();
             pth.moveTo(sp[0], sp[1]);
@@ -1148,6 +1234,11 @@ public final class Model3D {
     }
 
     private static final double[] tw = new double[3], tc = new double[3];
+    /** Jako tr(), ale vrchol / normála pohyblivého dílu t nejdřív projde animací dílu. */
+    private static double[] trL(int t, float[] a, int i, boolean normal, double sr, double cr, double sp, double cp, double sy, double cy, double s, double e, double n, double u, double[] o) {
+        double[] q = loc(t, a[i], a[i + 1], a[i + 2], normal);
+        return tr(q[0], q[1], q[2], sr, cr, sp, cp, sy, cy, s, e, n, u, o);
+    }
 
     /** Telo (x vpred, y vpravo, z nahoru) * meritko -> svet (vychod, sever, vyska) + posun. */
     private static double[] tr(double x, double y, double z, double sr, double cr, double sp, double cp, double sy, double cy, double s, double e, double n, double u, double[] o) {

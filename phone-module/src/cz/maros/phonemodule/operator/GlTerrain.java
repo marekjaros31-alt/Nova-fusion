@@ -312,8 +312,18 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     // statické sítě (budovy): posun uO = kotva − kamera
     private static final String VS_ST =
             "uniform mat4 uM; uniform vec2 uFd; uniform vec3 uO; attribute vec3 aP; attribute vec4 aC; varying vec4 vC; varying float vF;" +
-            "uniform float uPs; void main(){ vec3 p = aP + uO; vC = aC; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0);" +
-            " gl_PointSize = clamp(uPs / max(0.3, length(p)), 1.5, 7.0); }";
+            "uniform float uPs; varying vec2 vS; void main(){ vec3 p = aP + uO; vC = aC; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0);" +
+            " vS = vec2(aP.x + aP.y * 0.618, aP.z); gl_PointSize = clamp(uPs / max(0.3, length(p)), 1.5, 7.0); }";
+    /** Statické sítě: stěny budov (alfa 254) dostanou okna a římsy po patrech – fasáda bez textur, počítaná v grafickém čipu. */
+    private static final String FS_ST =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
+            "uniform vec3 uFog; varying vec4 vC; varying float vF; varying vec2 vS;" +
+            "void main(){ vec3 c = vC.rgb;" +
+            " if (vC.a > 0.985 && vC.a < 0.998) { float fl = fract(vS.y / 3.1), al = fract(vS.x / 2.7);" +
+            "  if (fl > 0.34 && fl < 0.82 && al > 0.2 && al < 0.8) { float k = fract(sin(floor(vS.x / 2.7) * 12.9898 + floor(vS.y / 3.1) * 78.233) * 43758.5);" +
+            "   c = mix(vec3(0.20, 0.27, 0.35), vec3(0.55, 0.62, 0.70), k * 0.5 + 0.25 * (fl - 0.34)); if (k > 0.93) c = vec3(0.95, 0.85, 0.55); }" +
+            "  else if (fl < 0.07) c *= 0.82; }" +
+            " gl_FragColor = vec4(mix(c, uFog, vF), 1.0); }";
     private int progSt, stP, stC, stM, stFd, stFog, stO, stPs, glGen;
     private final java.util.ArrayList<Static> statics = new java.util.ArrayList<Static>();
     private long frameNo;
@@ -340,7 +350,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             progC = prog(VS_C, FS_C);
             cP = GLES20.glGetAttribLocation(progC, "aP"); cC = GLES20.glGetAttribLocation(progC, "aC");
             cM = GLES20.glGetUniformLocation(progC, "uM"); cFd = GLES20.glGetUniformLocation(progC, "uFd"); cFog = GLES20.glGetUniformLocation(progC, "uFog");
-            progSt = prog(VS_ST, FS_C);
+            progSt = prog(VS_ST, FS_ST);
             stP = GLES20.glGetAttribLocation(progSt, "aP"); stC = GLES20.glGetAttribLocation(progSt, "aC");
             stM = GLES20.glGetUniformLocation(progSt, "uM"); stFd = GLES20.glGetUniformLocation(progSt, "uFd"); stFog = GLES20.glGetUniformLocation(progSt, "uFog"); stO = GLES20.glGetUniformLocation(progSt, "uO"); stPs = GLES20.glGetUniformLocation(progSt, "uPs");
             error = null;

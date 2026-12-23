@@ -110,7 +110,10 @@ abstract class SimChase extends SimCombat {
             double g = ground(car.e, car.n), dd = Math.sqrt((car.e - cx) * (car.e - cx) + (car.n - cy) * (car.n - cy) + (g - cz) * (g - cz));
             double ahead = ground(car.e + Math.cos(car.yaw) * 1.5, car.n + Math.sin(car.yaw) * 1.5), behind = ground(car.e - Math.cos(car.yaw) * 1.5, car.n - Math.sin(car.yaw) * 1.5);
             double pitch = Math.atan2(ahead - behind, 3) / D2R;
-            if (dd < 1500) Model3D.draw(c, p, pth, projector, cx, cy, cz, ph ? Model3D.M_POLICE_A : Model3D.M_POLICE_B, car.e, car.n, g, car.hdg(), pitch + car.pitch, car.roll, 1, l[0], l[1], l[2]);
+            if (dd < 1500) {
+                Model3D.anim(car.wheel * 0.33, -car.d.steer, 0, 0, 0);
+                try { Model3D.draw(c, p, pth, projector, cx, cy, cz, ph ? Model3D.M_POLICE_A : Model3D.M_POLICE_B, car.e, car.n, g, car.hdg(), pitch + car.pitch, car.roll, 1, l[0], l[1], l[2]); } finally { Model3D.animOff(); }
+            }
             if (dd > 25 && proj(car.e, car.n, g + 2.2, cp)) marker(c, cp[0], cp[1], String.format(Locale.US, dd < 1000 ? "POLICIE %.0f m" : "POLICIE %.1f km", dd < 1000 ? dd : dd / 1000), ph ? 0xFF448AFF : 0xFFFF5252);
         }
         if (a.heliOn) {
