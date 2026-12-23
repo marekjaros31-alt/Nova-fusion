@@ -193,10 +193,10 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         h.postDelayed(this, 500);
     } };
 
-    @Override protected void onResume() { super.onResume(); gl.onResume(); }
-    @Override protected void onPause() { gl.onPause(); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); gl.onResume(); if (chase != null) chaseAudio.start(); }
+    @Override protected void onPause() { chaseAudio.stop(); gl.onPause(); super.onPause(); }
     private volatile boolean alive = true; private Thread sorter;
-    @Override protected void onDestroy() { alive = false; h.removeCallbacks(tick); if (sorter != null) sorter.interrupt(); super.onDestroy(); }
+    @Override protected void onDestroy() { chaseAudio.stop(); alive = false; h.removeCallbacks(tick); if (sorter != null) sorter.interrupt(); super.onDestroy(); }
 
     // ------------------------------------------------------------ nabídky
     static File dir() { File f = new File(Environment.getExternalStorageDirectory(), "MAROS/splat"); f.mkdirs(); return f; }
@@ -327,10 +327,13 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void viewMenu() {
         String[] it = { (!fly ? "✓ " : "") + "Obíhání kolem scény", (fly && !acro ? "✓ " : "") + "Let – jednoduchý (kamera na páčkách)",
-                (acro ? "✓ " : "") + "FREESTYLE DRON – akro (fyzika, režim 2: levá = plyn + bočení, pravá = klopení + klonění)",
+                (acro && chase == null ? "✓ " : "") + "FREESTYLE DRON – akro (fyzika, režim 2: levá = plyn + bočení, pravá = klopení + klonění)",
+                (chase != null ? "✓ " : "") + "HONIČKA – utíkej policejním autům a vrtulníku s reflektorem",
+                "Kamera dronu: " + (thirdCam ? "za dronem (přepnout na FPV)" : "FPV (přepnout na pohled za dronem)"),
                 "Měřítko scény pro dron… (" + SCALE_NAME[scaleIdx()] + ")", "Celá scéna (vycentrovat)" };
         new AlertDialog.Builder(this).setTitle("Pohled").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
-            if (w == 0) setFly(false); else if (w == 1) { acro = false; setFly(true); } else if (w == 2) startAcro(); else if (w == 3) scaleMenu(); else { setFly(false); fit(); }
+            if (w == 0) setFly(false); else if (w == 1) { acro = false; stopChase(); setFly(true); } else if (w == 2) { stopChase(); startAcro(); } else if (w == 3) startChase();
+            else if (w == 4) thirdCam = !thirdCam; else if (w == 5) scaleMenu(); else { setFly(false); fit(); }
         } }).show();
     }
     // ------------------------------------------------------------ freestyle dron (akro)
@@ -348,6 +351,30 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             prefs.edit().putInt("scale." + s.name, w).apply(); dd.dismiss(); if (acro) respawn();
         } }).show();
     }
+    // ------------------------------------------------------------ honička (policie)
+    private volatile Chase chase; private volatile boolean thirdCam; private final ChaseAudio chaseAudio = new ChaseAudio();
+    private final Chase.Solid solid = new Chase.Solid() { public boolean hit(float x, float y, float z) {
+        Scene s = scene; if (s == null || s.solid == null) return false;
+        return s.solid.has(key((int) Math.floor(x / s.vox), (int) Math.floor(y / s.vox), (int) Math.floor(z / s.vox)));
+    } };
+    private void startChase() {
+        Scene s = scene;
+        if (s == null || s.mesh == null || !s.metric || upMode != 2) { toast("Honička jede na mapách v metrech: MAROS FPV park, Sponza, herní mapy .glb/.obj (Otevřít ▾ → Mapy a ukázky)"); return; }
+        chase = new Chase(3); thirdCam = true; startAcro(); chaseAudio.start();
+        toast("HONIČKA: neprolétni nízko u policejních aut a nezůstaň v kuželu reflektoru (3,5 s = zadržení). Schovej se pod střechu nebo za budovu!");
+    }
+    private void stopChase() { chase = null; chaseAudio.stop(); chaseAudio.siren = 0; chaseAudio.heli = 0; }
+    private void stepChase(float dt) {
+        Chase ch = chase; if (ch == null || !acro) return;
+        boolean was = ch.caughtT > 0;
+        if (crashT <= 0 || was) {
+            if (ch.step(dt, dp[0], dp[1], dp[2], dv[0], dv[1], dv[2], solid)) { dv[0] = dv[1] = dv[2] = 0; }
+            if (was && ch.caughtT <= 0) respawn();
+        }
+        chaseAudio.siren = Math.max(0, 1 - ch.nearestCar(dp[0], dp[1]) / 160f);
+        float hd = (float) Math.sqrt((ch.hx - dp[0]) * (ch.hx - dp[0]) + (ch.hy - dp[1]) * (ch.hy - dp[1]) + (ch.hz - dp[2]) * (ch.hz - dp[2]));
+        chaseAudio.heli = Math.max(0, 1 - hd / 220f);
+    }
     private void startAcro() {
         if (scene == null) { toast("Nejdřív otevři scénu"); return; }
         acro = true; setFly(true); respawn();
@@ -355,6 +382,10 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     }
     /** Start: nad středem scény, nad nejvyšší pevnou kostkou v okolí, vodorovně, plyn 0. */
     private void respawn() {
+        respawnDrone();
+        Chase ch = chase; Scene s = scene; if (ch != null && s != null) ch.reset(dp[0], dp[1], groundH, solid);
+    }
+    private void respawnDrone() {
         Scene s = scene; if (s == null) return;
         float[][] B = basis(); float[] u = B[2];
         float[] hs = new float[s.sample.length / 3];
@@ -389,6 +420,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     }
     private void stepAcro(float dt, Scene s) {
         if (crashT > 0) { crashT -= dt; if (crashT <= 0) respawn(); return; }
+        Chase chs = chase; if (chs != null && chs.caughtT > 0) { state = "ZADRŽEN – " + chs.caughtBy; return; }
         thr = Math.max(0, Math.min(1, (1 - stickL[1]) / 2));
         float k = mPerUnit(); float[] u = basis()[2];
         int steps = Math.max(1, (int) (dt / 0.005f)); float h = dt / steps;
@@ -448,12 +480,17 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         if (s.mesh != null && s.mesh.ng > 0)
             race = String.format(Locale.US, "   BRÁNA %d/%d   KOLO %s   POSLEDNÍ %s   NEJLEPŠÍ %s", nextGate + 1, s.mesh.ng,
                     lapStart < 0 ? "–" : String.format(Locale.US, "%.1f s", raceT - lapStart), lastLap > 0 ? String.format(Locale.US, "%.1f s", lastLap) : "–", bestLap > 0 ? String.format(Locale.US, "%.1f s", bestLap) : "–");
+        Chase ch = chase;
+        if (ch != null)
+            race = String.format(Locale.US, "\nHONIČKA %d:%02d   REKORD %d:%02d   AUTO %3.0f m   REFLEKTOR %s%s", (int) ch.t / 60, (int) ch.t % 60, (int) ch.best / 60, (int) ch.best % 60, ch.nearestCar(dp[0], dp[1]),
+                    ch.lock > 0 ? String.format(Locale.US, "⚠ %d %%", Math.round(ch.lock / Chase.LOCK_T * 100)) : ch.inBeam && !ch.losFree ? "schovaný" : "–",
+                    ch.caughtT > 0 ? "   ⛔ ZADRŽEN (" + ch.caughtBy + ")" : "");
         return String.format(Locale.US, "PLYN %3d %%   %3.0f km/h   VÝŠKA %4.1f m   ČAS %d:%02d   HAVÁRIE %d%s%s", Math.round(thr * 100), v, hm,
                 (int) flightT / 60, (int) flightT % 60, crashes, race, crashT > 0 ? "   ✖ HAVÁRIE" : "");
     }
 
     private void setFly(boolean on) {
-        if (!on) acro = false;
+        if (!on) { acro = false; stopChase(); }
         if (on && !fly) {                                                    // let začíná tam, kde je kamera obíhání
             float[] e = orbitEye(); ex = e[0]; ey = e[1]; ez = e[2]; fYaw = yaw + 180; fPitch = -pitch;
         }
@@ -964,7 +1001,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         FloatBuffer q = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer(); q.put(new float[] { -2, -2, 2, -2, 2, 2, -2, 2 }).position(0);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadBuf); GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 32, q, GLES30.GL_STATIC_DRAW);
         int[] t = new int[1]; GLES30.glGenTextures(1, t, 0); texId = t[0];
-        uploaded = null; uploadedN = -1; meshProg = 0; meshFor = null;   // nový GL kontext
+        uploaded = null; uploadedN = -1; meshProg = 0; meshFor = null; dynProg = 0;   // nový GL kontext
     }
 
     @Override public void onSurfaceChanged(GL10 g, int w, int hh) { vw = w; vh = hh; GLES30.glViewport(0, 0, w, hh); }
@@ -974,10 +1011,25 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         GLES30.glClearColor(0, 0, 0, 0); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
         Scene p = pending; if (p != null) { pending = null; synchronized (sortLock) { scene = p; sortedOut = null; } }
         Scene s = scene; if (s == null || prog == 0 || vw == 0) return;
-        if (acro) stepAcro(dt, s); else if (fly) stepFly(dt, s);
+        if (acro) { stepAcro(dt, s); stepChase(dt); } else if (fly) stepFly(dt, s);
         // kamera
         float[] eye, fwd;
-        if (acro) {                                                          // FPV kamera skloněná nahoru o CAM_TILT
+        if (acro && thirdCam) {                                              // pohled za dronem (vodorovně za ním, kousek nad)
+            float[] u = basis()[2]; float k = 1 / mPerUnit();
+            float fx0 = bz[0] - u[0] * (bz[0] * u[0] + bz[1] * u[1] + bz[2] * u[2]), fy0 = bz[1] - u[1] * (bz[0] * u[0] + bz[1] * u[1] + bz[2] * u[2]), fz0 = bz[2] - u[2] * (bz[0] * u[0] + bz[1] * u[1] + bz[2] * u[2]);
+            float fl = (float) Math.sqrt(fx0 * fx0 + fy0 * fy0 + fz0 * fz0);
+            if (fl < 0.2f) { fx0 = by[0]; fy0 = by[1]; fz0 = by[2]; fl = (float) Math.sqrt(fx0 * fx0 + fy0 * fy0 + fz0 * fz0); }
+            fx0 /= fl; fy0 /= fl; fz0 /= fl;
+            if (camF == null) camF = new float[] { fx0, fy0, fz0 };
+            for (int i = 0; i < 3; i++) camF[i] += ((i == 0 ? fx0 : i == 1 ? fy0 : fz0) - camF[i]) * Math.min(1, dt * 4); norm(camF);
+            float back = 4.5f * k; eye = new float[3];
+            for (float b = back; b >= 0.8f * k; b -= 0.3f * k) {             // kamera nesmí do zdi
+                for (int i = 0; i < 3; i++) eye[i] = dp[i] - camF[i] * b + u[i] * 1.5f * k * b / back;
+                if (!hit(s, eye)) break;
+            }
+            fwd = new float[] { dp[0] + u[0] * 0.3f * k - eye[0], dp[1] + u[1] * 0.3f * k - eye[1], dp[2] + u[2] * 0.3f * k - eye[2] };
+            buildView(view, eye, fwd);
+        } else if (acro) {                                                   // FPV kamera skloněná nahoru o CAM_TILT
             float t = (float) Math.toRadians(CAM_TILT), c = (float) Math.cos(t), sn = (float) Math.sin(t);
             eye = dp.clone(); fwd = new float[3]; float[] cu = new float[3];
             for (int i = 0; i < 3; i++) { fwd[i] = bz[i] * c + by[i] * sn; cu[i] = by[i] * c - bz[i] * sn; }
@@ -1039,13 +1091,17 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
 
     // ------------------------------------------------------------ síťová mapa (GLES3): osvětlení od slunce, mlha k obloze
     private int meshProg, meshBuf, meshN; private Scene meshFor;
-    static final String MVS = "#version 300 es\nprecision highp float;\nuniform mat4 projection, view; uniform float fogDist;\n"
+    private float[] camF;
+    static final String MVS = "#version 300 es\nprecision highp float;\nuniform mat4 projection, view; uniform float fogDist, dayk;\n"
             + "in vec3 p; in vec3 n; in vec4 c; out vec3 vc; out float fogf;\n"
             + "void main(){ vec4 cam = view * vec4(p, 1.0); gl_Position = projection * cam;\n"
             + " vec3 sun = normalize(vec3(0.35, -0.45, 0.82)); float l = 0.42 + 0.58 * abs(dot(normalize(n), sun));\n"
-            + " vc = c.rgb * l; fogf = clamp(length(cam.xyz) / fogDist, 0.0, 1.0); }\n";
-    static final String MFS = "#version 300 es\nprecision mediump float;\nin vec3 vc; in float fogf; out vec4 o;\n"
-            + "void main(){ vec3 sky = vec3(0.62, 0.78, 0.95); o = vec4(mix(vc, sky, fogf * fogf), 1.0); }\n";
+            + " vc = c.rgb * l * dayk; fogf = clamp(length(cam.xyz) / fogDist, 0.0, 1.0); }\n";
+    static final String MFS = "#version 300 es\nprecision mediump float;\nuniform vec3 skyc; in vec3 vc; in float fogf; out vec4 o;\n"
+            + "void main(){ o = vec4(mix(vc, skyc, fogf * fogf), 1.0); }\n";
+    /** Den / soumrak (při honičce soumrak, ať vynikne maják a reflektor). */
+    private float[] sky() { return chase != null ? new float[] { 0.20f, 0.24f, 0.36f } : new float[] { 0.62f, 0.78f, 0.95f }; }
+    private float dayK() { return chase != null ? 0.5f : 1f; }
     private void drawMesh(Scene s, float[] eye) {
         if (meshProg == 0) {
             meshProg = GLES30.glCreateProgram();
@@ -1070,21 +1126,131 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, meshBuf); GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bb.capacity(), bb, GLES30.GL_STATIC_DRAW);
             meshN = m.nt * 3; meshFor = s;
         }
-        GLES30.glClearColor(0.62f, 0.78f, 0.95f, 1); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
+        float[] sk = sky(); GLES30.glClearColor(sk[0], sk[1], sk[2], 1); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT); GLES30.glDepthMask(true);
         GLES30.glEnable(GLES30.GL_DEPTH_TEST); GLES30.glDepthFunc(GLES30.GL_LEQUAL); GLES30.glDisable(GLES30.GL_BLEND); GLES30.glDisable(GLES30.GL_CULL_FACE);
         GLES30.glUseProgram(meshProg);
         float[] pr = proj.clone(); float zn = s.metric ? 0.05f : s.radius * 0.002f, zf = s.metric ? Math.max(400, s.radius * 6) : s.radius * 20;   // OpenGL hloubka −1..1
         pr[10] = (zf + zn) / (zf - zn); pr[14] = -2 * zf * zn / (zf - zn);
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(meshProg, "projection"), 1, false, pr, 0);
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(meshProg, "view"), 1, false, view, 0);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(meshProg, "fogDist"), s.metric ? Math.max(150, s.radius * 4) : s.radius * 8);
+        float fogD = s.metric ? Math.max(150, s.radius * 4) : s.radius * 8;
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(meshProg, "fogDist"), fogD);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(meshProg, "dayk"), dayK());
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(meshProg, "skyc"), sk[0], sk[1], sk[2]);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, meshBuf);
         GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 28, 0); GLES30.glVertexAttribDivisor(0, 0);
         GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 28, 12); GLES30.glVertexAttribDivisor(1, 0);
         GLES30.glEnableVertexAttribArray(2); GLES30.glVertexAttribPointer(2, 4, GLES30.GL_UNSIGNED_BYTE, true, 28, 24); GLES30.glVertexAttribDivisor(2, 0);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, meshN);
         GLES30.glDisableVertexAttribArray(0); GLES30.glDisableVertexAttribArray(1); GLES30.glDisableVertexAttribArray(2);
+        if (chase != null || (acro && thirdCam)) drawDyn(s, pr, fogD, sk);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
+    }
+
+    // ------------------------------------------------------------ pohyblivé objekty: auta, vrtulník, dron, paprsek, stíny
+    private int dynProg, dynBuf; private final int[] dOff = new int[8], dCnt = new int[8];
+    static final int D_CAR = 0, D_HELI = 1, D_ROTOR = 2, D_DRONE = 3, D_BEAM = 4, D_SPOT = 5, D_SHADOW = 6;
+    static final String DVS = "#version 300 es\nprecision highp float;\nuniform mat4 projection, view, model; uniform float fogDist, dayk, time; uniform int mode;\n"
+            + "in vec3 p; in vec3 n; in vec4 c; out vec4 vc; out float fogf;\n"
+            + "void main(){ vec4 cam = view * (model * vec4(p, 1.0)); gl_Position = projection * cam; fogf = clamp(length(cam.xyz) / fogDist, 0.0, 1.0);\n"
+            + " float f = floor(c.a * 255.0 + 0.5);\n"
+            + " if (mode == 0) {\n"
+            + "  vec3 nn = normalize(mat3(model) * n); vec3 sun = normalize(vec3(0.35, -0.45, 0.82)); float l = (0.42 + 0.58 * abs(dot(nn, sun))) * dayk;\n"
+            + "  if (f > 254.0) vc = vec4(c.rgb * l, 1.0);\n"
+            + "  else if (f < 4.5) { float ph = fract(time * 1.5 + (f == 2.0 ? 0.5 : 0.0)); float on = (ph < 0.12 || (ph > 0.2 && ph < 0.32)) ? 1.0 : 0.0;\n"
+            + "   if (f == 3.0) on = 1.0; if (f == 4.0) on = fract(time * 1.1) < 0.06 ? 1.0 : 0.0; vc = vec4(c.rgb * (0.2 + on * 2.0), 2.0); }\n"
+            + "  else vc = vec4(0.0, 0.0, 0.0, -1.0);\n"
+            + " } else if (mode == 2) vc = f > 254.0 ? vec4(0.0, 0.0, 0.0, -1.0) : vec4(c.rgb * dayk, c.a);\n"
+            + " else vc = vec4(c.rgb, 1.0); }\n";
+    static final String DFS = "#version 300 es\nprecision mediump float;\nuniform int mode; uniform vec3 skyc; uniform float inten; in vec4 vc; in float fogf; out vec4 o;\n"
+            + "void main(){ if (vc.a < 0.0) discard;\n"
+            + " if (mode == 0) o = vc.a > 1.5 ? vec4(min(vc.rgb, vec3(1.0)), 1.0) : vec4(mix(vc.rgb, skyc, fogf * fogf), 1.0);\n"
+            + " else if (mode == 2) o = vec4(vc.rgb, vc.a * (1.0 - fogf));\n"
+            + " else o = vec4(vc.rgb * inten * (1.0 - fogf), 1.0); }\n";
+    private void drawDyn(Scene s, float[] pr, float fogD, float[] sk) {
+        if (dynProg == 0) {
+            dynProg = GLES30.glCreateProgram();
+            GLES30.glAttachShader(dynProg, shader(GLES30.GL_VERTEX_SHADER, DVS)); GLES30.glAttachShader(dynProg, shader(GLES30.GL_FRAGMENT_SHADER, DFS));
+            GLES30.glBindAttribLocation(dynProg, 0, "p"); GLES30.glBindAttribLocation(dynProg, 1, "n"); GLES30.glBindAttribLocation(dynProg, 2, "c");
+            GLES30.glLinkProgram(dynProg);
+            Vehicles.VL[] parts = { Vehicles.policeCar(), Vehicles.heli(), Vehicles.rotor(), Vehicles.drone(), Vehicles.beam(Chase.BEAM), Vehicles.glow(0xFFFFE9A8), Vehicles.glow(0x8C000000) };
+            int tot = 0; for (Vehicles.VL v : parts) tot += v.nv;
+            ByteBuffer bb = ByteBuffer.allocateDirect(tot * 28).order(ByteOrder.nativeOrder()); int o = 0;
+            for (int i = 0; i < parts.length; i++) {
+                Vehicles.VL v = parts[i]; dOff[i] = o; dCnt[i] = v.nv; o += v.nv;
+                for (int k = 0; k < v.nv; k++) {
+                    bb.putFloat(v.p[3 * k]); bb.putFloat(v.p[3 * k + 1]); bb.putFloat(v.p[3 * k + 2]); bb.putFloat(v.n[3 * k]); bb.putFloat(v.n[3 * k + 1]); bb.putFloat(v.n[3 * k + 2]);
+                    int c = v.c[k]; bb.put((byte) (c >> 16)); bb.put((byte) (c >> 8)); bb.put((byte) c); bb.put((byte) (c >>> 24));
+                }
+            }
+            bb.position(0);
+            int[] b = new int[1]; GLES30.glGenBuffers(1, b, 0); dynBuf = b[0];
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, dynBuf); GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bb.capacity(), bb, GLES30.GL_STATIC_DRAW);
+        }
+        GLES30.glUseProgram(dynProg);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(dynProg, "projection"), 1, false, pr, 0);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(dynProg, "view"), 1, false, view, 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(dynProg, "fogDist"), fogD);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(dynProg, "dayk"), dayK());
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(dynProg, "time"), (System.nanoTime() % 1000000000000L) / 1e9f);
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(dynProg, "skyc"), sk[0], sk[1], sk[2]);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, dynBuf);
+        GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 28, 0); GLES30.glVertexAttribDivisor(0, 0);
+        GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 28, 12); GLES30.glVertexAttribDivisor(1, 0);
+        GLES30.glEnableVertexAttribArray(2); GLES30.glVertexAttribPointer(2, 4, GLES30.GL_UNSIGNED_BYTE, true, 28, 24); GLES30.glVertexAttribDivisor(2, 0);
+        int uM = GLES30.glGetUniformLocation(dynProg, "model"), uMode = GLES30.glGetUniformLocation(dynProg, "mode"), uInt = GLES30.glGetUniformLocation(dynProg, "inten");
+        float[] m = new float[16]; Chase ch = chase; float k = 1 / mPerUnit();
+        float hfx = 0, hfy = 0, hux = 0, huy = 0, huz = 1, rotA = 0;
+        // 1) neprůhledné
+        GLES30.glUniform1i(uMode, 0);
+        if (ch != null) {
+            for (Chase.Car c : ch.cars) { model(m, c.x, c.y, ch.ground, (float) Math.cos(c.yaw), (float) Math.sin(c.yaw), 0, 0, 0, 1, 1, 1, 1); part(uM, m, D_CAR); }
+            float ux = ch.hvx * 0.022f, uy = ch.hvy * 0.022f; float ul = (float) Math.sqrt(ux * ux + uy * uy + 1); hux = ux / ul; huy = uy / ul; huz = 1 / ul;
+            hfx = (float) Math.cos(ch.hyaw); hfy = (float) Math.sin(ch.hyaw);
+            model(m, ch.hx, ch.hy, ch.hz, hfx, hfy, 0, hux, huy, huz, 1, 1, 1); part(uM, m, D_HELI);
+            rotA = ch.rotor; float cr = (float) Math.cos(rotA), sr = (float) Math.sin(rotA), lx = huy * 0 - huz * hfy, ly = huz * hfx - hux * 0;   // levá = up × fwd
+            model(m, ch.hx + hux * 2.56f, ch.hy + huy * 2.56f, ch.hz + huz * 2.56f, hfx * cr + lx * sr, hfy * cr + ly * sr, 0, hux, huy, huz, 1, 1, 1); part(uM, m, D_ROTOR);
+        }
+        if (acro && thirdCam) { float ds = 1.8f * k; model(m, dp[0], dp[1], dp[2], bz[0], bz[1], bz[2], by[0], by[1], by[2], ds, ds, ds); part(uM, m, D_DRONE); }
+        // 2) průsvitné: stíny, kotouč rotoru
+        GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA); GLES30.glDepthMask(false);
+        GLES30.glUniform1i(uMode, 2);
+        if (ch != null) {
+            for (Chase.Car c : ch.cars) { model(m, c.x, c.y, ch.ground + 0.03f, (float) Math.cos(c.yaw), (float) Math.sin(c.yaw), 0, 0, 0, 1, 2.7f, 1.2f, 1); part(uM, m, D_SHADOW); }
+            float hh = Math.max(1, ch.hz - ch.ground), hsz = Math.max(1.5f, 4.5f - hh * 0.05f);
+            if (hh < 60) { model(m, ch.hx, ch.hy, ch.ground + 0.04f, hfx, hfy, 0, 0, 0, 1, hsz * 1.3f, hsz * 0.6f, 1); part(uM, m, D_SHADOW); }
+            float cr = (float) Math.cos(rotA), sr = (float) Math.sin(rotA);
+            model(m, ch.hx + hux * 2.56f, ch.hy + huy * 2.56f, ch.hz + huz * 2.56f, hfx * cr - hfy * sr, hfy * cr + hfx * sr, 0, hux, huy, huz, 1, 1, 1); part(uM, m, D_ROTOR);
+        }
+        if (acro) { float[] u = basis()[2]; float hgt = (dp[0] * u[0] + dp[1] * u[1] + dp[2] * u[2]) - groundH;
+            if (hgt * mPerUnit() < 25) { float r = (0.35f + hgt * 0.02f) * k; model(m, dp[0] - u[0] * hgt + u[0] * 0.03f * k, dp[1] - u[1] * hgt + u[1] * 0.03f * k, dp[2] - u[2] * hgt + u[2] * 0.03f * k, 1, 0, 0, u[0], u[1], u[2], r, r, 1); part(uM, m, D_SHADOW); } }
+        // 3) světlo: kužel reflektoru a skvrna na zemi (aditivně)
+        if (ch != null) {
+            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE); GLES30.glUniform1i(uMode, 1);
+            float sx = ch.hx + hfx * 1.9f + hux * 0.4f, sy = ch.hy + hfy * 1.9f + huy * 0.4f, sz = ch.hz + huz * 0.4f;
+            float[] sp = ch.spot(); float len = sp != null ? Math.min(Chase.BEAM_RANGE, sp[2]) : Chase.BEAM_RANGE;
+            float ax = Math.abs(ch.lz) < 0.9f ? 0 : 1, az = Math.abs(ch.lz) < 0.9f ? 1 : 0;       // libovolný kolmý vektor
+            GLES30.glUniform1f(uInt, ch.inBeam && ch.losFree ? 1.5f : 1f);
+            model(m, sx, sy, sz, ch.lx, ch.ly, ch.lz, ax, 0, az, len, len, len); part(uM, m, D_BEAM);
+            if (sp != null && sp[2] < Chase.BEAM_RANGE * 1.2f) {
+                float r = sp[2] * (float) Math.tan(Chase.BEAM) * 1.15f, el = 1 / Math.max(0.25f, -ch.lz);
+                float fl = (float) Math.hypot(ch.lx, ch.ly); float fx = fl > 1e-3f ? ch.lx / fl : 1, fy = fl > 1e-3f ? ch.ly / fl : 0;
+                GLES30.glUniform1f(uInt, 0.55f);
+                model(m, sp[0], sp[1], ch.ground + 0.05f, fx, fy, 0, 0, 0, 1, r * Math.min(el, 4), r, 1); part(uM, m, D_SPOT);
+            }
+        }
+        GLES30.glDepthMask(true); GLES30.glDisable(GLES30.GL_BLEND);
+        GLES30.glDisableVertexAttribArray(0); GLES30.glDisableVertexAttribArray(1); GLES30.glDisableVertexAttribArray(2);
+    }
+    private void part(int uM, float[] m, int i) { GLES30.glUniformMatrix4fv(uM, 1, false, m, 0); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, dOff[i], dCnt[i]); }
+    /** Modelová matice (po sloupcích): osa x = dopředu f, z = nahoru u (zortogonalizované), y = u × f, měřítka sx sy sz, poloha p. */
+    static void model(float[] m, float px, float py, float pz, float fx, float fy, float fz, float ux, float uy, float uz, float sx, float sy, float sz) {
+        float d = fx * ux + fy * uy + fz * uz; fx -= ux * d; fy -= uy * d; fz -= uz * d;
+        float fl = (float) Math.sqrt(fx * fx + fy * fy + fz * fz); if (fl < 1e-6f) { fx = 1; fy = 0; fz = 0; fl = 1; } fx /= fl; fy /= fl; fz /= fl;
+        float ul = (float) Math.sqrt(ux * ux + uy * uy + uz * uz); ux /= ul; uy /= ul; uz /= ul;
+        float lx = uy * fz - uz * fy, ly = uz * fx - ux * fz, lz = ux * fy - uy * fx;
+        m[0] = fx * sx; m[1] = fy * sx; m[2] = fz * sx; m[3] = 0; m[4] = lx * sy; m[5] = ly * sy; m[6] = lz * sy; m[7] = 0;
+        m[8] = ux * sz; m[9] = uy * sz; m[10] = uz * sz; m[11] = 0; m[12] = px; m[13] = py; m[14] = pz; m[15] = 1;
     }
 
     /** Let dronem: levá páčka = stoupání (svisle) a otáčení (vodorovně), pravá = dopředu / dozadu a do stran; rychlost podle velikosti scény. */
@@ -1146,9 +1312,19 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             if (o != null) {                                               // OSD jako ve FPV brýlích: kříž, plyn, údaje
                 float w = getWidth(), hh = getHeight();
                 osdP.setColor(0xFFFFFFFF); osdP.setTextSize(13 * d); osdP.setShadowLayer(3 * d, 0, 0, 0xFF000000);
-                c.drawText(o, 10 * d, 66 * d, osdP);
+                String[] ls = o.split("\n");
+                for (int i = 0; i < ls.length; i++) { osdP.setColor(i == 0 ? 0xFFFFFFFF : 0xFF80D8FF); c.drawText(ls[i], 10 * d, (66 + 18 * i) * d, osdP); }
+                Chase ch = chase;
+                if (ch != null && ch.lock > 0 && ch.caughtT <= 0) {                // varovný pruh zaměření reflektorem
+                    float f = ch.lock / Chase.LOCK_T; osdP.setColor(0xCCFFEB3B); c.drawRect(w / 2 - 90 * d, 96 * d, w / 2 - 90 * d + 180 * d * f, 104 * d, osdP);
+                    osdP.setColor(0xFFFFEB3B); osdP.setTextSize(15 * d); float tw = osdP.measureText("V REFLEKTORU – SCHOVEJ SE!"); c.drawText("V REFLEKTORU – SCHOVEJ SE!", (w - tw) / 2, 124 * d, osdP); osdP.setTextSize(13 * d);
+                }
+                if (ch != null && ch.caughtT > 0) { osdP.setColor(0xFF448AFF); osdP.setTextSize(34 * d); String t = "ZADRŽEN"; float tw = osdP.measureText(t); c.drawText(t, (w - tw) / 2, hh / 2 - 30 * d, osdP);
+                    osdP.setTextSize(15 * d); t = String.format(Locale.US, "%s · vydržel jsi %d:%02d", ch.caughtBy, (int) ch.t / 60, (int) ch.t % 60); tw = osdP.measureText(t); c.drawText(t, (w - tw) / 2, hh / 2 - 6 * d, osdP); osdP.setTextSize(13 * d); }
+                if (!thirdCam) {
                 c.drawLine(w / 2 - 14 * d, hh / 2, w / 2 - 5 * d, hh / 2, pr); c.drawLine(w / 2 + 5 * d, hh / 2, w / 2 + 14 * d, hh / 2, pr);
                 c.drawLine(w / 2, hh / 2 - 5 * d, w / 2, hh / 2 + 5 * d, pr);
+                }
                 if (crashT > 0) { osdP.setColor(0xFFFF5252); osdP.setTextSize(34 * d); float tw = osdP.measureText("HAVÁRIE"); c.drawText("HAVÁRIE", (w - tw) / 2, hh / 2 - 30 * d, osdP); }
             }
         }
