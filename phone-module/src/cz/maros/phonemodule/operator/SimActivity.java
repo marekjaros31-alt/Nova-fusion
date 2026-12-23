@@ -611,6 +611,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             modelBar.addView(pbtn("▶ 1 m", new Runnable() { public void run() { sim.nudgePlacing(0, 0, 1, 0); } }));
             modelBar.addView(pbtn("Výš 0,5", new Runnable() { public void run() { sim.nudgePlacing(0, 0, 0, 0.5); } }));
             modelBar.addView(pbtn("Níž 0,5", new Runnable() { public void run() { sim.nudgePlacing(0, 0, 0, -0.5); } }));
+            modelBar.addView(pbtn("Větší ×1,25", new Runnable() { public void run() { scalePlacing(1.25); } }));
+            modelBar.addView(pbtn("Menší", new Runnable() { public void run() { scalePlacing(0.8); } }));
+            modelBar.addView(pbtn("×10", new Runnable() { public void run() { scalePlacing(10); } }));
+            modelBar.addView(pbtn("Vstoupit…", new Runnable() { public void run() { enterDialog(); } }));
             modelBar.addView(pbtn("Odebrat", new Runnable() { public void run() {
                 if (sim.placingCloud != null) { sim.removePlacingCloud(); showModelBar(false); toast("Mračno odebráno ze simulace"); return; }
                 final Props.Prop p = sim.placing; if (p == null) return;
@@ -621,6 +625,23 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             ((FrameLayout) sim.getParent()).addView(hscroll(modelBar), lp);
         }
         ((View) modelBar.getParent()).setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+    private void scalePlacing(double f) {
+        SimBase.CloudPlace c = sim.placingCloud;
+        if (c == null) { toast("Měřítko jde měnit u mračen bodů (modely domů mají skutečnou velikost)"); return; }
+        c.scale = Math.max(0.01, Math.min(500, c.scale * f)); sim.saveCloudPlaces(); sim.invalidate();
+        toast(String.format(java.util.Locale.US, "Měřítko ×%.2f%s", c.scale, c.rawH > 0 ? String.format(java.util.Locale.US, " · výška %.1f m", c.rawH * c.scale) : ""));
+    }
+    /** Vstoupit do vloženého mračna (sken budovy, památky) a spustit v něm simulaci. */
+    private void enterDialog() {
+        final SimBase.CloudPlace c = sim.placingCloud;
+        if (c == null) { toast("Vstoupit jde do vloženého mračna (☁)"); return; }
+        if (c.vox == null) { toast("Mračno se ještě připravuje…"); return; }
+        final int[] modes = { SimView.WALK, SimView.DRONE, SimView.FPV, SimView.RC, SimView.ROBOT, SimView.BIKE };
+        String[] it = { "Pěšky (chůze)", "Dron s kamerou", "FPV dron", "RC auto", "Robot (SLAM, lidar)", "Kolo" };
+        new AlertDialog.Builder(this).setTitle("Vstoupit do „" + c.name + "“ – podlahy a zdi jsou z bodů").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            sim.enterCloud(c, modes[w]); showModelBar(false); help();
+        } }).show();
     }
     private void placeFromIntent() {
         final String pc = getIntent().getStringExtra("placeCloud");
@@ -1881,28 +1902,44 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             .setPositiveButton("Smazat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w) { int k = 0; for (int i = 0; i < ch.length; i++) if (ch[i] && fs.get(i).delete()) k++; toast("Smazáno " + k); sim.loadTrees(); } })
             .setNegativeButton("Zrušit", null).show();
     }
-    /** Pomocník: najde stromy kolem vozidla / kamery a uloží je jako vrstvu (MAROS/layers). */
+    /** Pomocník: najde stromy kolem vozidla / kamery a uloží je jako vrstvu (MAROS/layers). Volby: okruh, zdroj, citlivost, nejnižší strom, hustota lesa. */
     private void treeGenDialog() {
-        final double[] rad = { 250, 500, 1000, 1500 };
-        final String[] it = { "250 m kolem (rychlé)", "500 m kolem", "1 km kolem", "1,5 km kolem (dlouho, hodně dat)" };
-        new AlertDialog.Builder(this).setTitle("Najít stromy kolem tohoto místa").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+        final double[] rad = { 250, 500, 1000, 1500 }; final float[] minH = { 2.0f, 2.5f, 4f, 6f }; final double[] sp = { 4, 6, 9 };
+        LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding((int) (16 * d), 0, (int) (16 * d), (int) (8 * d)); col.setBackgroundColor(0xFF1A2229);
+        final android.widget.RadioGroup gR = radios(col, "Okruh kolem vozidla / kamery", new String[] { "250 m (rychlé)", "500 m", "1 km", "1,5 km (dlouho)" }, mp.getInt("tg.r", 1));
+        final android.widget.RadioGroup gS = radios(col, "Zdroj", new String[] { "Výšky ČÚZK + ortofoto + lesy a stromy z OSM (nejlepší)", "Výšky ČÚZK + ortofoto", "Jen výšky ČÚZK (bez barev – i v zimě, ve stínu)",
+                "Jen ortofoto (celý svět)", "Jen OpenStreetMap (stromy, aleje, lesy – celý svět)" }, mp.getInt("tg.s", 0));
+        final android.widget.RadioGroup gC = radios(col, "Citlivost na zeleň", new String[] { "Nízká (jen jasně zelené)", "Střední", "Vysoká (i tmavé, stín, podzim)" }, mp.getInt("tg.c", 1));
+        final android.widget.RadioGroup gH = radios(col, "Nejnižší strom", new String[] { "2 m (i keře)", "2,5 m", "4 m", "6 m" }, mp.getInt("tg.h", 1));
+        final android.widget.RadioGroup gD = radios(col, "Hustota lesa z OSM", new String[] { "Hustý (4 m)", "Střední (6 m)", "Řídký (9 m)" }, mp.getInt("tg.d", 1));
+        android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(col);
+        new AlertDialog.Builder(this).setTitle("Pomocník – najít stromy tady").setView(sv).setPositiveButton("Najít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            final int iR = sel(gR, 1), iS = sel(gS, 0), iC = sel(gC, 1), iH = sel(gH, 1), iD = sel(gD, 1);
+            mp.edit().putInt("tg.r", iR).putInt("tg.s", iS).putInt("tg.c", iC).putInt("tg.h", iH).putInt("tg.d", iD).commit();
+            final TreeGen.Options op = new TreeGen.Options();
+            op.source = new int[] { 4, 0, 1, 2, 3 }[iS]; op.sens = iC; op.minH = minH[iH]; op.forestSpacing = sp[iD];
             final double lat = sim.posLat(), lon = sim.posLon();
-            final String name = String.format(java.util.Locale.US, "%.4f %.4f %.0f m", lat, lon, rad[w]);
+            final String name = String.format(java.util.Locale.US, "%.4f %.4f %.0f m", lat, lon, rad[iR]);
             final android.app.ProgressDialog pd = new android.app.ProgressDialog(SimActivity.this); pd.setTitle("Pomocník – stromy"); pd.setMessage("…"); pd.setCancelable(true);
             final boolean[] cancel = { false };
             pd.setOnCancelListener(new DialogInterface.OnCancelListener() { public void onCancel(DialogInterface x) { cancel[0] = true; } });
             pd.show();
             new Thread(new Runnable() { public void run() {
-                String msg;
+                String msg, title;
                 try {
-                    TreeGen.Result r = TreeGen.run(lat, lon, rad[w], name, SharedMaps.tiles(), SharedMaps.osm(), new TreeGen.Progress() { public boolean step(final String s2) {
+                    TreeGen.Result r = TreeGen.run(lat, lon, rad[iR], name, SharedMaps.tiles(), SharedMaps.osm(), op, new TreeGen.Progress() { public boolean step(final String s2) {
                         runOnUiThread(new Runnable() { public void run() { pd.setMessage(s2); } }); return !cancel[0]; } });
-                    msg = "Nalezeno " + r.trees + " stromů (" + r.conifers + " jehličnatých) · " + r.method + (r.note.isEmpty() ? "" : " · " + r.note) + "\nUloženo: MAROS/layers/" + r.file;
-                } catch (Throwable t) { msg = cancel[0] ? "Zrušeno" : t instanceof OutOfMemoryError ? "Málo paměti – zkus menší okruh" : "Nejde: " + t.getMessage(); }
-                final String m2 = msg;
-                runOnUiThread(new Runnable() { public void run() { try { pd.dismiss(); } catch (Exception e) { } android.widget.Toast.makeText(SimActivity.this, m2, android.widget.Toast.LENGTH_LONG).show(); sim.treesOn = true; sim.savePrefs(); sim.loadTrees(); } });
+                    title = "Nalezeno " + r.trees + " stromů";
+                    msg = r.conifers + " jehličnatých · zdroj: " + r.method + "\nUloženo: MAROS/layers/" + r.file + "\n\n" + r.report;
+                } catch (Throwable t) { title = "Stromy nenalezeny"; msg = cancel[0] ? "Zrušeno" : t instanceof OutOfMemoryError ? "Málo paměti – zkus menší okruh" : t.getMessage(); }
+                final String m2 = msg, t2 = title;
+                runOnUiThread(new Runnable() { public void run() {
+                    try { pd.dismiss(); } catch (Exception e) { }
+                    new AlertDialog.Builder(SimActivity.this).setTitle(t2).setMessage(m2).setPositiveButton("OK", null).show();
+                    sim.treesOn = true; sim.savePrefs(); sim.loadTrees();
+                } });
             } }, "tree-gen").start();
-        } }).show();
+        } }).setNegativeButton("Zrušit", null).show();
     }
     @Override protected void onActivityResult(int rq, int rs, android.content.Intent data) {
         super.onActivityResult(rq, rs, data);

@@ -20,44 +20,50 @@ public final class TreeFinder {
     public static float[][] colorIndex(int[] rgb) {
         float[] exg = new float[rgb.length], br = new float[rgb.length];
         for (int i = 0; i < rgb.length; i++) {
-            int c = rgb[i]; float r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, s = r + g + b + 1e-3f;
+            int c = rgb[i];
+            if (c < 0) { exg[i] = Float.NaN; br[i] = Float.NaN; continue; }           // dlaždice ortofota chybí
+            float r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, s = r + g + b + 1e-3f;
             exg[i] = (2 * g - r - b) / s; br[i] = (r + g + b) / 765f;
         }
         return new float[][] { exg, br };
     }
 
-    public static List<float[]> find(int n, double res, float[] chm, int[] rgb, boolean[] bld, int maxTrees) {
+    public static List<float[]> find(int n, double res, float[] chm, int[] rgb, boolean[] bld, int maxTrees) { return find(n, res, chm, rgb, bld, maxTrees, 0.027f, 0.045f, 2.5f); }
+    /** exgChm / exgOrtho = práh zeleně s výškami / jen z ortofota, minH = nejnižší strom [m]. */
+    public static List<float[]> find(int n, double res, float[] chm, int[] rgb, boolean[] bld, int maxTrees, float exgChm, float exgOrtho, float minH) {
         float[][] ci = rgb != null ? colorIndex(rgb) : null;
         List<float[]> t;
         if (chm != null) {
             boolean[] veg = new boolean[n * n]; float[] c2 = new float[n * n];
             for (int i = 0; i < n * n; i++) {
                 float v = chm[i]; if (Float.isNaN(v)) v = 0;
-                veg[i] = v >= 2 && (ci == null || ci[0][i] >= 0.027f) && (bld == null || !bld[i]);
+                veg[i] = v >= Math.min(2, minH) && (ci == null || Float.isNaN(ci[0][i]) || ci[0][i] >= exgChm) && (bld == null || !bld[i]);
                 c2[i] = veg[i] ? v : 0;
             }
-            t = fromChm(n, res, c2, veg, maxTrees);
+            t = fromChm(n, res, c2, veg, maxTrees, minH);
         } else if (ci != null) {
             boolean[] veg = new boolean[n * n];
-            for (int i = 0; i < n * n; i++) veg[i] = ci[0][i] >= 0.045f && (bld == null || !bld[i]);
+            for (int i = 0; i < n * n; i++) veg[i] = ci[0][i] >= exgOrtho && (bld == null || !bld[i]);
             t = fromOrtho(n, res, veg, maxTrees);
         } else throw new IllegalArgumentException("chybí výšky i ortofoto");
         for (float[] q : t) {                                      // druh
             boolean slim = q[3] < 0.27f * q[2];
             if (rgb != null) {
-                int i = (int) q[0] * n + (int) q[1], c = rgb[i]; boolean dark = ci[1][i] < 0.28f, blue = (c & 255) > ((c >> 16) & 255) * 0.95f;
+                int i = (int) q[0] * n + (int) q[1], c = rgb[i];
+                if (c < 0) { q[4] = slim && q[2] > 7 ? 1 : 0; continue; }
+                boolean dark = ci[1][i] < 0.28f, blue = (c & 255) > ((c >> 16) & 255) * 0.95f;
                 q[4] = slim && (dark || blue) || dark && blue && q[2] > 8 ? 1 : 0;
             } else q[4] = slim && q[2] > 7 ? 1 : 0;
         }
         return t;
     }
 
-    static List<float[]> fromChm(int n, double res, float[] chm, boolean[] veg, int maxTrees) {
+    static List<float[]> fromChm(int n, double res, float[] chm, boolean[] veg, int maxTrees, float minH) {
         float[] sm = gauss(chm, n, Math.max(0.8 / res, 0.5));
         int win = Math.max(3, (int) Math.round(3.0 / res) | 1);
         float[] mx = maxFilter(sm, n, win), m3 = maxFilter(chm, n, 3);
         List<int[]> cand = new ArrayList<int[]>(); List<Float> hs = new ArrayList<Float>();
-        for (int i = 0; i < n * n; i++) if (veg[i] && chm[i] >= 2.5f && sm[i] == mx[i]) { cand.add(new int[] { i / n, i % n }); hs.add(m3[i]); }
+        for (int i = 0; i < n * n; i++) if (veg[i] && chm[i] >= minH && sm[i] == mx[i]) { cand.add(new int[] { i / n, i % n }); hs.add(m3[i]); }
         float[] h = new float[cand.size()]; for (int i = 0; i < h.length; i++) h[i] = hs.get(i);
         float[] rad = new float[h.length]; for (int i = 0; i < h.length; i++) rad[i] = (float) (1.6 / res + 0.12 * h[i] / res);
         int[] keep = nms(cand, h, rad, maxTrees);

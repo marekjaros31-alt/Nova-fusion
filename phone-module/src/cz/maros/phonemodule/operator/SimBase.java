@@ -266,6 +266,12 @@ abstract class SimBase extends View implements TileCache.Listener {
     }
 
     double floorAt(double ee, double nn, double hh) {
+        double fl = floorAt0(ee, nn, hh);
+        if (cloudPlaces.isEmpty()) return fl;
+        double cf = cloudFloor(ee, nn, hh);
+        return Double.isNaN(cf) ? fl : Math.max(fl, cf);
+    }
+    double floorAt0(double ee, double nn, double hh) {
         double g = ground(ee, nn);
         Object[] ip = inProp(ee, nn, hh);
         if (ip == null) return g;
@@ -563,8 +569,37 @@ abstract class SimBase extends View implements TileCache.Listener {
     public Props.Prop placing;
     // ---------------------------------------------------------------- mračna bodů a splaty jako body v simulaci
     public static final class CloudPlace {
-        public String path, name; public double lat, lon, alt, yaw;
-        volatile GlTerrain.Static st; volatile double builtYaw = Double.NaN; volatile boolean loading; volatile String err; volatile int pts;
+        public String path, name; public double lat, lon, alt, yaw, scale = 1;
+        volatile GlTerrain.Static st; volatile double builtYaw = Double.NaN, builtScale = Double.NaN; volatile boolean loading; volatile String err; volatile int pts;
+        volatile float[] raw; volatile int[] rawCol; volatile float spacing, rawH;      // body kolem středu (bez otočení a měřítka)
+        volatile Vox vox;                                                             // obsazené krychle pro srážky a podlahy
+        float[] sample;                                                               // pro kreslení bez OpenGL
+    }
+    /** Obsazené krychle mračna v umístěném rámci (posun od kotvy, otočení, měřítko): seřazené klíče + počty bodů. */
+    static final class Vox {
+        double v; long[] key; byte[] cnt; int m; float minX, maxX, minY, maxY, maxZ;
+        static long k(int x, int y, int z) { return ((long) (x + 1048576) << 42) | ((long) (y + 1048576) << 21) | (z + 1048576); }
+        int find(long q) { int lo = 0, hi = m - 1; while (lo <= hi) { int md = (lo + hi) >>> 1; if (key[md] < q) lo = md + 1; else if (key[md] > q) hi = md - 1; else return md; } return -lo - 1; }
+        int at(int x, int y, int z) { int i = find(k(x, y, z)); return i >= 0 ? cnt[i] & 0xFF : 0; }
+        /** Nejvyšší obsazená krychle ve sloupci s horní hranou do zTop (místně); NaN = nic. */
+        double floorBelow(double x, double y, double zTop) {
+            int ix = (int) Math.floor(x / v), iy = (int) Math.floor(y / v), iz = (int) Math.floor(zTop / v);
+            int i = find(k(ix, iy, iz)); if (i < 0) i = -i - 2;               // poslední klíč ≤ (ix, iy, iz)
+            long base = k(ix, iy, -1048576);
+            for (; i >= 0 && key[i] >= base; i--) if ((cnt[i] & 0xFF) >= 2) return ((key[i] & 0x1FFFFF) - 1048576 + 1) * v;
+            return Double.NaN;
+        }
+        static Vox build(float[] xyz, int n, double v) {
+            long[] ks = new long[n]; for (int i = 0; i < n; i++) ks[i] = k((int) Math.floor(xyz[3 * i] / v), (int) Math.floor(xyz[3 * i + 1] / v), (int) Math.floor(xyz[3 * i + 2] / v));
+            java.util.Arrays.sort(ks);
+            Vox o = new Vox(); o.v = v; int u = 0; for (int i = 0; i < n; i++) if (i == 0 || ks[i] != ks[i - 1]) u++;
+            o.key = new long[u]; o.cnt = new byte[u]; int j = -1;
+            for (int i = 0; i < n; i++) { if (i == 0 || ks[i] != ks[i - 1]) { j++; o.key[j] = ks[i]; } if ((o.cnt[j] & 0xFF) < 255) o.cnt[j]++; }
+            o.m = u;
+            o.minX = o.minY = Float.MAX_VALUE; o.maxX = o.maxY = o.maxZ = -Float.MAX_VALUE;
+            for (int i = 0; i < n; i++) { o.minX = Math.min(o.minX, xyz[3 * i]); o.maxX = Math.max(o.maxX, xyz[3 * i]); o.minY = Math.min(o.minY, xyz[3 * i + 1]); o.maxY = Math.max(o.maxY, xyz[3 * i + 1]); o.maxZ = Math.max(o.maxZ, xyz[3 * i + 2]); }
+            return o;
+        }
     }
     public final java.util.List<CloudPlace> cloudPlaces = new java.util.concurrent.CopyOnWriteArrayList<CloudPlace>();
     public CloudPlace placingCloud;
@@ -574,7 +609,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             for (int i = 0; i < a.length(); i++) {
                 org.json.JSONObject o = a.getJSONObject(i); CloudPlace c = new CloudPlace();
                 c.path = o.getString("path"); c.name = o.optString("name", new java.io.File(c.path).getName());
-                c.lat = o.getDouble("lat"); c.lon = o.getDouble("lon"); c.alt = o.optDouble("alt", 0); c.yaw = o.optDouble("yaw", 0);
+                c.lat = o.getDouble("lat"); c.lon = o.getDouble("lon"); c.alt = o.optDouble("alt", 0); c.yaw = o.optDouble("yaw", 0); c.scale = o.optDouble("scale", 1);
                 if (new java.io.File(c.path).isFile()) cloudPlaces.add(c);
             }
         } catch (Exception e) { }
@@ -582,7 +617,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     public void saveCloudPlaces() {
         try {
             org.json.JSONArray a = new org.json.JSONArray();
-            for (CloudPlace c : cloudPlaces) a.put(new org.json.JSONObject().put("path", c.path).put("name", c.name).put("lat", c.lat).put("lon", c.lon).put("alt", c.alt).put("yaw", c.yaw));
+            for (CloudPlace c : cloudPlaces) a.put(new org.json.JSONObject().put("path", c.path).put("name", c.name).put("lat", c.lat).put("lon", c.lon).put("alt", c.alt).put("yaw", c.yaw).put("scale", c.scale));
             prefs.edit().putString("sim.clouds", a.toString()).commit();
         } catch (Exception e) { }
     }
@@ -595,42 +630,94 @@ abstract class SimBase extends View implements TileCache.Listener {
     }
     public void cloudHere() { CloudPlace c = placingCloud; if (c == null) return; double[] q = lookPoint(), ll = llOf(q[0], q[1]); c.lat = ll[0]; c.lon = ll[1]; saveCloudPlaces(); postInvalidate(); }
     public void removePlacingCloud() { CloudPlace c = placingCloud; if (c == null) return; cloudPlaces.remove(c); if (c.st != null) c.st.release(); placingCloud = null; saveCloudPlaces(); }
+    /** Kotva mračna: (e, n, výška spodku). */
+    double[] cloudAnchor(CloudPlace c) { double[] o = en(c.lat, c.lon); return new double[] { o[0], o[1], ground(o[0], o[1]) + c.alt }; }
     void glClouds() {
-        if (gs == null) return;
         for (final CloudPlace c : cloudPlaces) {
-            double[] o = en(c.lat, c.lon);
+            double[] o = cloudAnchor(c);
             if (Math.hypot(o[0] - cx, o[1] - cy) > 4000) continue;
-            if ((c.st == null || c.builtYaw != c.yaw) && !c.loading && c.err == null) {
-                c.loading = true; final double yw = c.yaw;
+            if ((c.st == null || c.builtYaw != c.yaw || c.builtScale != c.scale) && !c.loading && c.err == null) {
+                c.loading = true; final double yw = c.yaw, sc = c.scale;
                 new Thread(new Runnable() { public void run() {
-                    try {
-                        GlTerrain.Static st = cloudStatic(c.path, yw);
-                        GlTerrain.Static old = c.st; c.st = st; c.builtYaw = yw; if (old != null) old.release();
-                    } catch (Throwable t) { c.err = t instanceof OutOfMemoryError ? "málo paměti" : t.getMessage(); msg("Mračno „" + c.name + "“: " + c.err); }
+                    try { buildCloud(c, yw, sc); }
+                    catch (Throwable t) { c.err = t instanceof OutOfMemoryError ? "málo paměti" : t.getMessage(); msg("Mračno „" + c.name + "“: " + c.err); }
                     finally { c.loading = false; postInvalidate(); }
                 } }, "sim-cloud").start();
             }
             GlTerrain.Static st = c.st;
-            if (st != null) gs.addStatic(st, o[0], o[1], ground(o[0], o[1]) + c.alt);
+            if (gs != null && st != null) gs.addStatic(st, o[0], o[1], o[2]);
         }
     }
-    /** Body mračna kolem středu půdorysu a spodku, otočené podle kurzu (stupně po směru hodin). */
-    static GlTerrain.Static cloudStatic(String path, double yaw) throws Exception {
-        PointCloud pc = PointCloud.read(new java.io.File(path), 1200000, null);
-        float[] b = pc.bounds(true);
-        double mx = (b[0] + b[3]) / 2, my = (b[1] + b[4]) / 2, mz = b[2];
-        double a = -yaw * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-        float[] xyz = new float[pc.n * 3]; int[] col = new int[pc.n];
-        float lo = b[2], hi = Math.max(b[5], b[2] + 1e-3f);
-        for (int i = 0; i < pc.n; i++) {
-            double x = pc.p[3 * i] - mx, y = pc.p[3 * i + 1] - my;
-            xyz[3 * i] = (float) (x * ca - y * sa); xyz[3 * i + 1] = (float) (x * sa + y * ca); xyz[3 * i + 2] = (float) (pc.p[3 * i + 2] - mz);
-            col[i] = pc.c != null ? pc.c[i] | 0xFF000000 : CloudView.ramp((pc.p[3 * i + 2] - lo) / (hi - lo));
+    /** Bez OpenGL: řídký vzorek bodů na plátno. */
+    void canvasClouds(Canvas cv) {
+        for (CloudPlace c : cloudPlaces) {
+            float[] smp = c.sample; if (smp == null) continue;
+            double[] o = cloudAnchor(c); if (Math.hypot(o[0] - cx, o[1] - cy) > 1500) continue;
+            float[] q = new float[3]; android.graphics.Paint pp = cloudPaint;
+            for (int i = 0; i + 3 < smp.length; i += 4) {
+                if (!proj(o[0] + smp[i], o[1] + smp[i + 1], o[2] + smp[i + 2], q)) continue;
+                pp.setColor(Float.floatToRawIntBits(smp[i + 3])); cv.drawRect(q[0] - 1.5f, q[1] - 1.5f, q[0] + 1.5f, q[1] + 1.5f, pp);
+            }
         }
-        GlTerrain.Static st = new GlTerrain.Static(xyz, col, pc.n);
-        st.pointM = (float) Math.max(0.01, Math.min(0.5, pc.spacing() * 1.6));
-        return st;
     }
+    final android.graphics.Paint cloudPaint = new android.graphics.Paint();
+    /** Načte body (jednou), otočí podle kurzu, zvětší, postaví síť bodů a mřížku srážek. */
+    void buildCloud(CloudPlace c, double yaw, double sc) throws Exception {
+        if (c.raw == null) {
+            int lim = Math.max(800000, Math.min(4000000, prefs.getInt("sim.cloudPts", 0) > 0 ? prefs.getInt("sim.cloudPts", 0) : getContext().getSharedPreferences("maros_clouds", 0).getInt("maxPts", 3000000)));
+            PointCloud pc = PointCloud.read(new java.io.File(c.path), lim, null);
+            float[] b = pc.bounds(true); double mx = (b[0] + b[3]) / 2, my = (b[1] + b[4]) / 2, mz = b[2];
+            float lo = b[2], hi = Math.max(b[5], b[2] + 1e-3f);
+            float[] raw = new float[pc.n * 3]; int[] col = new int[pc.n];
+            for (int i = 0; i < pc.n; i++) {
+                raw[3 * i] = (float) (pc.p[3 * i] - mx); raw[3 * i + 1] = (float) (pc.p[3 * i + 1] - my); raw[3 * i + 2] = (float) (pc.p[3 * i + 2] - mz);
+                col[i] = pc.c != null ? pc.c[i] | 0xFF000000 : CloudView.ramp((pc.p[3 * i + 2] - lo) / (hi - lo));
+            }
+            c.spacing = (float) pc.spacing(); c.rawH = b[5] - b[2]; c.rawCol = col; c.raw = raw; c.pts = pc.n;
+        }
+        float[] raw = c.raw; int[] col = c.rawCol; int n = col.length;
+        double a = -yaw * Math.PI / 180, ca = Math.cos(a) * sc, sa = Math.sin(a) * sc;
+        float[] xyz = new float[n * 3];
+        for (int i = 0; i < n; i++) { double x = raw[3 * i], y = raw[3 * i + 1]; xyz[3 * i] = (float) (x * ca - y * sa); xyz[3 * i + 1] = (float) (x * sa + y * ca); xyz[3 * i + 2] = (float) (raw[3 * i + 2] * sc); }
+        GlTerrain.Static st = new GlTerrain.Static(xyz, col, n);
+        st.pointM = (float) Math.max(0.01, Math.min(0.6, c.spacing * sc * 1.6));
+        Vox vx = Vox.build(xyz, n, Math.max(0.18, Math.min(1.0, c.spacing * sc * 2.5)));
+        int ns = Math.min(n, 15000); float[] smp = new float[ns * 4];
+        for (int k = 0; k < ns; k++) { int i = (int) ((long) k * n / ns); smp[4 * k] = xyz[3 * i]; smp[4 * k + 1] = xyz[3 * i + 1]; smp[4 * k + 2] = xyz[3 * i + 2]; smp[4 * k + 3] = Float.intBitsToFloat(col[i]); }
+        GlTerrain.Static old = c.st; c.st = st; c.vox = vx; c.sample = smp; c.builtYaw = yaw; c.builtScale = sc; if (old != null) old.release();
+    }
+    /** Podlaha z mračna pod bodem (nejvyšší plocha do 0,6 m nad hh) – NaN mimo mračna. */
+    double cloudFloor(double ee, double nn, double hh) {
+        double best = Double.NaN;
+        for (CloudPlace c : cloudPlaces) {
+            Vox v = c.vox; if (v == null) continue;
+            double[] o = cloudAnchor(c); double x = ee - o[0], y = nn - o[1];
+            if (x < v.minX - 0.5 || x > v.maxX + 0.5 || y < v.minY - 0.5 || y > v.maxY + 0.5) continue;
+            double f = v.floorBelow(x, y, hh - o[2] + 0.6);
+            if (!Double.isNaN(f) && (Double.isNaN(best) || f + o[2] > best)) best = f + o[2];
+        }
+        return best;
+    }
+    /** Srážka se zdí / sloupem / stropem mračna (krychle s aspoň dvěma body). */
+    boolean hitsCloud(double ee, double nn, double z0, double z1, double rr) {
+        for (CloudPlace c : cloudPlaces) {
+            Vox v = c.vox; if (v == null) continue;
+            double[] o = cloudAnchor(c); double x = ee - o[0], y = nn - o[1];
+            if (x < v.minX - rr - 1 || x > v.maxX + rr + 1 || y < v.minY - rr - 1 || y > v.maxY + rr + 1 || z0 - o[2] > v.maxZ) continue;
+            int x0 = (int) Math.floor((x - rr) / v.v), x1 = (int) Math.floor((x + rr) / v.v), y0 = (int) Math.floor((y - rr) / v.v), y1 = (int) Math.floor((y + rr) / v.v);
+            int za = (int) Math.floor((z0 - o[2]) / v.v), zb = (int) Math.floor((z1 - o[2]) / v.v);
+            for (int ix = x0; ix <= x1; ix++) for (int iy = y0; iy <= y1; iy++) for (int iz = za; iz <= zb; iz++) if (v.at(ix, iy, iz) >= 2) return true;
+        }
+        return false;
+    }
+    /** Vstoupit do vloženého mračna (budovy): prostředek na podlahu uprostřed. */
+    public void enterCloud(CloudPlace c, int m) {
+        double[] o = cloudAnchor(c); double[] ll = llOf(o[0], o[1]);
+        placingCloud = null;
+        prepareAt(m, rcType, ll[0], ll[1], yaw);
+        msg("Uvnitř „" + c.name + "“ – " + MODE_NAME[m]);
+    }
+    public abstract void prepareAt(int m, int rcT, double la, double lo, double hdg);
     /** Přesná inverze {@link #en}: (e, n) → {lat, lon}. */
     public double[] llOf(double ee, double nn) {
         double la = lat(nn), lo = lon(ee);
@@ -754,6 +841,7 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     boolean hitsBuilding(double ee, double nn, double z0, double z1, double rr) {
         if (hitsTree(ee, nn, z0, z1, rr)) return true;
+        if (!cloudPlaces.isEmpty() && hitsCloud(ee, nn, z0, z1, rr)) return true;
         if (!bldOn) return false;
         double x = wx(ee), y = wy(nn), r = rr * k20;
         if (nearTiles == null || Math.abs(x - nearX) > 300 * k20 || Math.abs(y - nearY) > 300 * k20
@@ -1919,7 +2007,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         boolean anyProp = !propList().isEmpty();
         if (gs != null) glBuildings();                                       // GPU: budovy z VBO po dlaždicích, ne po jedné
         if (gs != null) glTrees();                                           // přídavná vrstva stromů
-        if (gs != null) glClouds();                                          // vložená mračna bodů
+        glClouds();                                                          // vložená mračna bodů (bez OpenGL vzorek níž)
+        if (gs == null && !cloudPlaces.isEmpty()) canvasClouds(c);
         if (bldOn && gs == null) for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Bld b : t.b) if (Math.hypot(be(b.cx) - cx, bn(b.cy) - cy) < osmR && (!anyProp || inProp(be(b.cx), bn(b.cy), 0) == null)) blds.add(b);
         Collections.sort(blds, new Comparator<OsmLayer.Bld>() {
             public int compare(OsmLayer.Bld a, OsmLayer.Bld b) {
