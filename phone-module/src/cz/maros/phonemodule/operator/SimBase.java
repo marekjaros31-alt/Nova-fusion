@@ -2133,7 +2133,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     void startRoadNet() {
         final double ox0 = ox, oy0 = oy, k = k20, ccx = cx, ccy = cy, hDef = Double.isNaN(h0) ? 0 : h0;
         final boolean ter = terrainOn, glOn = gl != null;
-        final List<OsmLayer.Tile> ts = osm.around(wx(cx), wy(cy), RN_R * k20);
+        final List<OsmLayer.Tile> ts = osm.around(wx(cx), wy(cy), RN_R * k20), tw = osm.around(wx(cx), wy(cy), 1600 * k20);
         int sig = 0; for (OsmLayer.Tile t : ts) sig = sig * 31 + System.identityHashCode(t);
         rnTileSig = sig; rnDemVer = dem.version; rnAt = lastT; rnTer = terrainOn; rnFitUsed = rnFitVer;
         final java.util.HashMap<Long, Float> fitSnap; synchronized (rnFit) { fitSnap = new java.util.HashMap<Long, Float>(rnFit); }
@@ -2169,13 +2169,30 @@ abstract class SimBase extends View implements TileCache.Listener {
                 }
                 long t0 = System.currentTimeMillis();
                 RoadNet net = RoadNet.build(ways, areas, blds, dm, fitSnap, ccx, ccy, RN_R);
+                List<RoadNet.WLine> wls = new ArrayList<RoadNet.WLine>(); List<RoadNet.Poly> wps = new ArrayList<RoadNet.Poly>();   // voda: řeky, potoky, rybníky, nádrže
+                double limW = 1900 * k;
+                for (OsmLayer.Tile t : tw) {
+                    for (OsmLayer.Road r : t.water) {
+                        if (r.x1 < wx0 - limW || r.x0 > wx0 + limW || r.y1 < wy0 - limW || r.y0 > wy0 + limW) continue;
+                        RoadNet.WLine w = new RoadNet.WLine(); int m = r.x.length; w.e = new double[m]; w.n = new double[m];
+                        for (int i = 0; i < m; i++) { w.e[i] = (r.x[i] - ox0) / k; w.n[i] = -(r.y[i] - oy0) / k; }
+                        w.w = r.w; w.kind = r.kind; w.tunnel = r.tunnel; w.key = r.key(); wls.add(w);
+                    }
+                    for (OsmLayer.Area a : t.area) {
+                        if (a.type != 3 || a.x1 < wx0 - limW || a.x0 > wx0 + limW || a.y1 < wy0 - limW || a.y0 > wy0 + limW) continue;
+                        double[] e = new double[a.x.length], n = new double[a.x.length];
+                        for (int i = 0; i < e.length; i++) { e[i] = (a.x[i] - ox0) / k; n[i] = -(a.y[i] - oy0) / k; }
+                        RoadNet.Poly pw = new RoadNet.Poly(e, n, 3, a.ring); pw.sub = a.sub; pw.key = a.id != 0 ? a.id : RoadNet.wayKey(e, n); wps.add(pw);
+                    }
+                }
+                if (!wls.isEmpty() || !wps.isEmpty()) net.addWater(wls, wps, dm);
                 List<Object[]> st = new ArrayList<Object[]>(); int tris = 0;
                 if (glOn) for (RoadNet.Chunk c : net.mesh(dm, 380000)) {
                     GlTerrain.Static s2 = new GlTerrain.Static(c.xyz, c.col, c.n); s2.offset = c.layer + 1;
                     st.add(new Object[] { s2, new double[] { c.ae, c.an } }); tris += c.n / 3;
                 }
                 RnHold hd = new RnHold(net, ox0, oy0, k, RN_VER.incrementAndGet());
-                rnInfo = String.format(Locale.US, "%d úseků, %d k trojúhelníků, %d ms, šířka z ortofota u %d", net.roadCount(), tris / 1000, System.currentTimeMillis() - t0, fitSnap.size());
+                rnInfo = String.format(Locale.US, "%d úseků, %d vod, %d k trojúhelníků, %d ms, šířka z ortofota u %d", net.roadCount(), net.waterCount(), tris / 1000, System.currentTimeMillis() - t0, fitSnap.size());
                 rnNew = new Object[] { hd, st };
                 postInvalidate();
                 if (rnOrtho && aerial) {                                              // šířky vozovek z ortofota (jen co ještě není)
@@ -2185,7 +2202,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 if (parkedOn && aerial && glOn) {                                    // parkující auta tam, kde jsou na ortofotu
                     List<double[]> found = net.parkedCars(orthoSampler(ox0, oy0, k, 19), 450, 450), cars = new ArrayList<double[]>();
                     RoadNet.Q pq = new RoadNet.Q();
-                    for (double[] c : found) { double g = dm.h(c[0], c[1]); net.probe(c[0], c[1], g, pq); double z = Double.isNaN(pq.surf) ? g : pq.surf; if (!Double.isNaN(z)) cars.add(new double[] { c[0], c[1], c[2], c[3], z }); }
+                    for (double[] c : found) { double g = dm.h(c[0], c[1]); net.probe(c[0], c[1], g, pq); double z = Double.isNaN(pq.surf) ? g : pq.surf; if (!Double.isNaN(z)) cars.add(new double[] { c[0], c[1], c[2], c[3], z, c.length > 4 ? c[4] : 4.4, c.length > 5 ? c[5] : 1.8 }); }
                     parkNew = new Object[] { hd, cars, carStatic(cars, ccx, ccy) };
                     postInvalidate();
                 }
@@ -2208,16 +2225,17 @@ abstract class SimBase extends View implements TileCache.Listener {
             int r = (col >> 16) & 255, g = (col >> 8) & 255, b = col & 255, mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
             if (mx - mn > 25) { r = Math.min(255, (int) (mn + (r - mn) * 1.35)); g = Math.min(255, (int) (mn + (g - mn) * 1.35)); b = Math.min(255, (int) (mn + (b - mn) * 1.35)); }   // lak sytější než z fotky
             col = 0xFF000000 | r << 16 | g << 8 | b;
-            carBox(c[0], c[1], z, c[2], col, ae, an, lx, ly);
+            carBox(c[0], c[1], z, c[2], col, ae, an, lx, ly, c.length > 5 ? c[5] : 4.4, c.length > 6 ? c[6] : 1.8);
         }
         return smN > 0 ? new GlTerrain.Static(smXyz, smCol, smN) : null;
     }
     /** Jednoduché zaparkované auto: karoserie, kabina se skly, kola. */
-    void carBox(double e0, double n0, double z, double hd, int col, double ae, double an, double lx, double ly) {
-        double fx = Math.sin(hd), fy = Math.cos(hd), rx = Math.cos(hd), ry = -Math.sin(hd);
-        box(e0, n0, z + 0.3, z + 0.92, fx, fy, rx, ry, -2.2, 2.2, -0.9, 0.9, col, col, ae, an, lx, ly);
-        box(e0, n0, z + 0.92, z + 1.42, fx, fy, rx, ry, -1.25, 0.95, -0.78, 0.78, 0xFF27313B, col, ae, an, lx, ly);
-        for (int i = 0; i < 4; i++) { double a = i < 2 ? 1.35 : -1.35, s2 = i % 2 == 0 ? 0.68 : -0.92; box(e0, n0, z, z + 0.62, fx, fy, rx, ry, a - 0.31, a + 0.31, s2, s2 + 0.24, 0xFF1C1C1E, 0xFF1C1C1E, ae, an, lx, ly); }
+    void carBox(double e0, double n0, double z, double hd, int col, double ae, double an, double lx, double ly, double len, double wid) {
+        double fx = Math.sin(hd), fy = Math.cos(hd), rx = Math.cos(hd), ry = -Math.sin(hd), hl = len / 2, hw = wid / 2;
+        boolean van = len > 4.9;                                                // dodávka: vyšší a kabina skoro po celé délce
+        box(e0, n0, z + 0.3, z + (van ? 1.25 : 0.92), fx, fy, rx, ry, -hl, hl, -hw, hw, col, col, ae, an, lx, ly);
+        box(e0, n0, z + (van ? 1.25 : 0.92), z + (van ? 1.95 : 1.42), fx, fy, rx, ry, van ? -hl + 0.1 : -hl * 0.57, van ? hl - 0.9 : hl * 0.43, -hw + 0.12, hw - 0.12, 0xFF27313B, col, ae, an, lx, ly);
+        for (int i = 0; i < 4; i++) { double a = (i < 2 ? 1 : -1) * (hl - 0.85), s2 = i % 2 == 0 ? hw - 0.22 : -hw - 0.02; box(e0, n0, z, z + 0.62, fx, fy, rx, ry, a - 0.31, a + 0.31, s2, s2 + 0.24, 0xFF1C1C1E, 0xFF1C1C1E, ae, an, lx, ly); }
     }
     /** Kvádr natočený (f dopředu, r doprava) – boky barvou side, víko barvou top. */
     void box(double e0, double n0, double z0, double z1, double fx, double fy, double rx, double ry, double a0, double a1, double b0, double b1, int side, int top, double ae, double an, double lx, double ly) {
@@ -2248,6 +2266,20 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (!parkedOn || q() == 0 || parkSt == null || rnOk() == null || parkFor == null || parkFor.ox != ox || parkFor.oy != oy) return;
         if (gs != null) gs.addStatic(parkSt, parkA[0], parkA[1], 0);
     }
+    /** Hloubka vody v bodě [m] (0 = sucho). */
+    public double waterDepth(double ee, double nn) {
+        RnHold rh = rnOk(); if (rh == null) return 0;
+        RoadNet.Q q = rnQ.get(); rh.net.probe(ee, nn, groundRaw(ee, nn), q);
+        return Double.isNaN(q.waterZ) || Double.isNaN(q.surf) ? 0 : Math.max(0, q.waterZ - q.surf);
+    }
+    long waterMsgAt;
+    /** Voda brzdí: auto a motorka se v hloubce brodí (od ~0,3 m), chodec zpomalí. Vrací hloubku. */
+    double wade(double dt) {
+        double d = waterDepth(e, n);
+        if (d > 0.25 && SystemClock.uptimeMillis() - waterMsgAt > 6000) { waterMsgAt = SystemClock.uptimeMillis(); msg(d > 0.9 ? String.format(Locale.US, "Hluboká voda (%.1f m)!", d) : "Brodíš se vodou"); }
+        return d;
+    }
+
     /** Náraz do zaparkovaného auta (obdélník 4,4 × 1,8 m, výška 1,45 m). */
     boolean hitsParked(double ee, double nn, double z0, double z1, double rr) {
         if (!parkedOn || parked.length == 0 || parkFor == null || parkFor.ox != ox || parkFor.oy != oy) return false;
@@ -2259,7 +2291,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 if (z0 > gz + 1.45 || z1 < gz) continue;
                 double dx = ee - c[0], dy = nn - c[1], fx = Math.sin(c[2]), fy = Math.cos(c[2]);
                 double al = dx * fx + dy * fy, ac = dx * fy - dy * fx;
-                if (Math.abs(al) <= 2.2 + rr && Math.abs(ac) <= 0.9 + rr) return true;
+                if (Math.abs(al) <= (c.length > 5 ? c[5] / 2 : 2.2) + rr && Math.abs(ac) <= (c.length > 6 ? c[6] / 2 : 0.9) + rr) return true;
             }
         }
         return false;
@@ -3810,6 +3842,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             yaw = (yaw + walkYawRate * dt + 360) % 360;
             vfT = fy0 >= 0 ? v * (mag > 0 ? fy0 / mag : 0) : fy0 * 1.3; vsT = fx0 * (sprint ? 2.2 : 1.4);
         }
+        double wd = wade(dt); if (wd > 0.15) { double f = 1 / (1 + wd * 2.5); vfT *= f; vsT *= f; }   // ve vodě pomaleji
         double acc = sprint ? 5.5 : 7, dec = 10;
         walkVf += clamp(vfT - walkVf, -(vfT < walkVf ? dec : acc) * dt, (vfT > walkVf ? acc : dec) * dt);
         walkVs += clamp(vsT - walkVs, -dec * dt, dec * dt);

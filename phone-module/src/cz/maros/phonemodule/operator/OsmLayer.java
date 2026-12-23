@@ -74,6 +74,8 @@ public class OsmLayer {
     /** Plocha: 1 = parkoviště, 2 = pěší zóna / náměstí (px z20, uzavřený obrys bez opakování prvního bodu). */
     public static final class Area {
         public double[] x, y; public int type; public double x0, y0, x1, y1;
+        /** Voda (type 3): začátky kruhů v x/y (vnější i ostrovy, sudá-lichá), null = jeden kruh; sub 0 rybník / jezero, 1 řeka, 2 nádrž. */
+        public int[] ring; public int sub; public long id;
     }
 
     /** Teren pod budovou (uklada se, az jsou vyskova data). */
@@ -118,7 +120,8 @@ public class OsmLayer {
         public final List<Road> rail = new ArrayList<Road>();     // koleje: kind RAIL / TRAM (odděleně, silnice se nemění)
         public boolean old;                                      // ze starsiho formatu (prepocita se z ulozene odpovedi / dostahne)
         public boolean noPark;                                   // zpracováno ze staré odpovědi bez parkovišť (na pozadí se stáhne znovu)
-        public final List<Area> area = new ArrayList<Area>();   // parkoviště a náměstí
+        public final List<Area> area = new ArrayList<Area>();   // parkoviště, náměstí, vodní plochy
+        public final List<Road> water = new ArrayList<Road>();  // vodní toky: kind 20 řeka, 21 kanál, 22 potok, 23 strouha
         public volatile int roofVer; public volatile boolean roofTried;    // barvy střech z ortofota (SimBase.RoofSampler)
         Tile(int x, int y) { tx = x; ty = y; }
         private volatile BldGrid grid;
@@ -321,9 +324,11 @@ public class OsmLayer {
     private File rawFile(int tx, int ty) { return new File(dir, "raw/" + Z + "_" + tx + "_" + ty + ".json.gz"); }
     /** Odpověď novějšího dotazu (i parkoviště a náměstí). */
     private File rawFile2(int tx, int ty) { return new File(dir, "raw2/" + Z + "_" + tx + "_" + ty + ".json.gz"); }
+    /** Odpověď dotazu i s vodou (řeky, potoky, rybníky, nádrže). */
+    private File rawFile3(int tx, int ty) { return new File(dir, "raw3/" + Z + "_" + tx + "_" + ty + ".json.gz"); }
 
     private void saveRaw(int tx, int ty, byte[] raw) {
-        File f = rawFile2(tx, ty), tmp = new File(f.getPath() + ".tmp");
+        File f = rawFile3(tx, ty), tmp = new File(f.getPath() + ".tmp");
         try {
             f.getParentFile().mkdirs();
             java.util.zip.GZIPOutputStream o = new java.util.zip.GZIPOutputStream(new FileOutputStream(tmp));
@@ -334,8 +339,9 @@ public class OsmLayer {
 
     /** Dlazdice z ulozene puvodni odpovedi Overpass (po zmene formatu nebo zpracovani v kodu); null = neni. */
     private Tile fromRaw(int tx, int ty) {
-        File f = rawFile2(tx, ty); boolean v2 = f.exists();
-        if (!v2) f = rawFile(tx, ty);
+        File f = rawFile3(tx, ty); boolean v2 = f.exists();
+        if (!v2) f = rawFile2(tx, ty);
+        if (!f.exists()) f = rawFile(tx, ty);
         if (!f.exists()) return null;
         try {
             java.util.zip.GZIPInputStream in = new java.util.zip.GZIPInputStream(new BufferedInputStream(new FileInputStream(f)));
@@ -351,7 +357,7 @@ public class OsmLayer {
     private Tile download(int tx, int ty) throws Exception {
         double w = lon(tx * (double) TILE_W), e = lon((tx + 1) * (double) TILE_W), n = lat(ty * (double) TILE_W), s = lat((ty + 1) * (double) TILE_W);
         String bb = String.format(java.util.Locale.US, "%.6f,%.6f,%.6f,%.6f", s, w, n, e);
-        String q = "[out:json][timeout:60];(way[\"building\"](" + bb + ");way[\"highway\"](" + bb + ");way[\"amenity\"=\"parking\"](" + bb + ");way[\"railway\"~\"^(rail|tram|light_rail|narrow_gauge)$\"](" + bb + "););out geom qt;";
+        String q = "[out:json][timeout:60];(way[\"building\"](" + bb + ");way[\"highway\"](" + bb + ");way[\"amenity\"=\"parking\"](" + bb + ");way[\"natural\"=\"water\"](" + bb + ");relation[\"natural\"=\"water\"](" + bb + ");way[\"landuse\"=\"reservoir\"](" + bb + ");relation[\"landuse\"=\"reservoir\"](" + bb + ");way[\"waterway\"~\"^(river|stream|canal|ditch|drain|riverbank)$\"](" + bb + ");way[\"railway\"~\"^(rail|tram|light_rail|narrow_gauge)$\"](" + bb + "););out geom qt;";
         Exception last = null;
         for (String ep : ENDPOINTS) {
             HttpURLConnection c = null;
@@ -409,6 +415,57 @@ public class OsmLayer {
         return 6;                                            // pesi, cyklo, schody
     }
 
+    static Area water(double[] x, double[] y, int[] ring, JSONObject tg) {
+        Area a = new Area(); a.type = 3; a.x = x; a.y = y; a.ring = ring;
+        String w = tg.optString("water", "");
+        a.sub = w.equals("river") || w.equals("canal") || w.equals("stream") || "riverbank".equals(tg.optString("waterway")) ? 1 : w.equals("reservoir") || "reservoir".equals(tg.optString("landuse")) ? 2 : 0;
+        a.x0 = a.y0 = Double.MAX_VALUE; a.x1 = a.y1 = -Double.MAX_VALUE;
+        for (int q = 0; q < x.length; q++) { a.x0 = Math.min(a.x0, x[q]); a.x1 = Math.max(a.x1, x[q]); a.y0 = Math.min(a.y0, y[q]); a.y1 = Math.max(a.y1, y[q]); }
+        return a;
+    }
+    /** Vodní plocha z relace (velké nádrže, řeky s ostrovy): úseky obrysu se pospojují do kruhů. */
+    static void waterRel(Tile t, JSONObject e, JSONObject tg) {
+        if (!"water".equals(tg.optString("natural")) && !"reservoir".equals(tg.optString("landuse")) && !"riverbank".equals(tg.optString("waterway"))) return;
+        JSONArray ms = e.optJSONArray("members"); if (ms == null) return;
+        List<double[][]> segs = new ArrayList<double[][]>();
+        for (int i = 0; i < ms.length(); i++) {
+            JSONObject mb = ms.optJSONObject(i); if (mb == null || !"way".equals(mb.optString("type"))) continue;
+            JSONArray g = mb.optJSONArray("geometry"); if (g == null || g.length() < 2) continue;
+            double[] xs = new double[g.length()], ys = new double[g.length()]; int m = 0;
+            for (int j = 0; j < g.length(); j++) { JSONObject p = g.optJSONObject(j); if (p == null) continue; double[] w = w20(p.optDouble("lat"), p.optDouble("lon")); xs[m] = w[0]; ys[m] = w[1]; m++; }
+            if (m >= 2) segs.add(new double[][] { java.util.Arrays.copyOf(xs, m), java.util.Arrays.copyOf(ys, m) });
+        }
+        List<double[]> rx = new ArrayList<double[]>(), ry = new ArrayList<double[]>();
+        boolean[] used = new boolean[segs.size()];
+        for (int s0 = 0; s0 < segs.size(); s0++) {
+            if (used[s0]) continue; used[s0] = true;
+            ArrayList<Double> X = new ArrayList<Double>(), Y = new ArrayList<Double>();
+            for (double v : segs.get(s0)[0]) X.add(v); for (double v : segs.get(s0)[1]) Y.add(v);
+            boolean grew = true;
+            while (grew && !(X.size() > 3 && Math.abs(X.get(0) - X.get(X.size() - 1)) < 0.5 && Math.abs(Y.get(0) - Y.get(Y.size() - 1)) < 0.5)) {
+                grew = false;
+                double ex = X.get(X.size() - 1), ey = Y.get(Y.size() - 1);
+                for (int k = 0; k < segs.size(); k++) {
+                    if (used[k]) continue;
+                    double[] sx = segs.get(k)[0], sy = segs.get(k)[1]; int n = sx.length;
+                    boolean fw = Math.abs(sx[0] - ex) < 0.5 && Math.abs(sy[0] - ey) < 0.5, bw = Math.abs(sx[n - 1] - ex) < 0.5 && Math.abs(sy[n - 1] - ey) < 0.5;
+                    if (!fw && !bw) continue;
+                    for (int q = 1; q < n; q++) { int ix = fw ? q : n - 1 - q; X.add(sx[ix]); Y.add(sy[ix]); }
+                    used[k] = true; grew = true; break;
+                }
+            }
+            if (X.size() < 4) continue;
+            int n = X.size() - (Math.abs(X.get(0) - X.get(X.size() - 1)) < 0.5 ? 1 : 0);
+            double[] ax = new double[n], ay = new double[n]; for (int q = 0; q < n; q++) { ax[q] = X.get(q); ay[q] = Y.get(q); }
+            rx.add(ax); ry.add(ay);
+        }
+        if (rx.isEmpty()) return;
+        int tot = 0; for (double[] a : rx) tot += a.length;
+        double[] x = new double[tot], y = new double[tot]; int[] ring = new int[rx.size()]; int o = 0;
+        for (int k = 0; k < rx.size(); k++) { ring[k] = o; System.arraycopy(rx.get(k), 0, x, o, rx.get(k).length); System.arraycopy(ry.get(k), 0, y, o, ry.get(k).length); o += rx.get(k).length; }
+        Area a = water(x, y, rx.size() > 1 ? ring : null, tg); a.id = e.optLong("id") * 2 + 1;
+        t.area.add(a);
+    }
     /** building:colour (#rrggbb nebo název) → decentní pastelová barva fasády; 0 = neuvedeno. */
     static int colour(String v) {
         v = v.trim().toLowerCase(java.util.Locale.ROOT);
@@ -452,6 +509,7 @@ public class OsmLayer {
             JSONObject e = el.optJSONObject(i);
             if (e == null) continue;
             JSONObject tg = e.optJSONObject("tags");
+            if (tg != null && "relation".equals(e.optString("type")) && e.has("members")) { waterRel(t, e, tg); continue; }
             JSONArray g = e.optJSONArray("geometry");
             if (tg == null || g == null || g.length() < 2) continue;
             int n = g.length();
@@ -465,7 +523,20 @@ public class OsmLayer {
             }
             if (m < 2) continue;
             boolean closed = m >= 4 && xs[0] == xs[m - 1] && ys[0] == ys[m - 1];
-            String hw0 = tg.optString("highway", "");
+            String hw0 = tg.optString("highway", ""), ww = tg.optString("waterway", "");
+            if (closed && !tg.has("building") && ("water".equals(tg.optString("natural")) || "reservoir".equals(tg.optString("landuse")) || ww.equals("riverbank"))) {
+                Area a = water(java.util.Arrays.copyOf(xs, m - 1), java.util.Arrays.copyOf(ys, m - 1), null, tg); a.id = e.optLong("id") * 2; t.area.add(a); continue;
+            }
+            if (ww.length() > 0 && !ww.equals("riverbank") && !tg.has("highway") && !tg.has("building")) {
+                Road r = new Road(); r.x = java.util.Arrays.copyOf(xs, m); r.y = java.util.Arrays.copyOf(ys, m);
+                r.kind = ww.equals("river") ? 20 : ww.equals("canal") ? 21 : ww.equals("stream") ? 22 : 23;
+                float[] dw = { 14, 8, 2.5f, 1.2f };
+                r.w = num(tg.optString("width", null), dw[r.kind - 20]);
+                String tu = tg.optString("tunnel", ""); r.tunnel = tu.equals("yes") || tu.equals("culvert") || "yes".equals(tg.optString("covered"));
+                r.layer = (int) num(tg.optString("layer", null), 0) * (tg.optString("layer", "").trim().startsWith("-") ? -1 : 1);
+                r.name = tg.optString("name", "").trim();
+                finish(r); t.water.add(r); continue;
+            }
             if (!tg.has("building") && closed && ("parking".equals(tg.optString("amenity")) && !"underground".equals(tg.optString("parking")) && !"multi-storey".equals(tg.optString("parking")) && !"rooftop".equals(tg.optString("parking"))
                     || "yes".equals(tg.optString("area")) && (hw0.equals("pedestrian") || hw0.equals("footway")))) {
                 Area a = new Area(); a.type = tg.has("amenity") ? 1 : 2;
@@ -627,7 +698,7 @@ public class OsmLayer {
         DataOutputStream o = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp)));
         try {
             double ox = t.tx * (double) TILE_W, oy = t.ty * (double) TILE_W;
-            o.writeInt(0x4F534D35);
+            o.writeInt(0x4F534D36);
             o.writeInt(t.b.size());
             for (Bld b : t.b) {
                 o.writeFloat(b.h); o.writeFloat(b.minH); o.writeInt(b.color); o.writeShort(b.x.length);
@@ -647,10 +718,16 @@ public class OsmLayer {
             }
             o.writeInt(t.area.size());
             for (Area a : t.area) {
-                o.writeByte(a.type); o.writeShort(a.x.length);
+                o.writeByte(a.type); o.writeInt(a.x.length);
                 for (int i = 0; i < a.x.length; i++) { o.writeFloat((float) (a.x[i] - ox)); o.writeFloat((float) (a.y[i] - oy)); }
+                o.writeByte(a.sub); o.writeLong(a.id); o.writeShort(a.ring == null ? 0 : a.ring.length); if (a.ring != null) for (int r : a.ring) o.writeInt(r);
             }
             o.writeBoolean(t.noPark);
+            o.writeInt(t.water.size());
+            for (Road r : t.water) {
+                o.writeFloat(r.w); o.writeByte(r.kind); o.writeBoolean(r.tunnel); o.writeByte(r.layer); o.writeUTF(r.name.length() > 200 ? r.name.substring(0, 200) : r.name); o.writeInt(r.x.length);
+                for (int i = 0; i < r.x.length; i++) { o.writeFloat((float) (r.x[i] - ox)); o.writeFloat((float) (r.y[i] - oy)); }
+            }
         } finally { o.close(); }
         tmp.renameTo(f);
     }
@@ -659,10 +736,11 @@ public class OsmLayer {
         DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f), 65536));
         try {
             int magic = in.readInt();
-            if (magic != 0x4F534D32 && magic != 0x4F534D33 && magic != 0x4F534D34 && magic != 0x4F534D35) throw new Exception("format");   // starsi format (bez nazvu) se stahne znovu
+            if (magic < 0x4F534D32 || magic > 0x4F534D36) throw new Exception("format");   // starsi format (bez nazvu) se stahne znovu
             Tile t = new Tile(tx, ty);
             boolean v4 = magic >= 0x4F534D34, noRail = magic == 0x4F534D32;
-            t.old = magic != 0x4F534D35;                                           // starší: přepočítá se z uložené odpovědi (barvy fasád…)                                                           // starsi: pouzije se a prepocita z ulozene odpovedi / dostahne
+            boolean v6 = magic == 0x4F534D36;
+            t.old = !v6;                                           // starší: přepočítá se z uložené odpovědi (barvy fasád…)                                                           // starsi: pouzije se a prepocita z ulozene odpovedi / dostahne
             double ox = tx * (double) TILE_W, oy = ty * (double) TILE_W;
             int nb = in.readInt();
             for (int k = 0; k < nb; k++) {
@@ -700,12 +778,22 @@ public class OsmLayer {
             if (v4) {
                 int na = in.readInt();
                 for (int k = 0; k < na; k++) {
-                    Area a = new Area(); a.type = in.readByte(); int n = in.readShort() & 0xFFFF;
+                    Area a = new Area(); a.type = in.readByte(); int n = v6 ? in.readInt() : in.readShort() & 0xFFFF;
                     a.x = new double[n]; a.y = new double[n]; a.x0 = a.y0 = Double.MAX_VALUE; a.x1 = a.y1 = -Double.MAX_VALUE;
                     for (int i = 0; i < n; i++) { a.x[i] = ox + in.readFloat(); a.y[i] = oy + in.readFloat(); a.x0 = Math.min(a.x0, a.x[i]); a.x1 = Math.max(a.x1, a.x[i]); a.y0 = Math.min(a.y0, a.y[i]); a.y1 = Math.max(a.y1, a.y[i]); }
+                    if (v6) { a.sub = in.readByte(); a.id = in.readLong(); int nrg = in.readShort() & 0xFFFF; if (nrg > 0) { a.ring = new int[nrg]; for (int q = 0; q < nrg; q++) a.ring[q] = in.readInt(); } }
                     t.area.add(a);
                 }
                 t.noPark = in.readBoolean();
+                if (v6) {
+                    int nw = in.readInt();
+                    for (int k = 0; k < nw; k++) {
+                        Road r = new Road(); r.w = in.readFloat(); r.kind = in.readByte(); r.tunnel = in.readBoolean(); r.layer = in.readByte(); r.name = in.readUTF();
+                        int n = in.readInt(); r.x = new double[n]; r.y = new double[n];
+                        for (int i = 0; i < n; i++) { r.x[i] = ox + in.readFloat(); r.y[i] = oy + in.readFloat(); }
+                        finish(r); t.water.add(r);
+                    }
+                }
             }
             return t;
         } finally { in.close(); }

@@ -340,6 +340,8 @@ abstract class SimFlight extends SimBase {
         VehicleDyn.Solid sol = new VehicleDyn.Solid() { public boolean inside(double x, double y) { double g = surfaceAt(x, y, gU); return hitsBuilding(x, y, g + 0.15, g + 1.1, 0); } };
         int sub = Math.max(1, (int) Math.ceil(dt / 0.006)); double h = dt / sub, imp = 0;
         for (int k = 0; k < sub; k++) { d.step(h, gr); imp = Math.max(imp, d.collideStatic(sol)); }
+        double wd = wade(dt);
+        if (wd > 0.3) { double k = Math.exp(-dt * (wd - 0.2) * 2.2); d.vx *= k; d.vy *= k; d.r *= k; }     // brod / hluboká voda brzdí
         if (imp > 1) { if (audio != null) audio.bang++; msg(imp > 8 ? String.format(Locale.US, "Náraz do budovy %.0f km/h – poškození %.0f %%", imp * 3.6, d.damage) : "Překážka"); }
         syncCar();
     }

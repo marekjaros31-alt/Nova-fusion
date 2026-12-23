@@ -322,14 +322,18 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     // statické sítě (budovy): posun uO = kotva − kamera
     private static final String VS_ST =
             "uniform mat4 uM; uniform vec2 uFd; uniform vec3 uO; attribute vec3 aP; attribute vec4 aC; varying vec4 vC; varying float vF;" +
-            "uniform float uPs; varying vec2 vS; attribute vec2 aU; varying vec2 vU; void main(){ vec3 p = aP + uO; vC = aC; vU = aU; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0);" +
+            "uniform float uPs; varying vec2 vS; attribute vec2 aU; varying vec2 vU; varying vec3 vP; void main(){ vec3 p = aP + uO; vC = aC; vU = aU; vP = p; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0);" +
             " vS = vec2(aP.x + aP.y * 0.618, aP.z); gl_PointSize = clamp(uPs / max(0.3, length(p)), 1.5, 7.0); }";
     /** Statické sítě: stěny budov (alfa 254) dostanou okna a římsy po patrech – fasáda bez textur, počítaná v grafickém čipu. */
     private static final String FS_ST =
             "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
-            "uniform vec3 uFog; varying vec4 vC; varying float vF; varying vec2 vS; varying vec2 vU;" +
+            "uniform vec3 uFog; uniform vec3 uCam; uniform float uT; varying vec4 vC; varying float vF; varying vec2 vS; varying vec2 vU; varying vec3 vP;" +
             "void main(){ vec3 c = vC.rgb;" +
-            " if (vC.a > 0.985 && vC.a < 0.998) {" +
+            " if (vC.a > 0.988 && vC.a < 0.994) {" +                                              // voda: vlnky a odlesk oblohy podle úhlu pohledu
+            "  vec3 w = vP + uCam; float r1 = sin(w.x * 0.9 + w.y * 0.6 + uT * 1.4), r2 = sin(w.x * -0.5 + w.y * 1.3 - uT * 1.9), r3 = sin((w.x + w.y) * 2.7 + uT * 3.1);" +
+            "  float rip = r1 * 0.5 + r2 * 0.35 + r3 * 0.15; vec3 v = normalize(vP); float fr = pow(1.0 - min(1.0, abs(v.z) + rip * 0.04), 3.0);" +
+            "  c = mix(c * (0.92 + 0.08 * rip), vec3(0.62, 0.74, 0.86), clamp(0.15 + fr * 0.75, 0.0, 0.85)); }" +
+            " else if (vC.a > 0.994 && vC.a < 0.998) {" +
             "  if (vU.y < 0.0) c *= 0.72;" +                                                     // sokl
             "  else if (vU.x >= 0.0) { float fl = fract(vU.y), al = fract(vU.x); vec2 cell = floor(vU);" +
             "   float k = fract(sin(cell.x * 12.9898 + cell.y * 78.233) * 43758.5);" +
@@ -338,7 +342,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             "    else { c = mix(vec3(0.16, 0.21, 0.27), vec3(0.42, 0.50, 0.58), 0.35 + 0.45 * (fl - 0.34) + 0.2 * k); if (k > 0.94) c = vec3(0.92, 0.82, 0.55); if (abs(al - 0.5) < 0.012) c *= 0.75; } }" +
             "   else if (fl > 0.94) c *= 0.88; else if (fl > 0.26 && fl < 0.30 && al > 0.2 && al < 0.8) c *= 0.85; } }" +   // římsa mezi patry, parapet
             " gl_FragColor = vec4(mix(c, uFog, vF), 1.0); }";
-    private int stU = -1, upBytes;
+    private int stU = -1, upBytes, stCam = -1, stT = -1;
     private int progSt, stP, stC, stM, stFd, stFog, stO, stPs, glGen;
     private final java.util.ArrayList<Static> statics = new java.util.ArrayList<Static>();
     private long frameNo;
@@ -367,7 +371,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             cM = GLES20.glGetUniformLocation(progC, "uM"); cFd = GLES20.glGetUniformLocation(progC, "uFd"); cFog = GLES20.glGetUniformLocation(progC, "uFog");
             progSt = prog(VS_ST, FS_ST);
             stP = GLES20.glGetAttribLocation(progSt, "aP"); stC = GLES20.glGetAttribLocation(progSt, "aC"); stU = GLES20.glGetAttribLocation(progSt, "aU");
-            stM = GLES20.glGetUniformLocation(progSt, "uM"); stFd = GLES20.glGetUniformLocation(progSt, "uFd"); stFog = GLES20.glGetUniformLocation(progSt, "uFog"); stO = GLES20.glGetUniformLocation(progSt, "uO"); stPs = GLES20.glGetUniformLocation(progSt, "uPs");
+            stM = GLES20.glGetUniformLocation(progSt, "uM"); stFd = GLES20.glGetUniformLocation(progSt, "uFd"); stFog = GLES20.glGetUniformLocation(progSt, "uFog"); stO = GLES20.glGetUniformLocation(progSt, "uO"); stPs = GLES20.glGetUniformLocation(progSt, "uPs"); stCam = GLES20.glGetUniformLocation(progSt, "uCam"); stT = GLES20.glGetUniformLocation(progSt, "uT");
             error = null;
         } catch (Throwable t) { error = String.valueOf(t.getMessage()); }
     }
@@ -463,6 +467,8 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             GLES20.glUniformMatrix4fv(stM, 1, false, f.mat, 0);
             GLES20.glUniform2f(stFd, f.fog0, f.fog1);
             GLES20.glUniform3fv(stFog, 1, HOR, 0);
+            if (stCam >= 0) GLES20.glUniform3f(stCam, (float) (f.oe % 2000.0), (float) (f.on % 2000.0), 0f);
+            if (stT >= 0) GLES20.glUniform1f(stT, (android.os.SystemClock.uptimeMillis() % 600000L) / 1000f);
             GLES20.glEnableVertexAttribArray(stP); GLES20.glEnableVertexAttribArray(stC);
             int verts = 0;
             for (int i = 0; i < f.nst; i++) {

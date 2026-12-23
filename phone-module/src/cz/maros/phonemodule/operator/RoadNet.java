@@ -34,6 +34,36 @@ public final class RoadNet {
     /** Mnohoúhelník (parkoviště type 1, náměstí 2, budova 0). */
     public static final class Poly {
         public final double[] e, n; public final int type; final double x0, y0, x1, y1;
+        /** Začátky kruhů (vodní plocha s ostrovy), null = jeden kruh. */
+        public int[] ring; public int sub; public long key;
+        public Poly(double[] e, double[] n, int type, int[] ring) { this(e, n, type); this.ring = ring; }
+        int ringEnd(int r) { return ring == null ? e.length : r + 1 < ring.length ? ring[r + 1] : e.length; }
+        int ringStart(int r) { return ring == null ? 0 : ring[r]; }
+        int rings() { return ring == null ? 1 : ring.length; }
+        /** Hrubý rastr 8 m: 0 venku, 1 uvnitř, 2 u kraje (přesný test) – rychlý dotaz i u velké nádrže. */
+        byte[] rs; int rw, rh; static final double RC = 8;
+        void raster() {
+            rw = (int) Math.ceil((x1 - x0) / RC) + 1; rh = (int) Math.ceil((y1 - y0) / RC) + 1; rs = new byte[rw * rh];
+            double[] xs = new double[64];
+            for (int j = 0; j < rh; j++) {
+                double y = y0 + (j + 0.5) * RC; int nx = 0;
+                for (int r = 0; r < rings(); r++) { int a = ringStart(r), b = ringEnd(r); for (int i = a, k = b - 1; i < b; k = i++) if ((n[i] > y) != (n[k] > y)) { if (nx == xs.length) xs = Arrays.copyOf(xs, nx * 2); xs[nx++] = (e[k] - e[i]) * (y - n[i]) / (n[k] - n[i]) + e[i]; } }
+                Arrays.sort(xs, 0, nx);
+                for (int q = 0; q + 1 < nx; q += 2) { int i0 = (int) Math.ceil((xs[q] - x0) / RC - 0.5), i1 = (int) Math.floor((xs[q + 1] - x0) / RC - 0.5); for (int i = Math.max(0, i0); i <= Math.min(rw - 1, i1); i++) rs[j * rw + i] = 1; }
+            }
+            for (int r = 0; r < rings(); r++) { int a = ringStart(r), b = ringEnd(r);                 // hrany: buňky kolem označit „u kraje“
+                for (int i = a; i < b; i++) { int k = i + 1 < b ? i + 1 : a; double L = Math.hypot(e[k] - e[i], n[k] - n[i]); int st = Math.max(1, (int) (L / (RC / 2)));
+                    for (int q = 0; q <= st; q++) { double x = e[i] + (e[k] - e[i]) * q / st, y = n[i] + (n[k] - n[i]) * q / st; int cx = (int) ((x - x0) / RC), cy = (int) ((y - y0) / RC);
+                        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int u = cx + dx, v = cy + dy; if (u >= 0 && v >= 0 && u < rw && v < rh) rs[v * rw + u] = 2; } } } }
+        }
+        /** -1 = určitě venku daleko od kraje, 1 = uvnitř daleko od kraje, 0 = u kraje / mimo rastr (počítat přesně). */
+        int quick(double x, double y) {
+            if (rs == null) return 0;
+            if (x < x0 - RC || x > x1 + RC || y < y0 - RC || y > y1 + RC) return -1;
+            int u = (int) ((x - x0) / RC), v = (int) ((y - y0) / RC);
+            if (u < 0 || v < 0 || u >= rw || v >= rh) return 0;
+            byte b = rs[v * rw + u]; return b == 2 ? 0 : b == 1 ? 1 : -1;
+        }
         public Poly(double[] e, double[] n, int type) {
             this.e = e; this.n = n; this.type = type;
             double a = 1e30, b = 1e30, c = -1e30, d = -1e30;
@@ -43,8 +73,11 @@ public final class RoadNet {
         boolean inside(double x, double y) {
             if (x < x0 || x > x1 || y < y0 || y > y1) return false;
             boolean in = false;
-            for (int i = 0, j = e.length - 1; i < e.length; j = i++)
-                if ((n[i] > y) != (n[j] > y) && x < (e[j] - e[i]) * (y - n[i]) / (n[j] - n[i]) + e[i]) in = !in;
+            for (int r = 0; r < rings(); r++) {
+                int a = ringStart(r), b = ringEnd(r);
+                for (int i = a, j = b - 1; i < b; j = i++)
+                    if ((n[i] > y) != (n[j] > y) && x < (e[j] - e[i]) * (y - n[i]) / (n[j] - n[i]) + e[i]) in = !in;
+            }
             return in;
         }
     }
@@ -494,7 +527,8 @@ public final class RoadNet {
 
     /** Výsledek dotazu: druh povrchu, výška povrchu, výška silnic v okolí (z), váha přechodu do terénu. */
     public static final class Q {
-        public int type; public double surf, z, alpha, under = Double.NaN; public boolean nearRoad, unpaved;
+        public int type; public double surf, z, alpha, under = Double.NaN, waterZ = Double.NaN; public boolean nearRoad, unpaved;
+        WQ wq;
         int self = -1;
     }
 
@@ -503,7 +537,7 @@ public final class RoadNet {
      * rovně, vedle silnice plynulý přechod (násyp / zářez) do terénu. Mosty se tu nepočítají (viz {@link #deck}).
      */
     public Q probe(double e, double n, double demH, Q q) {
-        q.type = OUT; q.surf = demH; q.z = Double.NaN; q.alpha = 0; q.nearRoad = false; q.unpaved = false; q.under = Double.NaN;
+        q.type = OUT; q.surf = demH; q.z = Double.NaN; q.alpha = 0; q.nearRoad = false; q.unpaved = false; q.under = Double.NaN; q.waterZ = Double.NaN;
         int[] ents = grid.get(ckey(ci(e), ci(n)));
         double ws = 0, zs = 0, bestOut = 1e9; boolean inRoad = false, inWalk = false, inStall = false, bestWalk = false, bestWall = false;
         if (ents != null) for (int q2 = 1; q2 <= ents[0]; q2++) {
@@ -561,7 +595,8 @@ public final class RoadNet {
             double x = bestOut <= fl ? 0 : (bestOut - fl) / B;
             if (x < 1) { double sm = x * x * (3 - 2 * x); q.alpha = 1 - sm; q.surf = demH + (target - demH) * q.alpha; }
         }
-        if (!Double.isNaN(q.under) && !Double.isNaN(q.surf)) q.surf = Math.min(q.surf, q.under - 1.0);
+        if (!wl.isEmpty() || !wp.isEmpty()) { WQ w = q.wq != null ? q.wq : (q.wq = new WQ()); water(e, n, w); if (!Double.isNaN(q.surf)) q.surf = carve(q.surf, w); q.waterZ = w.inside ? w.surf : Double.NaN; }
+        if (!Double.isNaN(q.under) && !Double.isNaN(q.surf)) q.surf = Math.min(q.surf, q.under - 2.2);       // pod mostem volno (i když terén z dat „vidí“ mostovku)
         return q;
     }
 
@@ -592,14 +627,14 @@ public final class RoadNet {
     /** Výška terénu pro síť terénu: pod silnicí o kousek níž, ať se silnice kreslí čistě nad ním. */
     public double terrain(double e, double n, double demH, Q q) {
         probe(e, n, demH, q);
-        if (q.type == OUT) return q.alpha > 0 || !Double.isNaN(q.under) ? q.surf - LOWER * q.alpha : demH;
+        if (q.type == OUT) return q.surf - LOWER * q.alpha;
         return (q.type == WALK ? q.z : q.surf) - LOWER;
     }
 
     /** Leží bod na zpevněné ploše (vozovka, chodník, parkoviště) nebo na cestě – stromy tam nebudou. */
     public boolean paved(double e, double n, double margin) {
         Q q = new Q(); probe(e, n, Double.NaN, q);
-        if (q.type != OUT) return true;
+        if (q.type != OUT || !Double.isNaN(q.waterZ)) return true;              // ani ve vodě strom nestojí
         if (margin > 0) for (int k = 0; k < 4; k++) { probe(e + (k == 0 ? margin : k == 1 ? -margin : 0), n + (k == 2 ? margin : k == 3 ? -margin : 0), Double.NaN, q); if (q.type != OUT) return true; }
         return onPath(e, n) || !Double.isNaN(deck(e, n, 1e9));
     }
@@ -745,6 +780,7 @@ public final class RoadNet {
             else roadMesh(oi, r);
         }
         piers(dem);
+        waterMesh();
         return new ArrayList<Chunk>(chunks.values());
     }
 
@@ -1032,6 +1068,220 @@ public final class RoadNet {
         }
     }
 
+    // ------------------------------------------------------------------------------------------------ voda
+
+    /** Vodní tok (OSM waterway): kind 20 řeka, 21 kanál, 22 potok, 23 strouha. */
+    public static final class WLine { public double[] e, n; public double w; public int kind; public boolean tunnel; public long key; }
+    static final class WL { double[] e, n, s, z; double hw; int kind, k; boolean hid; }
+    final List<WL> wl = new ArrayList<WL>(); final List<Poly> wp = new ArrayList<Poly>();
+    double[] wpLevel = new double[0]; int[][] wpLines = new int[0][];
+    final HashMap<Long, int[]> wlGrid = new HashMap<Long, int[]>(), wpGrid = new HashMap<Long, int[]>(), weGrid = new HashMap<Long, int[]>();
+    double[] we = new double[0]; int nwe;                                   // hrany vodních ploch (x0, y0, x1, y1, plocha)
+    static final double SHORE = 6;
+
+    /** Přidat vodu: hladina řek z terénu vyhlazená a po proudu nestoupá, rybníky a nádrže rovně (spodní pětina výšek břehu). */
+    public void addWater(List<WLine> lines, List<Poly> polys, Dem dem) {
+        java.util.HashSet<Long> seen = new java.util.HashSet<Long>();
+        for (WLine w : lines) {
+            if (w.e.length < 2) continue;
+            long key = w.key != 0 ? w.key : wayKey(w.e, w.n); if (!seen.add(key)) continue;
+            int cap = 16; double[] e = new double[cap], n = new double[cap]; int k = 0;
+            for (int i = 0; i < w.e.length; i++) {
+                int steps = i + 1 < w.e.length ? Math.max(1, (int) Math.ceil(Math.hypot(w.e[i + 1] - w.e[i], w.n[i + 1] - w.n[i]) / 4)) : 1;
+                for (int s2 = 0; s2 < steps; s2++) {
+                    if (k + 1 >= cap) { cap *= 2; e = Arrays.copyOf(e, cap); n = Arrays.copyOf(n, cap); }
+                    double t = (double) s2 / steps;
+                    e[k] = i + 1 < w.e.length ? w.e[i] + (w.e[i + 1] - w.e[i]) * t : w.e[i]; n[k] = i + 1 < w.e.length ? w.n[i] + (w.n[i + 1] - w.n[i]) * t : w.n[i]; k++;
+                }
+            }
+            if (k < 2) continue;
+            WL l = new WL(); l.k = k; l.e = Arrays.copyOf(e, k); l.n = Arrays.copyOf(n, k); l.hw = Math.max(0.5, w.w / 2); l.kind = w.kind; l.hid = w.tunnel;
+            double[] raw = new double[k]; int good = 0; for (int i = 0; i < k; i++) { raw[i] = dem.h(l.e[i], l.n[i]); if (!Double.isNaN(raw[i])) good++; }
+            if (good == 0) continue;
+            for (int i = 0; i < k; i++) if (Double.isNaN(raw[i])) raw[i] = i > 0 ? raw[i - 1] : raw[Math.min(k - 1, i + 1)];
+            if (raw[0] < raw[k - 1]) {                                             // po proudu dolů (OSM někdy obráceně)
+                for (int i = 0; i < k / 2; i++) { double t; t = l.e[i]; l.e[i] = l.e[k - 1 - i]; l.e[k - 1 - i] = t; t = l.n[i]; l.n[i] = l.n[k - 1 - i]; l.n[k - 1 - i] = t; t = raw[i]; raw[i] = raw[k - 1 - i]; raw[k - 1 - i] = t; }
+            }
+            l.s = new double[k]; for (int i = 1; i < k; i++) l.s[i] = l.s[i - 1] + Math.hypot(l.e[i] - l.e[i - 1], l.n[i] - l.n[i - 1]);
+            double sg = l.kind == 20 ? 25 : 12; l.z = new double[k]; int j0 = 0;
+            for (int i = 0; i < k; i++) {
+                while (l.s[i] - l.s[j0] > 2.5 * sg) j0++;
+                double sw = 0, sz = 0;
+                for (int j = j0; j < k && l.s[j] - l.s[i] <= 2.5 * sg; j++) { double d = (l.s[j] - l.s[i]) / sg, wt = Math.exp(-0.5 * d * d); sw += wt; sz += wt * raw[j]; }
+                l.z[i] = sz / sw - 0.15;
+                if (i > 0) l.z[i] = Math.min(l.z[i], l.z[i - 1]);
+            }
+            int li = wl.size(); wl.add(l);
+            for (int c = 0; c * 8 < k - 1; c++) {
+                int a = c * 8, b = Math.min(k - 1, a + 8); double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+                for (int i = a; i <= b; i++) { x0 = Math.min(x0, l.e[i]); y0 = Math.min(y0, l.n[i]); x1 = Math.max(x1, l.e[i]); y1 = Math.max(y1, l.n[i]); }
+                double m = l.hw + SHORE + 1; addBox(wlGrid, x0 - m, y0 - m, x1 + m, y1 + m, li * 4096 + c);
+            }
+        }
+        java.util.HashSet<Long> pk = new java.util.HashSet<Long>();
+        List<Double> lev = new ArrayList<Double>(); List<int[]> lin = new ArrayList<int[]>();
+        for (Poly p : polys) {
+            if (p.key != 0 && !pk.add(p.key)) continue;
+            if ((p.x1 - p.x0) * (p.y1 - p.y0) > 64e6) continue;                  // nad 8 × 8 km (moře) ne
+            List<Double> hs = new ArrayList<Double>();
+            for (int r = 0; r < p.rings(); r++) {
+                int a = p.ringStart(r), b = p.ringEnd(r);
+                for (int i = a; i < b; i++) {
+                    int j = i + 1 < b ? i + 1 : a; double L = Math.hypot(p.e[j] - p.e[i], p.n[j] - p.n[i]); int st = Math.max(1, (int) (L / 4));
+                    for (int q = 0; q < st; q++) { double h = dem.h(p.e[i] + (p.e[j] - p.e[i]) * q / st, p.n[i] + (p.n[j] - p.n[i]) * q / st); if (!Double.isNaN(h)) hs.add(h); }
+                }
+            }
+            if (hs.isEmpty()) continue;
+            java.util.Collections.sort(hs);
+            int pi = wp.size(); wp.add(p); lev.add(hs.get(hs.size() / 5) - 0.1);
+            if ((p.x1 - p.x0) * (p.y1 - p.y0) > 4000) p.raster();
+            List<Integer> mine = new ArrayList<Integer>();                      // toky v ploše (řeka s břehy): hladina podle toku
+            for (int li = 0; li < wl.size(); li++) { WL l = wl.get(li); for (int i = 0; i < l.k; i += 3) if (p.inside(l.e[i], l.n[i])) { mine.add(li); break; } }
+            int[] mi = new int[mine.size()]; for (int i = 0; i < mi.length; i++) mi[i] = mine.get(i); lin.add(mi);
+            addBox(wpGrid, p.x0 - SHORE - 1, p.y0 - SHORE - 1, p.x1 + SHORE + 1, p.y1 + SHORE + 1, pi);
+            for (int r = 0; r < p.rings(); r++) {
+                int a = p.ringStart(r), b = p.ringEnd(r);
+                for (int i = a; i < b; i++) {
+                    int j = i + 1 < b ? i + 1 : a;
+                    if (we.length < (nwe + 1) * 5) we = Arrays.copyOf(we, Math.max(80, we.length * 2));
+                    int o = nwe * 5; we[o] = p.e[i]; we[o + 1] = p.n[i]; we[o + 2] = p.e[j]; we[o + 3] = p.n[j]; we[o + 4] = pi;
+                    addBox(weGrid, Math.min(p.e[i], p.e[j]) - SHORE - 1, Math.min(p.n[i], p.n[j]) - SHORE - 1, Math.max(p.e[i], p.e[j]) + SHORE + 1, Math.max(p.n[i], p.n[j]) + SHORE + 1, nwe);
+                    nwe++;
+                }
+            }
+        }
+        wpLevel = new double[lev.size()]; for (int i = 0; i < wpLevel.length; i++) wpLevel[i] = lev.get(i);
+        wpLines = lin.toArray(new int[0][]);
+        version++;
+    }
+    public int waterCount() { return wl.size() + wp.size(); }
+
+    /** Voda v bodě: hladina (NaN = žádná), vzdálenost od kraje dovnitř (in) nebo ven (out), hloubka koryta. */
+    public static final class WQ { public double surf = Double.NaN, in, out = 1e9, maxD; public boolean inside; }
+    double lineZ(int li, double e, double n, double[] dOut) {
+        WL l = wl.get(li); double bd = 1e18, bz = Double.NaN;
+        for (int i = 0; i + 1 < l.k; i++) {
+            double ax = l.e[i], ay = l.n[i], dx = l.e[i + 1] - ax, dy = l.n[i + 1] - ay, l2 = dx * dx + dy * dy; if (l2 < 1e-12) continue;
+            double t = Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / l2)), d = (e - ax - dx * t) * (e - ax - dx * t) + (n - ay - dy * t) * (n - ay - dy * t);
+            if (d < bd) { bd = d; bz = l.z[i] + (l.z[i + 1] - l.z[i]) * t; }
+        }
+        if (dOut != null) dOut[0] = Math.sqrt(bd);
+        return bz;
+    }
+    public WQ water(double e, double n, WQ q) {
+        q.surf = Double.NaN; q.in = 0; q.out = 1e9; q.inside = false; q.maxD = 0;
+        long ck = ckey(ci(e), ci(n));
+        int[] ents = wlGrid.get(ck);
+        if (ents != null) for (int k = 1; k <= ents[0]; k++) {
+            WL l = wl.get(ents[k] >> 12); if (l.hid) continue; int c = ents[k] & 4095, a = c * 8, b = Math.min(l.k - 1, a + 8);
+            for (int i = a; i < b; i++) {
+                double ax = l.e[i], ay = l.n[i], dx = l.e[i + 1] - ax, dy = l.n[i + 1] - ay, l2 = dx * dx + dy * dy; if (l2 < 1e-12) continue;
+                double t = Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / l2)), d = Math.hypot(e - ax - dx * t, n - ay - dy * t);
+                double z = l.z[i] + (l.z[i + 1] - l.z[i]) * t, md = l.kind == 20 ? 2.2 : l.kind == 21 ? 1.8 : l.kind == 22 ? 0.6 : 0.35;
+                if (d <= l.hw) { if (!q.inside || l.hw - d > q.in) { q.inside = true; q.in = l.hw - d; q.surf = z; q.maxD = md; } }
+                else if (!q.inside && d - l.hw < q.out) { q.out = d - l.hw; q.surf = z; q.maxD = md; }
+            }
+        }
+        int[] pe = wpGrid.get(ck);
+        if (pe != null) for (int k = 1; k <= pe[0]; k++) {
+            int pi = pe[k]; Poly p = wp.get(pi);
+            int qk = p.quick(e, n);
+            if (qk < 0) continue;                                              // daleko od vody (rastr)
+            boolean in = qk > 0 || p.inside(e, n);
+            double ed = qk > 0 ? SHORE + 1 : edgeDist(pi, e, n);
+            double z = wpLevel[pi];
+            if (wpLines[pi].length > 0) { double bz = Double.NaN, bd = 1e18; double[] dd = new double[1]; for (int li : wpLines[pi]) { double zz = lineZ(li, e, n, dd); if (dd[0] < bd) { bd = dd[0]; bz = zz; } } if (!Double.isNaN(bz)) z = bz; }
+            double md = p.sub == 1 ? 2.2 : 2.8;
+            if (in) { if (!q.inside || ed > q.in) { q.inside = true; q.in = ed; q.surf = z; q.maxD = md; } }
+            else if (!q.inside && ed < q.out) { q.out = ed; q.surf = z; q.maxD = md; }
+        }
+        if (!q.inside && q.out > SHORE) q.surf = Double.NaN;
+        return q;
+    }
+    double edgeDist(int pi, double e, double n) {
+        int[] a = weGrid.get(ckey(ci(e), ci(n))); double best = SHORE + 1;
+        if (a != null) for (int k = 1; k <= a[0]; k++) {
+            int o = a[k] * 5; if ((int) we[o + 4] != pi) continue;
+            double ax = we[o], ay = we[o + 1], dx = we[o + 2] - ax, dy = we[o + 3] - ay, l2 = dx * dx + dy * dy; if (l2 < 1e-12) continue;
+            double t = Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / l2));
+            best = Math.min(best, Math.hypot(e - ax - dx * t, n - ay - dy * t));
+        }
+        return best;
+    }
+    /** Koryto a břeh: ve vodě dno pod hladinou (u kraje mělce), na břehu terén nejvýš kousek nad hladinou – jen snižuje. */
+    double carve(double t, WQ w) {
+        if (Double.isNaN(w.surf)) return t;
+        if (w.inside) return Math.min(t, w.surf - Math.min(w.maxD, 0.25 + w.in * 0.35));
+        return Math.min(t, w.surf + 0.2 + w.out * 0.45);
+    }
+
+    /** Síť hladin: toky jako pás, plochy po čtvercích (u břehu jemně) – barva s příznakem vody pro grafiku (vlnky, odlesk). */
+    void waterMesh() {
+        for (WL l : wl) {
+            if (l.hid) continue;
+            int col = l.kind == 20 || l.kind == 21 ? 0xFD3C6672 : 0xFD4A7480;
+            double[] nv = new double[2]; double h = l.hw + 0.8;
+            double pe = 0, pn = 0, qe = 0, qn = 0, pz = 0;
+            for (int i = 0; i < l.k; i++) {
+                double dx = 0, dy = 0;
+                if (i > 0) { dx += l.e[i] - l.e[i - 1]; dy += l.n[i] - l.n[i - 1]; }
+                if (i + 1 < l.k) { dx += l.e[i + 1] - l.e[i]; dy += l.n[i + 1] - l.n[i]; }
+                double ll = Math.max(1e-9, Math.hypot(dx, dy)); nv[0] = -dy / ll; nv[1] = dx / ll;
+                double ae = l.e[i] + nv[0] * h, an = l.n[i] + nv[1] * h, be2 = l.e[i] - nv[0] * h, bn = l.n[i] - nv[1] * h, z = l.z[i] + 0.02;
+                if (i > 0) quad(0, pe, pn, pz, ae, an, z, be2, bn, z, qe, qn, pz, col);
+                pe = ae; pn = an; qe = be2; qn = bn; pz = z;
+            }
+        }
+        WQ q = new WQ();
+        for (int pi = 0; pi < wp.size(); pi++) {
+            Poly p = wp.get(pi); int col = p.sub == 1 ? 0xFD3C6672 : 0xFD365F6C;
+            double size = 64; while (size < Math.max(p.x1 - p.x0, p.y1 - p.y0)) size *= 2;
+            fill(pi, p, p.x0, p.y0, size, col, q);
+        }
+    }
+    void fill(int pi, Poly p, double x, double y, double size, int col, WQ q) {
+        if (x > p.x1 || y > p.y1 || tris >= budget) return;
+        if (size <= Poly.RC && p.rs != null) { int k = p.quick(x + size / 2, y + size / 2); if (k < 0) return; if (k > 0 && p.quick(x, y) > 0 && p.quick(x + size, y + size) > 0 && p.quick(x + size, y) > 0 && p.quick(x, y + size) > 0) { quadW(pi, p, x, y, size, col, q); return; } }
+        boolean edge = cellEdge(pi, x, y, size), c = p.inside(x + size / 2, y + size / 2);
+        if (!edge && size <= 128) {
+            if (!c) return;
+            quadW(pi, p, x, y, size, col, q); return;
+        }
+        if (size <= 2.0) { if (c || p.inside(x, y) || p.inside(x + size, y + size)) quadW(pi, p, x - 0.4, y - 0.4, size + 0.8, col, q); return; }
+        double h = size / 2;
+        fill(pi, p, x, y, h, col, q); fill(pi, p, x + h, y, h, col, q); fill(pi, p, x, y + h, h, col, q); fill(pi, p, x + h, y + h, h, col, q);
+    }
+    boolean cellEdge(int pi, double x, double y, double size) {
+        Poly p = wp.get(pi);
+        if (size <= 64) {                                                      // malé buňky: hrany z mřížky
+            for (int i = ci(x); i <= ci(x + size); i++) for (int j = ci(y); j <= ci(y + size); j++) {
+                int[] a = weGrid.get(ckey(i, j)); if (a == null) continue;
+                for (int k = 1; k <= a[0]; k++) { int o = a[k] * 5; if ((int) we[o + 4] != pi) continue;
+                    if (Math.max(we[o], we[o + 2]) >= x && Math.min(we[o], we[o + 2]) <= x + size && Math.max(we[o + 1], we[o + 3]) >= y && Math.min(we[o + 1], we[o + 3]) <= y + size) return true; }
+            }
+            return false;
+        }
+        for (int r = 0; r < p.rings(); r++) {
+            int a = p.ringStart(r), b = p.ringEnd(r);
+            for (int i = a; i < b; i++) {
+                int j = i + 1 < b ? i + 1 : a;
+                double ex0 = Math.min(p.e[i], p.e[j]), ex1 = Math.max(p.e[i], p.e[j]), ey0 = Math.min(p.n[i], p.n[j]), ey1 = Math.max(p.n[i], p.n[j]);
+                if (ex1 >= x && ex0 <= x + size && ey1 >= y && ey0 <= y + size) return true;
+            }
+        }
+        return false;
+    }
+    void quadW(int pi, Poly p, double x, double y, double s2, int col, WQ q) {
+        double z0 = wz(pi, x, y), z1 = wz(pi, x + s2, y), z2 = wz(pi, x + s2, y + s2), z3 = wz(pi, x, y + s2);
+        quad(0, x, y, z0, x + s2, y, z1, x + s2, y + s2, z2, x, y + s2, z3, col);
+    }
+    double wz(int pi, double e, double n) {
+        if (wpLines[pi].length == 0) return wpLevel[pi] + 0.02;
+        double bz = Double.NaN, bd = 1e18; double[] dd = new double[1];
+        for (int li : wpLines[pi]) { double zz = lineZ(li, e, n, dd); if (dd[0] < bd) { bd = dd[0]; bz = zz; } }
+        return (Double.isNaN(bz) ? wpLevel[pi] : bz) + 0.02;
+    }
+
     // ------------------------------------------------------------------------------------------------ parkující auta
 
     /** Místa, kde může stát auto: stání u uliček parkovišť, plochy parkovišť (řady), kraj obytných ulic.
@@ -1094,37 +1344,84 @@ public final class RoadNet {
         return out;
     }
 
-    /** Auta, která jsou vidět na ortofotu: v místě stání se barva liší od asfaltu (a není zelená) → auto té barvy.
-     *  {e, n, kurz, barva}. Bez ortofota nic. */
+    /**
+     * Auta z ortofota: kolem každého možného místa (stání, parkoviště, krajnice, předzahrádka) se v ortofotu najde souvislá
+     * skvrna odlišná od podkladu (ne zeleň, ne stín) velikosti auta; z ní poloha (těžiště), natočení (hlavní osa)
+     * a barva (střední jasy karoserie, bez skel a odlesků). Auta těsně vedle sebe se rozdělí. {e, n, kurz, barva, délka, šířka}.
+     */
     public List<double[]> parkedCars(Ortho o, double maxDist, int max) {
-        List<double[]> out = new ArrayList<double[]>();
+        List<double[]> out = new ArrayList<double[]>(); Q q = new Q();
+        final double px = 0.2; final int R = 22, N = 2 * R + 1;
+        int[] c = new int[N * N]; boolean[] mask = new boolean[N * N], dil = new boolean[N * N], seen = new boolean[N * N]; int[] stack = new int[N * N], comp = new int[N * N];
         for (double[] sl : parkSlots(maxDist)) {
             if (out.size() >= max) break;
-            boolean dup = false;
-            for (double[] c : out) if (Math.hypot(c[0] - sl[0], c[1] - sl[1]) < 3.4) { dup = true; break; }
-            if (dup) continue;
-            int ref = o.rgb(sl[5], sl[6]); if (ref == 0) continue;
-            int ref2 = sl.length > 8 ? o.rgb(sl[7], sl[8]) : 0;
-            double se = Math.sin(sl[2]), ce = Math.cos(sl[2]);
-            int diff = 0, tot = 0, green = 0; int[] cs = new int[15];
-            for (int a = -2; a <= 2; a++) for (int b = -1; b <= 1; b++) {
-                double along = a * sl[3] * 0.18, across = b * sl[4] * 0.3;
-                int c = o.rgb(sl[0] + se * along + ce * across, sl[1] + ce * along - se * across); if (c == 0) continue;
-                tot++;
-                int r = (c >> 16) & 255, g = (c >> 8) & 255, bb = c & 255;
-                if (g > r + 18 && g > bb + 12) { green++; continue; }
-                int d = Math.abs(r - ((ref >> 16) & 255)) + Math.abs(g - ((ref >> 8) & 255)) + Math.abs(bb - (ref & 255));
-                int d2 = ref2 == 0 ? 999 : Math.abs(r - ((ref2 >> 16) & 255)) + Math.abs(g - ((ref2 >> 8) & 255)) + Math.abs(bb - (ref2 & 255));
-                if (d > 55 && d2 > 55) cs[diff++] = c;
+            boolean near = false; for (double[] k : out) if (Math.hypot(k[0] - sl[0], k[1] - sl[1]) < 2.2) { near = true; break; }
+            if (near) continue;
+            boolean ok = true;
+            for (int j = 0; j < N && ok; j++) for (int i = 0; i < N; i++) { int v = o.rgb(sl[0] + (i - R) * px, sl[1] + (j - R) * px); if (v == 0) { ok = false; break; } c[j * N + i] = v; }
+            if (!ok) continue;
+            // druh plochy po metru (silnice, chodník, parkoviště, mimo, dům): auto i podklad jen ze stejného druhu jako místo
+            int[] zone = new int[81]; int sz0 = -1;
+            for (int j = 0; j < 9; j++) for (int i = 0; i < 9; i++) { double xe = sl[0] + (i - 4) * 1.1, xn = sl[1] + (j - 4) * 1.1; int t = inBuilding(xe, xn) ? 9 : probe(xe, xn, Double.NaN, q).type; zone[j * 9 + i] = t == PLAZA ? PARK : t; }
+            sz0 = zone[4 * 9 + 4];
+            for (int k = 0; k < N * N; k++) { int zi = Math.min(8, Math.max(0, (int) Math.round((k % N - R) * px / 1.1) + 4)), zj = Math.min(8, Math.max(0, (int) Math.round((k / N - R) * px / 1.1) + 4)); seen[k] = zone[zj * 9 + zi] != sz0; }   // seen = jiný druh (zatím)
+            int nb = 0; int[] rr = new int[N * N], gg = new int[N * N], bb = new int[N * N];
+            for (int k = 0; k < N * N; k++) { if (seen[k]) continue; int ix = k % N, iy = k / N; if (Math.abs(ix - R) < 12 && Math.abs(iy - R) < 12) continue; int v = c[k]; rr[nb] = (v >> 16) & 255; gg[nb] = (v >> 8) & 255; bb[nb] = v & 255; nb++; }
+            if (nb < 40) { nb = 0; for (int k = 0; k < N * N; k++) { if (seen[k]) continue; int v = c[k]; rr[nb] = (v >> 16) & 255; gg[nb] = (v >> 8) & 255; bb[nb] = v & 255; nb++; } }
+            if (nb < 20) continue;
+            Arrays.sort(rr, 0, nb); Arrays.sort(gg, 0, nb); Arrays.sort(bb, 0, nb);
+            int br = rr[nb / 2], bg = gg[nb / 2], bbl = bb[nb / 2], bl = (br * 3 + bg * 6 + bbl) / 10, bsat = Math.max(br, Math.max(bg, bbl)) - Math.min(br, Math.min(bg, bbl));
+            for (int k = 0; k < N * N; k++) {
+                int v = c[k], r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255, l = (r * 3 + g * 6 + b) / 10, sat = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+                int d = Math.abs(r - br) + Math.abs(g - bg) + Math.abs(b - bbl);
+                boolean green = g > r + 16 && g > b + 10;
+                boolean shadow = l > bl * 0.3 && l < bl * 0.78 && Math.abs(sat - bsat) < 22;
+                mask[k] = d > 48 && !green && !shadow && !seen[k]; seen[k] = false;
             }
-            if (tot < 10 || green * 3 > tot || diff * 5 < tot * (ref2 != 0 ? 3 : 2)) continue;
-            double ml = 0, ml2 = 0; for (int i = 0; i < diff; i++) { double l = lumi(cs[i]) / 10.0; ml += l; ml2 += l * l; }
-            ml /= diff; double sd2 = Math.sqrt(Math.max(0, ml2 / diff - ml * ml));
-            if (ml < 32 || sd2 > (ref2 != 0 ? 38 : 50)) continue;              // stín stromu / domu, pestrá zahrada: ne auto
-            int[] ls = Arrays.copyOf(cs, diff); Integer[] ix = new Integer[diff]; for (int i = 0; i < diff; i++) ix[i] = ls[i];
-            Arrays.sort(ix, new java.util.Comparator<Integer>() { public int compare(Integer p, Integer q) { return lumi(p) - lumi(q); } });
-            int c = ix[diff / 2];
-            out.add(new double[] { sl[0], sl[1], sl[2], c | 0xFF000000 });
+            // rozšířit o 2 px (0,4 m): kapota, střecha a kufr přes tmavá skla jsou jedno auto
+            for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) { boolean v = false; for (int dj = -2; dj <= 2 && !v; dj++) for (int di = -2; di <= 2; di++) { int u = i + di, w = j + dj; if (u >= 0 && w >= 0 && u < N && w < N && mask[w * N + u]) { v = true; break; } } dil[j * N + i] = v; }
+            // skvrna nejblíž středu (do 1,6 m)
+            int start = -1; double bd = 1e9;
+            for (int j = R - 8; j <= R + 8; j++) for (int i = R - 8; i <= R + 8; i++) if (mask[j * N + i]) { double dd = (i - R) * (i - R) + (j - R) * (j - R); if (dd < bd) { bd = dd; start = j * N + i; } }
+            if (start < 0) continue;
+            int sp = 0, nc = 0, nm = 0; stack[sp++] = start; seen[start] = true;
+            while (sp > 0) {
+                int k = stack[--sp]; comp[nc++] = k; if (mask[k]) nm++; int ix = k % N, iy = k / N;
+                for (int dd = 0; dd < 4; dd++) { int u = ix + (dd == 0 ? 1 : dd == 1 ? -1 : 0), v = iy + (dd == 2 ? 1 : dd == 3 ? -1 : 0); if (u < 0 || v < 0 || u >= N || v >= N) continue; int kk = v * N + u; if (dil[kk] && !seen[kk]) { seen[kk] = true; stack[sp++] = kk; } }
+            }
+            double area = nm * px * px; if (area < 2.5 || area > 30) continue;
+            double mx = 0, my = 0; for (int k = 0; k < nc; k++) { mx += comp[k] % N; my += comp[k] / N; } mx /= nc; my /= nc;
+            double sxx = 0, syy = 0, sxy = 0; for (int k = 0; k < nc; k++) { double dx = comp[k] % N - mx, dy = comp[k] / N - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+            double ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(ang), uy = Math.sin(ang);
+            double a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+            for (int k = 0; k < nc; k++) { double dx = comp[k] % N - mx, dy = comp[k] / N - my, pa = dx * ux + dy * uy, pb = -dx * uy + dy * ux; a0 = Math.min(a0, pa); a1 = Math.max(a1, pa); b0 = Math.min(b0, pb); b1 = Math.max(b1, pb); }
+            double L = (a1 - a0 + 1) * px - 1.0, W = (b1 - b0 + 1) * px - 1.0;        // zpět o rozšíření
+            if (area < 0.5 * L * W) continue;                                   // roztřepené (zahrada, střecha), ne auto
+            // barva: jasy karoserie 35–85 % (jen skutečné body auta)
+            int m0 = 0; Integer[] ix2 = new Integer[nm]; for (int k = 0; k < nc; k++) if (mask[comp[k]]) ix2[m0++] = c[comp[k]];
+            nc = nm;
+            Arrays.sort(ix2, new java.util.Comparator<Integer>() { public int compare(Integer p1, Integer p2) { return lumi(p1) - lumi(p2); } });
+            long sr = 0, sg2 = 0, sb2 = 0; int m = 0;
+            for (int k = (int) (nc * 0.35); k < Math.max((int) (nc * 0.35) + 1, (int) (nc * 0.85)); k++) { int v = ix2[k]; sr += (v >> 16) & 255; sg2 += (v >> 8) & 255; sb2 += v & 255; m++; }
+            int col = 0xFF000000 | (int) (sr / m) << 16 | (int) (sg2 / m) << 8 | (int) (sb2 / m);
+            // kolik aut: jedno, řada podélně, řada vedle sebe
+            int nCar; boolean along;
+            if (L >= 3.2 && L <= 5.8 && W >= 1.3 && W <= 2.5) { nCar = 1; along = true; }
+            else if (W >= 1.3 && W <= 2.5 && L > 5.8 && L <= 16) { nCar = (int) Math.round(L / 4.9); along = true; }
+            else if (W >= 3.4 && W <= 5.8 && L >= 3.6 && L <= 14) { nCar = Math.max(1, (int) Math.round(L / 2.45)); along = false; }
+            else continue;
+            double ce = sl[0] + (mx - R) * px, cn = sl[1] + (my - R) * px;
+            double ue = ux, un = uy;                                              // hlavní osa v (e, n): x okénka = východ, y = sever
+            for (int t = 0; t < nCar; t++) {
+                double off = ((t + 0.5) / nCar - 0.5) * L, pe = ce + ue * off + ue * ((a0 + a1) / 2) * px, pn = cn + un * off + un * ((a0 + a1) / 2) * px;
+                pe += -un * ((b0 + b1) / 2) * px; pn += ue * ((b0 + b1) / 2) * px;
+                double hd = along ? Math.atan2(ue, un) : Math.atan2(-un, ue);
+                if (probe(pe, pn, Double.NaN, q).type == ROAD || inBuilding(pe, pn)) continue;
+                boolean dup = false; for (double[] k : out) if (Math.hypot(k[0] - pe, k[1] - pn) < 2.0) { dup = true; break; }
+                if (dup) continue;
+                double len = along ? Math.min(5.2, Math.max(3.8, L / nCar)) : Math.min(5.2, Math.max(3.8, W)), wid = along ? Math.min(2.1, Math.max(1.6, W)) : Math.min(2.1, Math.max(1.6, L / nCar - 0.5));
+                out.add(new double[] { pe, pn, hd, col, len, wid });
+            }
         }
         return out;
     }
