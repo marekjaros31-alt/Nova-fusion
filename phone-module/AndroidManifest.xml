@@ -231,6 +231,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
+            android:name=".operator.SyncActivity"
+            android:label="MAROS Synchronizace telefonů"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
+        <activity
             android:name=".operator.CloudsActivity"
             android:label="MAROS Mračna bodů"
             android:exported="false"

@@ -139,7 +139,7 @@ public class CloudsActivity extends Activity {
             else if (w == 2) renameDialog(f);
             else if (w == 4) { Intent i = new Intent(CloudsActivity.this, SimActivity.class); i.putExtra("placeCloud", f.getAbsolutePath()); startActivity(i); }
             else if (w == 5) { int n = SimBase.removePlaced(CloudsActivity.this, f); toast(n > 0 ? "Vyjmuto z mapy a simulace (" + n + "×)" : "V mapě ani v simulaci nebylo"); }
-            else new AlertDialog.Builder(CloudsActivity.this).setMessage("Smazat " + f.getName() + " z telefonu? Nejde vrátit.").setPositiveButton("Smazat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x2, int w2) { if (!f.delete()) toast("Nejde smazat"); fill(); } }).setNegativeButton("Zrušit", null).show();
+            else new AlertDialog.Builder(CloudsActivity.this).setMessage("Smazat " + f.getName() + " z telefonu? Nejde vrátit.").setPositiveButton("Smazat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x2, int w2) { String ext = Environment.getExternalStorageDirectory().getAbsolutePath() + "/"; if (f.getAbsolutePath().startsWith(ext)) PhoneSync.markGone(SyncActivity.prefs(CloudsActivity.this), "f:ext:" + f.getAbsolutePath().substring(ext.length())); if (!f.delete()) toast("Nejde smazat"); fill(); } }).setNegativeButton("Zrušit", null).show();
         } }).show();
     }
     private void renameDialog(final File f) {

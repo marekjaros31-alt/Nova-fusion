@@ -448,6 +448,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         bModel = btn("Vložit model", new Runnable() { public void run() { pickModel(); } });
         top.addView(bModel);
         top.addView(btn("Spawnpointy", new Runnable() { public void run() { spawnDialog(); } }));
+        top.addView(btn("Synchronizace", new Runnable() { public void run() { startActivity(new android.content.Intent(SimActivity.this, SyncActivity.class)); } }));
         top.addView(btn("Obrana", new Runnable() { public void run() { defenseDialog(); } }));
         if (route != null) {
             bRouteAp = btn("Trasa AP", new Runnable() { public void run() { sim.toggleRouteAp(); bRouteAp.setBackgroundColor(sim.routeAp ? 0xCC6A1B9A : 0x99101820); } });
@@ -643,7 +644,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             else if (w == 3) { c.hidden = !c.hidden; sim.saveCloudPlaces(); sim.invalidate(); toast(c.hidden ? "Skryto" : "Zobrazeno"); }
             else if (w == 4) { sim.fitLand(c); sim.saveCloudPlaces(); sim.invalidate(); }
             else if (w == 5) { sim.placingCloud = c; sim.placing = null; if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); } showModelBar(true); }
-            else { sim.cloudPlaces.remove(c); if (c.st != null) c.st.release(); if (sim.placingCloud == c) sim.placingCloud = null; sim.saveCloudPlaces(); toast("Odebráno ze simulace"); }
+            else { PhoneSync.markGone(SyncActivity.prefs(SimActivity.this), "p:" + c.path); sim.cloudPlaces.remove(c); if (c.st != null) c.st.release(); if (sim.placingCloud == c) sim.placingCloud = null; sim.saveCloudPlaces(); toast("Odebráno ze simulace"); }
         } }).show();
     }
     private void spawnMenu(final SimBase.Spawn s3) {
@@ -654,7 +655,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         new AlertDialog.Builder(this).setTitle(s3.name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
             if (w == 0) sim.goSpawn(s3, s3.mode);
             else if (w <= ENTER_NAMES.length) sim.goSpawn(s3, ENTER_MODES[w - 1]);
-            else { sim.spawns.remove(s3); sim.saveSpawns(); toast("Smazáno"); return; }
+            else { PhoneSync.markGone(SyncActivity.prefs(SimActivity.this), "s:" + s3.name + "@" + Math.round(s3.lat * 1e5) + "," + Math.round(s3.lon * 1e5)); sim.spawns.remove(s3); sim.saveSpawns(); toast("Smazáno"); return; }
             showModelBar(false); help();
         } }).show();
     }

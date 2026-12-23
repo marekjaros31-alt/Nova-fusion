@@ -250,10 +250,13 @@ public final class Props {
         version++;
     }
 
+    /** Nastavení pro záznamy o smazání (synchronizace mezi telefony). */
+    public static volatile PhoneSync.Prefs syncPrefs;
     public synchronized void remove(Prop p) {
         list.remove(p);
         File[] fs = p.dir.listFiles();
-        if (fs != null) for (File f : fs) f.delete();
+        PhoneSync.Prefs sp = syncPrefs;
+        if (fs != null) for (File f : fs) { if (sp != null) PhoneSync.markGone(sp, "f:int:props/" + p.dir.getName() + "/" + f.getName()); f.delete(); }
         p.dir.delete();
         version++;
     }

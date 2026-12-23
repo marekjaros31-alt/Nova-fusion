@@ -203,6 +203,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     public void shutdown() { SharedMaps.release(this); }
 
     public void savePrefs() {
+        prefs.edit().putLong("sync.setT", System.currentTimeMillis()).commit();          // pro synchronizaci telefonů: novější nastavení vyhrává
         prefs.edit().putBoolean("sim.aerial", aerial).putBoolean("sim.roads", roadsOn).putBoolean("sim.bld", bldOn).putBoolean("sim.terrain", terrainOn)
                 .putBoolean("sim.air", airOn).putBoolean("sim.trees", treesOn).putInt("sim.mode", rcModel() ? (mode == PLANE ? RCPLANE : RCHELI) : mode == DRONE && fpv ? FPV : mode).putInt("sim.view", view).putBoolean("sim.heli3d", heli3D).putInt("sim.target", target).commit();
         air.setEnabled(airOn);
@@ -659,7 +660,12 @@ abstract class SimBase extends View implements TileCache.Listener {
     public void reloadCloudPlacesIfChanged() {
         java.util.HashSet<String> keep = new java.util.HashSet<String>();
         try { org.json.JSONArray a = new org.json.JSONArray(prefs.getString("sim.clouds", "[]")); for (int i = 0; i < a.length(); i++) keep.add(a.getJSONObject(i).optString("path")); } catch (Exception e) { return; }
-        for (CloudPlace c : cloudPlaces) if (!keep.contains(c.path)) { cloudPlaces.remove(c); if (c.st != null) c.st.release(); if (placingCloud == c) placingCloud = null; }
+        java.util.HashSet<String> have = new java.util.HashSet<String>();
+        for (CloudPlace c : cloudPlaces) { if (!keep.contains(c.path)) { cloudPlaces.remove(c); if (c.st != null) c.st.release(); if (placingCloud == c) placingCloud = null; } else have.add(c.path); }
+        if (have.size() < keep.size()) {                                       // nové (z druhého telefonu / balíku): dočíst
+            List<CloudPlace> old = new ArrayList<CloudPlace>(cloudPlaces); cloudPlaces.clear(); loadCloudPlaces();
+            for (int i = 0; i < cloudPlaces.size(); i++) for (CloudPlace o : old) if (o.path.equals(cloudPlaces.get(i).path)) { cloudPlaces.set(i, o); break; }
+        } else loadSpawns();
         propVer = -1; postInvalidate();
     }
     /** Vyjmout soubor z mapy a simulace (vložená mračna / modely jako mapa, umístěné domy z něj); vrací počet. Simulace nemusí běžet. */
@@ -669,7 +675,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             SharedPreferences sp = ctx.getSharedPreferences("operator_map", Context.MODE_PRIVATE);
             org.json.JSONArray a = new org.json.JSONArray(sp.getString("sim.clouds", "[]")), b = new org.json.JSONArray();
             String p0 = f.getAbsolutePath();
-            for (int i = 0; i < a.length(); i++) { String pt = a.getJSONObject(i).optString("path"); if (pt.equals(p0) || pt.equals("mesh:" + p0)) k++; else b.put(a.getJSONObject(i)); }
+            for (int i = 0; i < a.length(); i++) { String pt = a.getJSONObject(i).optString("path"); if (pt.equals(p0) || pt.equals("mesh:" + p0)) { k++; PhoneSync.markGone(SyncActivity.prefs(ctx), "p:" + pt); } else b.put(a.getJSONObject(i)); }
             if (k > 0) sp.edit().putString("sim.clouds", b.toString()).commit();
         } catch (Exception e) { }
         try {
@@ -679,7 +685,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         return k;
     }
     public void cloudHere() { CloudPlace c = placingCloud; if (c == null) return; double[] q = lookPoint(), ll = llOf(q[0], q[1]); c.lat = ll[0]; c.lon = ll[1]; c.landFit = false; saveCloudPlaces(); postInvalidate(); }
-    public void removePlacingCloud() { CloudPlace c = placingCloud; if (c == null) return; cloudPlaces.remove(c); if (c.st != null) c.st.release(); placingCloud = null; saveCloudPlaces(); }
+    public void removePlacingCloud() { CloudPlace c = placingCloud; if (c == null) return; PhoneSync.markGone(SyncActivity.prefs(getContext()), "p:" + c.path); cloudPlaces.remove(c); if (c.st != null) c.st.release(); placingCloud = null; saveCloudPlaces(); }
     /** Kotva mračna: (e, n, výška spodku). */
     double[] cloudAnchor(CloudPlace c) { double[] o = en(c.lat, c.lon); return new double[] { o[0], o[1], ground(o[0], o[1]) + c.alt }; }
     void glClouds() {

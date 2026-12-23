@@ -36,7 +36,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
     static final int PICK = 41, PICK_REPLACE = 42;
 
     public static synchronized Props store(android.content.Context c) {
-        if (store == null) store = new Props(c.getApplicationContext().getFilesDir());
+        if (store == null) { store = new Props(c.getApplicationContext().getFilesDir()); Props.syncPrefs = SyncActivity.prefs(c); }
         return store;
     }
 

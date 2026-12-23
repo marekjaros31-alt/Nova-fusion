@@ -206,6 +206,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         col.addView(btn("Domy", new Runnable() { public void run() { properties(); } }));
         col.addView(btn("3D modely", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, ModelsActivity.class)); } }));
         col.addView(btn("Mračna bodů", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, CloudsActivity.class)); } }));
+        col.addView(btn("Synchronizace telefonů", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SyncActivity.class)); } }));
         col.addView(btn("Data", new Runnable() { public void run() { dataPanel(); } }));
         col.addView(btn("Nastavení", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SettingsActivity.class)); } }));
         col.addView(btn("Menu", new Runnable() { public void run() { menu(); } }));
