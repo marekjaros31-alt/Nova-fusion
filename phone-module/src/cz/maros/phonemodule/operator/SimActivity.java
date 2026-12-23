@@ -184,14 +184,18 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         ls.addView(left);
         label(left, "Simulace 3D", Color.WHITE, 20);
         String crash = mp.getString("sim.crash", null);
+        cSafe = null;
         if (crash != null) {
-            android.widget.TextView ct = label(left, "Minulé spuštění spadlo – klepnutím zkopíruješ chybu a pošli ji k opravě", 0xFFFFAB91, 12);
+            String first = crash.split("\n")[0]; for (String ln : crash.split("\n")) if (ln.contains("cz.maros")) { first = first + "\n" + ln.trim(); break; }
+            android.widget.TextView ct = label(left, "Minulé spuštění spadlo – klepnutím zkopíruješ chybu (pošli mi ji):\n" + first, 0xFFFFAB91, 12);
+            cSafe = new android.widget.CheckBox(this); cSafe.setText("Bezpečný start – bez vložených modelů, mračen a domů"); cSafe.setTextColor(0xFFFFAB91); cSafe.setChecked(true); left.addView(cSafe);
             final String crashText = crash;
             ct.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 ((android.text.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setText(crashText);
                 android.widget.Toast.makeText(SimActivity.this, "Zkopírováno do schránky", android.widget.Toast.LENGTH_SHORT).show();
             } });
         }
+        placesInfo(left);
         label(left, (online ? "Online" : "Offline – jen uložené mapy, bez letadel") + (module != null ? " · modul připojen" : " · bez modulu") + (hasGps ? " · GPS" : ""), 0xFF90A4AE, 12);
         modeBtns.clear();
         for (int mi = 0; mi < SimView.MENU.length; mi++) {
@@ -316,6 +320,30 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     // ------------------------------------------------------------ spusteni simulace
 
+    private android.widget.CheckBox cSafe;
+    /** Co je vložené v simulaci (domy z Nemovitostí, mračna, modely) – a úklid jedním klepnutím, když to zatěžuje telefon. */
+    private void placesInfo(LinearLayout left) {
+        final Props st = PropertyActivity.store(this);
+        int nd = 0, np = 0; for (Props.Prop q : st.all()) { nd++; if (q.placed()) np++; }
+        int nc = 0; try { nc = new org.json.JSONArray(mp.getString("sim.clouds", "[]")).length(); } catch (Exception e) { }
+        if (nd == 0 && nc == 0) return;
+        android.widget.TextView t = label(left, String.format(java.util.Locale.US, "V simulaci: %d domů z Nemovitostí (%d v mapě, všechny v paměti), %d vložených mračen / modelů – klepni pro úklid", nd, np, nc), 0xFF90A4AE, 12);
+        t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            String[] it = { "Odebrat všechna vložená mračna a modely ze simulace", "Odebrat všechny domy z mapy a simulace (v Nemovitostech zůstanou)", "Smazat všechny domy z Nemovitostí (uvolní paměť)" };
+            new AlertDialog.Builder(SimActivity.this).setTitle("Úklid simulace").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+                new AlertDialog.Builder(SimActivity.this).setMessage(it_q(w)).setPositiveButton("Ano", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                    if (w == 0) {
+                        try { org.json.JSONArray a = new org.json.JSONArray(mp.getString("sim.clouds", "[]")); for (int i = 0; i < a.length(); i++) PhoneSync.markGone(SyncActivity.prefs(SimActivity.this), "p:" + a.getJSONObject(i).optString("path")); } catch (Exception e) { }
+                        mp.edit().putString("sim.clouds", "[]").commit();
+                    } else for (Props.Prop q : st.all()) { if (w == 1) { if (q.placed()) { q.lat = Double.NaN; q.lon = Double.NaN; st.save(q); } } else st.remove(q); }
+                    if (w == 2) synchronized (PropertyActivity.class) { PropertyActivity.store = null; }
+                    toast("Hotovo"); showSettings();
+                } }).setNegativeButton("Ne", null).show();
+            } }).show();
+        } });
+    }
+    private static String it_q(int w) { return w == 0 ? "Odebrat ze simulace všechna vložená mračna a modely? Soubory zůstanou." : w == 1 ? "Odebrat všechny domy z mapy a simulace?" : "Smazat všechny domy z Nemovitostí? Nejde vrátit (soubory modelů ve složkách zůstanou)."; }
+
     private void startSim() {
         double lat = getIntent().getDoubleExtra("lat", Double.NaN), lon = getIntent().getDoubleExtra("lon", Double.NaN);
         if (mp.getInt("sim.place", 0) == 1) {
@@ -333,8 +361,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
         FrameLayout root = new FrameLayout(this);
         sim = new SimView(this, lat, lon);
+        if (cSafe != null && cSafe.isChecked()) { sim.safe = true; sim.cloudPlaces.clear(); sim.detail = 0; }
         int det = mp.getInt("sim.detail", -1);
         sim.detail = det < 0 ? recDetail : det;
+        if (sim.safe) sim.detail = 0;
         int stt = mp.getInt("sim.start", 0);
         if (stt == 2) sim.groundStart = true;
         if (stt != 0 || sim.mode == SimView.PLANE || sim.mode == SimView.JET) sim.reset(stt == 1);

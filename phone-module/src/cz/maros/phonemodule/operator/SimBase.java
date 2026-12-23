@@ -242,6 +242,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     int propVer = -1;
 
     List<Props.Prop> propList() {
+        if (safe) return java.util.Collections.emptyList();
         Props st = PropertyActivity.store(getContext());
         if (st != props) { props = st; propVer = -1; }                       // po smazani v panelu Data je novy
         if (props.version != propVer) {
@@ -502,6 +503,20 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     /** Detail (vykon): 0 = usporny, 1 = stredni, 2 = vysoky. Dosah mapy, pocet budov a snimky za sekundu. */
     public int detail = 1;
+    /** Bezpečný start (po pádu): bez vložených modelů, mračen a domů z Nemovitostí. */
+    public boolean safe;
+    /** Automatický výkon 0..2 podle snímků za sekundu (nejvýš {@link #detail}). */
+    public int autoQ = 2; double frameAvg = 0.03; long qChangedAt;
+    public int q() { return Math.min(detail, autoQ); }
+    void autoQuality(double dt) {
+        if (dt <= 0 || dt > 0.5) return;
+        frameAvg += (dt - frameAvg) * 0.03;
+        long now = SystemClock.uptimeMillis();
+        if (now - qChangedAt < 5000) return;
+        double fpsA = 1 / frameAvg;
+        if (fpsA < 17 && autoQ > 0) { autoQ--; qChangedAt = now; msg("Plynulost: nižší detail (" + Math.round(fpsA) + " snímků/s)"); }
+        else if (fpsA > 38 && autoQ < 2 && now - qChangedAt > 20000) { autoQ++; qChangedAt = now; }
+    }
     public SimAudio audio;
     String lastError;
 
@@ -626,6 +641,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     public CloudPlace placingCloud;
     void loadCloudPlaces() {
         loadSpawns();
+        if (safe) return;                                                     // bezpečný start: vložené modely a mračna se nenačítají
         try {
             org.json.JSONArray a = new org.json.JSONArray(prefs.getString("sim.clouds", "[]"));
             for (int i = 0; i < a.length(); i++) {
@@ -639,6 +655,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         } catch (Exception e) { }
     }
     public void saveCloudPlaces() {
+        if (safe && cloudPlaces.isEmpty()) return;                            // bezpečný start: uložený seznam nepřepsat prázdným
         try {
             org.json.JSONArray a = new org.json.JSONArray();
             for (CloudPlace c : cloudPlaces) {
@@ -1646,6 +1663,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         W = getWidth(); H = getHeight();
         long now = SystemClock.uptimeMillis();
         double dt = lastT == 0 ? 0.016 : Math.min(0.1, (now - lastT) / 1000.0);
+        if (lastT != 0) autoQuality((now - lastT) / 1000.0);
         lastT = now;
         fps = fps * 0.9f + (float) (1 / Math.max(0.005, dt)) * 0.1f;
         if (Double.isNaN(h0)) {                                   // vyska startu: az prijdou vyskova data (prvnich 10 s se vozidlo posadi znovu)
@@ -1984,8 +2002,9 @@ abstract class SimBase extends View implements TileCache.Listener {
         float[] gh = terrainOn ? grid.get(gLvl, gTx, gTy, m) : null;
         RnHold rh = gh != null && dist < 450 ? rnOk() : null;
         if (rh != null && Math.hypot(clamp(rh.net.cx, e0, e0 + L) - rh.net.cx, clamp(rh.net.cy, n0 - L, n0) - rh.net.cy) >= rh.net.radius) rh = null;
-        if (gh != null && dist < 450 && (rh != null || landTouches(e0, n0, L))) {
-            int m2 = m; while (m2 < 32 && L / m2 > 3.2) m2 *= 2;
+        int qq = q();
+        if (gh != null && qq > 0 && dist < (qq == 2 ? 450 : 220) && (rh != null || landTouches(e0, n0, L))) {
+            int m2 = m; int mMax = qq == 2 ? 32 : 16; while (m2 < mMax && L / m2 > 3.2) m2 *= 2;
             float[] g2 = rnTerrain(rh, gLvl, gTx, gTy, m2, e0, n0, L);           // terén srovnaný pod silnicemi (jemnější síť)
             if (g2 != null) { m = m2; gh = g2; }
         }
@@ -2226,7 +2245,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             parkGrid.clear();
             for (int i = 0; i < parked.length; i++) RoadNet.addCell(parkGrid, (int) Math.floor(parked[i][0] / 8), (int) Math.floor(parked[i][1] / 8), i);
         }
-        if (!parkedOn || parkSt == null || rnOk() == null || parkFor == null || parkFor.ox != ox || parkFor.oy != oy) return;
+        if (!parkedOn || q() == 0 || parkSt == null || rnOk() == null || parkFor == null || parkFor.ox != ox || parkFor.oy != oy) return;
         if (gs != null) gs.addStatic(parkSt, parkA[0], parkA[1], 0);
     }
     /** Náraz do zaparkovaného auta (obdélník 4,4 × 1,8 m, výška 1,45 m). */
@@ -2251,7 +2270,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     void drawPeds(Canvas c, double dt) {
         RnHold rh = rnOk();
         if (!pedsOn || rh == null) { peds.clear(); return; }
-        int want = detail == 0 ? 6 : detail == 2 ? 18 : 12;
+        int want = q() == 0 ? 0 : q() == 2 ? 14 : 6;
         for (java.util.Iterator<Ped> it = peds.iterator(); it.hasNext(); ) { Ped p0 = it.next(); if (Math.hypot(p0.e - cx, p0.n - cy) > 280) it.remove(); }
         if (peds.size() < want) {
             double[] st = rh.net.walkStart(cx, cy, 180, pedRnd);
@@ -2415,7 +2434,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (gs != null && nw != null) { @SuppressWarnings("unchecked") List<Object[]> l = (List<Object[]>) nw[1]; for (Object[] o : l) gs.addUpload((GlTerrain.Static) o[0]); }
         if (gs != null && rh != null) for (int i = 0; i < rnSt.size(); i++) {
             double[] a = rnStA.get(i);
-            if (Math.hypot(a[0] + 100 - cx, a[1] + 100 - cy) < osmR + 400) gs.addStatic(rnSt.get(i), a[0], a[1], 0);
+            if (Math.hypot(a[0] + 100 - cx, a[1] + 100 - cy) < osmR + (q() == 0 ? 100 : 400)) gs.addStatic(rnSt.get(i), a[0], a[1], 0);
         }
         p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
         double hDef = Double.isNaN(h0) ? 0 : h0;
@@ -2508,13 +2527,13 @@ abstract class SimBase extends View implements TileCache.Listener {
         java.util.ArrayList<long[]> vis = new java.util.ArrayList<long[]>();
         for (int i = ci - R; i <= ci + R; i++) for (int j = cj - R; j <= cj + R; j++) {
             long k = ((long) i << 32) ^ (j & 0xFFFFFFFFL); if (!treeChunks.containsKey(k)) continue;
-            double dc = Math.hypot((i + 0.5) * cs - camX, (j + 0.5) * cs - camY) / k20; if (dc > TREE_VIEW + TREE_CHUNK) continue;
+            double dc = Math.hypot((i + 0.5) * cs - camX, (j + 0.5) * cs - camY) / k20; if (dc > (q() == 0 ? 420 : TREE_VIEW) + TREE_CHUNK) continue;
             vis.add(new long[] { k, (long) dc });
         }
         java.util.Collections.sort(vis, new java.util.Comparator<long[]>() { public int compare(long[] a, long[] b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0; } });
         java.util.HashSet<Long> live = new java.util.HashSet<Long>(); int tris = 0; boolean built = false;
         for (long[] v : vis) {
-            int[] ids = treeChunks.get(v[0]); if (tris + ids.length * 40 > TREE_TRIS && tris > 0) break;
+            int[] ids = treeChunks.get(v[0]); if (tris + ids.length * 40 > (q() == 2 ? TREE_TRIS : q() == 1 ? 220000 : 90000) && tris > 0) break;
             TreeMesh m = treeMeshes.get(v[0]);
             RnHold rq = rnOk();
             boolean stale = m == null || m.ver != t.version || m.rnv != (rq != null ? rq.ver : 0) || lastT - m.at > 3000 && Math.abs(groundSum(t, ids) - m.gSum) > 0.5 * Math.min(ids.length, 16);

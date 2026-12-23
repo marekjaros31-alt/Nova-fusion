@@ -339,14 +339,18 @@ public class CloudsActivity extends Activity {
         } });
     }
     private void budgetDialog(final String title, final String url, final String name) {
-        final int[] v = { 500000, 3000000, 10000000, 30000000, Integer.MAX_VALUE };
-        String[] it = { "Náhled – 0,5 mil. bodů", "3 mil. bodů", "10 mil. bodů", "30 mil. bodů", "Celé mračno bez limitu (u Florencie miliardy bodů – stáhne, co telefon unese)" };
-        new AlertDialog.Builder(this).setTitle(title + " – kolik bodů stáhnout").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
+        final long free = cloudDir().getUsableSpace(), room = Math.max(0, free - 300L * 1048576);
+        final long[] v = { 500000, 3000000, 10000000, 30000000, 100000000, 300000000, Long.MAX_VALUE };
+        String[] it = { "Náhled – 0,5 mil. bodů", "3 mil. bodů (~60 MB)", "10 mil. bodů (~190 MB)", "30 mil. bodů (~570 MB)", "100 mil. bodů (~1,9 GB)", "300 mil. bodů (~5,7 GB)",
+                String.format(Locale.US, "Celé mračno – omezuje jen volné místo (%.1f GB volno)", free / 1073741824.0) };
+        new AlertDialog.Builder(this).setTitle(title + " – kolik bodů stáhnout (rovnou do souboru, paměť telefonu nevadí)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
             task("Stahuji " + title, new Job() { public String run(Prog pr) throws Exception {
-                PointCloud pc = PotreeFetch.load(url, v[w], PotreeFetch.HTTP, pp(pr));
                 File out = uniq(new File(cloudDir(), name + ".ply"));
-                List<PointCloud> l = new ArrayList<PointCloud>(); l.add(pc); PointCloud.writePly(out, l, pp(pr));
-                return "Staženo " + PointCloud.fmtCount(pc.n) + " bodů (" + pc.format + ") → " + out.getName();
+                long n = PotreeFetch.loadToFile(url, v[w], out, room, PotreeFetch.HTTP, pp(pr));
+                boolean full = out.length() + 64L * 1048576 > room && v[w] == Long.MAX_VALUE;
+                return "Staženo " + PointCloud.fmtCount(n) + String.format(Locale.US, " bodů (%.0f MB) → %s", out.length() / 1048576.0, out.getName())
+                        + (full ? "\nDošlo místo v telefonu – mračno je jen částečné (rovnoměrně po úrovních)." : "")
+                        + (n > PointCloud.memCap() ? "\nProhlížeč a simulace ho při otevření rovnoměrně zředí na to, co unese paměť; soubor je celý (i pro PC)." : "");
             } });
         } }).show();
     }

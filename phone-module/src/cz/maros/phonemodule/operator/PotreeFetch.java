@@ -63,8 +63,17 @@ public final class PotreeFetch {
     public static PointCloud load(String url, int budget, Net net, PointCloud.Progress pr) throws Exception {
         budget = Math.min(budget, PointCloud.memCap());
         String low = url.toLowerCase(Locale.ROOT);
-        if (low.endsWith("metadata.json")) return load2(url, budget, net, pr);
-        return load1(url, budget, net, pr);
+        if (low.endsWith("metadata.json")) return load2(url, budget, net, pr, new PointCloud());
+        return load1(url, budget, net, pr, new PointCloud());
+    }
+    /** Stáhnout rovnou do souboru PLY – bez omezení pamětí, jen místem v telefonu (maxBytes). Vrací počet bodů. */
+    public static long loadToFile(String url, long budget, File out, long maxBytes, Net net, PointCloud.Progress pr) throws Exception {
+        PointCloud.PlySink sk = new PointCloud.PlySink(out, maxBytes);
+        try {
+            String low = url.toLowerCase(Locale.ROOT);
+            if (low.endsWith("metadata.json")) load2(url, budget, net, pr, sk); else load1(url, budget, net, pr, sk);
+            return sk.count();
+        } catch (Exception e) { sk.abort(); throw e; }
     }
     static String base(String url) { return url.substring(0, url.lastIndexOf('/') + 1); }
     static double[] child(double[] mn, double[] mx, int i, boolean max) {
@@ -78,7 +87,7 @@ public final class PotreeFetch {
     static boolean step(PointCloud.Progress pr, String w, double f) throws IOException { if (pr != null && !pr.step(w, f)) throw new IOException("zrušeno"); return true; }
 
     // ================================================================= Potree 2.0
-    static PointCloud load2(String url, int budget, Net net, PointCloud.Progress pr) throws Exception {
+    static PointCloud load2(String url, long budget, Net net, PointCloud.Progress pr, PointCloud pc) throws Exception {
         step(pr, "Metadata", 0);
         JSONObject md = new JSONObject(new String(net.get(url, 0, -1), "UTF-8"));
         String b = base(url);
@@ -107,7 +116,6 @@ public final class PotreeFetch {
             level = nx; lv++;
             if (lv > 24) break;
         }
-        PointCloud pc = new PointCloud();
         pc.format = "Potree 2.0" + (brotli ? " BROTLI" : "") + " · " + lv + " úrovní";
         pc.fileCount = md.optLong("points", tot);
         int iRgb = -1, iInt = -1; for (int i = 0; i < na; i++) { if (an[i].equals("rgb") || an[i].equals("rgba")) iRgb = i; if (an[i].equals("intensity")) iInt = i; }
@@ -225,7 +233,7 @@ public final class PotreeFetch {
         if (a.equals("GPS_TIME")) return 8;
         return 1;                                                             // CLASSIFICATION, RETURN_NUMBER, NUMBER_OF_RETURNS
     }
-    static PointCloud load1(String url, int budget, Net net, PointCloud.Progress pr) throws Exception {
+    static PointCloud load1(String url, long budget, Net net, PointCloud.Progress pr, PointCloud pc) throws Exception {
         step(pr, "cloud.js", 0);
         JSONObject cj = new JSONObject(new String(net.get(url, 0, -1), "UTF-8"));
         String b = base(url);
@@ -264,10 +272,9 @@ public final class PotreeFetch {
             level = nx; lv++;
             if (lv > 24) break;
         }
-        PointCloud pc = new PointCloud();
         pc.format = "Potree " + ver + " · " + lv + " úrovní"; pc.fileCount = tot;
         boolean col = las || attrs.contains("COLOR_PACKED"), inten = las || attrs.contains("INTENSITY");
-        pc.alloc((int) (tot + 16), col, inten);
+        pc.alloc((int) Math.min(tot + 16, Integer.MAX_VALUE / 4), col, inten);
         int bpp = 0; for (String a : attrs) bpp += attrSize(a);
         int k = 0;
         for (Node q : chosen) {

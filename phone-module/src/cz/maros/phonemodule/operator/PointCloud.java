@@ -23,7 +23,7 @@ import java.util.Locale;
  *  - Spojování: každé mračno má umístění ve scéně (rotace R kolem pivotu + posun t), ICP doladí umístění na ostatní mračna.
  *  - Zápis: binární PLY (double souřadnice u georeferencovaných dat, barva, intenzita).
  */
-public final class PointCloud {
+public class PointCloud {
     public String name = "", src = "", format = "";
     public double ox, oy, oz;                 // počátek místních souřadnic
     public float[] p = new float[0];          // x,y,z místně
@@ -503,6 +503,52 @@ public final class PointCloud {
         if (!tmp.renameTo(f)) throw new IOException("nejde uložit " + f.getName());
         return tot;
     }
+    /**
+     * Místo do paměti rovnou do souboru PLY (stahování celých velkých mračen – omezuje jen místo v telefonu).
+     * Souřadnice float od prvního bodu (jako {@link #writePly}), barva a intenzita, počet bodů se dopíše na konci.
+     */
+    public static class PlySink extends PointCloud {
+        final File f, tmp; OutputStream os; byte[] buf = new byte[31 * 8192]; int bp; boolean col, inten, dbl; long cnt; final long maxBytes; long hdrLen; int rs;
+        public PlySink(File f, long maxBytes) { this.f = f; tmp = new File(f.getPath() + ".part"); this.maxBytes = maxBytes; }
+        @Override void alloc(int cap, boolean col, boolean inten) {
+            this.col = col; this.inten = inten; n = 0;
+        }
+        /** Hlavička až u prvního bodu: velké (zeměpisné) souřadnice jako double, jinak float – vždy absolutně. */
+        void open(double x, double y, double z) {
+            dbl = Math.abs(x) > 50000 || Math.abs(y) > 50000 || Math.abs(z) > 50000;
+            rs = (dbl ? 24 : 12) + (col ? 3 : 0) + (inten ? 4 : 0);
+            try { os = new BufferedOutputStream(new FileOutputStream(tmp), 1 << 16); byte[] h = header(0).getBytes("US-ASCII"); hdrLen = h.length; os.write(h); }
+            catch (IOException e) { throw new RuntimeException(e); }
+        }
+        String header(long count) {
+            return "ply\nformat binary_little_endian 1.0\ncomment MAROS mracno bodu (stazeno cele)\nelement vertex " + String.format(java.util.Locale.US, "%012d", count)
+                    + (dbl ? "\nproperty double x\nproperty double y\nproperty double z\n" : "\nproperty float x\nproperty float y\nproperty float z\n") + (col ? "property uchar red\nproperty uchar green\nproperty uchar blue\n" : "") + (inten ? "property float intensity\n" : "") + "end_header\n";
+        }
+        @Override void add(double x, double y, double z, int cc, float it) {
+            if (Double.isNaN(x) || Double.isNaN(y) || Double.isNaN(z) || Double.isInfinite(x) || Double.isInfinite(y) || Double.isInfinite(z)) return;
+            if (first) { first = false; open(x, y, z); }
+            if (hdrLen + (cnt + 1) * rs > maxBytes) return;                         // místo v telefonu došlo: dál nepsat
+            if (dbl) { double[] q = { x, y, z }; for (int k = 0; k < 3; k++) { long v = Double.doubleToLongBits(q[k]); putI(buf, bp, (int) v); putI(buf, bp + 4, (int) (v >>> 32)); bp += 8; } }
+            else { putI(buf, bp, Float.floatToIntBits((float) x)); putI(buf, bp + 4, Float.floatToIntBits((float) y)); putI(buf, bp + 8, Float.floatToIntBits((float) z)); bp += 12; }
+            if (col) { buf[bp++] = (byte) (cc >> 16); buf[bp++] = (byte) (cc >> 8); buf[bp++] = (byte) cc; }
+            if (inten) { putI(buf, bp, Float.floatToIntBits(it)); bp += 4; }
+            if (bp > buf.length - 40) { try { os.write(buf, 0, bp); } catch (IOException e) { throw new RuntimeException(e); } bp = 0; }
+            cnt++; n = (int) Math.min(Integer.MAX_VALUE, cnt);
+        }
+        @Override void normIntensity() { }
+        @Override void finish() {
+            try {
+                if (os == null) open(0, 0, 0);
+                os.write(buf, 0, bp); bp = 0; os.close();
+                java.io.RandomAccessFile r = new java.io.RandomAccessFile(tmp, "rw"); try { r.seek(0); r.write(header(cnt).getBytes("US-ASCII")); } finally { r.close(); }
+                if (f.exists()) f.delete();
+                if (!tmp.renameTo(f)) throw new IOException("nejde uložit " + f);
+            } catch (IOException e) { tmp.delete(); throw new RuntimeException(e); }
+        }
+        public long count() { return cnt; }
+        public void abort() { try { if (os != null) os.close(); } catch (IOException e) { } tmp.delete(); }
+    }
+
     static void putI(byte[] b, int o, int v) { b[o] = (byte) v; b[o + 1] = (byte) (v >> 8); b[o + 2] = (byte) (v >> 16); b[o + 3] = (byte) (v >> 24); }
 
     // ================================================================= prostorová mřížka (seřazené klíče buněk)
