@@ -49,7 +49,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         k20 = 1 / (156543.03392 * Math.cos(lat * D2R) / (1 << 20));
         grid = SharedMaps.grid();
         aerial = prefs.getBoolean("sim.aerial", true); roadsOn = prefs.getBoolean("sim.roads", true); bldOn = prefs.getBoolean("sim.bld", true);
-        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true);
+        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true);
+        loadTrees(); loadCloudPlaces();
         mode = prefs.getInt("sim.mode", DRONE); view = prefs.getInt("sim.view", 0); target = prefs.getInt("sim.target", 0);
         if (mode < 0 || mode >= MODE_NAME.length) mode = DRONE;
         heli3D = prefs.getBoolean("sim.heli3d", false);
@@ -161,7 +162,21 @@ abstract class SimBase extends View implements TileCache.Listener {
     // ovladani (z aktivity)
     public JoystickView joyL, joyR;
     public volatile boolean upHeld, downHeld;
-    public boolean aerial = true, roadsOn = true, bldOn = true, terrainOn = true, airOn = true;
+    public boolean aerial = true, roadsOn = true, bldOn = true, terrainOn = true, airOn = true, treesOn = true;
+    /** Přídavná vrstva stromů (soubory z PC aplikace nebo GeoJSON v MAROS/layers a Stažené). */
+    public volatile SimTrees trees; public volatile String treesInfo = "";
+    public static java.io.File[] layerDirs() { java.io.File ext = android.os.Environment.getExternalStorageDirectory(); return new java.io.File[] { new java.io.File(ext, "MAROS/layers"), new java.io.File(ext, "Download") }; }
+    public void loadTrees() {
+        new Thread(new Runnable() { public void run() {
+            try {
+                StringBuilder err = new StringBuilder();
+                SimTrees t = SimTrees.load(SimTrees.find(layerDirs()), err);
+                t.index(k20);
+                trees = t; treesInfo = t.n + " stromů" + (t.files.isEmpty() ? "" : " · " + android.text.TextUtils.join(", ", t.files)) + (err.length() > 0 ? " · chyba: " + err.toString().trim() : "");
+                treeMeshesClear = true; postInvalidate();
+            } catch (Throwable e) { treesInfo = "Stromy: " + e; }
+        } }, "sim-trees").start();
+    }
     public int mode = DRONE, view = 0;
 
     // kamera
@@ -189,7 +204,7 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     public void savePrefs() {
         prefs.edit().putBoolean("sim.aerial", aerial).putBoolean("sim.roads", roadsOn).putBoolean("sim.bld", bldOn).putBoolean("sim.terrain", terrainOn)
-                .putBoolean("sim.air", airOn).putInt("sim.mode", rcModel() ? (mode == PLANE ? RCPLANE : RCHELI) : mode == DRONE && fpv ? FPV : mode).putInt("sim.view", view).putBoolean("sim.heli3d", heli3D).putInt("sim.target", target).commit();
+                .putBoolean("sim.air", airOn).putBoolean("sim.trees", treesOn).putInt("sim.mode", rcModel() ? (mode == PLANE ? RCPLANE : RCHELI) : mode == DRONE && fpv ? FPV : mode).putInt("sim.view", view).putBoolean("sim.heli3d", heli3D).putInt("sim.target", target).commit();
         air.setEnabled(airOn);
     }
 
@@ -546,6 +561,76 @@ abstract class SimBase extends View implements TileCache.Listener {
     // ------------------------------------------------------------ vkládání modelu volnou kamerou
     /** Model, který právě vkládáš / posouváš (null = nic). */
     public Props.Prop placing;
+    // ---------------------------------------------------------------- mračna bodů a splaty jako body v simulaci
+    public static final class CloudPlace {
+        public String path, name; public double lat, lon, alt, yaw;
+        volatile GlTerrain.Static st; volatile double builtYaw = Double.NaN; volatile boolean loading; volatile String err; volatile int pts;
+    }
+    public final java.util.List<CloudPlace> cloudPlaces = new java.util.concurrent.CopyOnWriteArrayList<CloudPlace>();
+    public CloudPlace placingCloud;
+    void loadCloudPlaces() {
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs.getString("sim.clouds", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.getJSONObject(i); CloudPlace c = new CloudPlace();
+                c.path = o.getString("path"); c.name = o.optString("name", new java.io.File(c.path).getName());
+                c.lat = o.getDouble("lat"); c.lon = o.getDouble("lon"); c.alt = o.optDouble("alt", 0); c.yaw = o.optDouble("yaw", 0);
+                if (new java.io.File(c.path).isFile()) cloudPlaces.add(c);
+            }
+        } catch (Exception e) { }
+    }
+    public void saveCloudPlaces() {
+        try {
+            org.json.JSONArray a = new org.json.JSONArray();
+            for (CloudPlace c : cloudPlaces) a.put(new org.json.JSONObject().put("path", c.path).put("name", c.name).put("lat", c.lat).put("lon", c.lon).put("alt", c.alt).put("yaw", c.yaw));
+            prefs.edit().putString("sim.clouds", a.toString()).commit();
+        } catch (Exception e) { }
+    }
+    /** Vloží mračno (nebo splat jako body) tam, kam se díváš. */
+    public void addCloud(String path, String name) {
+        CloudPlace c = new CloudPlace(); c.path = path; c.name = name;
+        double[] q = lookPoint(), ll = llOf(q[0], q[1]); c.lat = ll[0]; c.lon = ll[1]; c.yaw = (cyaw + 180) % 360;
+        cloudPlaces.add(c); placingCloud = c; placing = null; saveCloudPlaces();
+        msg("Mračno „" + name + "“ se načítá – posouvej a otáčej tlačítky nahoře, Hotovo uloží");
+    }
+    public void cloudHere() { CloudPlace c = placingCloud; if (c == null) return; double[] q = lookPoint(), ll = llOf(q[0], q[1]); c.lat = ll[0]; c.lon = ll[1]; saveCloudPlaces(); postInvalidate(); }
+    public void removePlacingCloud() { CloudPlace c = placingCloud; if (c == null) return; cloudPlaces.remove(c); if (c.st != null) c.st.release(); placingCloud = null; saveCloudPlaces(); }
+    void glClouds() {
+        if (gs == null) return;
+        for (final CloudPlace c : cloudPlaces) {
+            double[] o = en(c.lat, c.lon);
+            if (Math.hypot(o[0] - cx, o[1] - cy) > 4000) continue;
+            if ((c.st == null || c.builtYaw != c.yaw) && !c.loading && c.err == null) {
+                c.loading = true; final double yw = c.yaw;
+                new Thread(new Runnable() { public void run() {
+                    try {
+                        GlTerrain.Static st = cloudStatic(c.path, yw);
+                        GlTerrain.Static old = c.st; c.st = st; c.builtYaw = yw; if (old != null) old.release();
+                    } catch (Throwable t) { c.err = t instanceof OutOfMemoryError ? "málo paměti" : t.getMessage(); msg("Mračno „" + c.name + "“: " + c.err); }
+                    finally { c.loading = false; postInvalidate(); }
+                } }, "sim-cloud").start();
+            }
+            GlTerrain.Static st = c.st;
+            if (st != null) gs.addStatic(st, o[0], o[1], ground(o[0], o[1]) + c.alt);
+        }
+    }
+    /** Body mračna kolem středu půdorysu a spodku, otočené podle kurzu (stupně po směru hodin). */
+    static GlTerrain.Static cloudStatic(String path, double yaw) throws Exception {
+        PointCloud pc = PointCloud.read(new java.io.File(path), 1200000, null);
+        float[] b = pc.bounds(true);
+        double mx = (b[0] + b[3]) / 2, my = (b[1] + b[4]) / 2, mz = b[2];
+        double a = -yaw * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+        float[] xyz = new float[pc.n * 3]; int[] col = new int[pc.n];
+        float lo = b[2], hi = Math.max(b[5], b[2] + 1e-3f);
+        for (int i = 0; i < pc.n; i++) {
+            double x = pc.p[3 * i] - mx, y = pc.p[3 * i + 1] - my;
+            xyz[3 * i] = (float) (x * ca - y * sa); xyz[3 * i + 1] = (float) (x * sa + y * ca); xyz[3 * i + 2] = (float) (pc.p[3 * i + 2] - mz);
+            col[i] = pc.c != null ? pc.c[i] | 0xFF000000 : CloudView.ramp((pc.p[3 * i + 2] - lo) / (hi - lo));
+        }
+        GlTerrain.Static st = new GlTerrain.Static(xyz, col, pc.n);
+        st.pointM = (float) Math.max(0.01, Math.min(0.5, pc.spacing() * 1.6));
+        return st;
+    }
     /** Přesná inverze {@link #en}: (e, n) → {lat, lon}. */
     public double[] llOf(double ee, double nn) {
         double la = lat(nn), lo = lon(ee);
@@ -566,11 +651,18 @@ abstract class SimBase extends View implements TileCache.Listener {
     public void placeAtCamera(Props.Prop p) {
         double[] q = lookPoint(), ll = llOf(q[0], q[1]);
         p.lat = ll[0]; p.lon = ll[1]; p.yaw = (cyaw + 180) % 360; if (Double.isNaN(p.alt)) p.alt = 0;
-        placing = p; PropertyActivity.store(getContext()).save(p);
+        placing = p; placingCloud = null; PropertyActivity.store(getContext()).save(p);
         msg("Model „" + p.name + "“ vložen – otáčej / posouvej tlačítky dole, Hotovo uloží");
     }
     /** Posun vkládaného modelu: otočení [°], dopředu / doprava vůči kameře [m], výška [m]. */
     public void nudgePlacing(double rot, double fwd, double right, double up) {
+        CloudPlace cp = placingCloud;
+        if (cp != null) {
+            double[] o = en(cp.lat, cp.lon); double s = Math.sin(cyaw * D2R), c = Math.cos(cyaw * D2R);
+            double[] ll = llOf(o[0] + fwd * s + right * c, o[1] + fwd * c - right * s);
+            cp.lat = ll[0]; cp.lon = ll[1]; cp.yaw = ((cp.yaw + rot) % 360 + 360) % 360; cp.alt += up; saveCloudPlaces(); postInvalidate();
+            return;
+        }
         Props.Prop p = placing; if (p == null) return;
         double[] o = en(p.lat, p.lon);
         double s = Math.sin(cyaw * D2R), c = Math.cos(cyaw * D2R);
@@ -623,7 +715,45 @@ abstract class SimBase extends View implements TileCache.Listener {
     List<OsmLayer.Tile> nearTiles;
     long nearAt = -1, nearMs; double nearX, nearY;
 
+    /** Povrch pod autem z OSM silnic: {přilnavost μ, valivý odpor}. Asfalt 1,25 (sportovní pneu za sucha), štěrk/polní cesta 0,85, tráva a pole 0,6. */
+    double[] surfaceGrip(double ee, double nn) {
+        if (osm == null) return new double[] { 1.1, 0.013 };
+        double x = wx(ee), y = wy(nn), best = 1e9; int bk = 9;
+        List<OsmLayer.Tile> ts = osm.around(x, y, 40 * k20);
+        if (ts.isEmpty()) return new double[] { 1.1, 0.013 };              // mapa ještě není načtená
+        for (OsmLayer.Tile t : ts) for (OsmLayer.Road r : t.r) {
+            double m = (r.w / 2 + 4) * k20;
+            if (x < r.x0 - m || x > r.x1 + m || y < r.y0 - m || y > r.y1 + m) continue;
+            for (int i = 0; i + 1 < r.x.length; i++) {
+                double ax = r.x[i], ay = r.y[i], bx = r.x[i + 1], by = r.y[i + 1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+                double tt = L2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0;
+                double dd = Math.hypot(x - ax - tt * dx, y - ay - tt * dy) / k20 - r.w / 2;
+                if (dd < best) { best = dd; bk = r.kind; }
+            }
+        }
+        if (best <= 0.4) return bk <= 4 ? new double[] { 1.25, 0.011 } : bk == 5 ? new double[] { 0.85, 0.02 } : new double[] { 1.0, 0.014 };
+        if (best <= 1.6) return new double[] { 0.95, 0.018 };               // krajnice
+        return new double[] { 0.6, 0.045 };                                  // tráva, pole
+    }
+
+    final java.util.ArrayList<Integer> treeTmp = new java.util.ArrayList<Integer>();
+    /** Srážka se stromem: kmen (válec) a koruna (zmenšený válec od nasazení koruny po vršek). */
+    boolean hitsTree(double ee, double nn, double z0, double z1, double rr) {
+        SimTrees t = trees; if (!treesOn || t == null || t.n == 0) return false;
+        double x = ee * k20 + ox, y = oy - nn * k20;
+        t.near(x, y, (rr + 8) * k20, treeTmp);
+        for (int q : treeTmp) {
+            double d = Math.hypot(t.wx[q] - x, t.wy[q] - y) / k20; if (d > rr + t.r[q] + 0.5) continue;
+            double g = ground(be(t.wx[q]), bn(t.wy[q])), top = g + t.h[q], cb = g + t.crownBase(q);
+            double trunk = 0.14 + 0.018 * t.h[q];
+            if (d < trunk + rr && z0 < top && z1 > g) return true;
+            if (d < t.r[q] * 0.7 + rr && z1 > cb && z0 < top) return true;
+        }
+        return false;
+    }
+
     boolean hitsBuilding(double ee, double nn, double z0, double z1, double rr) {
+        if (hitsTree(ee, nn, z0, z1, rr)) return true;
         if (!bldOn) return false;
         double x = wx(ee), y = wy(nn), r = rr * k20;
         if (nearTiles == null || Math.abs(x - nearX) > 300 * k20 || Math.abs(y - nearY) > 300 * k20
@@ -1641,6 +1771,92 @@ abstract class SimBase extends View implements TileCache.Listener {
     float[] bx = new float[0], by = new float[0], tx2 = new float[0], ty2 = new float[0];
 
     // ------------------------------------------------------------ OpenGL: budovy dlaždice jako statická síť (VBO)
+    static final class TreeMesh { GlTerrain.Static st; double ae, an, gSum; int tris, ver; long at; }
+    final java.util.HashMap<Long, TreeMesh> treeMeshes = new java.util.HashMap<Long, TreeMesh>();
+    volatile boolean treeMeshesClear;
+    final java.util.HashMap<Long, int[]> treeChunks = new java.util.HashMap<Long, int[]>(); int treeChunkVer = -1; SimTrees treeChunkOf;
+    static final double TREE_CHUNK = 150, TREE_VIEW = 750; static final int TREE_TRIS = 360000;
+    /** Stromy na GPU: statické sítě po čtvercích 150 m (nejbližší napřed, rozpočet trojúhelníků), jeden nový čtverec za snímek. */
+    void glTrees() {
+        SimTrees t = trees;
+        if (treeMeshesClear || t == null || !treesOn) { for (TreeMesh m : treeMeshes.values()) if (m.st != null) m.st.release(); treeMeshes.clear(); treeMeshesClear = false; }
+        if (!treesOn || t == null || t.n == 0 || gs == null) return;
+        if (treeChunkOf != t || treeChunkVer != t.version) {                  // seznam stromů po čtvercích (v px z20)
+            treeChunks.clear(); java.util.HashMap<Long, java.util.ArrayList<Integer>> tmp = new java.util.HashMap<Long, java.util.ArrayList<Integer>>();
+            double cs = TREE_CHUNK * k20;
+            for (int i = 0; i < t.n; i++) { long k = ((long) Math.floor(t.wx[i] / cs) << 32) ^ ((long) Math.floor(t.wy[i] / cs) & 0xFFFFFFFFL); java.util.ArrayList<Integer> l = tmp.get(k); if (l == null) { l = new java.util.ArrayList<Integer>(); tmp.put(k, l); } l.add(i); }
+            for (java.util.Map.Entry<Long, java.util.ArrayList<Integer>> en : tmp.entrySet()) { int[] a = new int[en.getValue().size()]; for (int i = 0; i < a.length; i++) a[i] = en.getValue().get(i); treeChunks.put(en.getKey(), a); }
+            treeChunkOf = t; treeChunkVer = t.version;
+        }
+        double cs = TREE_CHUNK * k20, camX = cx * k20 + ox, camY = oy - cy * k20;
+        int ci = (int) Math.floor(camX / cs), cj = (int) Math.floor(camY / cs), R = (int) Math.ceil(TREE_VIEW / TREE_CHUNK);
+        java.util.ArrayList<long[]> vis = new java.util.ArrayList<long[]>();
+        for (int i = ci - R; i <= ci + R; i++) for (int j = cj - R; j <= cj + R; j++) {
+            long k = ((long) i << 32) ^ (j & 0xFFFFFFFFL); if (!treeChunks.containsKey(k)) continue;
+            double dc = Math.hypot((i + 0.5) * cs - camX, (j + 0.5) * cs - camY) / k20; if (dc > TREE_VIEW + TREE_CHUNK) continue;
+            vis.add(new long[] { k, (long) dc });
+        }
+        java.util.Collections.sort(vis, new java.util.Comparator<long[]>() { public int compare(long[] a, long[] b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0; } });
+        java.util.HashSet<Long> live = new java.util.HashSet<Long>(); int tris = 0; boolean built = false;
+        for (long[] v : vis) {
+            int[] ids = treeChunks.get(v[0]); if (tris + ids.length * 18 > TREE_TRIS && tris > 0) break;
+            TreeMesh m = treeMeshes.get(v[0]);
+            boolean stale = m == null || m.ver != t.version || lastT - m.at > 3000 && Math.abs(groundSum(t, ids) - m.gSum) > 0.5 * Math.min(ids.length, 16);
+            if (m != null && stale && m.ver == t.version) m.at = lastT;
+            if (stale && !built) { TreeMesh nm = buildTreeMesh(t, ids, v[0]); if (m != null && m.st != null) m.st.release(); treeMeshes.put(v[0], nm); m = nm; built = true; }
+            if (m != null && m.st != null) { gs.addStatic(m.st, m.ae, m.an, 0); tris += m.tris; live.add(v[0]); }
+        }
+        java.util.Iterator<java.util.Map.Entry<Long, TreeMesh>> it = treeMeshes.entrySet().iterator();
+        while (it.hasNext()) { java.util.Map.Entry<Long, TreeMesh> en = it.next(); if (!live.contains(en.getKey())) { if (en.getValue().st != null) en.getValue().st.release(); it.remove(); } }
+    }
+    double groundSum(SimTrees t, int[] ids) { double s2 = 0; for (int k = 0; k < Math.min(ids.length, 16); k++) { int i = ids[k * Math.max(1, ids.length / 16) % ids.length]; s2 += ground(be(t.wx[i]), bn(t.wy[i])); } return s2; }
+    TreeMesh buildTreeMesh(SimTrees t, int[] ids, long key) {
+        TreeMesh m = new TreeMesh(); m.ver = t.version; m.at = lastT; m.gSum = groundSum(t, ids);
+        m.ae = be(t.wx[ids[0]]); m.an = bn(t.wy[ids[0]]);
+        double sa = LIGHT_AZ * D2R, lx = Math.sin(sa), ly = Math.cos(sa);
+        smN = 0;
+        for (int i : ids) {
+            double e0 = be(t.wx[i]), n0 = bn(t.wy[i]), g = ground(e0, n0), hh = t.h[i], rr = t.r[i], cb = t.crownBase(i);
+            int hs = i * 1103515245 + 12345; double rot = (hs >>> 8 & 1023) / 1023.0 * Math.PI, var = 0.85 + (hs >>> 18 & 255) / 255.0 * 0.3;
+            boolean con = t.kind[i] == 1;
+            int base = con ? 0xFF2C5A33 : ((hs >>> 3 & 3) == 0 ? 0xFF557A2A : 0xFF3F7A30);
+            double tr = 0.14 + 0.018 * hh;
+            // kmen: trojboký hranol
+            for (int k = 0; k < 3; k++) {
+                double a1 = rot + k * 2.094, a2 = a1 + 2.094, f = 0.7 + 0.4 * Math.max(0, Math.cos(a1 + 1.047 - sa));
+                int cc = shade(0xFF5B4632, f);
+                double ex1 = e0 + tr * Math.sin(a1), nx1 = n0 + tr * Math.cos(a1), ex2 = e0 + tr * Math.sin(a2), nx2 = n0 + tr * Math.cos(a2);
+                smV(ex1, nx1, g, m.ae, m.an, cc); smV(ex2, nx2, g, m.ae, m.an, cc); smV(ex2, nx2, g + cb + 0.3, m.ae, m.an, cc);
+                smV(ex1, nx1, g, m.ae, m.an, cc); smV(ex2, nx2, g + cb + 0.3, m.ae, m.an, cc); smV(ex1, nx1, g + cb + 0.3, m.ae, m.an, cc);
+            }
+            int K = 6;
+            if (con) {                                                        // jehličnan: dva kužely nad sebou
+                for (int lev = 0; lev < 2; lev++) {
+                    double zb = g + cb + (hh - cb) * (lev == 0 ? 0 : 0.42), zt = g + hh, rb = rr * (lev == 0 ? 1 : 0.68);
+                    if (lev == 0) zt = g + cb + (hh - cb) * 0.78;
+                    for (int k = 0; k < K; k++) {
+                        double a1 = rot + k * 2 * Math.PI / K, a2 = a1 + 2 * Math.PI / K, am = (a1 + a2) / 2;
+                        int cc = shade(base, var * (0.62 + 0.45 * Math.max(0, Math.sin(am) * lx + Math.cos(am) * ly) + 0.1 * lev));
+                        smV(e0 + rb * Math.sin(a1), n0 + rb * Math.cos(a1), zb, m.ae, m.an, cc); smV(e0 + rb * Math.sin(a2), n0 + rb * Math.cos(a2), zb, m.ae, m.an, cc); smV(e0, n0, zt, m.ae, m.an, cc);
+                    }
+                }
+            } else {                                                          // listnáč: koruna jako dvojitý jehlan se šestiúhelníkem
+                double zr = g + cb + (hh - cb) * 0.45, zb = g + cb, zt = g + hh;
+                for (int k = 0; k < K; k++) {
+                    double a1 = rot + k * 2 * Math.PI / K, a2 = a1 + 2 * Math.PI / K, am = (a1 + a2) / 2;
+                    double sun = Math.max(0, Math.sin(am) * lx + Math.cos(am) * ly);
+                    int cu = shade(base, var * (0.75 + 0.45 * sun)), cd = shade(base, var * (0.5 + 0.3 * sun));
+                    double x1 = e0 + rr * Math.sin(a1), y1 = n0 + rr * Math.cos(a1), x2 = e0 + rr * Math.sin(a2), y2 = n0 + rr * Math.cos(a2);
+                    smV(x1, y1, zr, m.ae, m.an, cu); smV(x2, y2, zr, m.ae, m.an, cu); smV(e0, n0, zt, m.ae, m.an, cu);
+                    smV(x2, y2, zr, m.ae, m.an, cd); smV(x1, y1, zr, m.ae, m.an, cd); smV(e0, n0, zb, m.ae, m.an, cd);
+                }
+            }
+        }
+        m.tris = smN / 3;
+        m.st = new GlTerrain.Static(smXyz, smCol, smN);
+        return m;
+    }
+
     static final class BldMesh { GlTerrain.Static st; double ae, an; int nb, propVer, nan, tries; boolean ter; long at; }
     final java.util.HashMap<OsmLayer.Tile, BldMesh> bldMeshes = new java.util.HashMap<OsmLayer.Tile, BldMesh>();
     int bldPropVer;
@@ -1702,6 +1918,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         blds.clear();
         boolean anyProp = !propList().isEmpty();
         if (gs != null) glBuildings();                                       // GPU: budovy z VBO po dlaždicích, ne po jedné
+        if (gs != null) glTrees();                                           // přídavná vrstva stromů
+        if (gs != null) glClouds();                                          // vložená mračna bodů
         if (bldOn && gs == null) for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Bld b : t.b) if (Math.hypot(be(b.cx) - cx, bn(b.cy) - cy) < osmR && (!anyProp || inProp(be(b.cx), bn(b.cy), 0) == null)) blds.add(b);
         Collections.sort(blds, new Comparator<OsmLayer.Bld>() {
             public int compare(OsmLayer.Bld a, OsmLayer.Bld b) {

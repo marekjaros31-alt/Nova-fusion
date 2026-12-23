@@ -32,6 +32,8 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
      */
     public static final class Static {
         final ByteBuffer data; final int n; int vbo, gen = -1; long used; volatile boolean dead;
+        /** > 0: kreslit jako body (mračno), velikost bodu ve světě [m] – na obrazovce podle vzdálenosti. */
+        public float pointM;
         public Static(float[] xyz, int[] col, int n) {
             this.n = n;
             data = ByteBuffer.allocateDirect(Math.max(1, n) * 16).order(ByteOrder.nativeOrder());
@@ -310,8 +312,9 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     // statické sítě (budovy): posun uO = kotva − kamera
     private static final String VS_ST =
             "uniform mat4 uM; uniform vec2 uFd; uniform vec3 uO; attribute vec3 aP; attribute vec4 aC; varying vec4 vC; varying float vF;" +
-            "void main(){ vec3 p = aP + uO; vC = aC; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0); }";
-    private int progSt, stP, stC, stM, stFd, stFog, stO, glGen;
+            "uniform float uPs; void main(){ vec3 p = aP + uO; vC = aC; vF = clamp((length(p.xy) - uFd.x) / max(1.0, uFd.y - uFd.x), 0.0, 0.75); gl_Position = uM * vec4(p, 1.0);" +
+            " gl_PointSize = clamp(uPs / max(0.3, length(p)), 1.5, 7.0); }";
+    private int progSt, stP, stC, stM, stFd, stFog, stO, stPs, glGen;
     private final java.util.ArrayList<Static> statics = new java.util.ArrayList<Static>();
     private long frameNo;
     public volatile int staticVerts, staticMeshes;
@@ -339,7 +342,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             cM = GLES20.glGetUniformLocation(progC, "uM"); cFd = GLES20.glGetUniformLocation(progC, "uFd"); cFog = GLES20.glGetUniformLocation(progC, "uFog");
             progSt = prog(VS_ST, FS_C);
             stP = GLES20.glGetAttribLocation(progSt, "aP"); stC = GLES20.glGetAttribLocation(progSt, "aC");
-            stM = GLES20.glGetUniformLocation(progSt, "uM"); stFd = GLES20.glGetUniformLocation(progSt, "uFd"); stFog = GLES20.glGetUniformLocation(progSt, "uFog"); stO = GLES20.glGetUniformLocation(progSt, "uO");
+            stM = GLES20.glGetUniformLocation(progSt, "uM"); stFd = GLES20.glGetUniformLocation(progSt, "uFd"); stFog = GLES20.glGetUniformLocation(progSt, "uFog"); stO = GLES20.glGetUniformLocation(progSt, "uO"); stPs = GLES20.glGetUniformLocation(progSt, "uPs");
             error = null;
         } catch (Throwable t) { error = String.valueOf(t.getMessage()); }
     }
@@ -452,7 +455,8 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
                 GLES20.glVertexAttribPointer(stP, 3, GLES20.GL_FLOAT, false, 16, 0);
                 GLES20.glVertexAttribPointer(stC, 4, GLES20.GL_UNSIGNED_BYTE, true, 16, 12);
                 GLES20.glUniform3f(stO, f.sto[i * 3], f.sto[i * 3 + 1], f.sto[i * 3 + 2]);
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, s.n);
+                if (s.pointM > 0) { GLES20.glUniform1f(stPs, s.pointM * f.F); GLES20.glDrawArrays(GLES20.GL_POINTS, 0, s.n); }
+                else GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, s.n);
                 verts += s.n;
             }
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);

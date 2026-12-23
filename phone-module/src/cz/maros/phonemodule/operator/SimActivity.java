@@ -543,18 +543,37 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final Props st = PropertyActivity.store(this);
         if (!st.loaded) { toast("Modely se ještě načítají…"); return; }
         final java.util.List<Props.Prop> ps = st.all();
-        final java.util.ArrayList<java.io.File> fs = new java.util.ArrayList<java.io.File>();
+        final java.util.ArrayList<java.io.File> fs = new java.util.ArrayList<java.io.File>(), sp = new java.util.ArrayList<java.io.File>();
         for (java.io.File r : ModelsActivity.roots()) ModelsActivity.collectFiles(r, fs, 0);
-        java.util.Iterator<java.io.File> itf = fs.iterator(); while (itf.hasNext()) if (!ModelsActivity.meshFile(itf.next().getName())) itf.remove();
-        String[] it = new String[ps.size() + fs.size() + 1];
-        for (int i = 0; i < ps.size(); i++) it[i] = "🏠 " + ps.get(i).name + (ps.get(i).placed() ? "  (přesunout sem)" : "");
-        for (int i = 0; i < fs.size(); i++) it[ps.size() + i] = "📦 " + ModelsActivity.niceName(fs.get(i)) + "  (soubor)";
-        it[it.length - 1] = "Správce modelů s náhledy…";
-        new AlertDialog.Builder(this).setTitle("Vložit model tam, kam se díváš").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
-            if (w == it_len(ps, fs)) { startActivity(new android.content.Intent(SimActivity.this, ModelsActivity.class)); return; }
-            if (w < ps.size()) placeProp(ps.get(w)); else placeFile(fs.get(w - ps.size()).getAbsolutePath(), ModelsActivity.niceName(fs.get(w - ps.size())));
+        java.util.Iterator<java.io.File> itf = fs.iterator();
+        while (itf.hasNext()) { java.io.File f = itf.next(); String nm = f.getName().toLowerCase(java.util.Locale.ROOT); if (!ModelsActivity.meshFile(nm)) { itf.remove(); if (nm.endsWith(".ply")) sp.add(f); } }
+        final java.util.List<java.io.File> cl = CloudsActivity.listClouds();
+        for (java.io.File f : sp) if (!cl.contains(f)) cl.add(f);                   // splaty (PLY) jako barevné body
+        final java.util.List<CloudPlace0> placed = new java.util.ArrayList<CloudPlace0>();
+        for (SimBase.CloudPlace c : sim.cloudPlaces) placed.add(new CloudPlace0(c));
+        int nIt = ps.size() + fs.size() + cl.size() + placed.size() + 1;
+        String[] it = new String[nIt]; int k = 0;
+        for (Props.Prop p : ps) it[k++] = "🏠 " + p.name + (p.placed() ? "  (přesunout sem)" : "");
+        for (java.io.File f : fs) it[k++] = "📦 " + ModelsActivity.niceName(f) + "  (model)";
+        for (java.io.File f : cl) it[k++] = "☁ " + f.getName() + "  (" + PointCloud.headerInfo(f) + ")";
+        for (CloudPlace0 c : placed) it[k++] = "✎ " + c.c.name + "  (vložené mračno – upravit polohu)";
+        it[k] = "Správce modelů s náhledy…";
+        final int nP = ps.size(), nF = fs.size(), nC = cl.size();
+        new AlertDialog.Builder(this).setTitle("Vložit model nebo mračno tam, kam se díváš").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (w < nP) { placeProp(ps.get(w)); return; }
+            w -= nP; if (w < nF) { placeFile(fs.get(w).getAbsolutePath(), ModelsActivity.niceName(fs.get(w))); return; }
+            w -= nF;
+            if (w < nC) {
+                java.io.File f = cl.get(w);
+                if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); }
+                sim.addCloud(f.getAbsolutePath(), f.getName().replaceFirst("\\.[^.]+$", "")); showModelBar(true); return;
+            }
+            w -= nC;
+            if (w < placed.size()) { sim.placingCloud = placed.get(w).c; sim.placing = null; if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); } showModelBar(true); return; }
+            startActivity(new android.content.Intent(SimActivity.this, ModelsActivity.class));
         } }).show();
     }
+    static final class CloudPlace0 { final SimBase.CloudPlace c; CloudPlace0(SimBase.CloudPlace c) { this.c = c; } }
     private static int it_len(java.util.List<?> a, java.util.List<?> b) { return a.size() + b.size(); }
     private void placeProp(Props.Prop p) {
         if (p.model == null) { toast("Model se ještě načítá"); return; }
@@ -582,7 +601,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void showModelBar(boolean on) {
         if (modelBar == null) {
             modelBar = new LinearLayout(this); modelBar.setOrientation(LinearLayout.HORIZONTAL); modelBar.setBackgroundColor(0xCC0B1220);
-            modelBar.addView(pbtn("Sem (kam koukám)", new Runnable() { public void run() { if (sim.placing != null) sim.placeAtCamera(sim.placing); } }));
+            modelBar.addView(pbtn("Sem (kam koukám)", new Runnable() { public void run() { if (sim.placingCloud != null) sim.cloudHere(); else if (sim.placing != null) sim.placeAtCamera(sim.placing); } }));
             modelBar.addView(pbtn("⟲ 15°", new Runnable() { public void run() { sim.nudgePlacing(-15, 0, 0, 0); } }));
             modelBar.addView(pbtn("⟳ 15°", new Runnable() { public void run() { sim.nudgePlacing(15, 0, 0, 0); } }));
             modelBar.addView(pbtn("⟳ 1°", new Runnable() { public void run() { sim.nudgePlacing(1, 0, 0, 0); } }));
@@ -593,9 +612,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             modelBar.addView(pbtn("Výš 0,5", new Runnable() { public void run() { sim.nudgePlacing(0, 0, 0, 0.5); } }));
             modelBar.addView(pbtn("Níž 0,5", new Runnable() { public void run() { sim.nudgePlacing(0, 0, 0, -0.5); } }));
             modelBar.addView(pbtn("Odebrat", new Runnable() { public void run() {
+                if (sim.placingCloud != null) { sim.removePlacingCloud(); showModelBar(false); toast("Mračno odebráno ze simulace"); return; }
                 final Props.Prop p = sim.placing; if (p == null) return;
                 p.lat = Double.NaN; p.lon = Double.NaN; PropertyActivity.store(SimActivity.this).save(p); sim.placing = null; showModelBar(false); toast("Model odebrán z mapy (zůstává v Nemovitostech)"); } }));
-            modelBar.addView(pbtn("Hotovo", new Runnable() { public void run() { sim.placing = null; showModelBar(false); toast("Model uložen – je v mapě i v simulaci"); } }));
+            modelBar.addView(pbtn("Hotovo", new Runnable() { public void run() { boolean cl = sim.placingCloud != null; sim.placing = null; sim.placingCloud = null; showModelBar(false); toast(cl ? "Mračno uloženo – zůstane v simulaci" : "Model uložen – je v mapě i v simulaci"); } }));
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             lp.setMargins((int) (8 * d), (int) (6 * d), (int) (170 * d), 0);
             ((FrameLayout) sim.getParent()).addView(hscroll(modelBar), lp);
@@ -603,6 +623,12 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         ((View) modelBar.getParent()).setVisibility(on ? View.VISIBLE : View.GONE);
     }
     private void placeFromIntent() {
+        final String pc = getIntent().getStringExtra("placeCloud");
+        if (pc != null) {
+            getIntent().removeExtra("placeCloud");
+            sim.postDelayed(new Runnable() { public void run() { if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); } sim.addCloud(pc, new java.io.File(pc).getName().replaceFirst("\\.[^.]+$", "")); showModelBar(true); } }, 800);
+            return;
+        }
         final String pid = getIntent().getStringExtra("placeProp"), pf = getIntent().getStringExtra("placeFile");
         if (pid == null && pf == null) return;
         final Props st = PropertyActivity.store(this);
@@ -1819,16 +1845,50 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     private void layers() {
-        final String[] names = { "Letecká mapa (místo OSM)", "Silnice", "3D budovy (i srážky)", "Výškový terén", "Skutečný letecký provoz (ADS-B)" };
-        final boolean[] on = { sim.aerial, sim.roadsOn, sim.bldOn, sim.terrainOn, sim.airOn };
+        SimTrees tr = sim.trees;
+        final String[] names = { "Letecká mapa (místo OSM)", "Silnice", "3D budovy (i srážky)", "Výškový terén", "Skutečný letecký provoz (ADS-B)",
+                "Stromy – přídavná vrstva (" + (tr == null ? "načítá se" : tr.n == 0 ? "žádný soubor" : tr.n + " stromů") + ")" };
+        final boolean[] on = { sim.aerial, sim.roadsOn, sim.bldOn, sim.terrainOn, sim.airOn, sim.treesOn };
         new AlertDialog.Builder(this).setTitle("Vrstvy simulace").setMultiChoiceItems(names, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("OK", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dl, int w) {
-                sim.aerial = on[0]; sim.roadsOn = on[1]; sim.bldOn = on[2]; sim.terrainOn = on[3]; sim.airOn = on[4];
-                sim.savePrefs();
+                sim.aerial = on[0]; sim.roadsOn = on[1]; sim.bldOn = on[2]; sim.terrainOn = on[3]; sim.airOn = on[4]; sim.treesOn = on[5];
+                sim.savePrefs(); sim.invalidate();
             }
-        }).setNegativeButton("Zrušit", null).show();
+        }).setNeutralButton("Soubory stromů…", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { treeFiles(); } })
+          .setNegativeButton("Zrušit", null).show();
+    }
+    static final int REQ_TREES = 52;
+    private void treeFiles() {
+        String info = sim.treesInfo == null || sim.treesInfo.isEmpty() ? "Načítá se…" : sim.treesInfo;
+        new AlertDialog.Builder(this).setTitle("Vrstva stromů")
+            .setMessage("Soubory se stromy se berou ze složek MAROS/layers a Stažené: vrstva „stromy ….json“ z PC aplikace MAROS (Zpracování → Najít stromy: výška vegetace z DMP − DMR a ortofoto) nebo GeoJSON s body stromů (např. z OSM / QGIS).\n\nNačteno: " + info)
+            .setPositiveButton("Přidat soubor…", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT); i.setType("*/*"); i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                try { startActivityForResult(android.content.Intent.createChooser(i, "Vrstva stromů (.json / .geojson)"), REQ_TREES); } catch (Exception e) { toast("Zkopíruj soubor do MAROS/layers"); }
+            } })
+            .setNeutralButton("Načíst znovu", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { sim.loadTrees(); toast("Načítám stromy…"); } })
+            .setNegativeButton("Zavřít", null).show();
+    }
+    @Override protected void onActivityResult(int rq, int rs, android.content.Intent data) {
+        super.onActivityResult(rq, rs, data);
+        if (rq != REQ_TREES || rs != RESULT_OK || data == null || data.getData() == null) return;
+        final android.net.Uri u = data.getData();
+        new Thread(new Runnable() { public void run() {
+            String msg;
+            try {
+                String nm = "stromy.json";
+                try { android.database.Cursor c = getContentResolver().query(u, new String[] { "_display_name" }, null, null, null); if (c != null) { if (c.moveToFirst() && c.getString(0) != null) nm = c.getString(0); c.close(); } } catch (Exception e) { }
+                java.io.File dir = new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/layers"); dir.mkdirs();
+                java.io.InputStream in = getContentResolver().openInputStream(u);
+                java.io.File out = new java.io.File(dir, nm.replaceAll("[^\\p{L}\\p{N} ._-]", "_"));
+                try { CloudsActivity.copy(in, out, -1, new CloudsActivity.Prog() { public boolean step(String w2, double f) { return true; } }); } finally { in.close(); }
+                msg = "Vrstva uložena do MAROS/layers: " + out.getName();
+            } catch (Exception e) { msg = "Nejde uložit: " + e.getMessage(); }
+            final String m2 = msg;
+            runOnUiThread(new Runnable() { public void run() { toast(m2); sim.loadTrees(); } });
+        } }).start();
     }
 
     @Override

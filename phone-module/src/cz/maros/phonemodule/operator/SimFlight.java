@@ -305,12 +305,14 @@ abstract class SimFlight extends SimBase {
         if (d == null || Math.hypot(d.x - e, d.y - n) > 0.6 || Math.abs(VehicleDyn.wrap(d.psi - psi)) > 0.05) {   // první krok / teleport
             if (d == null) {
                 d = new VehicleDyn(); d.m = 1700; d.iz = 2900; d.a = 1.4; d.b = 1.53; d.h = 0.5; d.halfL = 2.4; d.halfW = 0.93;
-                d.mu = 1.12; d.cf = 120000; d.cr = 130000; d.power = 440000; d.fMax = 16000; d.brakeMax = 17000; d.cd = 0.62; d.awd = true;
+                d.mu = 1.25; d.cf = 135000; d.cr = 130000; d.power = 440000; d.fMax = 16000; d.brakeMax = 17000; d.cd = 0.62; d.awd = true;
                 d.maxSteer = Math.toRadians(34);
                 pcar = d;
             }
             d.x = e; d.y = n; d.psi = psi; d.setWorldVel(ve_, vn_); d.r = -wrate * D2R; d.steer = 0;
         }
+        double[] sf = surfaceGrip(e, n);                                      // asfalt drží, tráva a polňačka kloužou
+        double kk = Math.min(1, dt / 0.25); d.mu += (sf[0] - d.mu) * kk; d.crr += (sf[1] - d.crr) * kk;
         double steerIn = Math.abs(rx) > 0.05 ? rx : lx;
         d.steerCmd = -steerIn;
         if (ly > 0.02) { if (d.vx < -0.5) { d.brake = ly; d.throttle = 0; } else { d.reverse = false; d.throttle = ly; d.brake = 0; } }

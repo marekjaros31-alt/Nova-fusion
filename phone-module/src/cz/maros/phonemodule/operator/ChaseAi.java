@@ -29,6 +29,7 @@ final class ChaseAi {
 
     static final class Car {
         final VehicleDyn d = new VehicleDyn();
+        { d.mu = 1.2; }                                                       // policejní auta jezdí po asfaltu
         double e, n, yaw, v, steer, stuck, reverse, wheel, we, wn, replan, ae, an, idle, flash, turnE, turnN, roll, pitch, searchT, bumped;
         boolean turn, hasWp, sees;
         int role;
