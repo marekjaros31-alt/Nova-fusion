@@ -993,6 +993,7 @@ public final class Model3D {
 
     private static final double D2R = Math.PI / 180;
     private static int[] order = new int[256];
+    private static long[] keys = new long[256];
     private static double[] depth = new double[256];
     private static float[] sp = new float[512];
     private static final float[] pt = new float[3];
@@ -1074,6 +1075,11 @@ public final class Model3D {
     /** inside = pohled zevnitr (kokpit): skla se nekresli, at je videt ven. */
     public static void draw(Canvas c, Paint p, Path pth, Proj pr, double ce, double cn, double cu, Mesh m,
                             double e, double n, double u, double yaw, double pitch, double roll, double scale, double lx, double ly, double lz, boolean inside) {
+        {                                                                       // výkon: drobný nebo celý za kamerou model nekreslit
+            double dx0 = e - ce, dy0 = n - cn, dz0 = u - cu, d2 = dx0 * dx0 + dy0 * dy0 + dz0 * dz0, R = Math.max(0.05, m.size * scale);
+            if (R * R < d2 * 2.5e-6) return;                                    // pod ~1–2 px
+            if (d2 > 4 * R * R + 4 && !pr.proj(e, n, u + R * 0.3, pt)) return;  // střed daleko za rovinou kamery
+        }
         double sr = Math.sin(roll * D2R), cr = Math.cos(roll * D2R), spi = Math.sin(pitch * D2R), cp = Math.cos(pitch * D2R);
         double sy = Math.sin(yaw * D2R), cy = Math.cos(yaw * D2R);
         int nf = m.st.length;
@@ -1106,11 +1112,18 @@ public final class Model3D {
             depth[vis] = (cc[0] - ce) * (cc[0] - ce) + (cc[1] - cn) * (cc[1] - cn) + (cc[2] - cu) * (cc[2] - cu);
             vis++;
         }
-        // od nejvzdalenejsi (vlozenim – malo sten)
-        for (int i = 1; i < vis; i++) {
-            int fo = order[i]; double dd = depth[i]; int j = i - 1;
-            while (j >= 0 && depth[j] < dd) { order[j + 1] = order[j]; depth[j + 1] = depth[j]; j--; }
-            order[j + 1] = fo; depth[j + 1] = dd;
+        // od nejvzdalenejsi: malo sten vlozenim, hodne sten razenim klicu (hloubka|index) – O(n log n) misto O(n²)
+        if (vis <= 48) {
+            for (int i = 1; i < vis; i++) {
+                int fo = order[i]; double dd = depth[i]; int j = i - 1;
+                while (j >= 0 && depth[j] < dd) { order[j + 1] = order[j]; depth[j + 1] = depth[j]; j--; }
+                order[j + 1] = fo; depth[j + 1] = dd;
+            }
+        } else {
+            if (keys.length < vis) keys = new long[vis * 2];
+            for (int i = 0; i < vis; i++) keys[i] = ((long) Float.floatToIntBits((float) depth[i]) << 32) | (order[i] & 0xFFFFFFFFL);
+            java.util.Arrays.sort(keys, 0, vis);
+            for (int i = 0; i < vis; i++) order[i] = (int) keys[vis - 1 - i];
         }
         p.setStyle(Paint.Style.FILL);
         for (int k = 0; k < vis; k++) {

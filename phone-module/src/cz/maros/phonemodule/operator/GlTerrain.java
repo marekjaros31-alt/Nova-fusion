@@ -102,7 +102,8 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
         public void roadStrip(double[] e, double[] n, double[] u, int k, double wd, int c) {
             if (k < 2) return;
             double pxPrev = 0, pyPrev = 0, h = wd / 2;
-            double[] lx = new double[k], ly = new double[k];
+            if (rlx.length < k) { rlx = new double[k * 2]; rly = new double[k * 2]; }
+            double[] lx = rlx, ly = rly;
             for (int i = 0; i < k; i++) {
                 double ax, ay;                                                  // smer v bode = prumer sousednich useku
                 double dx1 = 0, dy1 = 0, dx2 = 0, dy2 = 0;
@@ -125,6 +126,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
         private int[] ix = new int[64];
 
         /** Mnohouhelnik i nekonvexni (strecha z pudorysu OSM): orezavani usi v rovine (e, n). */
+        private double[] rlx = new double[256], rly = new double[256];
         public void polyConcave(double[] e, double[] n, double[] u, int k, int c) {
             if (k < 3) return;
             if (ix.length < k) ix = new int[k * 2];
@@ -153,6 +155,36 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
                 if (!cut) break;                                                // degenerovany: zbytek vejirem
             }
             for (int i = 1; i + 1 < m; i++) tri(e[ix[0]], n[ix[0]], u[ix[0]], e[ix[i]], n[ix[i]], u[ix[i]], e[ix[i + 1]], n[ix[i + 1]], u[ix[i + 1]], c);
+        }
+
+        /** Trojúhelníky (indexy po třech) nekonvexního obrysu – jednou pro budovu, pak jen {@link #trisIdx}. */
+        public static int[] triangulate(double[] e, double[] n, int k) {
+            if (k < 3) return new int[0];
+            int[] ix = new int[k], out = new int[(k - 2) * 3]; int no = 0;
+            double area = 0;
+            for (int i = 0; i < k; i++) { int j = (i + 1) % k; area += e[i] * n[j] - e[j] * n[i]; }
+            for (int i = 0; i < k; i++) ix[i] = area > 0 ? i : k - 1 - i;
+            int m = k, guard = k * k + 10;
+            while (m > 3 && guard-- > 0) {
+                boolean cut = false;
+                for (int i = 0; i < m; i++) {
+                    int a = ix[(i + m - 1) % m], b = ix[i], d = ix[(i + 1) % m];
+                    double cr = (e[b] - e[a]) * (n[d] - n[a]) - (n[b] - n[a]) * (e[d] - e[a]);
+                    if (cr <= 1e-9) continue;
+                    boolean in = false;
+                    for (int q = 0; q < m && !in; q++) { int v = ix[q]; if (v == a || v == b || v == d) continue; in = inTri(e[v], n[v], e[a], n[a], e[b], n[b], e[d], n[d]); }
+                    if (in) continue;
+                    if (no + 3 > out.length) out = java.util.Arrays.copyOf(out, out.length * 2 + 3);
+                    out[no++] = a; out[no++] = b; out[no++] = d;
+                    System.arraycopy(ix, i + 1, ix, i, m - i - 1); m--; cut = true; break;
+                }
+                if (!cut) break;
+            }
+            for (int i = 1; i + 1 < m; i++) { if (no + 3 > out.length) out = java.util.Arrays.copyOf(out, out.length * 2 + 3); out[no++] = ix[0]; out[no++] = ix[i]; out[no++] = ix[i + 1]; }
+            return java.util.Arrays.copyOf(out, no);
+        }
+        public void trisIdx(double[] e, double[] n, double[] u, int[] t, int c) {
+            for (int i = 0; i + 2 < t.length; i += 3) { int a = t[i], b = t[i + 1], d = t[i + 2]; tri(e[a], n[a], u[a], e[b], n[b], u[b], e[d], n[d], u[d], c); }
         }
 
         private static boolean inTri(double px, double py, double ax, double ay, double bx, double by, double cx, double cy) {

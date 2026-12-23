@@ -43,6 +43,7 @@ public class OsmLayer {
         public double x0, y0, x1, y1, cx, cy;
         public boolean ccw;                                  // obrys proti smeru hodin (v E/N)
         public float base = Float.NaN;                       // teren pod budovou [m n. m.] (z vyskovych dat, jednou)
+        public int[] roof;                                   // trojúhelníky střechy (OpenGL), spočítané jednou
     }
 
     /** Silnice: lomena cara (px z20), sirka [m], druh (0 dalnice .. 6 pesina), most. */
@@ -57,6 +58,8 @@ public class OsmLayer {
         public double[] sx, sy;
         public float[] sh;
         public int shVer = -1;
+        /** Mezipaměť pro OpenGL: zhuštěná osa po ~8 m v (e, n) a terén pod ní; obnovuje se jen občas (terén se donačítá). */
+        public double[] gE, gN, gG; public int gK = -1; public long gAt; public boolean gTer; public double gOx = Double.NaN;
         public boolean shDone;
     }
 
@@ -102,6 +105,33 @@ public class OsmLayer {
         public final List<Road> rail = new ArrayList<Road>();     // koleje: kind RAIL / TRAM (odděleně, silnice se nemění)
         public boolean old;                                      // ze starsiho formatu bez kolejí (dostahne se)
         Tile(int x, int y) { tx = x; ty = y; }
+        private volatile BldGrid grid;
+        /** Prostorový index budov (buňky ~32 m): dotaz „je tu budova?“ projde jen pár budov místo všech v dlaždici. */
+        public BldGrid grid(double cell) {
+            BldGrid g = grid; int n = b.size();
+            if (g != null && g.n == n && g.cell == cell) return g;
+            g = new BldGrid(cell);
+            for (int i = 0; i < n; i++) {
+                Bld q = b.get(i);
+                int i0 = (int) Math.floor(q.x0 / cell), i1 = (int) Math.floor(q.x1 / cell), j0 = (int) Math.floor(q.y0 / cell), j1 = (int) Math.floor(q.y1 / cell);
+                if ((long) (i1 - i0 + 1) * (j1 - j0 + 1) > 400) { i1 = i0 + 19; j1 = j0 + 19; }   // obří plocha (areál): stačí okraj indexu
+                for (int ii = i0; ii <= i1; ii++) for (int jj = j0; jj <= j1; jj++) g.add(ii, jj, i);
+            }
+            g.n = n; grid = g; return g;
+        }
+    }
+    /** Mřížka indexů budov jedné dlaždice. */
+    public static final class BldGrid {
+        final double cell; int n;
+        final java.util.HashMap<Long, int[]> cells = new java.util.HashMap<Long, int[]>();
+        BldGrid(double cell) { this.cell = cell; }
+        void add(int i, int j, int idx) {
+            long k = ((long) i << 32) ^ (j & 0xFFFFFFFFL); int[] a = cells.get(k);
+            if (a == null) a = new int[] { 1, idx, 0, 0 }; else { if (a[0] + 1 >= a.length) a = java.util.Arrays.copyOf(a, a.length * 2); a[++a[0]] = idx; }
+            cells.put(k, a);
+        }
+        /** Indexy budov v buňce (první prvek = počet) nebo null. */
+        public int[] at(int i, int j) { return cells.get(((long) i << 32) ^ (j & 0xFFFFFFFFL)); }
     }
 
     private final File dir;

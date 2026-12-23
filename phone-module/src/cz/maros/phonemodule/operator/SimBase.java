@@ -577,21 +577,30 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     /** Narazi telo v (ee, nn) v rozsahu vysek [z0, z1] do budovy? (polomer rr) */
     List<OsmLayer.Tile> nearTiles;
-    long nearAt = -1;
+    long nearAt = -1, nearMs; double nearX, nearY;
 
     boolean hitsBuilding(double ee, double nn, double z0, double z1, double rr) {
         if (!bldOn) return false;
         double x = wx(ee), y = wy(nn), r = rr * k20;
-        if (nearAt != lastT || nearTiles == null) { nearAt = lastT; nearTiles = osm.around(x, y, 200 * k20); }   // jednou za snimek
+        if (nearTiles == null || Math.abs(x - nearX) > 300 * k20 || Math.abs(y - nearY) > 300 * k20
+                || nearAt != lastT && (Math.abs(x - nearX) + Math.abs(y - nearY) > 60 * k20 || SystemClock.uptimeMillis() - nearMs > 700)) {
+            nearAt = lastT; nearX = x; nearY = y; nearMs = SystemClock.uptimeMillis(); nearTiles = osm.around(x, y, 450 * k20);   // dlaždice kolem: po posunu, pro vzdálený dotaz, nebo 1,4× za s (donačtené)
+        }
         if (hitsProp(ee, nn, z0, z1, rr)) return true;
-        for (OsmLayer.Tile t : nearTiles) for (OsmLayer.Bld b : t.b) {
+        double cell = 32 * k20; int ci0 = (int) Math.floor((x - r) / cell), ci1 = (int) Math.floor((x + r) / cell), cj0 = (int) Math.floor((y - r) / cell), cj1 = (int) Math.floor((y + r) / cell);
+        for (OsmLayer.Tile t : nearTiles) {
+            OsmLayer.BldGrid gi = t.grid(cell);
+            for (int ci = ci0; ci <= ci1; ci++) for (int cj = cj0; cj <= cj1; cj++) {
+            int[] ids = gi.at(ci, cj); if (ids == null) continue;
+            for (int q = 1; q <= ids[0]; q++) {
+            OsmLayer.Bld b = t.b.get(ids[q]);
             if (x < b.x0 - r || x > b.x1 + r || y < b.y0 - r || y > b.y1 + r) continue;
             if (inProp((b.cx - ox) / k20, -(b.cy - oy) / k20, 0) != null) continue;          // misto ni model nemovitosti
             double base = OsmLayer.base(b, dem);
             if (Double.isNaN(base)) base = ground((b.cx - ox) / k20, -(b.cy - oy) / k20);
             if (z1 < base + b.minH || z0 > base + b.h) continue;
             if (OsmLayer.inside(b, x, y) || OsmLayer.inside(b, x + r, y) || OsmLayer.inside(b, x - r, y) || OsmLayer.inside(b, x, y + r) || OsmLayer.inside(b, x, y - r)) return true;
-        }
+            } } }
         return false;
     }
 
@@ -1414,6 +1423,21 @@ abstract class SimBase extends View implements TileCache.Listener {
      * zdvih nad terenem roste se vzdalenosti (hruba sit terenu v dalce), spoje bez mezer; u hlavnich bila stredova cara.
      */
     void glRoad(OsmLayer.Road r, int kind, double hDef) {
+        long now = lastT;
+        if (r.gK < 0 || r.gTer != terrainOn || r.gOx != ox || now - r.gAt > 4000 + (r.hashCode() & 1023)) {   // přepočet zhuštění a terénu jen občas (rozprostřeně)
+            glRoadPrep(r, hDef); r.gAt = now; r.gTer = terrainOn; r.gOx = ox;
+        }
+        int k = r.gK;
+        if (k >= rgE.length) { rgE = new double[k * 2]; rgN = new double[k * 2]; rgU = new double[k * 2]; }
+        for (int i = 0; i < k; i++) { double pe = r.gE[i], pn = r.gN[i]; rgE[i] = pe; rgN[i] = pn; rgU[i] = r.gG[i] + 0.25 + Math.hypot(pe - cx, pn - cy) * 0.004; }
+        gs.roadStrip(rgE, rgN, rgU, k, ROAD_W[kind], ROAD_GL[kind]);
+        if (kind <= 2) {                                                         // stredova cara
+            for (int i = 0; i < k; i++) rgU[i] += 0.02;
+            gs.roadStrip(rgE, rgN, rgU, k, 0.15, 0xFFE8E8E8);
+        }
+    }
+    /** Zhuštění osy silnice po ~8 m a výška terénu v každém bodu (most: výška z OSM) – do mezipaměti silnice. */
+    void glRoadPrep(OsmLayer.Road r, double hDef) {
         int n0 = r.sx.length, k = 0;
         for (int i = 0; i < n0; i++) {
             double ee = be(r.sx[i]), nn = bn(r.sy[i]);
@@ -1426,16 +1450,11 @@ abstract class SimBase extends View implements TileCache.Listener {
                 double g = terrainOn ? ground(pe, pn) : hDef;
                 if (Double.isNaN(g)) g = hDef;
                 if (r.bridge && !Float.isNaN(r.sh[i])) g = Math.max(g, r.sh[i]);          // most: drzi vysku z OSM
-                double dist = Math.hypot(pe - cx, pn - cy);
-                rgE[k] = pe; rgN[k] = pn; rgU[k] = g + 0.25 + dist * 0.004;
+                rgE[k] = pe; rgN[k] = pn; rgU[k] = g;
                 k++;
             }
         }
-        gs.roadStrip(rgE, rgN, rgU, k, ROAD_W[kind], ROAD_GL[kind]);
-        if (kind <= 2) {                                                         // stredova cara
-            for (int i = 0; i < k; i++) rgU[i] += 0.02;
-            gs.roadStrip(rgE, rgN, rgU, k, 0.15, 0xFFE8E8E8);
-        }
+        r.gE = java.util.Arrays.copyOf(rgE, k); r.gN = java.util.Arrays.copyOf(rgN, k); r.gG = java.util.Arrays.copyOf(rgU, k); r.gK = k;
     }
 
     /** Silnice jako tenka osa polozena na teren (jako v navigaci); vzdalene vedlejsi se vynechaji. */
@@ -1460,7 +1479,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 int nn2 = r.sx.length;
                 if (lab && lsx.length < nn2) { lsx = new float[nn2]; lsy = new float[nn2]; }
                 double pxc = 0, pyc = 0, pzc = -1;                  // predchozi bod v souradnicich kamery
-                if (gs != null) glRoad(r, kind, hDef);                          // GPU: souvisly pas na terenu
+                if (gs != null) { glRoad(r, kind, hDef); if (!lab) continue; }   // GPU: souvisly pas na terenu; na plátně jen silnice s popiskem
                 for (int i = 0; i < nn2; i++) {
                     double ee = be(r.sx[i]), nn = bn(r.sy[i]), h = terrainOn && !Float.isNaN(r.sh[i]) ? r.sh[i] : hDef;
                     toCam(ee, nn, h + 0.3, rc, 0);
@@ -1629,7 +1648,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (cz > top) {
             if (re.length < n2) { re = new double[n2]; rn = new double[n2]; rh = new double[n2]; }
             for (int i = 0; i < n2; i++) { re[i] = be(b.x[i]); rn[i] = bn(b.y[i]); rh[i] = top; }
-            if (gs != null) { gs.polyConcave(re, rn, rh, n2, shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1 * lit)); return; }
+            if (gs != null) { if (b.roof == null) b.roof = GlTerrain.Frame.triangulate(re, rn, n2); gs.trisIdx(re, rn, rh, b.roof, shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1 * lit)); return; }
             if (polyPath(re, rn, rh, n2)) {
                 p.setStyle(Paint.Style.FILL); p.setColor(shade(b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3, 1.1 * lit)); c.drawPath(pth, p);
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0x44000000); c.drawPath(pth, p);

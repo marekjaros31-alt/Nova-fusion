@@ -138,12 +138,13 @@ final class VehicleDyn {
     }
 
     interface Solid { boolean inside(double x, double y); }
+    private static final double[] OLX = { 1, 1, 1, 0, -1, -1, -1, 0 }, OLY = { 1, 0, -1, -1, -1, 0, 1, 1 };   // obrys: rohy a středy hran (× půl délky / šířky)
     /** Srážka s budovami: body obrysu uvnitř překážky se vytlačí ven, impuls s odrazem a třením. Vrací rychlost nárazu. */
     double collideStatic(Solid s) {
         double c = Math.cos(psi), sn = Math.sin(psi), maxImp = 0;
-        double[] lx = { halfL, halfL, halfL, 0, -halfL, -halfL, -halfL, 0 }, ly = { halfW, 0, -halfW, -halfW, -halfW, 0, halfW, halfW };
+        double[] lx = OLX, ly = OLY;
         for (int it = 0; it < 2; it++) for (int i = 0; i < 8; i++) {
-            double px = x + lx[i] * c - ly[i] * sn, py = y + lx[i] * sn + ly[i] * c;
+            double px = x + lx[i] * halfL * c - ly[i] * halfW * sn, py = y + lx[i] * halfL * sn + ly[i] * halfW * c;
             if (!s.inside(px, py)) continue;
             double nx = 0, ny = 0;                                        // normála: průměr volných směrů okolí
             for (int k = 0; k < 12; k++) { double an = Math.PI * 2 * k / 12, ex = Math.cos(an), ey = Math.sin(an);
