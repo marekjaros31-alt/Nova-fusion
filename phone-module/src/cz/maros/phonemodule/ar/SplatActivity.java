@@ -52,21 +52,22 @@ import javax.microedition.khronos.opengles.GL10;
  * Vykreslení jako antimatter15/splat: střed a 3D kovariance každého splatu v textuře RGBA32UI (2 texely), jeden instanční
  * čtverec na splat, 2D elipsa z projekce kovariance ve vertex shaderu, řazení zepředu dozadu (counting sort 16 bit) ve vlákně
  * na pozadí, skládání „pod“ (ONE_MINUS_DST_ALPHA). Pohledy: obíhání prstem, nebo let dronem (dvě páčky, FPV).
- * Ukázky se stahují do MAROS/splat (dataset stpete2/splat na Hugging Face, licence MIT).
+ * Ukázky se stahují do MAROS/splat: INRIA 3DGS scény (cakewalk/splat-data na Hugging Face) a skeny 3ds-scan.de (CC BY-SA 4.0).
  */
 public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
-    static final String HF = "https://huggingface.co/datasets/stpete2/splat/resolve/main/";
+    static final String CW = "https://huggingface.co/cakewalk/splat-data/resolve/main/", NV = "http://developer.download.nvidia.com/ProGraphics/nvpro-samples/";
+    /** Kvalitní scény: INRIA 3DGS (Mip-NeRF 360, Tanks and Temples) z ukázek prohlížeče antimatter15, a skeny 3ds-scan.de (CC BY-SA 4.0). */
     static final String[][] SAMPLES = {
-            { "Koloseum (Řím)", "colosseum_photo.splat" },
-            { "Město z dronu", "town_drone.splat" },
-            { "Tádž Mahal", "taj_mahal.splat" },
-            { "Katedrála sv. Pavla (Londýn)", "st_pauls.splat" },
-            { "Braniborská brána (Berlín)", "brandenburg_photo.splat" },
-            { "Buckinghamský palác", "buckingham_photo.splat" },
-            { "Grand-Place (Brusel)", "grandplace_photo.splat" },
-            { "Kostel", "church.splat" },
-            { "Fontána", "fountain.splat" },
-            { "Stadion (video)", "stadium_frame.splat" },
+            { "Vlak – nádraží venku (33 MB)", CW + "train.splat", "train.splat" },
+            { "Náklaďák na ulici (81 MB)", CW + "truck.splat", "truck.splat" },
+            { "Pokoj (51 MB)", CW + "room.splat", "room.splat" },
+            { "Zahrada se stolem (187 MB)", CW + "garden.splat", "garden.splat" },
+            { "Kolo v parku (196 MB)", CW + "bicycle.splat", "bicycle.splat" },
+            { "Pařez v lese (159 MB)", CW + "stump.splat", "stump.splat" },
+            { "Strom na kopci (121 MB)", CW + "treehill.splat", "treehill.splat" },
+            { "Fontána na náměstí, Francie – 3ds-scan.de, CC BY-SA 4.0 (ZIP)", NV + "fountain_place.zip", "fountain_place.zip" },
+            { "Fontána Sindelfingen – 3ds-scan.de, CC BY-SA 4.0 (ZIP)", NV + "fountain_sindelfingen.zip", "fountain_sindelfingen.zip" },
+            { "Plyšák – malý test (9 MB)", CW + "plush.splat", "plush.splat" },
     };
 
     private GLSurfaceView gl;
@@ -188,18 +189,43 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void samplesDialog() {
         String[] it = new String[SAMPLES.length];
-        for (int i = 0; i < it.length; i++) { File f = new File(dir(), SAMPLES[i][1]); it[i] = SAMPLES[i][0] + (f.isFile() ? "  ✓ staženo (" + f.length() / (1 << 20) + " MB)" : ""); }
-        new AlertDialog.Builder(this).setTitle("Ukázky – dataset stpete2/splat (MIT)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
-            File f = new File(dir(), SAMPLES[w][1]);
-            if (f.isFile()) load(f); else download(HF + SAMPLES[w][1], f);
+        for (int i = 0; i < it.length; i++) { File f = local(SAMPLES[i][2]); it[i] = SAMPLES[i][0] + (f.isFile() ? "  ✓ staženo" : ""); }
+        new AlertDialog.Builder(this).setTitle("Ukázky ke stažení (Wi-Fi doporučeno)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            File f = local(SAMPLES[w][2]);
+            if (f.isFile()) load(f); else download(SAMPLES[w][1], new File(dir(), SAMPLES[w][2]));
         } }).setNegativeButton("Zavřít", null).show();
+    }
+
+    /** Stažený soubor (ZIP se po stažení rozbalí na .ply se stejným jménem). */
+    static File local(String name) { return new File(dir(), name.endsWith(".zip") ? name.substring(0, name.length() - 4) + ".ply" : name); }
+
+    /** Ze ZIPu vybere splat: největší .ply / .splat (u výstupu 3DGS má přednost point_cloud/iteration_30000), uloží ho vedle ZIPu. */
+    static File unzip(File zip) throws Exception {
+        String best = null; long bestSize = -1; int bestPrio = -1;
+        java.util.zip.ZipFile z = new java.util.zip.ZipFile(zip);
+        try {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
+            while (en.hasMoreElements()) {
+                java.util.zip.ZipEntry e = en.nextElement(); String n = e.getName().toLowerCase(Locale.ROOT);
+                if (e.isDirectory() || n.endsWith("input.ply") || !(n.endsWith(".ply") || n.endsWith(".splat"))) continue;
+                int prio = n.contains("iteration_30000") ? 2 : n.contains("point_cloud") ? 1 : 0;
+                if (prio > bestPrio || prio == bestPrio && e.getSize() > bestSize) { best = e.getName(); bestSize = e.getSize(); bestPrio = prio; }
+            }
+            if (best == null) throw new Exception("v ZIPu není žádný .ply ani .splat");
+            String base = zip.getName(); if (base.toLowerCase(Locale.ROOT).endsWith(".zip")) base = base.substring(0, base.length() - 4);
+            File out = new File(zip.getParentFile(), base + (best.toLowerCase(Locale.ROOT).endsWith(".splat") ? ".splat" : ".ply"));
+            InputStream in = z.getInputStream(z.getEntry(best)); OutputStream o = new FileOutputStream(out);
+            byte[] buf = new byte[1 << 16]; int r; while ((r = in.read(buf)) > 0) o.write(buf, 0, r);
+            o.close(); in.close();
+            return out;
+        } finally { z.close(); }
     }
 
     private void filesDialog() {
         final ArrayList<File> fs = new ArrayList<File>();
         for (File dd : new File[] { dir(), Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }) {
             File[] l = dd.listFiles(); if (l == null) continue; Arrays.sort(l);
-            for (File f : l) { String n = f.getName().toLowerCase(Locale.ROOT); if (f.isFile() && (n.endsWith(".splat") || n.endsWith(".ply"))) fs.add(f); }
+            for (File f : l) { String n = f.getName().toLowerCase(Locale.ROOT); if (f.isFile() && (n.endsWith(".splat") || n.endsWith(".ply") || n.endsWith(".zip") && dd != dir())) fs.add(f); }
         }
         if (fs.isEmpty()) { toast("V MAROS/splat ani ve Stažených není žádný .splat / .ply. Ze Scaniverse exportuj splat jako PLY (soubory .spz převede superspl.at/convert)."); return; }
         String[] it = new String[fs.size()];
@@ -212,7 +238,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         new AlertDialog.Builder(this).setTitle("Adresa splatu").setView(e).setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             String u = e.getText().toString().trim(); if (u.length() == 0) return;
             String n = u.substring(u.lastIndexOf('/') + 1); if (n.indexOf('?') > 0) n = n.substring(0, n.indexOf('?'));
-            if (!n.toLowerCase(Locale.ROOT).endsWith(".splat") && !n.toLowerCase(Locale.ROOT).endsWith(".ply")) n = n + ".splat";
+            String nl = n.toLowerCase(Locale.ROOT); if (!nl.endsWith(".splat") && !nl.endsWith(".ply") && !nl.endsWith(".zip")) n = n + ".splat";
             download(u, new File(dir(), n));
         } }).setNegativeButton("Zrušit", null).show();
     }
@@ -387,6 +413,11 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         state = "načítám " + f.getName() + "…";
         new Thread(new Runnable() { public void run() {
             try {
+                if (f.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) {     // ZIP: rozbalit splat; ZIP v MAROS/splat pak smazat
+                    state = "rozbaluji " + f.getName() + "…";
+                    File out = unzip(f); if (f.getParentFile().equals(dir())) f.delete();
+                    final File o2 = out; h.post(new Runnable() { public void run() { load(o2); } }); return;
+                }
                 long max = Math.max(200000, Math.min(1500000, Runtime.getRuntime().maxMemory() / 80));   // ~80 B/splat na haldě i v textuře
                 tmpA = new float[(int) max]; tmpS = new float[(int) max];
                 Scene s = f.getName().toLowerCase(Locale.ROOT).endsWith(".ply") ? readPly(f, (int) max) : readSplat(f, (int) max);
