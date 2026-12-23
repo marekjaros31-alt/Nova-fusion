@@ -52,60 +52,18 @@ final class MeshMap {
         int o = ng * 8; gates[o] = cx; gates[o + 1] = cy; gates[o + 2] = zc; gates[o + 3] = nx; gates[o + 4] = ny; gates[o + 5] = w; gates[o + 6] = h; ng++;
     }
 
-    /** MAROS FPV park: tráva 160 × 160 m, okruh 8 bran, bando (3 patra bez stěn), budovy, stromy, kontejnery. */
+    /** MAROS FPV park (společný se simulací – operator.FpvPark): 12 bran, bando, power loop, dive věž, rybník, stromy. */
     static MeshMap park() {
-        MeshMap m = new MeshMap(); Random r = new Random(7);
-        int g1 = 0xFF4CAF50, g2 = 0xFF43A047;
-        for (int i = -8; i < 8; i++) for (int j = -8; j < 8; j++) {
-            float x0 = i * 10, y0 = j * 10; int c = ((i + j) & 1) == 0 ? g1 : g2;
-            m.quad(new float[] { x0, y0, 0 }, new float[] { x0 + 10, y0, 0 }, new float[] { x0 + 10, y0 + 10, 0 }, new float[] { x0, y0 + 10, 0 }, c);
+        cz.maros.phonemodule.operator.FpvPark p = cz.maros.phonemodule.operator.FpvPark.build();
+        MeshMap m = new MeshMap();
+        m.v = java.util.Arrays.copyOf(p.v, p.nt * 9); m.col = java.util.Arrays.copyOf(p.col, p.nt); m.nt = p.nt;
+        for (int g = 0; g < p.ng; g++) {
+            float[] q = java.util.Arrays.copyOfRange(p.gate, g * 8, g * 8 + 8);
+            if (Math.abs(q[5]) > 0.5f) continue;                             // vodorovná (dive) brána – tady jen jako překážka
+            if (m.ng * 8 + 8 > m.gates.length) m.gates = java.util.Arrays.copyOf(m.gates, Math.max(64, m.gates.length * 2));
+            int o = m.ng * 8; m.gates[o] = q[0]; m.gates[o + 1] = q[1]; m.gates[o + 2] = q[2]; m.gates[o + 3] = q[3]; m.gates[o + 4] = q[4]; m.gates[o + 5] = q[6]; m.gates[o + 6] = q[7]; m.ng++;
         }
-        m.box(-80, -3, 0, 80, 3, 0.03f, 0xFF616161);                       // silnice
-        m.box(-3, -80, 0, 3, 80, 0.03f, 0xFF616161);
-        // okruh bran (elipsa 32 × 20 m, proti směru hodin)
-        int[] gc = { 0xFFFF6D00, 0xFF2979FF };
-        for (int k = 0; k < 8; k++) {
-            double t = Math.PI * 2 * k / 8 + 0.3;
-            float x = (float) (32 * Math.cos(t)), y = (float) (20 * Math.sin(t)) + 25;
-            float a = (float) Math.atan2(20 * Math.cos(t), -32 * Math.sin(t));
-            m.gate(x, y, k == 4 ? 4.5f : 1.6f, a, 1.2f, 1.0f, gc[k & 1]);   // brána 5 nahoře na lešení
-            if (k == 4) m.box(x - 1.6f, y - 1.6f, 0, x + 1.6f, y + 1.6f, 0.2f, 0xFF795548);
-        }
-        // bando: 3 patra, sloupy, stropy s otvorem
-        float bx = -30, by = -28, w = 14, d = 9, fh = 3.6f;
-        for (int fl = 0; fl < 3; fl++) {
-            float z = fl * fh;
-            for (int ix = 0; ix <= 2; ix++) for (int iy = 0; iy <= 1; iy++) { float x = bx + ix * w / 2, y = by + iy * d; m.box(x - 0.3f, y - 0.3f, z, x + 0.3f, y + 0.3f, z + fh, 0xFF9E9E9E); }
-            float zs = z + fh;
-            m.box(bx - 0.4f, by - 0.4f, zs, bx + w * 0.45f, by + d + 0.4f, zs + 0.3f, 0xFFBDBDBD);       // strop s otvorem uprostřed
-            m.box(bx + w * 0.75f, by - 0.4f, zs, bx + w + 0.4f, by + d + 0.4f, zs + 0.3f, 0xFFBDBDBD);
-            if (fl == 1) m.box(bx + w * 0.45f, by - 0.3f, z, bx + w * 0.75f, by + 0.3f, z + fh * 0.6f, 0xFF8D6E63);   // zbytek zdi
-        }
-        // budovy po obvodu
-        int[] pal = { 0xFFB0BEC5, 0xFFD7CCC8, 0xFFFFCC80, 0xFF90A4AE, 0xFFEF9A9A, 0xFFCFD8DC };
-        for (int k = 0; k < 16; k++) {
-            double a = Math.PI * 2 * k / 16 + r.nextFloat() * 0.2;
-            float rad = 58 + r.nextFloat() * 14, x = (float) (rad * Math.cos(a)), y = (float) (rad * Math.sin(a));
-            float sx = 5 + r.nextFloat() * 6, sy = 5 + r.nextFloat() * 6, h = 6 + r.nextFloat() * (k % 4 == 0 ? 34 : 14);
-            int c = pal[r.nextInt(pal.length)];
-            m.box(x - sx, y - sy, 0, x + sx, y + sy, h, c);
-            m.box(x - sx * 0.3f, y - sy * 0.3f, h, x + sx * 0.3f, y + sy * 0.3f, h + 1.5f, shade(c, 0.8f));
-        }
-        // stromy
-        for (int k = 0; k < 40; k++) {
-            float x = (r.nextFloat() - 0.5f) * 140, y = (r.nextFloat() - 0.5f) * 140;
-            if (Math.abs(x) < 5 || Math.abs(y) < 5 || (Math.abs(x) < 40 && Math.abs(y - 25) < 26) || (x > -36 && x < -12 && y > -34 && y < -14)) continue;
-            float hh = 3 + r.nextFloat() * 4;
-            m.box(x - 0.25f, y - 0.25f, 0, x + 0.25f, y + 0.25f, hh * 0.4f, 0xFF6D4C41);
-            m.pyramid(x, y, hh * 0.3f, 1.4f + r.nextFloat(), hh, 0xFF2E7D32);
-        }
-        // kontejnery a překážky
-        for (int k = 0; k < 6; k++) { float x = 10 + k * 3.2f, y = -12; m.box(x, y, 0, x + 2.4f, y + 6, 2.6f, k % 2 == 0 ? 0xFFC62828 : 0xFF1565C0); }
-        m.box(8, -14, 2.6f, 20, -10, 5.2f, 0xFF2E7D32);
-        // start za branou 0
-        float g0x = m.gates[0], g0y = m.gates[1]; float nx = m.gates[3], ny = m.gates[4];
-        m.spawnX = g0x - nx * 8; m.spawnY = g0y - ny * 8; m.spawnZ = 0.4f; m.spawnYaw = (float) Math.toDegrees(Math.atan2(ny, nx)); m.hasSpawn = true;
-        m.box(m.spawnX - 1, m.spawnY - 1, 0, m.spawnX + 1, m.spawnY + 1, 0.12f, 0xFFFFEB3B);
+        m.spawnX = p.spawnX; m.spawnY = p.spawnY; m.spawnZ = p.spawnZ + 0.3f; m.spawnYaw = 90 - p.spawnYaw; m.hasSpawn = true;
         return m;
     }
 }

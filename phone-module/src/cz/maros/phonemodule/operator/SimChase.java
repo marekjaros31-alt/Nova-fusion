@@ -46,6 +46,7 @@ abstract class SimChase extends SimCombat {
     @Override void stepShots(double dt) {
         super.stepShots(dt);
         stepChase(dt);
+        stepRace();
     }
     void stepChase(double dt) {
         ChaseAi a = ai;
@@ -97,6 +98,7 @@ abstract class SimChase extends SimCombat {
     @Override void drawRaid(Canvas c) {
         super.drawRaid(c);
         drawChase(c);
+        drawRace(c);
     }
     private final float[] cp = new float[3];
     void drawChase(Canvas c) {

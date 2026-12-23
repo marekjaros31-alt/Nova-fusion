@@ -574,6 +574,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         volatile float[] raw; volatile int[] rawCol; volatile float spacing, rawH;      // body kolem středu (bez otočení a měřítka)
         volatile Vox vox;                                                             // obsazené krychle pro srážky a podlahy
         float[] sample;                                                               // pro kreslení bez OpenGL
+        FpvPark park; volatile float[] psol, pgate; volatile int pnb, png;             // vestavěný FPV park: kvádry a brány v umístěném rámci
+        public boolean isPark() { return path != null && path.startsWith("builtin:park"); }
     }
     /** Obsazené krychle mračna v umístěném rámci (posun od kotvy, otočení, měřítko): seřazené klíče + počty bodů. */
     static final class Vox {
@@ -610,7 +612,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 org.json.JSONObject o = a.getJSONObject(i); CloudPlace c = new CloudPlace();
                 c.path = o.getString("path"); c.name = o.optString("name", new java.io.File(c.path).getName());
                 c.lat = o.getDouble("lat"); c.lon = o.getDouble("lon"); c.alt = o.optDouble("alt", 0); c.yaw = o.optDouble("yaw", 0); c.scale = o.optDouble("scale", 1);
-                if (new java.io.File(c.path).isFile()) cloudPlaces.add(c);
+                if (c.isPark() || new java.io.File(c.path).isFile()) cloudPlaces.add(c);
             }
         } catch (Exception e) { }
     }
@@ -663,6 +665,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     final android.graphics.Paint cloudPaint = new android.graphics.Paint();
     /** Načte body (jednou), otočí podle kurzu, zvětší, postaví síť bodů a mřížku srážek. */
     void buildCloud(CloudPlace c, double yaw, double sc) throws Exception {
+        if (c.isPark()) { buildPark(c, yaw, sc); return; }
         if (c.raw == null) {
             int lim = Math.max(800000, Math.min(4000000, prefs.getInt("sim.cloudPts", 0) > 0 ? prefs.getInt("sim.cloudPts", 0) : getContext().getSharedPreferences("maros_clouds", 0).getInt("maxPts", 3000000)));
             PointCloud pc = PointCloud.read(new java.io.File(c.path), lim, null);
@@ -686,10 +689,55 @@ abstract class SimBase extends View implements TileCache.Listener {
         for (int k = 0; k < ns; k++) { int i = (int) ((long) k * n / ns); smp[4 * k] = xyz[3 * i]; smp[4 * k + 1] = xyz[3 * i + 1]; smp[4 * k + 2] = xyz[3 * i + 2]; smp[4 * k + 3] = Float.intBitsToFloat(col[i]); }
         GlTerrain.Static old = c.st; c.st = st; c.vox = vx; c.sample = smp; c.builtYaw = yaw; c.builtScale = sc; if (old != null) old.release();
     }
+    /** FPV park: trojúhelníky otočené a zvětšené, pevné kvádry a brány ve stejném rámci. */
+    void buildPark(CloudPlace c, double yaw, double sc) {
+        if (c.park == null) c.park = FpvPark.build();
+        FpvPark p = c.park; double rot = -yaw * D2R, ca = Math.cos(rot), sa = Math.sin(rot);
+        float[] xyz = new float[p.nt * 9]; int[] col = new int[p.nt * 3];
+        for (int i = 0; i < p.nt * 3; i++) {
+            double x = p.v[3 * i], y = p.v[3 * i + 1];
+            xyz[3 * i] = (float) ((x * ca - y * sa) * sc); xyz[3 * i + 1] = (float) ((x * sa + y * ca) * sc); xyz[3 * i + 2] = (float) (p.v[3 * i + 2] * sc);
+            col[i] = p.col[i / 3];
+        }
+        float[] sol = new float[p.nb * 7];
+        for (int b = 0; b < p.nb; b++) {
+            double x = p.box[7 * b], y = p.box[7 * b + 1];
+            sol[7 * b] = (float) ((x * ca - y * sa) * sc); sol[7 * b + 1] = (float) ((x * sa + y * ca) * sc);
+            sol[7 * b + 2] = (float) (p.box[7 * b + 2] * sc); sol[7 * b + 3] = (float) (p.box[7 * b + 3] * sc);
+            sol[7 * b + 4] = (float) (p.box[7 * b + 4] * sc); sol[7 * b + 5] = (float) (p.box[7 * b + 5] * sc); sol[7 * b + 6] = (float) (p.box[7 * b + 6] + rot);
+        }
+        float[] gt = new float[p.ng * 8];
+        for (int g = 0; g < p.ng; g++) {
+            double x = p.gate[8 * g], y = p.gate[8 * g + 1], nx = p.gate[8 * g + 3], ny = p.gate[8 * g + 4];
+            gt[8 * g] = (float) ((x * ca - y * sa) * sc); gt[8 * g + 1] = (float) ((x * sa + y * ca) * sc); gt[8 * g + 2] = (float) (p.gate[8 * g + 2] * sc);
+            gt[8 * g + 3] = (float) (nx * ca - ny * sa); gt[8 * g + 4] = (float) (nx * sa + ny * ca); gt[8 * g + 5] = p.gate[8 * g + 5];
+            gt[8 * g + 6] = (float) (p.gate[8 * g + 6] * sc); gt[8 * g + 7] = (float) (p.gate[8 * g + 7] * sc);
+        }
+        GlTerrain.Static st = new GlTerrain.Static(xyz, col, p.nt * 3);
+        GlTerrain.Static old = c.st; c.st = st; c.psol = sol; c.pnb = p.nb; c.pgate = gt; c.png = p.ng; c.rawH = 16; c.pts = p.nt;
+        c.builtYaw = yaw; c.builtScale = sc; if (old != null) old.release();
+        raceNext = -1;
+    }
+    /** Bod (místně vůči kotvě) v natočeném kvádru s rezervou rr. */
+    static boolean inBox(float[] s, int b, double x, double y, double rr) {
+        double dx = x - s[7 * b], dy = y - s[7 * b + 1], a = s[7 * b + 6], ca = Math.cos(a), sa = Math.sin(a);
+        double lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
+        return Math.abs(lx) <= s[7 * b + 2] + rr && Math.abs(ly) <= s[7 * b + 3] + rr;
+    }
     /** Podlaha z mračna pod bodem (nejvyšší plocha do 0,6 m nad hh) – NaN mimo mračna. */
     double cloudFloor(double ee, double nn, double hh) {
         double best = Double.NaN;
         for (CloudPlace c : cloudPlaces) {
+            if (c.isPark()) {
+                float[] sol = c.psol; if (sol == null) continue;
+                double[] o = cloudAnchor(c); double x = ee - o[0], y = nn - o[1], half = FpvPark.HALF * c.scale;
+                double rot = -c.yaw * D2R, lx = x * Math.cos(rot) + y * Math.sin(rot), ly = -x * Math.sin(rot) + y * Math.cos(rot);
+                if (Math.abs(lx) > half || Math.abs(ly) > half) continue;
+                double top = hh - o[2] + 0.6, f = 0;                                   // rovná plocha parku
+                for (int b = 0; b < c.pnb; b++) if (sol[7 * b + 5] <= top && sol[7 * b + 5] > f && inBox(sol, b, x, y, 0)) f = sol[7 * b + 5];
+                if (f <= top && (Double.isNaN(best) || f + o[2] > best)) best = f + o[2];
+                continue;
+            }
             Vox v = c.vox; if (v == null) continue;
             double[] o = cloudAnchor(c); double x = ee - o[0], y = nn - o[1];
             if (x < v.minX - 0.5 || x > v.maxX + 0.5 || y < v.minY - 0.5 || y > v.maxY + 0.5) continue;
@@ -701,6 +749,13 @@ abstract class SimBase extends View implements TileCache.Listener {
     /** Srážka se zdí / sloupem / stropem mračna (krychle s aspoň dvěma body). */
     boolean hitsCloud(double ee, double nn, double z0, double z1, double rr) {
         for (CloudPlace c : cloudPlaces) {
+            if (c.isPark()) {
+                float[] sol = c.psol; if (sol == null) continue;
+                double[] o = cloudAnchor(c); double x = ee - o[0], y = nn - o[1], za = z0 - o[2], zb = z1 - o[2];
+                if (Math.abs(x) > FpvPark.HALF * c.scale * 1.5 || Math.abs(y) > FpvPark.HALF * c.scale * 1.5) continue;
+                for (int b = 0; b < c.pnb; b++) if (zb > sol[7 * b + 4] && za < sol[7 * b + 5] && inBox(sol, b, x, y, rr)) return true;
+                continue;
+            }
             Vox v = c.vox; if (v == null) continue;
             double[] o = cloudAnchor(c); double x = ee - o[0], y = nn - o[1];
             if (x < v.minX - rr - 1 || x > v.maxX + rr + 1 || y < v.minY - rr - 1 || y > v.maxY + rr + 1 || z0 - o[2] > v.maxZ) continue;
@@ -710,11 +765,74 @@ abstract class SimBase extends View implements TileCache.Listener {
         }
         return false;
     }
+    // ---------------------------------------------------------------- závod v FPV parku: brány popořadě, čas kola
+    int raceNext = -1, raceLaps; long raceStart, lapStart, bestLap; double rpe = Double.NaN, rpn, rpu; CloudPlace racePark;
+    void stepRace() {
+        CloudPlace pk = null; double bd = 1e9;
+        for (CloudPlace c : cloudPlaces) if (c.isPark() && c.pgate != null) { double[] o = cloudAnchor(c); double d = Math.hypot(e - o[0], n - o[1]); if (d < bd) { bd = d; pk = c; } }
+        if (pk == null || mode == FREE || camMode(mode) || bd > FpvPark.HALF * pk.scale * 1.6) { racePark = null; rpe = Double.NaN; return; }
+        if (racePark != pk) { racePark = pk; raceNext = -1; }
+        double[] o = cloudAnchor(pk); float[] g = pk.pgate; int ng = pk.png;
+        if (!Double.isNaN(rpe) && Math.abs(e - rpe) + Math.abs(n - rpn) < 30) {
+            int want = raceNext < 0 ? 0 : raceNext;
+            double gx = o[0] + g[8 * want], gy = o[1] + g[8 * want + 1], gz = o[2] + g[8 * want + 2], nx = g[8 * want + 3], ny = g[8 * want + 4], nz = g[8 * want + 5];
+            double s0 = (rpe - gx) * nx + (rpn - gy) * ny + (rpu - gz) * nz, s1 = (e - gx) * nx + (n - gy) * ny + (u - gz) * nz;
+            if (s0 < 0 && s1 >= 0) {
+                double t = s0 / (s0 - s1), px = rpe + (e - rpe) * t - gx, py = rpn + (n - rpn) * t - gy, pz = rpu + (u - rpu) * t - gz;
+                boolean in;
+                if (Math.abs(nz) > 0.5) { double rot = -pk.yaw * D2R, lx = px * Math.cos(rot) + py * Math.sin(rot), ly = -px * Math.sin(rot) + py * Math.cos(rot); in = Math.abs(lx) <= g[8 * want + 6] && Math.abs(ly) <= g[8 * want + 7]; }
+                else in = Math.abs(-px * ny + py * nx) <= g[8 * want + 6] && Math.abs(pz) <= g[8 * want + 7];
+                if (in) {
+                    long now = SystemClock.uptimeMillis();
+                    if (want == 0) {
+                        if (raceNext < 0) { raceStart = lapStart = now; raceLaps = 0; msg("START! Brána 1/" + ng + " – leť na další (značka na obrazovce)"); }
+                        else {
+                            long lap = now - lapStart; raceLaps++; lapStart = now; boolean best = bestLap == 0 || lap < bestLap; if (best) bestLap = lap;
+                            msg(String.format(Locale.US, "KOLO %d: %s%s", raceLaps, lapTxt(lap), best ? " – NEJLEPŠÍ!" : " (nejlepší " + lapTxt(bestLap) + ")"));
+                        }
+                        raceNext = 1 % ng;
+                    } else {
+                        msg(String.format(Locale.US, "Brána %d/%d · %s", want + 1, ng, lapTxt(now - lapStart)));
+                        raceNext = (want + 1) % ng;
+                    }
+                    if (audio != null) audio.bang++;
+                }
+            }
+        }
+        rpe = e; rpn = n; rpu = u;
+    }
+    static String lapTxt(long ms) { return String.format(Locale.US, "%d:%04.1f", ms / 60000, (ms % 60000) / 1000.0); }
+    /** Značka další brány (kroužek s číslem a vzdáleností, mimo obraz šipka u okraje) a čas kola. */
+    void drawRace(Canvas cv) {
+        CloudPlace pk = racePark; if (pk == null || pk.pgate == null) return;
+        int want = raceNext < 0 ? 0 : raceNext; double[] o = cloudAnchor(pk); float[] g = pk.pgate;
+        double gx = o[0] + g[8 * want], gy = o[1] + g[8 * want + 1], gz = o[2] + g[8 * want + 2];
+        android.graphics.Paint p = cloudPaint; p.setAntiAlias(true);
+        float[] q = new float[3]; double dist = Math.sqrt((gx - e) * (gx - e) + (gy - n) * (gy - n) + (gz - u) * (gz - u));
+        boolean on = proj(gx, gy, gz, q) && q[0] > 0 && q[0] < W && q[1] > 0 && q[1] < H;
+        float x = on ? q[0] : 0, y = on ? q[1] : 0;
+        if (!on) {                                                             // mimo obraz: šipka u okraje ve směru brány
+            double rel = (Math.atan2(gx - cx, gy - cy) / D2R - cyaw) * D2R;
+            x = (float) (W / 2 + Math.sin(rel) * W * 0.42); y = (float) (H / 2 - Math.cos(rel) * H * 0.38);
+        }
+        p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(3 * d); p.setColor(0xFFFFEA00);
+        cv.drawCircle(x, y, 16 * d, p);
+        p.setStyle(android.graphics.Paint.Style.FILL); p.setTextSize(13 * d); p.setColor(0xFFFFEA00);
+        cv.drawText((want + 1) + "  " + Math.round(dist) + " m", x + 20 * d, y + 5 * d, p);
+        if (raceNext >= 0) { p.setTextSize(18 * d); p.setColor(0xFFFFFFFF); cv.drawText(lapTxt(SystemClock.uptimeMillis() - lapStart) + (bestLap > 0 ? "   nejlepší " + lapTxt(bestLap) : ""), W / 2f - 80 * d, 80 * d, p); }
+    }
+
     /** Vstoupit do vloženého mračna (budovy): prostředek na podlahu uprostřed. */
     public void enterCloud(CloudPlace c, int m) {
-        double[] o = cloudAnchor(c); double[] ll = llOf(o[0], o[1]);
+        double[] o = cloudAnchor(c); double hd = yaw;
+        if (c.isPark() && c.park != null) {                                      // FPV park: na startovní ploše čelem k bráně 0
+            double rot = -c.yaw * D2R, x = c.park.spawnX * c.scale, y = c.park.spawnY * c.scale;
+            o = new double[] { o[0] + x * Math.cos(rot) - y * Math.sin(rot), o[1] + x * Math.sin(rot) + y * Math.cos(rot), o[2] };
+            hd = ((c.park.spawnYaw + c.yaw) % 360 + 360) % 360; raceNext = -1;
+        }
+        double[] ll = llOf(o[0], o[1]);
         placingCloud = null;
-        prepareAt(m, rcType, ll[0], ll[1], yaw);
+        prepareAt(m, rcType, ll[0], ll[1], hd);
         msg("Uvnitř „" + c.name + "“ – " + MODE_NAME[m]);
     }
     public abstract void prepareAt(int m, int rcT, double la, double lo, double hdg);

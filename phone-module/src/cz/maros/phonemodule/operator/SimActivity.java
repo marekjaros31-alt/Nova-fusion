@@ -551,8 +551,9 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         for (java.io.File f : sp) if (!cl.contains(f)) cl.add(f);                   // splaty (PLY) jako barevné body
         final java.util.List<CloudPlace0> placed = new java.util.ArrayList<CloudPlace0>();
         for (SimBase.CloudPlace c : sim.cloudPlaces) placed.add(new CloudPlace0(c));
-        int nIt = ps.size() + fs.size() + cl.size() + placed.size() + 1;
+        int nIt = ps.size() + fs.size() + cl.size() + placed.size() + 2;
         String[] it = new String[nIt]; int k = 0;
+        it[k++] = "🏁 MAROS FPV park – závodní trať 12 bran, bando, power loop, dive věž (vestavěná)";
         for (Props.Prop p : ps) it[k++] = "🏠 " + p.name + (p.placed() ? "  (přesunout sem)" : "");
         for (java.io.File f : fs) it[k++] = "📦 " + ModelsActivity.niceName(f) + "  (model)";
         for (java.io.File f : cl) it[k++] = "☁ " + f.getName() + "  (" + PointCloud.headerInfo(f) + ")";
@@ -560,6 +561,12 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         it[k] = "Správce modelů s náhledy…";
         final int nP = ps.size(), nF = fs.size(), nC = cl.size();
         new AlertDialog.Builder(this).setTitle("Vložit model nebo mračno tam, kam se díváš").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (w == 0) {
+                if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); }
+                sim.addCloud("builtin:park", "MAROS FPV park"); showModelBar(true);
+                toast("FPV park vložen – posuň / otoč ho tlačítky, pak Vstoupit… → FPV dron a leť branami (čas kola)"); return;
+            }
+            w--;
             if (w < nP) { placeProp(ps.get(w)); return; }
             w -= nP; if (w < nF) { placeFile(fs.get(w).getAbsolutePath(), ModelsActivity.niceName(fs.get(w))); return; }
             w -= nF;
@@ -636,7 +643,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void enterDialog() {
         final SimBase.CloudPlace c = sim.placingCloud;
         if (c == null) { toast("Vstoupit jde do vloženého mračna (☁)"); return; }
-        if (c.vox == null) { toast("Mračno se ještě připravuje…"); return; }
+        if (c.st == null) { toast("Ještě se připravuje…"); return; }
         final int[] modes = { SimView.WALK, SimView.DRONE, SimView.FPV, SimView.RC, SimView.ROBOT, SimView.BIKE };
         String[] it = { "Pěšky (chůze)", "Dron s kamerou", "FPV dron", "RC auto", "Robot (SLAM, lidar)", "Kolo" };
         new AlertDialog.Builder(this).setTitle("Vstoupit do „" + c.name + "“ – podlahy a zdi jsou z bodů").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
