@@ -365,6 +365,7 @@ public final class Model3D {
 
     // ------------------------------------------------------------ Cessna 172, pocatek na zemi pod tezistem
     public static final Mesh M_PLANE, M_PLANE_INT;
+    public static final Mesh M_FPV5;
     public static final Mesh M_DRONE, M_ROBOT, M_RC, M_CAR, M_CAR_INT;
     public static final Mesh M_MOTO, M_JET, M_JET_GEAR, M_MISSILE, M_BOMB;
     /** Bitevni vrtulnik (vlastni navrh, tandem 2 mista), utocny dron (delta, tlacna vrtule), stredni strela s plochymi kridly. */
@@ -761,6 +762,23 @@ public final class Model3D {
         }
         b.box(0.135, 0, 0.055, 0.03, 0.04, 0.035, BLACK).tubeX(0.15, 0.012, 0.055, 0.156, 0.012, 0.055, 0, 1, 8, 0xFF1565C0, 0xFF0D47A1);
         M_DRONE = b.mesh();
+
+        // ---- FPV dron 5" freestyle (~ 0,25 m): karbonový rám X, kamera skloněná nahoru, baterie nahoře, LED vzadu
+        b = new Builder();
+        b.box(0, 0, 0.012, 0.12, 0.05, 0.008, 0xFF1C1C1C);                                      // středová deska
+        for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) {
+            double mx = sx * 0.085, my = sy * 0.09;
+            b.beam(0, 0, 0.012, mx, my, 0.012, 0.022, 0.006, 0xFF1C1C1C);                         // rameno
+            b.cylZ(mx, my, 0.015, 0.035, 0.013, 8, 0xFF424242);                                   // motor
+            b.cylZ(mx, my, 0.036, 0.040, 0.0635, 14, 0x66E53935);                                  // vrtule 5" (rozmazaná)
+        }
+        b.box(0.005, 0, 0.045, 0.07, 0.034, 0.03, 0xFF37474F);                                   // baterie 4S/6S
+        b.box(0.005, 0, 0.062, 0.072, 0.03, 0.004, 0xFFFFD600);                                  // popruh
+        b.box(0.055, 0, 0.03, 0.025, 0.028, 0.024, 0xFF212121);                                  // kamera v kleci
+        b.box(0.069, 0, 0.034, 0.004, 0.012, 0.012, 0xFF0D47A1);                                 // objektiv
+        b.beam(-0.05, 0.01, 0.06, -0.09, 0.012, 0.12, 0.003, 0.003, 0xFF111111);                // anténa
+        b.box(-0.062, 0, 0.012, 0.004, 0.03, 0.006, RED);                                        // LED
+        M_FPV5 = b.mesh();
 
         // ---- robot MAROS: ctyrkolovy diferencialni podvozek s LiDARem a telefonem na stozaru
         b = new Builder();

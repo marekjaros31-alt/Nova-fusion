@@ -92,7 +92,39 @@ abstract class SimFlight extends SimBase {
         if (m != D_ACRO && mode == DRONE) { roll = clamp(((roll + 540) % 360) - 180, -35, 35); pitch = clamp(pitch, -35, 35); }
         msg("Dron: " + DRONE_MODE[droneMode]);
     }
+    /** Rate profil jako Betaflight: střed 200 °/s, na okraji 670 °/s. */
+    static double fpvRate(double s) { double a = Math.abs(s); return Math.signum(s) * (200 * a + 470 * a * a * a); }
+    /**
+     * FPV dron 5" freestyle (akro): tah TWR 5 podél osy nahoru těla, plyn^1,3; odpor 0,045·v² + 0,08·v; rotace jen rychlostmi
+     * (bez vyrovnání); dotek do 7 m/s se odrazí, rychlejší náraz = havárie. Kroky po 5 ms.
+     */
+    void stepFpv(double dt) {
+        fpvThr = clamp((ly + 1) / 2, 0, 1);
+        int steps = Math.max(1, (int) Math.ceil(dt / 0.005)); double h = dt / steps;
+        eulerToAxes();
+        for (int st = 0; st < steps; st++) {
+            if (!(onGround && fpvThr < 0.08)) bodyRates(fpvRate(rx), -fpvRate(ry), fpvRate(lx) * 0.7, h);
+            double tA = 5 * G * Math.pow(fpvThr, 1.3), vm = Math.sqrt(ve_ * ve_ + vn_ * vn_ + vu_ * vu_), dk = 0.045 * vm + 0.08;
+            ve_ += (aU[0] * tA - ve_ * dk) * h; vn_ += (aU[1] * tA - vn_ * dk) * h; vu_ += (aU[2] * tA - G - vu_ * dk) * h;
+            double ne = e + ve_ * h, nn = n + vn_ * h, nu = u + vu_ * h;
+            if (hitsBuilding(ne, nn, nu, nu + 0.08, 0.13)) {
+                if (vm > 7) { axesToEuler(); crash(String.format(Locale.US, "FPV: náraz %.0f km/h", vm * 3.6)); return; }
+                ve_ *= -0.25; vn_ *= -0.25; vu_ *= -0.25; continue;
+            }
+            e = ne; n = nn; u = nu;
+            double g = floorAt(e, n, u);
+            if (u <= g) {
+                if (vu_ < -7 || vm > 9) { u = g; axesToEuler(); crash(String.format(Locale.US, "FPV: dopad %.0f km/h", vm * 3.6)); return; }
+                u = g; if (vu_ < 0) vu_ = 0; ve_ *= 0.9; vn_ *= 0.9; onGround = true;
+            } else onGround = u <= g + 0.02;
+        }
+        axesToEuler();
+        if (onGround && fpvThr < 0.08) { pitch *= 0.85; roll *= 0.85; }       // leží na zemi
+        spd = Math.hypot(ve_, vn_);
+    }
+
     void stepDrone(double dt) {
+        if (fpv) { stepFpv(dt); return; }
         if (onGround) { homeE = e; homeN = n; homeU = u; }                     // domov = místo vzletu
         boolean sticks = Math.abs(rx) + Math.abs(ry) + Math.abs(lx) > 0.25;
         if (droneMode == D_RTH && sticks && !onGround) { droneMode = D_GPS; holdE = Double.NaN; msg("RTH zrušen páčkou – GPS HOLD"); }
@@ -220,6 +252,7 @@ abstract class SimFlight extends SimBase {
      * RC auto a auto = Ackermann, prilnavost mu*g omezuje boční zrychleni (pri prekroceni auto klouze).
      */
     void stepGround(double dt, double vmax, double wheelbase, double maxSteer, double mu, double rad, boolean diff) {
+        if (mode == CAR) { stepCarDyn(dt); return; }
         double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
         double vl = ve_ * s + vn_ * c, vt = ve_ * c - vn_ * s;            // podelna a pricna rychlost
         double steerIn = Math.abs(rx) > 0.05 ? rx : lx;
@@ -259,6 +292,51 @@ abstract class SimFlight extends SimBase {
         pitch = Math.atan2(ground(e + L * s, n + L * c) - ground(e - L * s, n - L * c), 2 * L) / D2R;
         roll = Math.atan2(ground(e - L * c * 0.5, n + L * s * 0.5) - ground(e + L * c * 0.5, n - L * s * 0.5), L) / D2R;
         spd = vl;
+    }
+
+    /**
+     * Auto hráče s plnou fyzikou {@link VehicleDyn}: sportovní liftback 4×4 (~440 kW, 1 700 kg, 0–100 ~3,7 s), pneumatiky
+     * s třecí elipsou (smyk, přetáčivost na plyn), přenos zatížení, srážky s budovami jako tuhé těleso (odraz + roztočení)
+     * a s policejními auty v honičce. Páčky: nahoru plyn, dolů brzda (stojí → couvání), volant pravou nebo levou vodorovně.
+     */
+    void stepCarDyn(double dt) {
+        VehicleDyn d = pcar;
+        double psi = (90 - yaw) * D2R;
+        if (d == null || Math.hypot(d.x - e, d.y - n) > 0.6 || Math.abs(VehicleDyn.wrap(d.psi - psi)) > 0.05) {   // první krok / teleport
+            if (d == null) {
+                d = new VehicleDyn(); d.m = 1700; d.iz = 2900; d.a = 1.4; d.b = 1.53; d.h = 0.5; d.halfL = 2.4; d.halfW = 0.93;
+                d.mu = 1.12; d.cf = 120000; d.cr = 130000; d.power = 440000; d.fMax = 16000; d.brakeMax = 17000; d.cd = 0.62; d.awd = true;
+                d.maxSteer = Math.toRadians(34);
+                pcar = d;
+            }
+            d.x = e; d.y = n; d.psi = psi; d.setWorldVel(ve_, vn_); d.r = -wrate * D2R; d.steer = 0;
+        }
+        double steerIn = Math.abs(rx) > 0.05 ? rx : lx;
+        d.steerCmd = -steerIn;
+        if (ly > 0.02) { if (d.vx < -0.5) { d.brake = ly; d.throttle = 0; } else { d.reverse = false; d.throttle = ly; d.brake = 0; } }
+        else if (ly < -0.02) { if (d.vx > 0.5 && !d.reverse) { d.brake = -ly; d.throttle = 0; } else { d.reverse = true; d.throttle = -ly * 0.7; d.brake = 0; } }
+        else { d.throttle = 0; d.brake = Math.abs(d.vx) < 0.8 ? 0.3 : 0.02; }
+        d.handbrake = ly < -0.95 && d.vx > 8;                                 // brzda na doraz ve větší rychlosti = ruční (smyk)
+        final double gU = u;
+        VehicleDyn.Ground gr = new VehicleDyn.Ground() {
+            public double slopeX(double x, double y) { return (ground(x + 1, y) - ground(x - 1, y)) / 2; }
+            public double slopeY(double x, double y) { return (ground(x, y + 1) - ground(x, y - 1)) / 2; }
+        };
+        VehicleDyn.Solid sol = new VehicleDyn.Solid() { public boolean inside(double x, double y) { double g = surfaceAt(x, y, gU); return hitsBuilding(x, y, g + 0.15, g + 1.1, 0); } };
+        int sub = Math.max(1, (int) Math.ceil(dt / 0.006)); double h = dt / sub, imp = 0;
+        for (int k = 0; k < sub; k++) { d.step(h, gr); imp = Math.max(imp, d.collideStatic(sol)); }
+        if (imp > 1) { if (audio != null) audio.bang++; msg(imp > 8 ? String.format(Locale.US, "Náraz do budovy %.0f km/h – poškození %.0f %%", imp * 3.6, d.damage) : "Překážka"); }
+        syncCar();
+    }
+    /** Stav auta hráče z fyziky do simulace (poloha, kurz, rychlost, sklon terénu, náklon karoserie). */
+    void syncCar() {
+        VehicleDyn d = pcar; if (d == null) return;
+        e = d.x; n = d.y; yaw = ((90 - d.psi / D2R) % 360 + 360) % 360; ve_ = d.ve(); vn_ = d.vn(); wrate = -d.r / D2R; spd = d.vx;
+        double g = surfaceAt(e, n, u); u = g; onGround = true;
+        double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R), L = 2.2;
+        pitch = Math.atan2(ground(e + L * s, n + L * c) - ground(e - L * s, n - L * c), 2 * L) / D2R - clamp(d.ax * 0.25, -3, 3);
+        roll = Math.atan2(ground(e - L * c * 0.5, n + L * s * 0.5) - ground(e + L * c * 0.5, n - L * s * 0.5), L) / D2R + clamp(-d.ay * 0.45, -5, 5);
+        slip = (float) clamp(Math.max(d.slipF, d.slipR) - 1, 0, 1) + (d.handbrake ? 0.5f : 0);
     }
 
     /** Letadlo: tah, odpor, prepadnuti pod 26 m/s, koordinovana zatacka podle naklonu, vzlet od 30 m/s. */
@@ -329,7 +407,7 @@ abstract class SimFlight extends SimBase {
     public boolean isRcModel() { return rcModel(); }
     public boolean onGroundNow() { return onGround; }
     public double modelScale() { return rcModel() ? 0.1 : 1; }                 // RC modely jsou stavěné 10:1
-    public String modeName() { return rcModel() ? RC_NAME[rcType] : MODE_NAME[mode]; }
+    public String modeName() { return rcModel() ? RC_NAME[rcType] : mode == DRONE && fpv ? MODE_NAME[FPV] : MODE_NAME[mode]; }
     /** Dálkově řízený prostředek (operátor stojí za ním s mobilem): dron, robot, RC auto, RC letadlo, RC vrtulník. */
     public boolean remoteVeh() { return mode == DRONE || mode == ROBOT || mode == RC || rcModel(); }
     public float stickLX() { return lx; } public float stickLY() { return ly; } public float stickRX() { return rx; } public float stickRY() { return ry; }

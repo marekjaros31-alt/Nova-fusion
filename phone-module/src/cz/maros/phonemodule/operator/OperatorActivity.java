@@ -730,7 +730,8 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 "Obraz – kamera modulu nebo ESP32-CAM 1/2/3…",
                 "Lidary a ToF – nastavení a diagnostika (dron, LiDAR Bridge, podvozek, hlava)",
                 "Vize – objekty, optická odometrie, vizuální SLAM, 3D sken, mapa, trasy v obraze",
-                "3D památky – gaussian splaty (Koloseum, město z dronu, vlastní skeny), let dronem"
+                "3D památky – gaussian splaty (Koloseum, město z dronu, vlastní skeny), let dronem",
+                "Moje 3D modely – náhledy, vložit do mapy jako dům nebo do simulace volnou kamerou"
         };
         new AlertDialog.Builder(this).setTitle("MAROS Operátor").setItems(items, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
@@ -783,6 +784,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                     case 32: sensorsPanel(); break;
                     case 33: visionPanel(); break;
                     case 34: openSplats(); break;
+                    case 35: startActivity(new Intent(OperatorActivity.this, ModelsActivity.class)); break;
                     case 16: {
                         final String[] modes = { "auto", "always", "system" };
                         new AlertDialog.Builder(OperatorActivity.this).setTitle("Displej modulu")

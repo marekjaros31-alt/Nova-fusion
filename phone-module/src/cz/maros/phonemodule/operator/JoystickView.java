@@ -18,6 +18,9 @@ public class JoystickView extends View {
     private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float x, y;
     private boolean active;
+    /** Svislá osa po puštění zůstane (plyn FPV dronu, režim 2). */
+    public boolean holdY;
+    public void setY(float v) { y = v; invalidate(); }
     private Listener listener;
 
     public JoystickView(Context c) {
@@ -59,7 +62,7 @@ public class JoystickView extends View {
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                x = 0; y = 0; active = false;
+                x = 0; if (!holdY) y = 0; active = false;
                 break;
             default:
                 return true;

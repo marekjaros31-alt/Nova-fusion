@@ -154,7 +154,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             "Stíhačka typu F-22 – startuje za letu 600 m (nebo na zemi), až ~1150 km/h; 4 rakety a 2 bomby (jen efekt výbuchu), doplní se po přistání a zastavení.",
             "Bitevní vrtulník (vlastní model) – kolektiv a pedály vlevo, cyklika vpravo, do ~280 km/h; 38 neřízených raket a kanón 500 ran (jen efekt), doplní se po přistání a zastavení rotoru.",
             "RC letadlo ve skutečné velikosti, operátor s mobilem stojí za ním: Bixler 2 (cvičný motorizovaný kluzák, tlačná vrtule, start z ruky), Toro 300 (české EPP samokřídlo, silný brushless – visí na vrtuli, kolmé stoupání, plná akrobacie, bez směrovky, start z ruky) nebo F4U Corsair (warbird s podvozkem – vzlet z dráhy). Výkruty, přemety i let na zádech.",
-            "RC vrtulník Align T-Rex 450 (rotor 71 cm) nebo T-Rex 250 (46 cm), operátor stojí za ním. Řízení se stabilizací (úhel páčkou, vyrovná se) nebo 3D (rate, kolektiv ± – let na zádech, přemety)." };
+            "RC vrtulník Align T-Rex 450 (rotor 71 cm) nebo T-Rex 250 (46 cm), operátor stojí za ním. Řízení se stabilizací (úhel páčkou, vyrovná se) nebo 3D (rate, kolektiv ± – let na zádech, přemety).",
+            "FPV dron 5\" na freestyle (stejná fyzika jako v 3D památkách): akro bez vyrovnání, tah 5× hmotnost, rate 200–670 °/s, kamera skloněná 25° nahoru. Režim 2: levá páčka plyn (drží polohu, začíná dole) + bočení, pravá klopení a klonění. Náraz nad 7 m/s = havárie." };
 
     private android.widget.TextView label(LinearLayout parent, String text, int color, float size) {
         android.widget.TextView t = new android.widget.TextView(this);
@@ -435,6 +436,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             } }).show();
         } });
         top.addView(bChase);
+        bModel = btn("Vložit model", new Runnable() { public void run() { pickModel(); } });
+        top.addView(bModel);
         top.addView(btn("Obrana", new Runnable() { public void run() { defenseDialog(); } }));
         if (route != null) {
             bRouteAp = btn("Trasa AP", new Runnable() { public void run() { sim.toggleRouteAp(); bRouteAp.setBackgroundColor(sim.routeAp ? 0xCC6A1B9A : 0x99101820); } });
@@ -447,6 +450,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         tl.setMargins(0, (int) (8 * d), (int) (8 * d), 0);
         root.addView(topBox, tl);
         buildPlaceBar(root);
+        placeFromIntent();
         buildAlignBar(root);
         buildSyncBar(root);
         buildVrBar(root);
@@ -526,6 +530,80 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     // ---- Level 1: ruční křížový laser figury ----
+    // ---- vkládání 3D modelu volnou kamerou (z Nemovitostí nebo souboru) ----
+    private Button bModel;
+    private LinearLayout modelBar;
+    private void pickModel() {
+        final Props st = PropertyActivity.store(this);
+        if (!st.loaded) { toast("Modely se ještě načítají…"); return; }
+        final java.util.List<Props.Prop> ps = st.all();
+        final java.util.ArrayList<java.io.File> fs = new java.util.ArrayList<java.io.File>();
+        for (java.io.File r : ModelsActivity.roots()) ModelsActivity.collectFiles(r, fs, 0);
+        java.util.Iterator<java.io.File> itf = fs.iterator(); while (itf.hasNext()) if (!ModelsActivity.meshFile(itf.next().getName())) itf.remove();
+        String[] it = new String[ps.size() + fs.size() + 1];
+        for (int i = 0; i < ps.size(); i++) it[i] = "🏠 " + ps.get(i).name + (ps.get(i).placed() ? "  (přesunout sem)" : "");
+        for (int i = 0; i < fs.size(); i++) it[ps.size() + i] = "📦 " + ModelsActivity.niceName(fs.get(i)) + "  (soubor)";
+        it[it.length - 1] = "Správce modelů s náhledy…";
+        new AlertDialog.Builder(this).setTitle("Vložit model tam, kam se díváš").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (w == it_len(ps, fs)) { startActivity(new android.content.Intent(SimActivity.this, ModelsActivity.class)); return; }
+            if (w < ps.size()) placeProp(ps.get(w)); else placeFile(fs.get(w - ps.size()).getAbsolutePath(), ModelsActivity.niceName(fs.get(w - ps.size())));
+        } }).show();
+    }
+    private static int it_len(java.util.List<?> a, java.util.List<?> b) { return a.size() + b.size(); }
+    private void placeProp(Props.Prop p) {
+        if (p.model == null) { toast("Model se ještě načítá"); return; }
+        if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); }
+        sim.placeAtCamera(p); showModelBar(true);
+    }
+    private void placeFile(final String path, final String name) {
+        toast("Načítám model " + name + "…");
+        new Thread(new Runnable() { public void run() {
+            String err = null; Props.Prop made = null;
+            try {
+                java.io.File f = new java.io.File(path); byte[] data = new byte[(int) f.length()];
+                java.io.FileInputStream in = new java.io.FileInputStream(f); try { int o = 0, r; while (o < data.length && (r = in.read(data, o, data.length - o)) > 0) o += r; } finally { in.close(); }
+                PropModel m = PropModel.load(f.getName(), data, PropertyActivity.TEX, 0, true);
+                made = PropertyActivity.store(SimActivity.this).add(name, f.getName(), m);
+            } catch (Throwable t) { err = t.getMessage() != null ? t.getMessage() : t.toString(); }
+            final String e2 = err; final Props.Prop p2 = made;
+            runOnUiThread(new Runnable() { public void run() { if (e2 != null) toast("Model nejde načíst: " + e2); else placeProp(p2); } });
+        } }).start();
+    }
+    private void showModelBar(boolean on) {
+        if (modelBar == null) {
+            modelBar = new LinearLayout(this); modelBar.setOrientation(LinearLayout.HORIZONTAL); modelBar.setBackgroundColor(0xCC0B1220);
+            modelBar.addView(pbtn("Sem (kam koukám)", new Runnable() { public void run() { if (sim.placing != null) sim.placeAtCamera(sim.placing); } }));
+            modelBar.addView(pbtn("⟲ 15°", new Runnable() { public void run() { sim.nudgePlacing(-15, 0, 0, 0); } }));
+            modelBar.addView(pbtn("⟳ 15°", new Runnable() { public void run() { sim.nudgePlacing(15, 0, 0, 0); } }));
+            modelBar.addView(pbtn("⟳ 1°", new Runnable() { public void run() { sim.nudgePlacing(1, 0, 0, 0); } }));
+            modelBar.addView(pbtn("Dál 1 m", new Runnable() { public void run() { sim.nudgePlacing(0, 1, 0, 0); } }));
+            modelBar.addView(pbtn("Blíž 1 m", new Runnable() { public void run() { sim.nudgePlacing(0, -1, 0, 0); } }));
+            modelBar.addView(pbtn("◀ 1 m", new Runnable() { public void run() { sim.nudgePlacing(0, 0, -1, 0); } }));
+            modelBar.addView(pbtn("▶ 1 m", new Runnable() { public void run() { sim.nudgePlacing(0, 0, 1, 0); } }));
+            modelBar.addView(pbtn("Výš 0,5", new Runnable() { public void run() { sim.nudgePlacing(0, 0, 0, 0.5); } }));
+            modelBar.addView(pbtn("Níž 0,5", new Runnable() { public void run() { sim.nudgePlacing(0, 0, 0, -0.5); } }));
+            modelBar.addView(pbtn("Odebrat", new Runnable() { public void run() {
+                final Props.Prop p = sim.placing; if (p == null) return;
+                p.lat = Double.NaN; p.lon = Double.NaN; PropertyActivity.store(SimActivity.this).save(p); sim.placing = null; showModelBar(false); toast("Model odebrán z mapy (zůstává v Nemovitostech)"); } }));
+            modelBar.addView(pbtn("Hotovo", new Runnable() { public void run() { sim.placing = null; showModelBar(false); toast("Model uložen – je v mapě i v simulaci"); } }));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            lp.setMargins((int) (8 * d), (int) (6 * d), (int) (170 * d), 0);
+            ((FrameLayout) sim.getParent()).addView(hscroll(modelBar), lp);
+        }
+        ((View) modelBar.getParent()).setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+    private void placeFromIntent() {
+        final String pid = getIntent().getStringExtra("placeProp"), pf = getIntent().getStringExtra("placeFile");
+        if (pid == null && pf == null) return;
+        final Props st = PropertyActivity.store(this);
+        sim.postDelayed(new Runnable() { public void run() {
+            if (!st.loaded) { sim.postDelayed(this, 300); return; }
+            if (pid != null) { Props.Prop p = st.get(pid); if (p != null) placeProp(p); }
+            else placeFile(pf, getIntent().getStringExtra("placeName") != null ? getIntent().getStringExtra("placeName") : new java.io.File(pf).getName());
+            getIntent().removeExtra("placeProp"); getIntent().removeExtra("placeFile");
+        } }, 600);
+    }
+
     private LinearLayout placeBar;
     private Button pType, pVeh, pSide, pWall, pMeasure, pTri, pLidar;
     private LinearLayout alignBar;
@@ -1643,14 +1721,14 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             int wv = sim.fig ? View.VISIBLE : View.GONE;                          // zbraně operátora vždy, když je ve scéně (bez řízení se otočí k cíli sám)
             bRifle.setVisibility(wv); bJav.setVisibility(wv); bPvo.setVisibility(wv);
         }
-        if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
+        if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE && !sim.fpv ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
     }
 
     private void help() {
         sensors();
         boolean free = sim.mode == SimView.FREE, plane = sim.mode == SimView.PLANE || sim.mode == SimView.JET, cam = SimView.camMode(sim.mode);
         if (weapons != null) weapons.setVisibility((sim.mode == SimView.JET || sim.mode == SimView.HELI) && sim.rcK >= 0.99 ? View.VISIBLE : View.GONE);
-        if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
+        if (bDrone != null) { bDrone.setVisibility(sim.mode == SimView.DRONE && !sim.fpv ? View.VISIBLE : View.GONE); bDrone.setText("Dron " + SimView.DRONE_MODE[sim.droneMode]); }
         arms();
         joyL.setVisibility(cam ? View.GONE : View.VISIBLE); joyR.setVisibility(cam ? View.GONE : View.VISIBLE);
         boolean planeCam = sim.mode == SimView.SPOT || sim.mode == SimView.CHASE || sim.mode == SimView.AIRVIEW;
@@ -1666,7 +1744,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         String h;
         switch (sim.mode) {
             case SimView.FREE: h = "Levá páčka: pohyb · pravá: rozhled · ▲▼ výška · tažení prstem: rozhled"; break;
-            case SimView.DRONE: h = "Levá: stoupání / otáčení · pravá: dopředu-dozadu / do stran (režim 2)"; break;
+            case SimView.DRONE: h = sim.fpv ? "FPV akro: levá svisle = plyn (zůstane, kde ji pustíš; dole = vypnuto), vodorovně = bočení · pravá = klopení / klonění (rate)" : "Levá: stoupání / otáčení · pravá: dopředu-dozadu / do stran (režim 2)"; break;
             case SimView.SPOT: h = "Stojíš 10 m nad zemí v místě vozidla a díváš se na skutečné letadlo · Další letadlo / Letadlo…"; break;
             case SimView.CHASE: h = "Kamera letí za skutečným letadlem podle jeho filtrované trajektorie"; break;
             case SimView.AIRVIEW: h = "Kamera nad a za letadlem, pohled přes letadlo na modul nebo operátora · Cíl přepíná, Další letadlo mění letadlo"; break;

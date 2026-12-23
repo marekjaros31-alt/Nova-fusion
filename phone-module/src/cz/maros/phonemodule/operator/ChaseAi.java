@@ -3,12 +3,17 @@ package cz.maros.phonemodule.operator;
 import java.util.Random;
 
 /**
- * Honička v simulaci: policejní auta a vrtulník s reflektorem pronásledují to, co řídíš (dron, auto, robot, letadlo…).
- * Souřadnice simulace: e = východ, n = sever [m], u = výška nad mořem; terén a překážky dodá {@link World}.
- * Auta: model kola (rozvor 2,7 m, rejd 35°, do 108 km/h), míří na předpokládané místo, kolem budov hledají cestu mřížkou
- * (BFS, buňky 3 m s pamětí), sondy šířky auta, couvání, zaklíněné auto přijede jinudy.
- * Vrtulník: krouží nad cílem, reflektor se natáčí omezenou rychlostí; cíl v kuželu s volným výhledem → roste zaměření.
- * Zadržení: zaměření 3,5 s, nebo auto u cíle nízko nad zemí 1,5 s (obklíčení).
+ * Honička v simulaci: policejní auta a vrtulník pronásledují to, co řídíš (auto, motorka, RC, robot, chodec, dron…).
+ * Souřadnice simulace: e = východ, n = sever [m], u = výška; terén a překážky dodá {@link World}.
+ *
+ * Pravidla (jako ve skutečnosti):
+ *  - Vrtulník nikoho nezadrží – jen HLEDÁ reflektorem a hlásí polohu autům. Když tě ztratí, prohledává okolí poslední polohy.
+ *  - Auta o tobě vědí, jen když tě vidí ona sama (přímý výhled do 150 m) nebo vrtulník; jinak jedou na poslední známé místo
+ *    a pak hledají po okolních silnicích.
+ *  - Zadržení: tvoje vozidlo musí STÁT (pod 1,2 m/s) 3 s a policejní auto musí být u něj (zablokované / sevřené).
+ *  - Útěk: 30 s tě nikdo nevidí = UNIKL JSI.
+ * Policejní auta jsou fyzikální ({@link VehicleDyn}): pneumatiky, smyk, srážky s budovami, mezi sebou i s tvým autem
+ * (taktika: najetí do zadní části – PIT, předjetí a zablokování zepředu, sevření z boku).
  */
 final class ChaseAi {
     interface World {
@@ -19,117 +24,192 @@ final class ChaseAi {
         boolean los(double ae, double an, double au, double be, double bn, double bu);
     }
 
-    static final double L = 2.7, MAX_STEER = Math.toRadians(35), CAR_VMAX = 30, CAR_ACC = 6.5, CAR_BRAKE = 9;
-    static final double HELI_V = 30, HELI_ACC = 7, BEAM = Math.toRadians(9), BEAM_RANGE = 140, BEAM_SLEW = Math.toRadians(45);
-    static final double LOCK_T = 3.5, GRACE = 5, BOX_T = 1.5, CELL = 3;
+    static final double CAR_VMAX = 42, HELI_V = 30, HELI_ACC = 7, BEAM = Math.toRadians(9), BEAM_RANGE = 160, BEAM_SLEW = Math.toRadians(50);
+    static final double STOP_V = 1.2, ARREST_T = 3, ESCAPE_T = 30, SEE_CAR = 150, CELL = 3;
 
     static final class Car {
-        double e, n, yaw, v, steer, stuck, reverse, wheel, we, wn, replan, ae, an, idle, flash, turnE, turnN; boolean turn;
-        boolean hasWp;
+        final VehicleDyn d = new VehicleDyn();
+        double e, n, yaw, v, steer, stuck, reverse, wheel, we, wn, replan, ae, an, idle, flash, turnE, turnN, roll, pitch, searchT, bumped;
+        boolean turn, hasWp, sees;
+        int role;
         double hdg() { return 90 - Math.toDegrees(yaw); }                    // kurz pro Model3D (0 = sever)
+        void sync() { e = d.x; n = d.y; yaw = d.psi; v = d.vx; roll += (-d.ay * 0.55 - roll) * 0.2; pitch += (d.ax * 0.35 - pitch) * 0.2; }
     }
     final Car[] cars;
     boolean heliOn;
     /** Silniční síť (OSM): auta jezdí po silnicích (vpravo), mimo ně jen zkracují k blízkému cíli. */
     volatile RoadGraph roads;
-    double he, hn, hu, hve, hvn, hvu, hyaw, rotor, orbit;                   // vrtulník
+    /** Auto hráče (když řídí auto) – srážky s policií; jinak null. */
+    VehicleDyn player;
+    double he, hn, hu, hve, hvn, hvu, hyaw, rotor, orbit, sweep;           // vrtulník
     double le = 1, ln, lu = -1;                                              // směr reflektoru (jednotkový)
-    double lock, box;
-    boolean inBeam, losFree;
-    double t, best, caughtT; String caughtBy; int caught;
+    boolean inBeam, losFree, heliSees, seen;
+    double ke, kn, kve, kvn, unseen;                                         // poslední známá poloha a rychlost cíle, čas od posledního spatření
+    double stopT, t, best, caughtT; String caughtBy; int caught, escaped;
+    boolean escapedNow;
+    double nearestBlock;                                                      // vzdálenost nejbližšího auta od cíle (pro HUD)
     final Random rnd;
     final java.util.HashMap<Long, Boolean> occ = new java.util.HashMap<Long, Boolean>();
-    double occAge;
+    double occAge, losT;
 
-    ChaseAi(int nCars, boolean heli, long seed) { cars = new Car[nCars]; for (int i = 0; i < nCars; i++) cars[i] = new Car(); heliOn = heli; rnd = new Random(seed); }
+    ChaseAi(int nCars, boolean heli, long seed) {
+        cars = new Car[nCars]; for (int i = 0; i < nCars; i++) { cars[i] = new Car(); cars[i].role = i; }
+        heliOn = heli; rnd = new Random(seed);
+    }
 
-    /** Nové kolo: auta 70–110 m od cíle na volném místě, vrtulník 150 m daleko. */
+    /** Nové kolo: auta 80–140 m od cíle (na silnici), vrtulník 180 m daleko; poloha cíle je známá (nahlášení). */
     void reset(double pe, double pn, World w) {
-        t = 0; lock = 0; box = 0; caughtT = 0; caughtBy = null; occ.clear();
-        for (int i = 0; i < cars.length; i++) place(cars[i], pe, pn, w, 70, 40, i);
+        t = 0; stopT = 0; caughtT = 0; caughtBy = null; escapedNow = false; occ.clear();
+        ke = pe; kn = pn; kve = kvn = 0; unseen = 0; seen = true;
+        for (int i = 0; i < cars.length; i++) place(cars[i], pe, pn, w, 80, 60, i);
         double a = rnd.nextDouble() * Math.PI * 2;
-        he = pe + 150 * Math.cos(a); hn = pn + 150 * Math.sin(a); hu = w.ground(he, hn) + 45; hve = hvn = hvu = 0;
+        he = pe + 180 * Math.cos(a); hn = pn + 180 * Math.sin(a); hu = w.ground(he, hn) + 50; hve = hvn = hvu = 0;
         orbit = a; hyaw = Math.atan2(pn - hn, pe - he);
         le = Math.cos(a + 2); ln = Math.sin(a + 2); lu = -0.5; double l = Math.sqrt(le * le + ln * ln + lu * lu); le /= l; ln /= l; lu /= l;
     }
     void place(Car c, double pe, double pn, World w, double r0, double rr, int slot) {
-        RoadGraph rg = roads;
-        if (rg != null && rg.nn > 0) {                                           // na silnici v daném odstupu
-            for (int k = 0; k < 300; k++) {
+        RoadGraph rg = roads; boolean ok = false;
+        if (rg != null && rg.nn > 0) {
+            for (int k = 0; k < 300 && !ok; k++) {
                 int i = rnd.nextInt(rg.nn); double d = Math.hypot(rg.e[i] - pe, rg.n[i] - pn);
-                if (d >= r0 && d <= r0 + rr * 2 && rg.deg[i] > 0 && !w.blocked(rg.e[i], rg.n[i], 1.0)) {
-                    c.e = rg.e[i]; c.n = rg.n[i];
-                    c.yaw = Math.atan2(pn - c.n, pe - c.e); c.v = 0; c.steer = 0; c.stuck = 0; c.reverse = 0; c.ae = c.e; c.an = c.n; c.idle = 0; c.hasWp = false;
-                    return;
-                }
+                if (d >= r0 && d <= r0 + rr * 2 && rg.deg[i] > 0 && !w.blocked(rg.e[i], rg.n[i], 1.2)) { c.d.x = rg.e[i]; c.d.y = rg.n[i]; ok = true; }
             }
         }
-        for (int k = 0; k < 120; k++) {
+        for (int k = 0; k < 120 && !ok; k++) {
             double a = slot >= 0 && k < 30 ? Math.PI * 2 * (slot + rnd.nextDouble() * 0.7) / cars.length : rnd.nextDouble() * Math.PI * 2;
             double r = r0 + rnd.nextDouble() * rr, e = pe + r * Math.cos(a), n = pn + r * Math.sin(a);
-            if (!cellBlocked(w, (int) Math.floor(e / CELL), (int) Math.floor(n / CELL))) { c.e = Math.floor(e / CELL) * CELL + CELL / 2; c.n = Math.floor(n / CELL) * CELL + CELL / 2; break; }
+            if (!cellBlocked(w, (int) Math.floor(e / CELL), (int) Math.floor(n / CELL))) { c.d.x = Math.floor(e / CELL) * CELL + CELL / 2; c.d.y = Math.floor(n / CELL) * CELL + CELL / 2; ok = true; }
         }
-        c.yaw = Math.atan2(pn - c.n, pe - c.e); c.v = 0; c.steer = 0; c.stuck = 0; c.reverse = 0; c.ae = c.e; c.an = c.n; c.idle = 0; c.hasWp = false;
+        c.d.psi = Math.atan2(pn - c.d.y, pe - c.d.x); c.d.vx = c.d.vy = c.d.r = 0; c.d.steer = 0; c.d.damage = 0;
+        c.stuck = 0; c.reverse = 0; c.idle = 0; c.hasWp = false; c.sync(); c.ae = c.e; c.an = c.n;
     }
 
     /**
-     * Krok hry: cíl v (pe, pn, pu), rychlost (ve, vn, vu), velikost size [m]. Vrací true při zadržení v tomto kroku.
+     * Krok hry: cíl v (pe, pn, pu), rychlost (ve, vn, vu), kurz cíle hdgT [rad, od východu], velikost size [m].
+     * Vrací 1 = zadržen, 2 = unikl, 0 = nic.
      */
-    boolean step(double dt, double pe, double pn, double pu, double ve, double vn, double vu, double size, World w) {
-        if (caughtT > 0) { caughtT -= dt; return false; }
+    int step(double dt, double pe, double pn, double pu, double ve, double vn, double vu, double size, World w) {
+        if (caughtT > 0) { caughtT -= dt; return 0; }
         t += dt;
-        occAge += dt; if (occAge > 8) { occAge = 0; occ.clear(); }                // budovy se mohly donačíst
-        for (Car c : cars) stepCar(c, dt, pe, pn, ve, vn, w);
-        separate(w);
-        if (heliOn) stepHeli(dt, pe, pn, pu, ve, vn, w);
-        double alt = pu - w.ground(pe, pn); boolean near = false;
-        for (Car c : cars) if (Math.hypot(c.e - pe, c.n - pn) < 4.0 + size * 0.5 && alt < 2.5 + size * 0.3) near = true;
-        box = near ? box + dt : Math.max(0, box - dt);
-        if (box >= BOX_T) return catchBy("policejní auta");
-        if (lock >= LOCK_T) return catchBy("vrtulník – reflektor");
-        return false;
+        occAge += dt; if (occAge > 8) { occAge = 0; occ.clear(); }               // budovy se mohly donačíst
+        // --- kdo cíl vidí (výhled počítán 5× za s)
+        losT -= dt;
+        if (losT <= 0) {
+            losT = 0.2;
+            double g = w.ground(pe, pn);
+            for (Car c : cars) { double d = Math.hypot(c.e - pe, c.n - pn); c.sees = d < 18 || d < SEE_CAR && w.los(c.e, c.n, w.ground(c.e, c.n) + 1.4, pe, pn, Math.max(pu, g) + 0.5); }
+        }
+        if (heliOn) stepHeli(dt, pe, pn, pu, w);
+        boolean any = heliSees; for (Car c : cars) any |= c.sees;
+        seen = any;
+        if (any) { ke = pe; kn = pn; kve += (ve - kve) * Math.min(1, dt * 3); kvn += (vn - kvn) * Math.min(1, dt * 3); unseen = 0; }
+        else unseen += dt;
+        // --- auta: řízení a fyzika po krocích 8 ms, srážky
+        for (Car c : cars) drive(c, dt, pe, pn, ve, vn, size, w);
+        int sub = Math.max(1, (int) Math.ceil(dt / 0.008)); double h = dt / sub;
+        VehicleDyn.Ground gr = slope(w);
+        VehicleDyn.Solid sol = solid(w);
+        for (int k = 0; k < sub; k++) {
+            for (Car c : cars) c.d.step(h, gr);
+            for (Car c : cars) c.d.collideStatic(sol);
+            for (int i = 0; i < cars.length; i++) for (int j = i + 1; j < cars.length; j++) VehicleDyn.collide(cars[i].d, cars[j].d);
+            if (player != null) for (Car c : cars) VehicleDyn.collide(c.d, player);
+            else for (Car c : cars) pushOut(c, pe, pn, size);
+        }
+        nearestBlock = 1e9;
+        for (Car c : cars) { c.sync(); c.wheel += c.v * dt / 0.33; c.flash += dt; nearestBlock = Math.min(nearestBlock, Math.hypot(c.e - pe, c.n - pn)); }
+        // --- zadržení: cíl stojí a policie je u něj
+        double alt = pu - w.ground(pe, pn), spd = Math.sqrt(ve * ve + vn * vn + vu * vu);
+        boolean blocked = false; for (Car c : cars) if (Math.hypot(c.e - pe, c.n - pn) < size * 0.5 + 3.4) blocked = true;
+        if (alt < 1.0 && spd < STOP_V && blocked) stopT += dt; else stopT = Math.max(0, stopT - dt * 2);
+        if (stopT >= ARREST_T) { caught++; caughtBy = "zablokován policií"; caughtT = 3; if (t > best) best = t; return 1; }
+        if (unseen >= ESCAPE_T) { escaped++; caughtBy = "UNIKL JSI – policie tě ztratila"; escapedNow = true; caughtT = 3; if (t > best) best = t; return 2; }
+        return 0;
     }
-    boolean catchBy(String who) { caught++; caughtBy = who; caughtT = 3; if (t > best) best = t; return true; }
+    /** Cíl, který není auto (robot, chodec, RC): policejní auto do něj nevjede, zastaví u něj. */
+    void pushOut(Car c, double pe, double pn, double size) {
+        double r = size * 0.5 + 1.0, dx = c.d.x - pe, dy = c.d.y - pn, d = Math.hypot(dx, dy);
+        if (d < r + 1.6 && d > 1e-3) { double k = (r + 1.6 - d) / d; c.d.x += dx * k; c.d.y += dy * k; double vr = (c.d.ve() * dx + c.d.vn() * dy) / d; if (vr < 0) c.d.setWorldVel(c.d.ve() - vr * dx / d, c.d.vn() - vr * dy / d); }
+    }
+    VehicleDyn.Ground slope(final World w) {
+        return new VehicleDyn.Ground() {
+            public double slopeX(double x, double y) { return (w.ground(x + 1, y) - w.ground(x - 1, y)) / 2; }
+            public double slopeY(double x, double y) { return (w.ground(x, y + 1) - w.ground(x, y - 1)) / 2; }
+        };
+    }
+    VehicleDyn.Solid solid(final World w) { return new VehicleDyn.Solid() { public boolean inside(double x, double y) { return w.blocked(x, y, 0); } }; }
 
-    void stepCar(Car c, double dt, double pe, double pn, double ve, double vn, World w) {
-        double dist = Math.hypot(pe - c.e, pn - c.n);
-        double lead = Math.min(2.5, dist / Math.max(8, c.v + 1));
-        double te = pe + ve * lead, tn = pn + vn * lead;
-        RoadGraph rg = roads;
-        boolean direct = clear(w, c.e, c.n, te, tn) && (rg == null || dist < 45);  // blízko a volno: zkratka přímo
-        if (!direct) {
-            c.replan -= dt;
-            if (c.replan <= 0 || !c.hasWp || Math.hypot(c.we - c.e, c.wn - c.n) < 4) {
-                double[] q = rg != null ? roadWaypoint(rg, w, c, te, tn) : null;     // po silnici
-                if (q == null && !clear(w, c.e, c.n, te, tn)) q = route(w, c.e, c.n, te, tn);   // jinak mřížkou kolem budov
-                c.replan = 0.8; c.hasWp = q != null; if (q != null) { c.we = q[0]; c.wn = q[1]; }
+    /** Řízení policejního auta: cíl podle taktiky, cesta po silnici / mřížkou, plyn / brzda / volant pro fyziku. */
+    void drive(Car c, double dt, double pe, double pn, double ve, double vn, double size, World w) {
+        c.e = c.d.x; c.n = c.d.y; c.yaw = c.d.psi; c.v = c.d.vx;
+        // kam jet: přímo za cílem (vidí ho), na poslední známé místo, nebo hledání po okolí
+        double tvE = kve, tvN = kvn, ts = Math.hypot(tvE, tvN), th = ts > 1 ? Math.atan2(tvN, tvE) : c.yaw;
+        double te, tn, vT; boolean tactic = false;
+        if (seen) {
+            double dist = Math.hypot(pe - c.e, pn - c.n);
+            double lead = Math.min(2.0, dist / Math.max(10, c.v + 1));
+            te = pe + tvE * lead; tn = pn + tvN * lead; vT = CAR_VMAX;
+            if (dist < 40 && c.sees) {                                          // taktika na blízko
+                tactic = true;
+                double fx = Math.cos(th), fy = Math.sin(th), lx = -fy, ly = fx;
+                double side = ((c.e - pe) * lx + (c.n - pn) * ly) >= 0 ? 1 : -1, along = (c.e - pe) * fx + (c.n - pn) * fy;
+                if (ts < 3) { te = pe; tn = pn; vT = Math.max(2, Math.min(9, dist * 0.6)); }          // stojí: sevřít
+                else if (c.role % 3 == 0) { te = pe - fx * 1.6 + lx * side * 1.1; tn = pn - fy * 1.6 + ly * side * 1.1; vT = ts + 5; }   // PIT do zádi
+                else if (c.role % 3 == 1) {                                     // předjet a zablokovat zepředu
+                    if (along < 5) { te = pe + fx * 16 + lx * side * 2.5; tn = pn + fy * 16 + ly * side * 2.5; vT = ts + 10; }
+                    else { te = pe + fx * 7; tn = pn + fy * 7; vT = Math.max(0, ts * 0.4); }
+                } else { te = pe + lx * side * 2.6; tn = pn + ly * side * 2.6; vT = ts + 3; }      // z boku
             }
-            if (c.hasWp) { te = c.we; tn = c.wn; }
-        } else c.hasWp = false;
+        } else {
+            double pred = Math.min(unseen, 4);
+            te = ke + kve * pred; tn = kn + kvn * pred; vT = 24;
+            if (Math.hypot(te - c.e, tn - c.n) < 18) {                          // na místě: projíždět okolní silnice
+                c.searchT -= dt;
+                if (c.searchT <= 0 || !c.hasWp) { c.searchT = 10; RoadGraph rg = roads; if (rg != null && rg.nn > 0) for (int k = 0; k < 40; k++) { int i = rnd.nextInt(rg.nn); if (Math.hypot(rg.e[i] - ke, rg.n[i] - kn) < 160) { c.we = rg.e[i]; c.wn = rg.n[i]; break; } } }
+                te = c.we; tn = c.wn; vT = 14;
+            }
+        }
+        double dist = Math.hypot(te - c.e, tn - c.n);
+        if (!tactic) {
+            RoadGraph rg = roads;
+            boolean direct = clear(w, c.e, c.n, te, tn) && (rg == null || dist < 45);
+            if (!direct) {
+                c.replan -= dt;
+                if (c.replan <= 0 || !c.hasWp || Math.hypot(c.we - c.e, c.wn - c.n) < 5) {
+                    double[] q = rg != null ? roadWaypoint(rg, w, c, te, tn) : null;
+                    if (q == null && !clear(w, c.e, c.n, te, tn)) q = route(w, c.e, c.n, te, tn);
+                    c.replan = 0.8; c.hasWp = q != null; if (q != null) { c.we = q[0]; c.wn = q[1]; }
+                }
+                if (c.hasWp) { te = c.we; tn = c.wn; }
+            } else c.hasWp = false;
+        }
         double want = Math.atan2(tn - c.n, te - c.e), err = wrap(want - c.yaw);
-        double vT = dist < 12 ? Math.max(4, Math.hypot(ve, vn)) : CAR_VMAX * (1 - Math.min(0.7, Math.abs(err) / 2.2));
-        if (c.hasWp && c.turn) vT = Math.min(vT, 9 + 0.7 * Math.hypot(c.turnE - c.e, c.turnN - c.n));   // brzdit před zatáčkou
-        double look = Math.max(4, Math.abs(c.v) * 0.9);
-        boolean front = probe(w, c, 0, look), left = probe(w, c, 0.6, look * 0.8), right = probe(w, c, -0.6, look * 0.8);
-        double sc = clamp(err * 1.6, -MAX_STEER, MAX_STEER);
-        if (front) { sc = !left ? MAX_STEER : !right ? -MAX_STEER : (err >= 0 ? MAX_STEER : -MAX_STEER); vT = Math.min(vT, 7); }
-        else if (left && !right) sc = Math.min(sc, -0.25);
-        else if (right && !left) sc = Math.max(sc, 0.25);
-        if (c.reverse > 0) { c.reverse -= dt; vT = -5; sc = -sc; }
-        c.steer += clamp(sc - c.steer, -2.5 * dt, 2.5 * dt);
-        c.v += clamp(vT - c.v, -CAR_BRAKE * dt, CAR_ACC * dt);
-        c.yaw = wrap(c.yaw + c.v / L * Math.tan(c.steer) * dt);
-        double ne = c.e + Math.cos(c.yaw) * c.v * dt, nn = c.n + Math.sin(c.yaw) * c.v * dt;
-        double fe = ne + Math.cos(c.yaw) * 1.8 * Math.signum(c.v), fn = nn + Math.sin(c.yaw) * 1.8 * Math.signum(c.v);
-        if (w.blocked(ne, nn, 0.9) || w.blocked(fe, fn, 0.9)) {
-            c.v *= -0.2; c.stuck += dt;
-            if (c.stuck > 0.6 && c.reverse <= 0) { c.reverse = 1.4; c.stuck = 0; }
-        } else { c.e = ne; c.n = nn; if (Math.abs(c.v) > 2) c.stuck = Math.max(0, c.stuck - dt); else if (c.reverse <= 0 && vT > 3) { c.stuck += dt; if (c.stuck > 2) { c.reverse = 1.2; c.stuck = 0; } } }
-        c.wheel += c.v * dt / 0.34; c.flash += dt;
-        if (Math.hypot(c.e - c.ae, c.n - c.an) > 1.5) { c.ae = c.e; c.an = c.n; c.idle = 0; }
-        else if ((c.idle += dt) > 5) place(c, pe, pn, w, 60, 30, -1);           // zaklíněné auto přijede jinudy
-        if (dist > 400) place(c, pe, pn, w, 90, 40, -1);                         // cíl ujel daleko (letadlo): policie přijede za ním
+        if (!tactic) vT = Math.min(vT, CAR_VMAX * (1 - Math.min(0.75, Math.abs(err) / 2.0)));
+        if (c.hasWp && c.turn && !tactic) vT = Math.min(vT, 9 + 0.7 * Math.hypot(c.turnE - c.e, c.turnN - c.n));
+        // sondy překážek (ne v taktice – tam se do cíle najíždí schválně)
+        boolean front = !tactic && probe(w, c, 0, Math.max(4, Math.abs(c.v) * 0.9)), left = probe(w, c, 0.6, 5), right = probe(w, c, -0.6, 5);
+        double L = c.d.a + c.d.b, ld = Math.max(5, Math.abs(c.v) * 0.7);
+        double sc = Math.atan2(2 * L * Math.sin(err), ld) / c.d.maxSteer;    // pure pursuit
+        double R = ld / Math.max(1e-3, 2 * Math.abs(Math.sin(err)));          // poloměr oblouku k cíli → rychlost bez smyku
+        if (!tactic || ts > 3) vT = Math.min(vT, Math.max(5, Math.sqrt(0.75 * c.d.mu * VehicleDyn.G * R)));
+        if (front) { sc = !left ? 1 : !right ? -1 : (err >= 0 ? 1 : -1); vT = Math.min(vT, 7); }
+        else if (left && !right) sc = Math.min(sc, -0.3); else if (right && !left) sc = Math.max(sc, 0.3);
+        // zaseknutí: couvat s opačným volantem
+        if (Math.hypot(c.e - c.ae, c.n - c.an) > 3) { c.ae = c.e; c.an = c.n; c.idle = 0; c.stuck = 0; }
+        else if (vT > 3) { c.idle += dt; c.stuck += dt; if (c.idle > 1.2 && c.reverse <= 0 && (c.bumped > 0 || front)) { c.reverse = 1.3; c.idle = 0; } }
+        if (c.stuck > 6) { place(c, ke, kn, w, 70, 40, -1); c.stuck = 0; return; }   // beznadějně zaklíněné (6 s na místě): přijede jinudy
+        if (Math.hypot(c.e - ke, c.n - kn) > 600) { place(c, ke, kn, w, 120, 40, -1); return; }
+        VehicleDyn d = c.d;
+        c.bumped = d.lastImpact > 0.5 ? 2 : Math.max(0, c.bumped - dt); d.lastImpact = 0;
+        if (c.reverse > 0) { c.reverse -= dt; d.reverse = true; d.throttle = 0.7; d.brake = d.vx > 0.5 ? 1 : 0; d.steerCmd = -clamp(sc, -1, 1); d.handbrake = false; return; }
+        d.reverse = false; d.steerCmd = clamp(sc, -1, 1);
+        double dv = vT - d.vx;
+        if (dv > 0.3) { d.throttle = clamp(dv * 0.35, 0.15, 1); d.brake = 0; }
+        else if (dv < -1) { d.throttle = 0; d.brake = clamp(-dv * 0.18, 0, 1); }
+        else { d.throttle = 0.1; d.brake = 0; }
+        d.handbrake = false;
     }
+
     /** Další bod jízdy po silnici k cíli: nejvzdálenější viditelný uzel cesty A* do 30 m, posunutý 1,6 m doprava (jízda vpravo). */
     double[] roadWaypoint(RoadGraph rg, World w, Car c, double te, double tn) {
         int s = rg.nearest(c.e, c.n, 80), t = rg.nearest(te, tn, 150);
@@ -210,41 +290,42 @@ final class ChaseAi {
         }
         return out;
     }
-    void separate(World w) {
-        for (int i = 0; i < cars.length; i++) for (int j = i + 1; j < cars.length; j++) {
-            Car a = cars[i], b = cars[j]; double dx = b.e - a.e, dy = b.n - a.n, d = Math.hypot(dx, dy);
-            if (d < 4.6 && d > 1e-3) { double k = (4.6 - d) / 2 / d;
-                double ax = a.e - dx * k, ay = a.n - dy * k, bx = b.e + dx * k, by = b.n + dy * k;
-                if (!w.blocked(ax, ay, 0.9)) { a.e = ax; a.n = ay; }
-                if (!w.blocked(bx, by, 0.9)) { b.e = bx; b.n = by; } }
-        }
-    }
 
-    void stepHeli(double dt, double pe, double pn, double pu, double ve, double vn, World w) {
-        orbit += 0.16 * dt;
-        double R = 35, te = pe + ve * 1.5 + R * Math.cos(orbit), tn = pn + vn * 1.5 + R * Math.sin(orbit);
-        double tu = Math.max(w.ground(he, hn) + 35, Math.max(w.ground(te, tn) + 35, pu + 22));
+
+    /** Vrtulník: když cíl vidí, krouží nad ním; jinak letí na poslední známé místo a reflektorem prohledává okolí. Nikoho nezadrží. */
+    void stepHeli(double dt, double pe, double pn, double pu, World w) {
+        orbit += 0.16 * dt; sweep += dt;
+        double fe, fn;                                                           // kam se dívá / kolem čeho krouží
+        if (heliSees) { fe = pe; fn = pn; } else { double pr = Math.min(unseen, 6); fe = ke + kve * pr; fn = kn + kvn * pr; }
+        double R = heliSees ? 35 : 55, te = fe + R * Math.cos(orbit), tn = fn + R * Math.sin(orbit);
+        double tu = Math.max(w.ground(he, hn) + 40, Math.max(w.ground(te, tn) + 40, pu + 25));
         double wve = clamp((te - he) * 0.6, -HELI_V, HELI_V), wvn = clamp((tn - hn) * 0.6, -HELI_V, HELI_V), wvu = clamp((tu - hu) * 0.8, -8, 8);
-        double sp = Math.hypot(wve, wvn), vmax = Math.max(HELI_V, Math.hypot(ve, vn) * 1.1);   // za rychlým cílem přidá
+        double sp = Math.hypot(wve, wvn), vmax = Math.max(HELI_V, Math.hypot(kve, kvn) * 1.1);
         if (sp > vmax) { wve *= vmax / sp; wvn *= vmax / sp; }
         hve += clamp(wve - hve, -HELI_ACC * dt, HELI_ACC * dt); hvn += clamp(wvn - hvn, -HELI_ACC * dt, HELI_ACC * dt); hvu += clamp(wvu - hvu, -5 * dt, 5 * dt);
-        if (!w.los(he, hn, hu, he + hve * 2, hn + hvn * 2, hu - 2)) hvu = Math.max(hvu, 9);   // přes střechy výš
-        he += hve * dt; hn += hvn * dt; hu += hvu * dt;
-        hu = Math.max(hu, w.ground(he, hn) + 15);
-        double wy = Math.atan2(pn - hn, pe - he); hyaw = wrap(hyaw + clamp(wrap(wy - hyaw), -1.2 * dt, 1.2 * dt));
+        if (!w.los(he, hn, hu, he + hve * 2, hn + hvn * 2, hu - 2)) hvu = Math.max(hvu, 9);
+        he += hve * dt; hn += hvn * dt; hu += hvu * dt; hu = Math.max(hu, w.ground(he, hn) + 15);
+        double wy = Math.atan2(fn - hn, fe - he); hyaw = wrap(hyaw + clamp(wrap(wy - hyaw), -1.2 * dt, 1.2 * dt));
         rotor += dt * 2 * Math.PI * 6.5;
-        double dx = pe - he, dy = pn - hn, dz = pu - hu, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        // kam míří reflektor: na cíl, nebo hledací spirála kolem poslední polohy
+        double ae, an, au;
+        if (heliSees) { ae = pe; an = pn; au = pu; }
+        else { double rr = 8 + 22 * (0.5 + 0.5 * Math.sin(sweep * 0.35)), aa = sweep * 0.9; ae = fe + rr * Math.cos(aa); an = fn + rr * Math.sin(aa); au = w.ground(ae, an); }
+        double dx = ae - he, dy = an - hn, dz = au - hu, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (d > 1e-3) {
             dx /= d; dy /= d; dz /= d;
             double ang = Math.acos(clamp(le * dx + ln * dy + lu * dz, -1, 1)), mx = BEAM_SLEW * dt;
             if (ang <= mx) { le = dx; ln = dy; lu = dz; }
             else { double k = mx / ang; le += (dx - le) * k; ln += (dy - ln) * k; lu += (dz - lu) * k; double l = Math.sqrt(le * le + ln * ln + lu * lu); le /= l; ln /= l; lu /= l; }
-            inBeam = d < BEAM_RANGE && Math.acos(clamp(le * dx + ln * dy + lu * dz, -1, 1)) < BEAM;
-            losFree = inBeam && w.los(he, hn, hu - 1, pe, pn, pu + 0.3);
-        } else inBeam = losFree = false;
-        double gain = clamp(1.5 - d / 90, 0.35, 1);
-        if (inBeam && losFree && t > GRACE) lock = Math.min(LOCK_T, lock + dt * gain); else lock = Math.max(0, lock - 0.6 * dt);
+        }
+        // je skutečný cíl v kuželu a viditelný?
+        double tx = pe - he, ty = pn - hn, tz = pu - hu, td = Math.sqrt(tx * tx + ty * ty + tz * tz);
+        inBeam = td < BEAM_RANGE && td > 1e-3 && Math.acos(clamp((le * tx + ln * ty + lu * tz) / td, -1, 1)) < BEAM * 1.15;
+        losFree = inBeam && w.los(he, hn, hu - 1, pe, pn, pu + 0.3);
+        boolean was = heliSees;
+        heliSees = inBeam && losFree || was && td < BEAM_RANGE * 0.8 && w.los(he, hn, hu - 1, pe, pn, pu + 0.3) && unseen < 0.01;   // jednou zachycený cíl drží
     }
+
     /** Kde reflektor dopadá na terén: {e, n, u, vzdálenost} nebo null. */
     double[] spot(World w) {
         if (lu > -0.03) return null;

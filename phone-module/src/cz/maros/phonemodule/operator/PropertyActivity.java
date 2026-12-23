@@ -57,6 +57,9 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
         if (u != null) { urls = u; names = n != null ? n : u; }
         frame = new FrameLayout(this);
         setContentView(frame);
+        String plc = getIntent().getStringExtra("place");
+        Props.Prop pp = plc != null ? store.get(plc) : null;
+        if (pp != null && view == null) { fill(); placeMenu(pp); getIntent().removeExtra("place"); return; }
         String open = getIntent().getStringExtra("open");
         Props.Prop p = open != null ? store.get(open) : null;
         if (p != null && p.model != null) openInterior(p); else showList();
@@ -207,7 +210,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
         }).setNegativeButton("Zrušit", null).show();
     }
 
-    private static final PropModel.Tex TEX = new PropModel.Tex() {
+    static final PropModel.Tex TEX = new PropModel.Tex() {
         public int[] decode(byte[] img, int[] wh) {
             try {
                 BitmapFactory.Options o = new BitmapFactory.Options();

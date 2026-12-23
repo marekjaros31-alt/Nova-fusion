@@ -53,6 +53,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         mode = prefs.getInt("sim.mode", DRONE); view = prefs.getInt("sim.view", 0); target = prefs.getInt("sim.target", 0);
         if (mode < 0 || mode >= MODE_NAME.length) mode = DRONE;
         heli3D = prefs.getBoolean("sim.heli3d", false);
+        if (mode == FPV) { fpv = true; mode = DRONE; }
         if (mode == RCPLANE) { setRcType(prefs.getInt("sim.rcPlane", RC_BIXLER)); mode = PLANE; }
         else if (mode == RCHELI) { setRcType(prefs.getInt("sim.rcHeli", RC_TREX450)); mode = HELI; }
         if (view < 0 || view > 2) view = 0;
@@ -107,14 +108,21 @@ abstract class SimBase extends View implements TileCache.Listener {
     /** Dalsi vozidla (za kamerovymi rezimy kvuli ulozenym cislum rezimu). */
     public static final int WALK = 11, BIKE = 12, MOTO = 13, JET = 14, HELI = 15;
     /** Poradi v nabidce: vozidla, pak kamery. */
-    public static final int[] MENU = { 0, 11, 1, 2, 3, 16, 17, 12, 13, 4, 5, 14, 15, 6, 7, 8, 9, 10 };
+    /** FPV dron: v nabídce zvlášť, uvnitř běží jako DRONE s fpv = true (akro, plyn drží, kamera skloněná nahoru). */
+    public static final int FPV = 18;
+    public boolean fpv;
+    /** Auto hráče jako fyzikální těleso (pneumatiky, smyk, srážky) – jen v režimu Auto. */
+    VehicleDyn pcar;
+    /** Plyn FPV dronu 0..1 (levá páčka svisle drží polohu: dole = 0). */
+    double fpvThr;
+    public static final int[] MENU = { 0, 11, 1, FPV, 2, 3, 16, 17, 12, 13, 4, 5, 14, 15, 6, 7, 8, 9, 10 };
     /** Položky nabídky RC modelů (uvnitř běží jako PLANE / HELI s rcType). */
     public static final int RCPLANE = 16, RCHELI = 17;
     /** Kamerove simulace (bez vozidla): pozorovatel, za letadlem, z letadla na modul/operatora, telefon operatora, kamera modulu. */
     public static final int SPOT = 6, CHASE = 7, AIRVIEW = 8, OPCAM = 9, MODCAM = 10;
-    public static final String[] MODE_NAME = { "Volná kamera", "Dron", "Robot (podvozek)", "RC auto 1:10", "Auto", "Letadlo",
+    public static final String[] MODE_NAME = { "Volná kamera", "Mavic (dron s kamerou)", "Robot (podvozek)", "RC auto 1:10", "Auto", "Letadlo",
             "Pozorovatel 10 m → skutečné letadlo", "Za skutečným letadlem (3. osoba)", "Z letadla na modul / operátora",
-            "Telefon operátora (GPS + IMU)", "Kamera vzdáleného modulu", "Chodec (pěšky)", "Jízdní kolo", "Motorka", "Stíhačka (typ F-22)", "Bitevní vrtulník", "RC letadlo", "RC vrtulník" };
+            "Telefon operátora (GPS + IMU)", "Kamera vzdáleného modulu", "Chodec (pěšky)", "Jízdní kolo", "Motorka", "Stíhačka (typ F-22)", "Bitevní vrtulník", "RC letadlo", "RC vrtulník", "FPV dron 5\" (freestyle, akro)" };
     public static final String[] VIEW_NAME = { "3. osoba", "kokpit / FPV", "obíhání" };
     public static boolean camMode(int m) { return m >= SPOT && m <= MODCAM; }
     /** Letadlo (Cessna nebo stihacka). */
@@ -178,7 +186,7 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     public void savePrefs() {
         prefs.edit().putBoolean("sim.aerial", aerial).putBoolean("sim.roads", roadsOn).putBoolean("sim.bld", bldOn).putBoolean("sim.terrain", terrainOn)
-                .putBoolean("sim.air", airOn).putInt("sim.mode", rcModel() ? (mode == PLANE ? RCPLANE : RCHELI) : mode).putInt("sim.view", view).putBoolean("sim.heli3d", heli3D).putInt("sim.target", target).commit();
+                .putBoolean("sim.air", airOn).putInt("sim.mode", rcModel() ? (mode == PLANE ? RCPLANE : RCHELI) : mode == DRONE && fpv ? FPV : mode).putInt("sim.view", view).putBoolean("sim.heli3d", heli3D).putInt("sim.target", target).commit();
         air.setEnabled(airOn);
     }
 
@@ -422,6 +430,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     /** Zmena rezimu: vozidlo se objevi pod volnou kamerou (pred ni), jinak na miste predchoziho vozidla. */
     public void setMode(int m) {
         if (m == RCPLANE || m == RCHELI) { setRcType(m == RCPLANE ? prefs.getInt("sim.rcPlane", RC_BIXLER) : prefs.getInt("sim.rcHeli", RC_TREX450)); m = m == RCPLANE ? PLANE : HELI; }
+        if (m == FPV) { fpv = true; m = DRONE; } else if (!camMode(m)) fpv = false;
         int old = mode;
         mode = m;
         sYaw = Double.NaN; rpE = Double.NaN;
@@ -442,7 +451,7 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     /** Postavi vozidlo v (e, n): letadlo ve vzduchu za letu smerem k nejblizsimu skutecnemu letadlu, auto na silnici. */
     void place(boolean airborne) {
-        ve_ = vn_ = vu_ = 0; spd = 0; pitch = roll = 0; wrate = 0; thr = 0; crashed = false; orbDist = -1;
+        ve_ = vn_ = vu_ = 0; spd = 0; pitch = roll = 0; wrate = 0; pcar = null; thr = 0; crashed = false; orbDist = -1;
         double g = ground(e, n);
         u = g; onGround = true;
         apOn = atOn = false;
@@ -488,6 +497,42 @@ abstract class SimBase extends View implements TileCache.Listener {
         roadPending = false;
         msg(MODE_NAME[mode] + " na silnici");
         return true;
+    }
+
+    // ------------------------------------------------------------ vkládání modelu volnou kamerou
+    /** Model, který právě vkládáš / posouváš (null = nic). */
+    public Props.Prop placing;
+    /** Přesná inverze {@link #en}: (e, n) → {lat, lon}. */
+    public double[] llOf(double ee, double nn) {
+        double la = lat(nn), lo = lon(ee);
+        for (int i = 0; i < 5; i++) { double[] q = en(la, lo); la += (nn - q[1]) / 111320.0; lo += (ee - q[0]) / (111320.0 * Math.cos(la * D2R)); }
+        return new double[] { la, lo };
+    }
+    /** Kam se dívá kamera: první bod na terénu nebo střeše (do 600 m), jinak 25 m před kamerou na zemi. */
+    public double[] lookPoint() {
+        double cp = Math.cos(cpitch * D2R), dx = cp * Math.sin(cyaw * D2R), dy = cp * Math.cos(cyaw * D2R), dz = Math.sin(cpitch * D2R);
+        for (double t = 1; t < 600; t += t < 50 ? 0.5 : 2) {
+            double x = cx + dx * t, y = cy + dy * t, z = cz + dz * t;
+            if (z <= ground(x, y)) return new double[] { x, y };
+        }
+        double x = cx + Math.sin(cyaw * D2R) * 25, y = cy + Math.cos(cyaw * D2R) * 25;
+        return new double[] { x, y };
+    }
+    /** Postaví model tam, kam se díváš, natočený čelem ke kameře; uloží do Nemovitostí (je pak i v mapě). */
+    public void placeAtCamera(Props.Prop p) {
+        double[] q = lookPoint(), ll = llOf(q[0], q[1]);
+        p.lat = ll[0]; p.lon = ll[1]; p.yaw = (cyaw + 180) % 360; if (Double.isNaN(p.alt)) p.alt = 0;
+        placing = p; PropertyActivity.store(getContext()).save(p);
+        msg("Model „" + p.name + "“ vložen – otáčej / posouvej tlačítky dole, Hotovo uloží");
+    }
+    /** Posun vkládaného modelu: otočení [°], dopředu / doprava vůči kameře [m], výška [m]. */
+    public void nudgePlacing(double rot, double fwd, double right, double up) {
+        Props.Prop p = placing; if (p == null) return;
+        double[] o = en(p.lat, p.lon);
+        double s = Math.sin(cyaw * D2R), c = Math.cos(cyaw * D2R);
+        double[] ll = llOf(o[0] + fwd * s + right * c, o[1] + fwd * c - right * s);
+        p.lat = ll[0]; p.lon = ll[1]; p.yaw = ((p.yaw + rot) % 360 + 360) % 360; p.alt += up;
+        PropertyActivity.store(getContext()).save(p);
     }
 
     double lat(double nn) { return lat0 + nn / 111320.0; }
@@ -562,7 +607,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (crashed) return;
         crashed = true; crashAt = SystemClock.uptimeMillis();
         if (audio != null) audio.bang++;
-        ve_ = vn_ = vu_ = 0; spd = 0;
+        ve_ = vn_ = vu_ = 0; spd = 0; pcar = null;
         msg(why + " – reset za 2 s");
     }
 
@@ -570,6 +615,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     float slip;
 
     void step(double dt) {
+        if (joyL != null) { boolean h = mode == DRONE && fpv; if (h != joyL.holdY) { joyL.holdY = h; joyL.setY(h ? -1 : 0); } }   // FPV: plyn zůstane, start na nule
         lx = joyL != null ? joyL.getX1() : 0; ly = joyL != null ? joyL.getY1() : 0;
         rx = joyR != null ? joyR.getX1() : 0; ry = joyR != null ? joyR.getY1() : 0;
         if (mode == WALK) { fig = true; figCtl = false; figE = e; figN = n; figU = u; figYaw = yaw; }   // chodec = figurka se zbraněmi
@@ -734,7 +780,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             double y1 = lat * cr + up * sr, z1 = up * cr - lat * sr, x2 = fwd * cp - z1 * sp, z2 = fwd * sp + z1 * cp;
             double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R);
             cx = e + x2 * s + y1 * c; cy = n + x2 * c - y1 * s; cz = u + z2;
-            cyaw = yaw; cpitch = mode == WALK ? -lookPitch : pitch + (mode == DRONE ? 0 : mode == CAR ? -4 : -3); croll = roll;
+            cyaw = yaw; cpitch = mode == WALK ? -lookPitch : pitch + (mode == DRONE ? (fpv ? 25 : 0) : mode == CAR ? -4 : -3); croll = roll;
             return;
         }
         double dist, hgt, yw;
@@ -1017,6 +1063,12 @@ abstract class SimBase extends View implements TileCache.Listener {
                     v.type = SimAudio.ELECTRIC; v.small = mode == RC ? 1 : 0; v.load = (float) Math.abs(ly); v.rpm = 0;
                     break;
                 case DRONE: {
+                    if (fpv) {                                       // 5" FPV: vyšší otáčky podle plynu
+                        boolean off = onGround && fpvThr < 0.03;
+                        v.type = off ? SimAudio.NONE : SimAudio.DRONE;
+                        v.rpm = (float) (260 + 520 * Math.sqrt(fpvThr)); v.load = (float) clamp(fpvThr * 1.2, 0, 1);
+                        break;
+                    }
                     boolean off = onGround && ly <= 0.05 && Math.hypot(ve_, vn_) < 0.1;
                     double tilt = Math.max(Math.abs(pitch), Math.abs(roll));
                     double thrust = clamp(1 + ly * 0.5 + tilt / 60, 0.4, 1.8);
@@ -1587,7 +1639,7 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     Model3D.Mesh model() {
         switch (mode) {
-            case DRONE: return Model3D.M_DRONE;
+            case DRONE: return fpv ? Model3D.M_FPV5 : Model3D.M_DRONE;
             case ROBOT: return Model3D.M_ROBOT;
             case RC: return Model3D.M_RC;
             case CAR: return Model3D.M_CAR;

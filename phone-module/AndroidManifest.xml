@@ -231,6 +231,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
+            android:name=".operator.ModelsActivity"
+            android:label="MAROS 3D modely"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
+        <activity
             android:name=".operator.PropertyActivity"
             android:label="MAROS Nemovitosti"
             android:exported="false"
