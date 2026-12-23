@@ -24,12 +24,14 @@ final class ChaseAi {
     static final double LOCK_T = 3.5, GRACE = 5, BOX_T = 1.5, CELL = 3;
 
     static final class Car {
-        double e, n, yaw, v, steer, stuck, reverse, wheel, we, wn, replan, ae, an, idle, flash;
+        double e, n, yaw, v, steer, stuck, reverse, wheel, we, wn, replan, ae, an, idle, flash, turnE, turnN; boolean turn;
         boolean hasWp;
         double hdg() { return 90 - Math.toDegrees(yaw); }                    // kurz pro Model3D (0 = sever)
     }
     final Car[] cars;
     boolean heliOn;
+    /** Silniční síť (OSM): auta jezdí po silnicích (vpravo), mimo ně jen zkracují k blízkému cíli. */
+    volatile RoadGraph roads;
     double he, hn, hu, hve, hvn, hvu, hyaw, rotor, orbit;                   // vrtulník
     double le = 1, ln, lu = -1;                                              // směr reflektoru (jednotkový)
     double lock, box;
@@ -51,6 +53,17 @@ final class ChaseAi {
         le = Math.cos(a + 2); ln = Math.sin(a + 2); lu = -0.5; double l = Math.sqrt(le * le + ln * ln + lu * lu); le /= l; ln /= l; lu /= l;
     }
     void place(Car c, double pe, double pn, World w, double r0, double rr, int slot) {
+        RoadGraph rg = roads;
+        if (rg != null && rg.nn > 0) {                                           // na silnici v daném odstupu
+            for (int k = 0; k < 300; k++) {
+                int i = rnd.nextInt(rg.nn); double d = Math.hypot(rg.e[i] - pe, rg.n[i] - pn);
+                if (d >= r0 && d <= r0 + rr * 2 && rg.deg[i] > 0 && !w.blocked(rg.e[i], rg.n[i], 1.0)) {
+                    c.e = rg.e[i]; c.n = rg.n[i];
+                    c.yaw = Math.atan2(pn - c.n, pe - c.e); c.v = 0; c.steer = 0; c.stuck = 0; c.reverse = 0; c.ae = c.e; c.an = c.n; c.idle = 0; c.hasWp = false;
+                    return;
+                }
+            }
+        }
         for (int k = 0; k < 120; k++) {
             double a = slot >= 0 && k < 30 ? Math.PI * 2 * (slot + rnd.nextDouble() * 0.7) / cars.length : rnd.nextDouble() * Math.PI * 2;
             double r = r0 + rnd.nextDouble() * rr, e = pe + r * Math.cos(a), n = pn + r * Math.sin(a);
@@ -82,13 +95,20 @@ final class ChaseAi {
         double dist = Math.hypot(pe - c.e, pn - c.n);
         double lead = Math.min(2.5, dist / Math.max(8, c.v + 1));
         double te = pe + ve * lead, tn = pn + vn * lead;
-        if (!clear(w, c.e, c.n, te, tn)) {                                        // přímo nejde: cesta mřížkou kolem budov
+        RoadGraph rg = roads;
+        boolean direct = clear(w, c.e, c.n, te, tn) && (rg == null || dist < 45);  // blízko a volno: zkratka přímo
+        if (!direct) {
             c.replan -= dt;
-            if (c.replan <= 0 || !c.hasWp || Math.hypot(c.we - c.e, c.wn - c.n) < 4) { double[] q = route(w, c.e, c.n, te, tn); c.replan = 0.8; c.hasWp = q != null; if (q != null) { c.we = q[0]; c.wn = q[1]; } }
+            if (c.replan <= 0 || !c.hasWp || Math.hypot(c.we - c.e, c.wn - c.n) < 4) {
+                double[] q = rg != null ? roadWaypoint(rg, w, c, te, tn) : null;     // po silnici
+                if (q == null && !clear(w, c.e, c.n, te, tn)) q = route(w, c.e, c.n, te, tn);   // jinak mřížkou kolem budov
+                c.replan = 0.8; c.hasWp = q != null; if (q != null) { c.we = q[0]; c.wn = q[1]; }
+            }
             if (c.hasWp) { te = c.we; tn = c.wn; }
         } else c.hasWp = false;
         double want = Math.atan2(tn - c.n, te - c.e), err = wrap(want - c.yaw);
         double vT = dist < 12 ? Math.max(4, Math.hypot(ve, vn)) : CAR_VMAX * (1 - Math.min(0.7, Math.abs(err) / 2.2));
+        if (c.hasWp && c.turn) vT = Math.min(vT, 9 + 0.7 * Math.hypot(c.turnE - c.e, c.turnN - c.n));   // brzdit před zatáčkou
         double look = Math.max(4, Math.abs(c.v) * 0.9);
         boolean front = probe(w, c, 0, look), left = probe(w, c, 0.6, look * 0.8), right = probe(w, c, -0.6, look * 0.8);
         double sc = clamp(err * 1.6, -MAX_STEER, MAX_STEER);
@@ -110,7 +130,37 @@ final class ChaseAi {
         else if ((c.idle += dt) > 5) place(c, pe, pn, w, 60, 30, -1);           // zaklíněné auto přijede jinudy
         if (dist > 400) place(c, pe, pn, w, 90, 40, -1);                         // cíl ujel daleko (letadlo): policie přijede za ním
     }
-    boolean probe(World w, Car c, double da, double d) {
+    /** Další bod jízdy po silnici k cíli: nejvzdálenější viditelný uzel cesty A* do 30 m, posunutý 1,6 m doprava (jízda vpravo). */
+    double[] roadWaypoint(RoadGraph rg, World w, Car c, double te, double tn) {
+        int s = rg.nearest(c.e, c.n, 80), t = rg.nearest(te, tn, 150);
+        if (s < 0 || t < 0) return null;
+        if (Math.hypot(rg.e[s] - c.e, rg.n[s] - c.n) > 8 && s != t) return new double[] { rg.e[s], rg.n[s] };   // nejdřív na silnici
+        int[] p = rg.path(s, t, 6000);
+        if (p == null) return null;
+        if (p.length == 1) return Math.hypot(te - c.e, tn - c.n) < 60 ? null : new double[] { rg.e[t], rg.n[t] };   // na konci silnice: dál mřížkou
+        int pick = 1;
+        for (int i = 1; i < p.length; i++) {
+            double x = rg.e[p[i]], y = rg.n[p[i]];
+            if (Math.hypot(x - c.e, y - c.n) > 30 || !clear(w, c.e, c.n, x, y) || !alongRoad(rg, c.e, c.n, x, y)) break;
+            pick = i;
+        }
+        double ax = rg.e[p[pick - 1]], ay = rg.n[p[pick - 1]], bx = rg.e[p[pick]], by = rg.n[p[pick]], l = Math.hypot(bx - ax, by - ay);
+        c.turn = false;                                                          // zatáčka / křižovatka za bodem: zpomalit
+        for (int i = pick; i + 1 < p.length && i < pick + 4; i++) {
+            double x0 = rg.e[p[i - 1]], y0 = rg.n[p[i - 1]], x1 = rg.e[p[i]], y1 = rg.n[p[i]], x2 = rg.e[p[i + 1]], y2 = rg.n[p[i + 1]];
+            double a1 = Math.atan2(y1 - y0, x1 - x0), a2 = Math.atan2(y2 - y1, x2 - x1);
+            if (Math.abs(wrap(a2 - a1)) > Math.toRadians(35)) { c.turn = true; c.turnE = x1; c.turnN = y1; break; }
+        }
+        if (l < 1e-3) return new double[] { bx, by };
+        double ox = (by - ay) / l * 1.6, oy = -(bx - ax) / l * 1.6;                 // doprava od směru jízdy
+        return w.blocked(bx + ox, by + oy, 0.9) ? new double[] { bx, by } : new double[] { bx + ox, by + oy };
+    }
+    /** Přímka auto → bod vede po silnici (nesřízne roh přes dvůr / náměstí). */
+    static boolean alongRoad(RoadGraph rg, double ax, double ay, double bx, double by) {
+        for (int k = 1; k <= 3; k++) { double f = k / 4.0; if (rg.distToRoad(ax + (bx - ax) * f, ay + (by - ay) * f, 6) > 3.5) return false; }
+        return true;
+    }
+        boolean probe(World w, Car c, double da, double d) {
         double a = c.yaw + da, ca = Math.cos(a), sa = Math.sin(a);
         for (double k = 2; k <= d; k += 1.0) if (w.blocked(c.e + ca * k, c.n + sa * k, 1.0)) return true;
         return false;

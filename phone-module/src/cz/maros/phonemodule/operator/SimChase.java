@@ -37,7 +37,7 @@ abstract class SimChase extends SimCombat {
         chase = on;
         if (on) {
             ai = new ChaseAi(Math.max(1, Math.min(6, chaseCars)), chaseHeli, System.nanoTime());
-            double[] q = prey(); ai.reset(q[0], q[1], world); cpE = Double.NaN;
+            double[] q = prey(); ai.roads = buildRoads(q[0], q[1], 700); roadE = q[0]; roadN = q[1]; roadT = 5; ai.reset(q[0], q[1], world); cpE = Double.NaN;
             msg("HONIČKA: utíkej policii! Nenech se obklíčit auty a nezůstávej v reflektoru vrtulníku – schovej se pod střechu nebo za budovu.");
         } else { ai = null; msg("Honička ukončena"); }
         if (audio != null) { audio.police = 0; audio.rotor = 0; }
@@ -58,6 +58,8 @@ abstract class SimChase extends SimCombat {
             if (Math.abs(cvE) > 400 || Math.abs(cvN) > 400 || Math.abs(cvU) > 200) cvE = cvN = cvU = 0;
         }
         cpE = q[0]; cpN = q[1]; cpU = q[2];
+        roadT -= dt;
+        if (roadT <= 0 || Math.hypot(q[0] - roadE, q[1] - roadN) > 250) { roadT = 5; roadE = q[0]; roadN = q[1]; a.roads = buildRoads(q[0], q[1], 700); }
         boolean was = a.caughtT > 0;
         if (a.step(dt, q[0], q[1], q[2], cvE, cvN, cvU, q[3], world))
             msg(String.format(Locale.US, "ZADRŽEN – %s · vydržel jsi %d:%02d (rekord %d:%02d) · nové kolo za 3 s", a.caughtBy, (int) a.t / 60, (int) a.t % 60, (int) a.best / 60, (int) a.best % 60));
@@ -69,6 +71,20 @@ abstract class SimChase extends SimCombat {
             double hd = Math.sqrt((a.he - cx) * (a.he - cx) + (a.hn - cy) * (a.hn - cy) + (a.hu - cz) * (a.hu - cz));
             audio.rotor = a.heliOn ? (float) Math.max(0, 1 - hd / 400) : 0; audio.rotorPan = pan(a.he, a.hn);
         }
+    }
+    private double roadT, roadE, roadN;
+    /** Silniční síť z OSM dlaždic kolem (e, n) do poloměru rad [m] – jen silnice pro auta (dálnice … obslužné / polní). */
+    RoadGraph buildRoads(double ce, double cn, double rad) {
+        if (osm == null) return null;
+        RoadGraph g = new RoadGraph(); double x0 = wx(ce), y0 = wy(cn), rr = rad * k20;
+        for (OsmLayer.Tile t : osm.around(x0, y0, rr)) for (OsmLayer.Road r : t.r) {
+            if (r.kind > 5 || r.x == null || r.x.length < 2) continue;
+            if (r.x1 < x0 - rr || r.x0 > x0 + rr || r.y1 < y0 - rr || r.y0 > y0 + rr) continue;
+            double[] es = new double[r.x.length], ns = new double[r.x.length];
+            for (int i = 0; i < es.length; i++) { es[i] = (r.x[i] - ox) / k20; ns[i] = -(r.y[i] - oy) / k20; }
+            g.addRoad(es, ns);
+        }
+        return g.nn > 1 ? g : null;
     }
     float pan(double ee, double nn) { double rel = (Math.atan2(ee - cx, nn - cy) / D2R - cyaw) * D2R; return (float) Math.sin(rel); }
 

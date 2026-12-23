@@ -283,7 +283,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         cTS = check(optCol, "Simulované tramvaje, vlaky a autobusy (po kolejích a silnicích, přednost na trase)", mp.getBoolean("sim.transitSynth", true));
         String[] dn = { "Úsporný (20 snímků/s)", "Střední (30 snímků/s)", "Vysoký (60 snímků/s)" };
         gDet = radios(optCol, "Detail a výkon", new String[] { "Automaticky – pro tento telefon " + dn[recDetail].toLowerCase(java.util.Locale.ROOT), dn[0], dn[1], dn[2] }, mp.getInt("sim.detail", -1) + 1);
-        cGL = check(optCol, "Vykreslování 3D přes OpenGL (beta) – terén, silnice, budovy, domy i vozidla na grafickém čipu; při chybě se samo vrátí", mp.getBoolean("sim.gl", false));
+        cGL = check(optCol, "Vykreslování 3D přes OpenGL (beta) – terén, silnice, budovy, domy i vozidla na grafickém čipu; při chybě se samo vrátí", mp.getBoolean("sim.gl", true));
         if (!GlTerrain.supported(this)) { cGL.setChecked(false); cGL.setEnabled(false); }
         label(optCol, "Zvuk", 0xFF4FC3F7, 14);
         cS = check(optCol, "Zvuk vozidel a letadel (podle výkonu, rychlosti a vzdálenosti)", mp.getBoolean("sim.sound", true));
@@ -342,7 +342,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         audio.enabled = mp.getBoolean("sim.sound", true) && !getIntent().getBooleanExtra("mute", false);   // z modulu bez zvuku
         audio.volume = mp.getInt("sim.vol", 80) / 100f;
         sim.audio = audio;
-        if (mp.getBoolean("sim.gl", false) && GlTerrain.supported(this)) {
+        if (mp.getBoolean("sim.gl", true) && GlTerrain.supported(this)) {
             try { glv = new GlTerrain(this); root.addView(glv, new FrameLayout.LayoutParams(-1, -1)); sim.gl = glv; }
             catch (Throwable t) { glv = null; }
         }

@@ -202,10 +202,10 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     static File dir() { File f = new File(Environment.getExternalStorageDirectory(), "MAROS/splat"); f.mkdirs(); return f; }
 
     private void openMenu() {
-        String[] it = { "Mapy a ukázky (SPZ scény, FPV park, Sponza…)…", "Cesium / 3D Tiles – splatový tileset (ion asset nebo tileset.json)…", "Sketchfab – model podle odkazu (Palace of Fine Arts, památky, města…)…",
+        String[] it = { "Mapy a ukázky (SPZ scény, FPV park, Sponza…)…", "Cesium / 3D Tiles – splatový tileset (ion asset nebo tileset.json)…", "Sketchfab – HLEDAT MAPY (města, herní mapy, tratě, vesnice…) nebo odkaz…",
                 "Soubor z telefonu – .spz / .splat / .ply / .glb / .obj / .zip (MAROS/splat, Stažené)…", "Ze zadané adresy (.spz / .ply / .glb / tileset.json…)…" };
         new AlertDialog.Builder(this).setTitle("Otevřít").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
-            if (w == 0) samplesDialog(); else if (w == 1) tilesDialog(); else if (w == 2) sketchfabDialog(); else if (w == 3) filesDialog(); else urlDialog();
+            if (w == 0) samplesDialog(); else if (w == 1) tilesDialog(); else if (w == 2) sketchfabSearch(); else if (w == 3) filesDialog(); else urlDialog();
         } }).show();
     }
 
@@ -295,6 +295,61 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             if (k.length() < 10) { toast("Nejdřív vlož API token ze Sketchfabu (Settings → Password & API)"); return; }
             sketchfabDownload("a5e91dea48804b6c901d64483eb25b81", k);
         } }).setNegativeButton("Zrušit", null).show();
+    }
+    /** Hledání ve veřejném katalogu Sketchfabu (bez přihlášení): jen stažitelné modely, řazené podle oblíbenosti. */
+    static final String[][] SF_PRESETS = {
+            { "Herní mapy (game map / level)", "game map level environment" }, { "Města (low poly i realistická)", "city" },
+            { "Herní město (game ready city)", "game ready city" }, { "Vesnice a městečka", "village town" },
+            { "Závodní a FPV tratě", "race track" }, { "Vojenská základna / letiště", "military base airfield" },
+            { "Opuštěné budovy (bando)", "abandoned building" }, { "Ostrov / krajina", "island landscape" },
+            { "Památky (fotogrammetrie)", "photogrammetry monument" } };
+    private void sketchfabSearch() {
+        String[] it = new String[SF_PRESETS.length + 2];
+        for (int i = 0; i < SF_PRESETS.length; i++) it[i] = SF_PRESETS[i][0];
+        it[SF_PRESETS.length] = "Vlastní hledání…"; it[SF_PRESETS.length + 1] = "Odkaz na model / API token…";
+        new AlertDialog.Builder(this).setTitle("Sketchfab – stažitelné modely (CC licence)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            if (w < SF_PRESETS.length) sfQuery(SF_PRESETS[w][1]);
+            else if (w == SF_PRESETS.length) {
+                final EditText e = new EditText(SplatActivity.this); e.setHint("např. tokyo street, desert map, harbor"); e.setText(prefs.getString("sf.q", ""));
+                new AlertDialog.Builder(SplatActivity.this).setTitle("Hledat na Sketchfabu").setView(e).setPositiveButton("Hledat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                    String q = e.getText().toString().trim(); if (q.length() == 0) return; prefs.edit().putString("sf.q", q).apply(); sfQuery(q);
+                } }).setNegativeButton("Zrušit", null).show();
+            } else sketchfabDialog();
+        } }).show();
+    }
+    private void sfQuery(final String q) {
+        state = "Sketchfab: hledám „" + q + "“…";
+        new Thread(new Runnable() { public void run() {
+            String err = null; final ArrayList<String[]> res = new ArrayList<String[]>();
+            try {
+                String u = "https://api.sketchfab.com/v3/search?type=models&downloadable=true&count=24&sort_by=-likeCount&max_face_count=1500000&q=" + java.net.URLEncoder.encode(q, "UTF-8");
+                org.json.JSONObject j = new org.json.JSONObject(new String(fetch(u), "UTF-8"));
+                org.json.JSONArray a = j.optJSONArray("results");
+                for (int i = 0; a != null && i < a.length(); i++) {
+                    org.json.JSONObject m = a.optJSONObject(i); if (m == null) continue;
+                    int faces = m.optInt("faceCount", 0); if (faces > 1500000) continue;
+                    org.json.JSONObject us = m.optJSONObject("user"), li = m.optJSONObject("license");
+                    String author = us != null ? us.optString("displayName", us.optString("username", "")) : "", lic = li != null ? li.optString("label", "") : m.optString("license", "");
+                    res.add(new String[] { m.optString("uid"), m.optString("name"), author, lic, String.valueOf(faces) });
+                }
+            } catch (Throwable t) { err = t.getMessage() != null ? t.getMessage() : t.toString(); }
+            final String e2 = err;
+            h.post(new Runnable() { public void run() {
+                state = "";
+                if (e2 != null) { toast("Sketchfab: " + e2); return; }
+                if (res.isEmpty()) { toast("Nic stažitelného nenalezeno – zkus jiná slova (anglicky)"); return; }
+                String[] it = new String[res.size()];
+                for (int i = 0; i < it.length; i++) { String[] r = res.get(i); int f = Integer.parseInt(r[4]);
+                    it[i] = r[1] + "\n" + r[2] + " · " + (f >= 1000 ? (f / 1000) + " tis." : String.valueOf(f)) + " trojúhelníků · " + r[3]; }
+                new AlertDialog.Builder(SplatActivity.this).setTitle("„" + q + "“ – vyber model").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+                    String[] r = res.get(w); String k = prefs.getString("sf.token", "");
+                    prefs.edit().putString("sf.last", "https://sketchfab.com/3d-models/" + r[0]).apply();
+                    toast("„" + r[1] + "“ – autor " + r[2] + " (" + r[3] + ")");
+                    if (k.length() < 10) { toast("Pro stažení vlož jednou API token ze Sketchfabu (Settings → Password & API)"); sketchfabDialog(); return; }
+                    sketchfabDownload(r[0], k);
+                } }).setNegativeButton("Zpět", null).show();
+            } });
+        } }).start();
     }
     private void sketchfabDownload(final String uid, final String token) {
         final File glb = new File(dir(), "sketchfab_" + uid + ".glb"), zip = new File(dir(), "sketchfab_" + uid + ".zip");
