@@ -267,7 +267,12 @@ abstract class SimFlight extends SimBase {
             if (ly > 0.02) a = vl < -0.3 ? brk * ly : acc * ly * (1 - vl / vmax);
             else if (ly < -0.02) a = vl > 0.3 ? brk * ly : acc * 0.5 * ly * (1 + vl / (vmax * 0.3));
             else a = -Math.signum(vl) * Math.min(Math.abs(vl) / dt, 0.4);
-            a -= G * Math.sin(pitch * D2R) + 0.002 * vl * Math.abs(vl) * (vmax > 20 ? 0.2 : 1);
+            // tření převodů a odpor valení: RC auto má na prázdno velký odpor převodovky (na mírném kopci stojí), auto menší
+            double fr = mode == RC ? 1.6 : mode == CAR ? 0.25 : mode == BIKE || mode == MOTO ? 0.15 : 0.3, gs = G * Math.sin(pitch * D2R);
+            boolean coast = Math.abs(ly) <= 0.02;
+            if (coast && Math.abs(vl) < 0.25 && Math.abs(gs) <= fr) { vl = 0; a = 0; gs = 0; }                 // stojí: tření udrží
+            else if (coast) a -= Math.signum(vl) * Math.min(fr, Math.abs(vl) / dt);
+            a -= gs + 0.002 * vl * Math.abs(vl) * (vmax > 20 ? 0.2 : 1);
             vl += a * dt;
             double st = steerIn * maxSteer / (1 + (vmax > 20 ? vl * vl / 300 : vl * vl / 400));
             double wKin = vl / wheelbase * Math.tan(st * D2R) / D2R;          // st/s

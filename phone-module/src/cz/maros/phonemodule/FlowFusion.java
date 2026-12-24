@@ -5,6 +5,7 @@ package cz.maros.phonemodule;
  *
  * - RTK fix (q 4): poloha = RTK; zároveň se porovná ujetá dráha z RTK s drahou z optického toku → měřítko toku se samo
  *   kalibruje (jen při jízdě rovně a dostatečném posunu, klouzavě). Rozdíl obou se hlásí jako kontrola (m/100 m).
+ * - Bez RTK (klasická GPS, Xiaomi lidar): měřítko toku se kalibruje z posunu v lidarové SLAM mapě (rovná jízda, ≥ 4 m, slaběji).
  * - Bez fixu (float, obyčejné GPS, výpadek): poloha = poslední dobrá poloha + posun z optického toku (nebo ze SLAM, když tok
  *   nemá kvalitu) ve světových souřadnicích podle kurzu; nejistota roste s ujetou drahou (1 % toku, 0,5 % SLAM). Obyčejné GPS
  *   se přimíchá jen slabě (váha podle přesností), aby se dlouhý výpadek neutekl.
@@ -68,7 +69,7 @@ public final class FlowFusion {
         double r = mirror ? -y : y, f = x;                                 // výchozí: X senzoru = vpřed, Y = vpravo
         for (int i = ((rot / 90) % 4 + 4) % 4; i > 0; i--) { double t = r; r = -f; f = t; }
         double h = Math.toRadians(hdg), de = f * Math.sin(h) + r * Math.cos(h), dn = f * Math.cos(h) - r * Math.sin(h), d = Math.hypot(de, dn);
-        calFlow += d; if (Double.isNaN(calHdg0)) calHdg0 = hdg; else if (Math.abs(wrap(hdg - calHdg0)) > 12) resetCal();   // kalibrace jen rovně
+        calFlowTot += d; calFlow += d; if (Double.isNaN(calHdg0)) calHdg0 = hdg; else if (Math.abs(wrap(hdg - calHdg0)) > 12) resetCal();   // kalibrace jen rovně
         if (!have) return;
         e += de; n += dn;                                                  // mezi fixy i při výpadku: posun z toku
         if (fixFresh(now)) return;
@@ -78,6 +79,15 @@ public final class FlowFusion {
     public void onSlam(double x, double y, double th, double mapToNorth, boolean ok, long now) {
         boolean flowOk = now - flowGood < 500;
         if (!ok) { slamX = Double.NaN; return; }
+        if (!Double.isNaN(slamX) && !fixFresh(now)) {                      // bez RTK: měřítko toku z lidaru (rovná jízda, ≥ 4 m)
+            double d = Math.hypot(x - slamX, y - slamY);
+            if (d < 2) { slamCal += d; if (Double.isNaN(slamCalHdg)) slamCalHdg = th; else if (Math.abs(wrap(th - slamCalHdg)) > 12) { slamCal = 0; slamCalFlow = calFlowTot; slamCalHdg = Double.NaN; } }
+            if (slamCal >= 4) {
+                double fl = calFlowTot - slamCalFlow;
+                if (fl > 1) { double ratio = slamCal / fl; checkPct = (fl - slamCal) / slamCal * 100; if (ratio > 0.5 && ratio < 2) { scale *= 1 + (ratio - 1) * 0.3; calN++; calLast = ratio; calSlam++; } }
+                slamCal = 0; slamCalFlow = calFlowTot; slamCalHdg = Double.NaN;
+            }
+        }
         if (!Double.isNaN(slamX) && have && !fixFresh(now) && !flowOk) {
             double dx = x - slamX, dy = y - slamY, r = Math.toRadians(mapToNorth);
             double de = dx * Math.cos(r) + dy * Math.sin(r), dn = -dx * Math.sin(r) + dy * Math.cos(r), d = Math.hypot(de, dn);
@@ -85,7 +95,7 @@ public final class FlowFusion {
         }
         slamX = x; slamY = y; slamTh = th; slamMs = now;
     }
-    long flowGood;
+    long flowGood; double calFlowTot, slamCal, slamCalFlow, slamCalHdg = Double.NaN; public int calSlam;
     boolean fixFresh(long now) { return fixLive && now - fixMs < 600; }
     void resetCal() { calFlow = 0; calRtk = 0; calE0 = fixE; calN0 = fixN; calHdg0 = Double.NaN; }
     /** Kalibrace měřítka toku z RTK (každých ≥ 5 m rovné jízdy). */
