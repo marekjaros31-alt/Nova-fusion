@@ -186,6 +186,14 @@ public class ApiRouter implements HttpServer.Handler {
                 res.sendJson(new JSONObject().put("ok", true).put("summary", sum).toString());
                 return;
             }
+            if (p.equals("/api/drivelog")) {                // černá skříňka: seznam záznamů jízd, ?name= stažení, POST enable=0|1
+                if (post && req.q("enable", null) != null) svc.nav.log.enabled = req.qb("enable");
+                String nm = req.q("name", null);
+                if (nm != null) { java.io.File f = svc.nav.log.file(nm); if (f == null) { res.sendError(404, "záznam není"); return; } res.send(200, "application/x-ndjson; charset=utf-8", CloudDiff.readFile(f)); return; }
+                JSONArray a = new JSONArray(); for (String[] e : svc.nav.log.list()) a.put(new JSONObject().put("name", e[0]).put("size", Long.parseLong(e[1])));
+                res.sendJson(new JSONObject().put("logs", a).put("current", svc.nav.log.current()).put("enabled", svc.nav.log.enabled).toString());
+                return;
+            }
             if (p.equals("/api/teach/ply")) {               // ?route=&run=&what=cloud|changes
                 java.io.File f = new java.io.File(new java.io.File(new java.io.File(svc.nav.teach.dir(req.q("route", "")), "runs"), req.q("run", "").replaceAll("[^0-9A-Za-z_-]", "")), "changes".equals(req.q("what", "cloud")) ? "changes.ply" : "cloud.ply");
                 if (!f.isFile()) { res.sendError(404, "není"); return; }
@@ -784,6 +792,7 @@ public class ApiRouter implements HttpServer.Handler {
                 JSONObject ch = svc.udp.chassis();
                 if (ch != null) o.put("chassis", ch);
                 if (n % 5 == 0) {
+                    try { o.put("guard", svc.nav.guardJson()); } catch (Throwable ignored) { }
                     o.put("gps", svc.sensors.gpsJson());
                     o.put("cam", svc.cam.status());
                     o.put("battery", svc.sensors.batteryJson());

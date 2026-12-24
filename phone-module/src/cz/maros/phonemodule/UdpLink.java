@@ -133,6 +133,9 @@ public class UdpLink implements Runnable {
     public interface DriveGate { double scale(int dirSign, double mag, double hdg, boolean rel, boolean stationary); }
     public volatile DriveGate gate;
     private volatile float rawDriveY;
+    /** Poslední povel (pro černou skříňku): typ "drive" / "hdg", a = x nebo kurz, b = po pojistkách, raw = před nimi. */
+    public volatile String lastCmd = ""; public volatile float lastA, lastB, lastRaw; public volatile boolean lastRel; public volatile long lastCmdAt;
+    private void noteCmd(String t, float a, float raw, float b, boolean rel) { lastCmd = t; lastA = a; lastRaw = raw; lastB = b; lastRel = rel; lastCmdAt = SystemClock.uptimeMillis(); }
     private float gateY(float x, float y) {
         DriveGate g = gate; if (g == null) return y;
         boolean st = Math.abs(y) < 0.02f;
@@ -146,7 +149,7 @@ public class UdpLink implements Runnable {
     }
     public void drive(float x, float y, float k) {
         if (Math.abs(k - 1) < 0.01f) { drive(x, y); return; }
-        driveX = clamp(x); rawDriveY = clamp(y); driveY = gateY(driveX, rawDriveY); lastDrive = SystemClock.uptimeMillis(); driveActive = true;
+        driveX = clamp(x); rawDriveY = clamp(y); driveY = gateY(driveX, rawDriveY); noteCmd("drive", driveX, rawDriveY, driveY, false); lastDrive = SystemClock.uptimeMillis(); driveActive = true;
         driveK = k; sendControl(driveJsonK()); lastDriveTx = lastDrive;
     }
     private volatile float driveK = 1f;
@@ -154,7 +157,7 @@ public class UdpLink implements Runnable {
     public void drive(float x, float y) {
         driveK = 1f;
         driveX = clamp(x);
-        rawDriveY = clamp(y); driveY = gateY(driveX, rawDriveY);
+        rawDriveY = clamp(y); driveY = gateY(driveX, rawDriveY); noteCmd("drive", driveX, rawDriveY, driveY, false);
         lastDrive = SystemClock.uptimeMillis();
         driveActive = true;
         sendControl(driveJson(driveX, driveY)); lastDriveTx = lastDrive;
@@ -188,13 +191,13 @@ public class UdpLink implements Runnable {
     /** rel = kurz v souradnicich podvozku (jeho aktualni kurz + zmena): podvozek ho vede svym IMU i bez kompasu. */
     public void heading(float h, float p, boolean rel, float k) {
         if (Math.abs(k - 1) < 0.01f) { heading(h, p, rel); return; }
-        lastDrive = SystemClock.uptimeMillis(); driveActive = false; p = gateP(h, p, rel);
+        lastDrive = SystemClock.uptimeMillis(); driveActive = false; float p0 = p; p = gateP(h, p, rel); noteCmd("hdg", h, p0, p, rel);
         sendControl("{\"src\":\"maros-phone\",\"cmd\":\"hdg\",\"h\":" + Math.round(h * 10) / 10.0 + ",\"p\":" + Math.round(clamp(p) * 100) / 100.0 + (rel ? ",\"rel\":1" : "") + ",\"k\":" + Math.round(k * 100) / 100.0 + "}");
     }
     public void heading(float h, float p, boolean rel) {
         lastDrive = SystemClock.uptimeMillis();
         driveActive = false;                  // kurz vede podvozek, ne joystick (nepřepisovat ho nulovým povelem)
-        p = gateP(h, p, rel);
+        float p0 = p; p = gateP(h, p, rel); noteCmd("hdg", h, p0, p, rel);
         sendControl("{\"src\":\"maros-phone\",\"cmd\":\"hdg\",\"h\":" + Math.round(h * 10) / 10.0 + ",\"p\":" + Math.round(clamp(p) * 100) / 100.0 + (rel ? ",\"rel\":1" : "") + "}");
     }
 

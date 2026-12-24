@@ -526,7 +526,7 @@ public class Navigator extends Thread {
         while (alive) {
             try {
                 ctl(tick++ % 3 == 0);                  // rizeni 25 Hz, planovani a DWA kazdy 3. krok (~8 Hz)
-                synchronized (this) { teachTick(); speedTick(SystemClock.uptimeMillis()); if (tick % 2 == 0) gpsTick(SystemClock.uptimeMillis()); }
+                synchronized (this) { teachTick(); speedTick(SystemClock.uptimeMillis()); if (tick % 2 == 0) gpsTick(SystemClock.uptimeMillis()); if (tick % 2 == 1) logTick(SystemClock.uptimeMillis()); }
                 if (tick % 2 == 0) fusionTick(SystemClock.uptimeMillis());
                 if (tick % 6 == 0) diagTick();          // diagnostika mereni ~4 Hz (i bez navigace - rucni jizda)
                 if (core.mode != NavCore.IDLE && SystemClock.uptimeMillis() - lastSave > 30000) { lastSave = SystemClock.uptimeMillis(); synchronized (this) { save(); } }  // kalibrace
@@ -630,6 +630,43 @@ public class Navigator extends Thread {
     /** ToF záchranná brzda vpředu (volitelná): kolizní kurz podle rychlosti, u každé jízdy. */
     public final TofGuard tof = new TofGuard();
     private double gsE = Double.NaN, gsN, gsV = Double.NaN; private long gsT;
+    /** Černá skříňka jízd (MAROS/drivelog). */
+    public final DriveLog log = new DriveLog(new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/drivelog"));
+    private void logTick(long now) {
+        UdpLink u = svc.udp;
+        boolean act = gpsRun != null || core.mode != NavCore.IDLE || (now - u.lastCmdAt < 1500 && (Math.abs(u.lastRaw) > 0.02 || Math.abs(u.lastB) > 0.02)) || teach.recording();
+        if (!act && log.current().length() == 0) return;
+        try {
+            JSONObject r = new JSONObject();
+            double[] g = gps(); FlowFusion f = fusion;
+            if (!Double.isNaN(g[0])) r.put("lat", Math.round(g[0] * 1e8) / 1e8).put("lon", Math.round(g[1] * 1e8) / 1e8).put("sig", r2(Double.isNaN(g[2]) ? 99 : g[2]));
+            r.put("src", f.have ? f.src : 0);
+            double hn = headingNorth(), im = u.chassisHeading(), v = groundSpeed();
+            if (!Double.isNaN(hn)) r.put("hdg", Math.round(hn)); if (!Double.isNaN(im)) r.put("imu", Math.round(im)); if (!Double.isNaN(v)) r.put("v", r2(v));
+            if (now - u.lastCmdAt < 1500) r.put("cmd", u.lastCmd).put("ca", r2(u.lastA)).put("raw", r2(u.lastRaw)).put("out", r2(u.lastB));
+            if (svc.fence.active()) { r.put("fence", svc.fence.state); if (!Double.isNaN(svc.fence.clear)) r.put("fc", r2(svc.fence.clear)); }
+            if (tof.enabled) { if (!Double.isNaN(tof.distM)) r.put("td", r2(tof.distM)); if (!Double.isNaN(tof.stopM)) r.put("ts", r2(tof.stopM)); if (tof.state.length() > 0) r.put("tof", tof.state); }
+            if (bypass.state != Bypass.IDLE) r.put("bp", bypass.state).put("bm", bypass.msg).put("sh", r2(bypass.shift));
+            GpsRoute gr = gpsRun; if (gr != null) r.put("rt", repeatName == null ? "" : repeatName).put("al", r2(gr.along)).put("xt", r2(gr.xtrack)).put("rm", gr.msg);
+            if (core.mode != NavCore.IDLE || core.state.length() > 0) r.put("nav", core.state);
+            log.tick(act, System.currentTimeMillis(), now, r);
+        } catch (Throwable ignored) { }
+    }
+    /** Stav pojistek a polohy pro HUD operátora (posílá se v proudu událostí 2× za sekundu). */
+    public synchronized JSONObject guardJson() {
+        JSONObject o = new JSONObject();
+        try {
+            FlowFusion f = fusion; double[] g = gps();
+            o.put("pos", new JSONObject().put("src", f.have ? f.srcName() : (Double.isNaN(g[0]) ? "–" : "GPS telefonu")).put("sig", Double.isNaN(g[2]) ? JSONObject.NULL : (Object) r2(g[2])).put("q", f.have ? f.src : 0));
+            if (svc.fence.active()) o.put("fence", new JSONObject().put("state", svc.fence.state).put("clear", Double.isNaN(svc.fence.clear) ? JSONObject.NULL : (Object) r2(svc.fence.clear)).put("scale", r2(svc.fence.scale)));
+            if (tof.enabled && !Double.isNaN(tof.distM)) o.put("tof", new JSONObject().put("d", r2(tof.distM)).put("stop", Double.isNaN(tof.stopM) ? JSONObject.NULL : (Object) r2(tof.stopM)).put("scale", r2(tof.scale)));
+            if (bypass.state != Bypass.IDLE) o.put("bypass", bypass.msg);
+            GpsRoute gr = gpsRun; if (gr != null) o.put("route", new JSONObject().put("name", repeatName == null ? "" : repeatName).put("along", Math.round(gr.along)).put("len", Math.round(gr.length())).put("msg", gr.msg));
+            else if (core.mode != NavCore.IDLE) o.put("route", new JSONObject().put("name", task).put("msg", core.state));
+            if (log.current().length() > 0) o.put("log", log.current());
+        } catch (Throwable ignored) { }
+        return o;
+    }
     /** ToF vpředu [m] (podvozek ±25° od předku, hlava natočená dopředu), NaN = neměří. */
     public double tofFront() {
         double best = Double.NaN;

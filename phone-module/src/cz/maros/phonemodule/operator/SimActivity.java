@@ -498,6 +498,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         buildSyncBar(root);
         buildVrBar(root);
         buildClickBar(root);
+        buildReplayBar(root);
         doorUiInit();
 
         LinearLayout ud = new LinearLayout(this);
@@ -1261,7 +1262,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final String[] it = { "Nahrát trasu jízdou v simulaci (jeď prostředkem nebo operátorem)", "Klikáním na mapě shora (2D – klepni = bod)", "Klikáním na zem v simulaci (3D – klepni = bod)",
                 "Sestavit trasu z uložených bodů…", "Otevřít trasu uloženou v telefonu…", "Stáhnout trasu z modulu robota…",
                 plan.size() >= 2 ? "Upravit rozpracovanou „" + planName + "“ (" + plan.size() + " bodů)" : "Nová prázdná trasa (body přidáš ručně)",
-                "⬡ Hranice oblasti (geofence)…" };
+                "⬡ Hranice oblasti (geofence)…", "▶ Záznamy jízd z modulu (černá skříňka)…" };
         new AlertDialog.Builder(this).setTitle("Plánovač tras").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             if (w == 0) { synchronized (sim.planRecPts) { sim.planRecPts.clear(); } sim.planRec = true; toast("Nahrávám trasu – jeď. Konec: Plánovač tras → Ukončit"); }
             else if (w == 1 || w == 2) { plan.clear(); planMk.clear(); planName = "klikaná " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date()); planClick(w == 1); }
@@ -1269,8 +1270,70 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             else if (w == 4) planOpen();
             else if (w == 5) planFromModule();
             else if (w == 7) fenceDialog();
+            else if (w == 8) logDialog();
             else { if (plan.size() < 2) { plan.clear(); planMk.clear(); planName = "plán"; } planEdit(); }
         } }).show();
+    }
+
+    // ---- černá skříňka: seznam záznamů jízd v modulu, stažení a přehrání (čára jízdy, značka, stav pojistek v HUD)
+    private LinearLayout replayBar;
+    private void buildReplayBar(FrameLayout root) {
+        replayBar = new LinearLayout(this); replayBar.setOrientation(LinearLayout.HORIZONTAL); replayBar.setBackgroundColor(0xCC10202E); replayBar.setVisibility(View.GONE);
+        replayBar.addView(pbtn("▶ / ❚❚", new Runnable() { public void run() { if (sim.rpT >= sim.replayLen()) sim.rpT = 0; sim.rpPlay = !sim.rpPlay; } }));
+        replayBar.addView(pbtn("−10 s", new Runnable() { public void run() { sim.rpT = Math.max(0, sim.rpT - 10000); } }));
+        replayBar.addView(pbtn("+10 s", new Runnable() { public void run() { sim.rpT = Math.min(sim.replayLen(), sim.rpT + 10000); } }));
+        replayBar.addView(pbtn("Rychlost", new Runnable() { public void run() { sim.rpSpeed = sim.rpSpeed >= 16 ? 1 : sim.rpSpeed * 4; } }));
+        replayBar.addView(pbtn("Další zastavení", new Runnable() { public void run() { replayNextStop(); } }));
+        replayBar.addView(pbtn("Mapa / 3D", new Runnable() { public void run() { sim.mapPickOn(!sim.mapPick); } }));
+        replayBar.addView(pbtn("Konec", new Runnable() { public void run() { sim.replayStop(); sim.mapPickOn(false); replayBar.setVisibility(View.GONE); } }));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins((int) (8 * d), 0, (int) (8 * d), (int) (8 * d));
+        root.addView(hscroll(replayBar), lp);
+    }
+    private void replayNextStop() {
+        java.util.List<SimBase.RpS> l = sim.replay; if (l == null || l.isEmpty()) return;
+        long t0 = l.get(0).t, now = t0 + (long) sim.rpT + 1500; boolean was = true;
+        for (SimBase.RpS r : l) { if (r.t < now) { was = r.stop; continue; } if (r.stop && !was) { sim.rpT = Math.max(0, r.t - t0 - 2000); sim.rpPlay = false; toast("Pojistka zastavila: " + r.info); return; } was = r.stop; }
+        toast("Další zastavení pojistkou v záznamu není");
+    }
+    private void logDialog() {
+        api.get("/api/drivelog", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            if (err != null) { toast("Záznamy jízd: " + err); return; }
+            final org.json.JSONArray a = o.optJSONArray("logs");
+            if (a == null || a.length() == 0) { toast("V modulu zatím není žádný záznam jízdy – zapisuje se sám při každé jízdě"); return; }
+            String[] it = new String[a.length()];
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject e = a.optJSONObject(i); String n = e.optString("name");
+                String nice = n.length() >= 21 ? n.substring(12, 14) + "." + n.substring(10, 12) + ". " + n.substring(15, 17) + ":" + n.substring(17, 19) : n;
+                it[i] = nice + String.format(java.util.Locale.US, "  (%.0f kB)", e.optLong("size") / 1024.0) + (n.equals(o.optString("current")) ? "  ● právě zapisuje" : "");
+            }
+            new AlertDialog.Builder(SimActivity.this).setTitle("Záznamy jízd – přehrát").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                final String n = a.optJSONObject(w).optString("name");
+                api.getBytes("/api/drivelog?name=" + android.net.Uri.encode(n), new RemoteApi.Bytes() { public void done(byte[] b, String e2) {
+                    if (e2 != null || b == null) { toast("Stažení: " + e2); return; }
+                    try { replayLoad(new String(b, "UTF-8"), n); } catch (Throwable t) { toast("Záznam: " + t.getMessage()); }
+                } });
+            } }).show();
+        } });
+    }
+    private void replayLoad(String txt, String name) {
+        java.util.List<SimBase.RpS> l = new java.util.ArrayList<SimBase.RpS>(); int stops = 0; double la0 = Double.NaN, lo0 = 0; boolean was = false;
+        for (String line : txt.split("\n")) {
+            line = line.trim(); if (line.length() < 2) continue;
+            try {
+                org.json.JSONObject r = new org.json.JSONObject(line); SimBase.RpS q = new SimBase.RpS();
+                q.t = r.optLong("t"); if (r.has("lat")) { q.lat = r.optDouble("lat"); q.lon = r.optDouble("lon"); if (Double.isNaN(la0)) { la0 = q.lat; lo0 = q.lon; } }
+                if (r.has("hdg")) q.hdg = r.optDouble("hdg");
+                q.stop = cz.maros.phonemodule.DriveLog.stopped(r); q.info = cz.maros.phonemodule.DriveLog.describe(r);
+                if (q.stop && !was) stops++; was = q.stop;
+                l.add(q);
+            } catch (Throwable ignored) { }
+        }
+        if (l.isEmpty()) { toast("Záznam je prázdný"); return; }
+        if (Double.isNaN(la0)) toast("Záznam nemá polohu (jízda bez GPS / RTK) – ukážu jen stavy");
+        sim.replayStart(l); sim.mapPickOn(true); sim.mapH = 60;
+        ((View) replayBar.getParent()).setVisibility(View.VISIBLE); replayBar.setVisibility(View.VISIBLE);
+        toast(String.format(java.util.Locale.US, "%s: %.0f s jízdy, %d× zastavila pojistka (červeně)", name, sim.replayLen() / 1000, stops));
     }
 
     // ---- hranice oblasti (geofence): povolené oblasti a zakázané zóny, jak si je nastavíš; hlídá je modul při jakékoli jízdě

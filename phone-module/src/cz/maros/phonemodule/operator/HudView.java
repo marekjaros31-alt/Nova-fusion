@@ -25,7 +25,7 @@ public class HudView extends View {
     // data
     public volatile boolean link;
     public volatile String device = "";
-    private JSONObject imu, gps, bat, wifi, cam, chassis, lidar, head;
+    private JSONObject imu, gps, bat, wifi, cam, chassis, lidar, head, guard; private long guardAt;
     private long lidarAt;
     private final Paint dot = new Paint();
     public float leftInset;
@@ -63,8 +63,46 @@ public class HudView extends View {
         if ((x = ev.optJSONObject("cam")) != null) cam = x;
         if ((x = ev.optJSONObject("chassis")) != null) chassis = x;
         if ((x = ev.optJSONObject("head")) != null) head = x;
+        if ((x = ev.optJSONObject("guard")) != null) { guard = x; guardAt = SystemClock.uptimeMillis(); }
         if ((x = ev.optJSONObject("lidar")) != null && x.optJSONArray("r") != null) { lidar = x; lidarAt = SystemClock.uptimeMillis(); }
         postInvalidate();
+    }
+
+    private void drawGuard(Canvas c, float w, float h, float lh, float pad) {
+        java.util.List<String> t = new java.util.ArrayList<String>(); java.util.List<Integer> col = new java.util.ArrayList<Integer>();
+        final int G = 0xFF69F0AE, O = 0xFFFFB300, R = 0xFFFF5252, W = 0xFFE0E0E0;
+        JSONObject p = guard.optJSONObject("pos");
+        if (p != null) {
+            int q = p.optInt("q"); double sg = p.optDouble("sig", Double.NaN);
+            t.add("Poloha " + p.optString("src") + (Double.isNaN(sg) ? "" : (sg < 0.1 ? String.format(Locale.US, " ±%.0f cm", sg * 100) : String.format(Locale.US, " ±%.1f m", sg))));
+            col.add(q == 1 ? G : q == 0 && Double.isNaN(sg) ? R : (!Double.isNaN(sg) && sg > 1.5) ? R : O);
+        }
+        JSONObject fe = guard.optJSONObject("fence");
+        if (fe != null) {
+            String st = fe.optString("state"); double cl = fe.optDouble("clear", Double.NaN);
+            t.add(st.startsWith("STOP") ? st : "Hranice " + (Double.isNaN(cl) ? st : String.format(Locale.US, "%.1f m", cl)));
+            col.add(st.startsWith("STOP") ? R : fe.optDouble("scale", 1) < 1 ? O : G);
+        }
+        JSONObject tf = guard.optJSONObject("tof");
+        if (tf != null) {
+            double dd = tf.optDouble("d"), sc = tf.optDouble("scale", 1);
+            t.add(sc == 0 ? String.format(Locale.US, "ToF STOP %.2f m", dd) : String.format(Locale.US, "ToF %.1f m", dd));
+            col.add(sc == 0 ? R : sc < 1 ? O : W);
+        }
+        if (guard.has("bypass")) { t.add(guard.optString("bypass")); col.add(O); }
+        JSONObject rt = guard.optJSONObject("route");
+        if (rt != null) { t.add(rt.has("len") ? String.format(Locale.US, "Trasa %s %d/%d m", rt.optString("name"), rt.optInt("along"), rt.optInt("len")) : "Úloha " + rt.optString("name")); col.add(W); }
+        if (guard.has("log")) { t.add("● záznam"); col.add(R); }
+        if (t.isEmpty()) return;
+        float tot = 0, sep = txt.measureText("  ·  "); for (String s : t) tot += txt.measureText(s); tot += sep * (t.size() - 1);
+        float sc = tot > w - 4 * pad ? (w - 4 * pad) / tot : 1, ts = txt.getTextSize(); txt.setTextSize(ts * sc); tot *= sc; sep *= sc;
+        float y = h - lh * 2 - pad * 2, x = w / 2f - tot / 2;
+        c.drawRect(x - pad, y - lh, x + tot + pad, y + pad, bg);
+        for (int i = 0; i < t.size(); i++) {
+            txt.setColor(col.get(i)); c.drawText(t.get(i), x, y, txt); x += txt.measureText(t.get(i));
+            if (i < t.size() - 1) { txt.setColor(0xFF9E9E9E); c.drawText("  ·  ", x, y, txt); x += sep; }
+        }
+        txt.setColor(Color.WHITE); txt.setTextSize(ts);
     }
 
     public boolean headServo() { JSONObject c = head != null ? head.optJSONObject("cmd") : null; return c != null && c.optBoolean("servo"); }
@@ -215,6 +253,9 @@ public class HudView extends View {
             c.drawRect(w / 2f - gw / 2 - pad, h - lh - pad * 1.5f, w / 2f + gw / 2 + pad, h, bg);
             c.drawText(g, w / 2f - gw / 2, h - pad, txt);
         }
+
+        // ---- stavový pruh pojistek nad GPS: poloha · hranice · ToF · objíždění · trasa · záznam
+        if (guard != null && SystemClock.uptimeMillis() - guardAt < 3000) drawGuard(c, w, h, lh, pad);
 
         // ---- link lost / stalled video
         if (!link) {

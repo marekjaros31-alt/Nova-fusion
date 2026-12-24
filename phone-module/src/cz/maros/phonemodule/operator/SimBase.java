@@ -1298,6 +1298,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (route != null && routeAp && rf != null && mode != FREE && gpsSim == null) routeAutopilot();
         if (gpsSim != null && mode != FREE) gpsSimTick(dt);
         if (fenceTry && mode != FREE) fenceTick();
+        replayTick(dt);
         switch (mode) {
             case FREE: stepFree(dt); return;
             case DRONE: stepDrone(dt); break;
@@ -1380,6 +1381,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     void wait(String s) { if (now() - msgUntil > -2500) msg(s); }
 
     void camera(double dt) {
+        if (mapPick && rpFollow && replay != null && rpCur != null && !Double.isNaN(rpCur.lat)) { double[] q = en(rpCur.lat, rpCur.lon); cx = q[0]; cy = q[1]; }
         if (mapPick) { cyaw = 0; cpitch = -89.5; croll = 0; double g = ground(cx, cy); cz = (Double.isNaN(g) ? 0 : g) + mapH; return; }   // plánovač: mapa shora
         if (mode == OPCAM) {
             if (opValid) geoCam(opLat, opLon, 1.5, opYaw, opPitch, opRoll, dt); else wait("Čekám na GPS a orientaci telefonu");
@@ -1797,6 +1799,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             if (roadsOn) drawRoads(c);
             drawRoute(c);
             drawFence(c);
+            drawReplay(c);
             shadow(c);
             drawScene(c);
             if (airOn) drawPlanes(c);
@@ -3991,8 +3994,43 @@ abstract class SimBase extends View implements TileCache.Listener {
         }
     }
 
+    // ------------------------------------------------------------ přehrání záznamu jízdy (černá skříňka z modulu)
+    public static final class RpS { public long t; public double lat = Double.NaN, lon, hdg = Double.NaN; public boolean stop; public String info = ""; }
+    public volatile java.util.List<RpS> replay; public double rpT; public boolean rpPlay, rpFollow = true; public double rpSpeed = 1; public String rpInfo = ""; public RpS rpCur;
+    public void replayStart(java.util.List<RpS> l) { replay = l; rpT = 0; rpPlay = true; rpCur = l.isEmpty() ? null : l.get(0); }
+    public void replayStop() { replay = null; rpCur = null; rpInfo = ""; }
+    public double replayLen() { java.util.List<RpS> l = replay; return l == null || l.size() < 2 ? 0 : (l.get(l.size() - 1).t - l.get(0).t); }
+    private void replayTick(double dt) {
+        java.util.List<RpS> l = replay; if (l == null || l.isEmpty()) return;
+        if (rpPlay) rpT += dt * rpSpeed * 1000;
+        double len = replayLen(); if (rpT >= len) { rpT = len; rpPlay = false; } if (rpT < 0) rpT = 0;
+        long t = l.get(0).t + (long) rpT; int lo = 0, hi = l.size() - 1;
+        while (lo < hi) { int m = (lo + hi + 1) / 2; if (l.get(m).t <= t) lo = m; else hi = m - 1; }
+        rpCur = l.get(lo);
+        rpInfo = String.format(Locale.US, "Záznam %s %.0f / %.0f s (×%.0f): %s", rpPlay ? "▶" : "❚❚", rpT / 1000, len / 1000, rpSpeed, rpCur.info);
+    }
+    void drawReplay(Canvas c) {
+        java.util.List<RpS> l = replay; if (l == null || l.size() < 2) return;
+        p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
+        boolean hv = false;
+        for (int i = 0; i < l.size(); i += Math.max(1, l.size() / 1500)) {
+            RpS r = l.get(i); if (Double.isNaN(r.lat)) { hv = false; continue; }
+            double[] q = en(r.lat, r.lon); if (Math.hypot(q[0] - cx, q[1] - cy) > 2500) { hv = false; continue; }
+            boolean v = projVis(q[0], q[1], ground(q[0], q[1]) + 0.2, fb);
+            if (v && hv) { p.setColor(r.stop ? 0xFFFF5252 : r.t <= l.get(0).t + rpT ? 0xFF00E5FF : 0x8800E5FF); p.setStrokeWidth(3 * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); }
+            if (v) { fa[0] = fb[0]; fa[1] = fb[1]; } hv = v;
+        }
+        RpS r = rpCur; if (r == null || Double.isNaN(r.lat)) return;
+        double[] q = en(r.lat, r.lon); double g = ground(q[0], q[1]) + 0.3;
+        if (projVis(q[0], q[1], g, fa)) {
+            p.setStyle(Paint.Style.FILL); p.setColor(r.stop ? 0xFFFF5252 : 0xFFFFEA00); c.drawCircle(fa[0], fa[1], 8 * d, p);
+            if (!Double.isNaN(r.hdg) && projVis(q[0] + 1.5 * Math.sin(r.hdg * D2R), q[1] + 1.5 * Math.cos(r.hdg * D2R), g, fb)) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3 * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); }
+        }
+    }
+
     /** Radek HUD o trase. */
     String routeLine() {
+        if (replay != null) return rpInfo;
         if (fenceTry && fenceInfo.length() > 0 && gpsSim == null && route == null) return fenceInfo;
         if (fenceTry && fenceInfo.length() > 0 && gpsSim != null) return gsInfo + " · " + fenceInfo;
         if (gpsSim != null) return gsInfo;
