@@ -1602,10 +1602,26 @@ public final class RoadNet {
                 double A = cnt * c * c, D = 2 * Math.sqrt(A / Math.PI), round = A / (Math.PI * Math.pow((rmax + 0.5) * c, 2));
                 if (round < 0.62) continue;                                          // kulatý tvar
                 if (k == 1 ? D < 2.3 || D > 7.5 : D < 2.6 || D > 4.9) continue;
-                if (k == 2) {                                                        // trampolína: kolem světlo (ne stín stromu / domu)
-                    int ring = 0, light = 0; double R1 = D / 2 / c + 1.2;
-                    for (int a2 = 0; a2 < 24; a2++) { double an = a2 * Math.PI / 12; int ii = (int) Math.round(mi + Math.sin(an) * R1), jj = (int) Math.round(mj + Math.cos(an) * R1); if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue; ring++; if (cls[jj * N + ii] == 3) light++; }
-                    if (ring < 18 || light * 10 < ring * 8) continue;
+                boolean padRing = false;
+                if (k == 2) {                                                        // trampolína: černá plachta v modrém prstenci (nebo aspoň ve světlém okolí – ne stín stromu / domu)
+                    int ring = 0, blue = 0, ring2 = 0, light = 0;
+                    for (double dr : new double[] { 0.4, 0.8 }) {
+                        double R1 = D / 2 / c + dr;
+                        for (int a2 = 0; a2 < 24; a2++) { double an = a2 * Math.PI / 12; int ii = (int) Math.round(mi + Math.sin(an) * R1), jj = (int) Math.round(mj + Math.cos(an) * R1); if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue; ring++; if (cls[jj * N + ii] == 1) blue++; }
+                    }
+                    double R2 = D / 2 / c + 2.6;
+                    for (int a2 = 0; a2 < 24; a2++) { double an = a2 * Math.PI / 12; int ii = (int) Math.round(mi + Math.sin(an) * R2), jj = (int) Math.round(mj + Math.cos(an) * R2); if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue; ring2++; if (cls[jj * N + ii] != 2) light++; }
+                    padRing = ring >= 36 && blue * 10 >= ring * 6;
+                    if (!padRing) {
+                        int lt = 0; double R1 = D / 2 / c + 1.2; int rg = 0;
+                        for (int a2 = 0; a2 < 24; a2++) { double an = a2 * Math.PI / 12; int ii = (int) Math.round(mi + Math.sin(an) * R1), jj = (int) Math.round(mj + Math.cos(an) * R1); if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue; rg++; if (cls[jj * N + ii] == 3) lt++; }
+                        if (rg < 18 || lt * 10 < rg * 8) continue;
+                    } else if (ring2 < 18 || light * 10 < ring2 * 8) continue;
+                    if (padRing) D += 0.8;                                           // průměr i s modrým lemem
+                } else {                                                             // bazén: modrý kruh bez černého středu (to je trampolína)
+                    int in = 0, dk = 0; double R1 = D / 2 / c * 0.45;
+                    for (int a2 = 0; a2 < 12; a2++) for (double f : new double[] { 0, 0.5, 1 }) { double an = a2 * Math.PI / 6; int ii = (int) Math.round(mi + Math.sin(an) * R1 * f), jj = (int) Math.round(mj + Math.cos(an) * R1 * f); if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue; in++; if (cls[jj * N + ii] == 2) dk++; }
+                    if (dk * 4 > in) continue;
                 }
                 double e = bx - R0 + (mi + 0.5) * c, n = by - R0 + (mj + 0.5) * c;
                 long key = ((long) Math.floor(e / 3) << 32) ^ ((long) Math.floor(n / 3) & 0xFFFFFFFFL); if (!done.add(key)) continue;
