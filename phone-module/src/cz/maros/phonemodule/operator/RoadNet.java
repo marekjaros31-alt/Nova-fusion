@@ -142,6 +142,7 @@ public final class RoadNet {
         if (fit != null) rn.fit.putAll(fit);
         // budovy
         for (Poly b : buildings) {
+            if (!finite(b.e, b.n)) { rn.bad("budova (neplatné souřadnice)", b.key, null); continue; }
             int bi = rn.blds.size(); rn.blds.add(b);
             addBox(rn.bldGrid, b.x0, b.y0, b.x1, b.y1, bi);
             for (int i = 0; i < b.e.length; i++) {
@@ -152,13 +153,14 @@ public final class RoadNet {
                 rn.nbe++;
             }
         }
-        for (Poly a : areas) { int ai = rn.areas.size(); rn.areas.add(a); addBox(rn.areaGrid, a.x0 - 2, a.y0 - 2, a.x1 + 2, a.y1 + 2, ai); }
+        for (Poly a : areas) { if (!finite(a.e, a.n)) { rn.bad("plocha (neplatné souřadnice)", a.key, null); continue; } int ai = rn.areas.size(); rn.areas.add(a); addBox(rn.areaGrid, a.x0 - 2, a.y0 - 2, a.x1 + 2, a.y1 + 2, ai); }
         // silnice: bez duplikátů a tunelů; počty výskytů vrcholů (křižovatky)
         java.util.HashSet<Long> seen = new java.util.HashSet<Long>();
         List<Way> ws = new ArrayList<Way>();
         HashMap<Long, int[]> deg = new HashMap<Long, int[]>();
         for (Way w : ways) {
             if (w.e.length < 2) continue;
+            if (!finite(w.e, w.n)) { rn.bad("silnice (neplatné souřadnice)", w.key, null); continue; }
             if (w.tunnel) { double L = 0; for (int i = 1; i < w.e.length; i++) L += Math.hypot(w.e[i] - w.e[i - 1], w.n[i] - w.n[i - 1]); if (L > 150 || w.kind >= 6) continue; }   // krátký tunel = podjezd, dlouhý se nekreslí
             if (w.key == 0) w.key = wayKey(w.e, w.n) ^ (w.kind >= K_RAIL ? 0x5A5A5A5AL * w.kind : 0);   // kolej ve stejné ose jako ulice není duplikát
             if (!seen.add(w.key)) continue;
@@ -173,10 +175,9 @@ public final class RoadNet {
             addBox(footGrid, Math.min(w.e[i], w.e[i + 1]) - 1, Math.min(w.n[i], w.n[i + 1]) - 1, Math.max(w.e[i], w.e[i + 1]) + 1, Math.max(w.n[i], w.n[i + 1]) + 1, footSeg.size() - 1);
         }
         for (Way w : ws) {
-            R r = rn.densify(w, deg);
-            if (r != null) rn.roads.add(r);
+            try { R r = rn.densify(w, deg); if (r != null) rn.roads.add(r); } catch (Throwable t) { rn.bad("silnice", w.key, t); }
         }
-        for (R r : rn.roads) rn.widths(r, footGrid, footSeg);
+        for (java.util.Iterator<R> it = rn.roads.iterator(); it.hasNext(); ) { R r = it.next(); try { rn.widths(r, footGrid, footSeg); } catch (Throwable t) { rn.bad("šířka", 0, t); it.remove(); } }
         for (R r : rn.roads) rn.profile(r, dem);
         rn.railChains(dem);
         rn.reconcile(false);
@@ -811,6 +812,30 @@ public final class RoadNet {
     }
 
     final HashMap<Long, Chunk> chunks = new HashMap<Long, Chunk>();
+    /** Prvky, které se nepodařilo zpracovat (vynechané, zbytek sítě se postaví) – počet, první chyba, klíče OSM pro diagnostiku. */
+    public int skipped; public String firstErr = ""; public final List<String> badKeys = new ArrayList<String>();
+    static boolean finite(double[] e, double[] n) { for (int i = 0; i < e.length; i++) if (Double.isNaN(e[i]) || Double.isInfinite(e[i]) || Double.isNaN(n[i]) || Double.isInfinite(n[i])) return false; return true; }
+    synchronized void bad(String what, long key, Throwable t) {
+        skipped++;
+        if (firstErr.length() == 0) { if (t == null) firstErr = what; else { StackTraceElement[] st = t.getStackTrace(); firstErr = what + ": " + t + (st.length > 0 ? " @" + st[0].getMethodName() + ":" + st[0].getLineNumber() : ""); } }
+        if (badKeys.size() < 40) badKeys.add(what + " " + key);
+    }
+    /** Ortofoto pro barvu velkých ploch (náměstí, parkoviště, plochy u nádraží) po vrcholech – jako fotografická textura; null = pevná barva. */
+    public Ortho photo;
+    void tri3(int layer, double e0, double n0, double u0, int c0, double e1, double n1, double u1, int c1, double e2, double n2, double u2, int c2) {
+        if (tris >= budget || Double.isNaN(u0) || Double.isNaN(u1) || Double.isNaN(u2)) return;
+        int i = (int) Math.floor(e0 / 200), j = (int) Math.floor(n0 / 200);
+        long k = ((long) layer << 60) ^ ((long) (i & 0x3FFFFFF) << 30) ^ (j & 0x3FFFFFFF);
+        Chunk ch = chunks.get(k);
+        if (ch == null) { ch = new Chunk(); ch.layer = layer; ch.ae = i * 200.0; ch.an = j * 200.0; chunks.put(k, ch); }
+        ch.v(e0, n0, u0, c0); ch.v(e1, n1, u1, c1); ch.v(e2, n2, u2, c2); tris++;
+    }
+    /** Barva z ortofota (mírně zesvětlená kvůli stínování), jinak výchozí. */
+    int photoCol(double e, double n, int def) {
+        Ortho o = photo; if (o == null) return def;
+        int c = o.rgb(e, n); if (c == 0) return def;
+        return shade(c, 1.06) | 0xFF000000;
+    }
     int tris, budget;
     double lx = Math.sin(Math.toRadians(225)), ly = Math.cos(Math.toRadians(225));
 
@@ -857,17 +882,19 @@ public final class RoadNet {
         final double[] dist = new double[roads.size()];
         for (int i = 0; i < ord.length; i++) { ord[i] = i; R r = roads.get(i); dist[i] = Math.hypot(r.e[r.k / 2] - cx, r.n[r.k / 2] - cy) + (r.path ? 150 : 0); }
         Arrays.sort(ord, new java.util.Comparator<Integer>() { public int compare(Integer a, Integer b) { return Double.compare(dist[a], dist[b]); } });
-        for (Poly a : areas) areaMesh(a, dem);
+        for (Poly a : areas) { try { areaMesh(a, dem); } catch (Throwable t) { bad("plocha", a.key, t); } }
         for (int oi : ord) {
             R r = roads.get(oi);
             if (Double.isNaN(r.z[0])) continue;
-            if (r.bridge) bridgeMesh(r);
-            else if (r.tram) tramMesh(r, dem);
-            else if (r.path) pathMesh(r, dem);
-            else if (r.rail) railMesh(r);
-            else roadMesh(oi, r);
+            try {
+                if (r.bridge) bridgeMesh(r);
+                else if (r.tram) tramMesh(r, dem);
+                else if (r.path) pathMesh(r, dem);
+                else if (r.rail) railMesh(r);
+                else roadMesh(oi, r);
+            } catch (Throwable t) { bad(r.bridge ? "most" : r.rail ? "kolej" : "silnice", 0, t); }
         }
-        piers(dem);
+        try { piers(dem); } catch (Throwable t) { bad("pilíře", 0, t); }
         waterMesh();
         return new ArrayList<Chunk>(chunks.values());
     }
@@ -1058,12 +1085,14 @@ public final class RoadNet {
     }
     void sub(Poly a, Dem dem, double e0, double n0, double e1, double n1, double e2, double n2, int c, int depth) {
         double l01 = Math.hypot(e1 - e0, n1 - n0), l12 = Math.hypot(e2 - e1, n2 - n1), l20 = Math.hypot(e0 - e2, n0 - n2), mx = Math.max(l01, Math.max(l12, l20));
-        if (mx > 6 && depth < 10) {
+        boolean ph = photo != null && tris < budget / 4 && (a.x1 - a.x0) * (a.y1 - a.y0) > 150;   // fotka jen do čtvrtiny rozpočtu – silnice a voda mají přednost
+        if (mx > (ph ? 2.5 : 6) && depth < (ph ? 14 : 10)) {
             if (mx == l01) { double me = (e0 + e1) / 2, mn = (n0 + n1) / 2; sub(a, dem, e0, n0, me, mn, e2, n2, c, depth + 1); sub(a, dem, me, mn, e1, n1, e2, n2, c, depth + 1); }
             else if (mx == l12) { double me = (e1 + e2) / 2, mn = (n1 + n2) / 2; sub(a, dem, e0, n0, e1, n1, me, mn, c, depth + 1); sub(a, dem, e0, n0, me, mn, e2, n2, c, depth + 1); }
             else { double me = (e2 + e0) / 2, mn = (n2 + n0) / 2; sub(a, dem, e0, n0, e1, n1, me, mn, c, depth + 1); sub(a, dem, me, mn, e1, n1, e2, n2, c, depth + 1); }
             return;
         }
+        if (ph) { tri3(0, e0, n0, areaZ(a, dem, e0, n0) + 0.012, photoCol(e0, n0, c), e1, n1, areaZ(a, dem, e1, n1) + 0.012, photoCol(e1, n1, c), e2, n2, areaZ(a, dem, e2, n2) + 0.012, photoCol(e2, n2, c)); return; }
         tri(0, e0, n0, areaZ(a, dem, e0, n0) + 0.012, e1, n1, areaZ(a, dem, e1, n1) + 0.012, e2, n2, areaZ(a, dem, e2, n2) + 0.012, c);
     }
     /** Ořez uší (nekonvexní mnohoúhelník) → indexy trojúhelníků. */
@@ -1225,6 +1254,7 @@ public final class RoadNet {
         java.util.HashSet<Long> seen = new java.util.HashSet<Long>();
         for (WLine w : lines) {
             if (w.e.length < 2) continue;
+            if (!finite(w.e, w.n)) { bad("tok (neplatné souřadnice)", w.key, null); continue; }
             long key = w.key != 0 ? w.key : wayKey(w.e, w.n); if (!seen.add(key)) continue;
             int cap = 16; double[] e = new double[cap], n = new double[cap]; int k = 0;
             for (int i = 0; i < w.e.length; i++) {
@@ -1256,6 +1286,7 @@ public final class RoadNet {
         List<Double> lev = new ArrayList<Double>(); List<int[]> lin = new ArrayList<int[]>();
         for (Poly p : polys) {
             if (p.key != 0 && !pk.add(p.key)) continue;
+            if (!finite(p.e, p.n)) { bad("vodní plocha (neplatné souřadnice)", p.key, null); continue; }
             if ((p.x1 - p.x0) * (p.y1 - p.y0) > 64e6) continue;                  // nad 8 × 8 km (moře) ne
             List<Double> hs = new ArrayList<Double>();
             for (int r = 0; r < p.rings(); r++) {
@@ -1385,7 +1416,7 @@ public final class RoadNet {
     void waterMesh() {
         for (WL l : wl) {
             if (l.hid) continue;
-            int col = l.kind == 20 || l.kind == 21 ? 0xFD3C6672 : 0xFD4A7480;
+            int col = l.kind == 20 || l.kind == 21 ? 0xFD3F7590 : 0xFD4A7C8C;
             double[] nv = new double[2]; double h = l.hw + 0.8;
             double pe = 0, pn = 0, qe = 0, qn = 0, pz = 0;
             for (int i = 0; i < l.k; i++) {
@@ -1400,9 +1431,9 @@ public final class RoadNet {
         }
         WQ q = new WQ();
         for (int pi = 0; pi < wp.size(); pi++) {
-            Poly p = wp.get(pi); int col = p.sub == 1 ? 0xFD3C6672 : 0xFD365F6C;
+            Poly p = wp.get(pi); int col = p.sub == 1 ? 0xFD3F7590 : 0xFD3A6E86;
             double size = 64; while (size < Math.max(p.x1 - p.x0, p.y1 - p.y0)) size *= 2;
-            fill(pi, p, p.x0, p.y0, size, col, q);
+            try { fill(pi, p, p.x0, p.y0, size, col, q); } catch (Throwable t) { bad("voda", p.key, t); }
         }
     }
     void fill(int pi, Poly p, double x, double y, double size, int col, WQ q) {

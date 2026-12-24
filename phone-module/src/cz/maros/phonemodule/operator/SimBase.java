@@ -52,7 +52,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         k20 = 1 / (156543.03392 * Math.cos(lat * D2R) / (1 << 20));
         grid = SharedMaps.grid();
         aerial = prefs.getBoolean("sim.aerial", true); roadsOn = prefs.getBoolean("sim.roads", true); bldOn = prefs.getBoolean("sim.bld", true);
-        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true); autoTrees = prefs.getBoolean("sim.autoTrees", true); invPitch = prefs.getBoolean("sim.invPitch", false); prefetchOn = prefs.getBoolean("sim.prefetch", true);
+        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true); autoTrees = prefs.getBoolean("sim.autoTrees", true); invPitch = prefs.getBoolean("sim.invPitch", false); prefetchOn = prefs.getBoolean("sim.prefetch", true); placeNamesOn = prefs.getBoolean("sim.placeNames", true);
         loadTrees(); loadCloudPlaces();
         mode = prefs.getInt("sim.mode", DRONE); view = prefs.getInt("sim.view", 0); target = prefs.getInt("sim.target", 0);
         if (mode < 0 || mode >= MODE_NAME.length) mode = DRONE;
@@ -2263,10 +2263,11 @@ abstract class SimBase extends View implements TileCache.Listener {
                 ways.add(w);
             }
             for (OsmLayer.Area a : t.area) {
+                if (a.type == 3) continue;                                      // vodní plochy jdou zvlášť (addWater) – jinak béžová „dlažba“ ve výšce silnice bez ostrovů
                 if (a.x1 < wx0 - lim || a.x0 > wx0 + lim || a.y1 < wy0 - lim || a.y0 > wy0 + lim) continue;
                 double[] e = new double[a.x.length], n = new double[a.x.length];
                 for (int i = 0; i < e.length; i++) { e[i] = (a.x[i] - ox0) / k; n[i] = -(a.y[i] - oy0) / k; }
-                areas.add(new RoadNet.Poly(e, n, a.type));
+                RoadNet.Poly pa = new RoadNet.Poly(e, n, a.type); pa.key = a.id; areas.add(pa);
             }
             for (OsmLayer.Bld b : t.b) {
                 if (b.x1 < wx0 - lim || b.x0 > wx0 + lim || b.y1 < wy0 - lim || b.y0 > wy0 + lim || b.minH > 2.5) continue;   // podloubí / most nad ulicí: ne
@@ -2276,6 +2277,15 @@ abstract class SimBase extends View implements TileCache.Listener {
             }
         }
         return new Object[] { ways, areas, blds };
+    }
+    /** Záznam problémů generování (MAROS/sim_generovani.txt) – ke zjištění, které prvky OSM dělají potíže. */
+    void rnErrLog(String m) {
+        try {
+            java.io.File f = new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/sim_generovani.txt"); f.getParentFile().mkdirs();
+            if (f.length() > 200000) f.delete();
+            java.io.FileWriter w = new java.io.FileWriter(f, true);
+            try { w.write(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new java.util.Date()) + String.format(Locale.US, " [%.5f, %.5f] ", lat(cy), lon(cx)) + m + "\n"); } finally { w.close(); }
+        } catch (Throwable ignored) { }
     }
     static int rnSig(List<OsmLayer.Tile> a, List<OsmLayer.Tile> b) { int sig = 0; for (OsmLayer.Tile t : a) sig = sig * 31 + System.identityHashCode(t); for (OsmLayer.Tile t : b) sig = sig * 37 + System.identityHashCode(t); return sig; }
     void startRoadNet() {
@@ -2295,7 +2305,10 @@ abstract class SimBase extends View implements TileCache.Listener {
                 @SuppressWarnings("unchecked") List<RoadNet.Way> ways = (List<RoadNet.Way>) coll[0];
                 @SuppressWarnings("unchecked") List<RoadNet.Poly> areas = (List<RoadNet.Poly>) coll[1], blds = (List<RoadNet.Poly>) coll[2];
                 long t0 = System.currentTimeMillis();
-                RoadNet net = RoadNet.build(ways, areas, blds, dm, fitSnap, ccx, ccy, RN_R);
+                RoadNet net;
+                try { net = RoadNet.build(ways, areas, blds, dm, fitSnap, ccx, ccy, RN_R); }
+                catch (Throwable e1) { rnErrLog("celá síť (zkouším bez ploch): " + e1); net = RoadNet.build(ways, new ArrayList<RoadNet.Poly>(), blds, dm, fitSnap, ccx, ccy, RN_R); }   // náhradní pokus: aspoň silnice a koleje
+                if (rnOrtho && aerial) net.photo = orthoSampler(ox0, oy0, k, 18);   // velké plochy (náměstí, parkoviště) barvou z ortofota
                 List<RoadNet.WLine> wls = new ArrayList<RoadNet.WLine>(); List<RoadNet.Poly> wps = new ArrayList<RoadNet.Poly>();   // voda: řeky, potoky, rybníky, nádrže
                 double limW = 1900 * k;
                 for (OsmLayer.Tile t : tw) {
@@ -2312,14 +2325,16 @@ abstract class SimBase extends View implements TileCache.Listener {
                         RoadNet.Poly pw = new RoadNet.Poly(e, n, 3, a.ring); pw.sub = a.sub; pw.key = a.id != 0 ? a.id : RoadNet.wayKey(e, n); wps.add(pw);
                     }
                 }
-                if (!wls.isEmpty() || !wps.isEmpty()) net.addWater(wls, wps, dm);
+                if (!wls.isEmpty() || !wps.isEmpty()) { try { net.addWater(wls, wps, dm); } catch (Throwable e2) { rnErrLog("voda: " + e2); } }
                 List<Object[]> st = new ArrayList<Object[]>(); int tris = 0;
                 if (glOn) for (RoadNet.Chunk c : net.mesh(dm, 380000)) {
                     GlTerrain.Static s2 = new GlTerrain.Static(c.xyz, c.col, c.n); s2.offset = c.layer + 1;
                     st.add(new Object[] { s2, new double[] { c.ae, c.an } }); tris += c.n / 3;
                 }
                 RnHold hd = new RnHold(net, ox0, oy0, k, RN_VER.incrementAndGet());
-                rnInfo = String.format(Locale.US, "%d úseků, %d vod, %d k trojúhelníků, %d ms, šířka z ortofota u %d", net.roadCount(), net.waterCount(), tris / 1000, System.currentTimeMillis() - t0, fitSnap.size());
+                rnInfo = String.format(Locale.US, "%d úseků, %d vod, %d k trojúhelníků, %d ms, šířka z ortofota u %d", net.roadCount(), net.waterCount(), tris / 1000, System.currentTimeMillis() - t0, fitSnap.size())
+                        + (net.skipped > 0 ? String.format(Locale.US, ", vynecháno %d prvků – zbytek postaven (%s)", net.skipped, net.firstErr) : "");
+                if (net.skipped > 0) rnErrLog("vynecháno " + net.skipped + ": " + net.firstErr + " · " + net.badKeys);
                 rnNew = new Object[] { hd, st };
                 postInvalidate();
                 if (rnOrtho && aerial) {                                              // šířky vozovek z ortofota (jen co ještě není)
@@ -2949,6 +2964,19 @@ abstract class SimBase extends View implements TileCache.Listener {
             if (gg > r + 25 && gg > bl + 15) continue;                         // zelená = strom přes střechu, nechat výchozí
             b.ridge = ridgeOf(b, px, F);
             b.roofCol = 0xFF000000 | Math.min(255, (int) (r * 1.08)) << 16 | Math.min(255, (int) (gg * 1.08)) << 8 | Math.min(255, (int) (bl * 1.08));
+            double aM = (b.x1 - b.x0) * (b.y1 - b.y0) / (k20 * k20);           // velká budova (hala, nákupní centrum, nádraží): střecha jako fotka
+            if (aM > 300 && b.ridge != 1 && b.ridge != 2) {
+                double st = 2.0 * k20; int tw = (int) Math.min(48, Math.ceil((b.x1 - b.x0) / st) + 1), th = (int) Math.min(48, Math.ceil((b.y1 - b.y0) / st) + 1);
+                st = Math.max((b.x1 - b.x0) / Math.max(1, tw - 1), (b.y1 - b.y0) / Math.max(1, th - 1));
+                int[] tex = new int[tw * th]; int got = 0;
+                for (int jy = 0; jy < th; jy++) for (int ix2 = 0; ix2 < tw; ix2++) {
+                    double zx = (b.x0 + ix2 * st) / F, zy = (b.y0 + jy * st) / F; int tx = (int) Math.floor(zx / 256), ty = (int) Math.floor(zy / 256);
+                    int[] a = px.get(((long) tx << 32) | (ty & 0xFFFFFFFFL)); if (a == null) continue;
+                    int qx = (int) (zx - tx * 256), qy = (int) (zy - ty * 256); if (qx < 0 || qy < 0 || qx > 255 || qy > 255) continue;
+                    int c = a[qy * 256 + qx]; tex[jy * tw + ix2] = 0xFF000000 | Math.min(255, (int) (((c >> 16) & 255) * 1.06)) << 16 | Math.min(255, (int) (((c >> 8) & 255) * 1.06)) << 8 | Math.min(255, (int) ((c & 255) * 1.06)); got++;
+                }
+                if (got > tw * th / 2) { b.texW = tw; b.texH = th; b.texStep = st; b.roofTex = tex; }
+            }
         }
         t.roofVer++;
     }
@@ -3081,6 +3109,19 @@ abstract class SimBase extends View implements TileCache.Listener {
             } else {
                 if (b.roof == null) b.roof = GlTerrain.Frame.triangulate(re, rn, n2);
                 for (int k = 0; k + 2 < b.roof.length; k += 3) for (int q = 0; q < 3; q++) { int v = b.roof[k + q]; smV(re[v], rn[v], top, m.ae, m.an, rc); }
+                int[] tx = b.roofTex;
+                if (tx != null) {                                                    // fotografická textura velké střechy: buňky celé uvnitř půdorysu, těsně nad střechou
+                    int tw = b.texW, th = b.texH; double st = b.texStep, zt = top + 0.04;
+                    boolean[] in = new boolean[tw * th];
+                    for (int jy = 0; jy < th; jy++) for (int ix2 = 0; ix2 < tw; ix2++) in[jy * tw + ix2] = tx[jy * tw + ix2] != 0 && OsmLayer.inside(b, b.x0 + ix2 * st, b.y0 + jy * st);
+                    for (int jy = 0; jy + 1 < th; jy++) for (int ix2 = 0; ix2 + 1 < tw; ix2++) {
+                        int i00 = jy * tw + ix2, i10 = i00 + 1, i01 = i00 + tw, i11 = i01 + 1;
+                        if (!(in[i00] && in[i10] && in[i01] && in[i11])) continue;
+                        double xa = be(b.x0 + ix2 * st), xb = be(b.x0 + (ix2 + 1) * st), ya = bn(b.y0 + jy * st), yb = bn(b.y0 + (jy + 1) * st);
+                        smV(xa, ya, zt, m.ae, m.an, tx[i00]); smV(xb, ya, zt, m.ae, m.an, tx[i10]); smV(xb, yb, zt, m.ae, m.an, tx[i11]);
+                        smV(xa, ya, zt, m.ae, m.an, tx[i00]); smV(xb, yb, zt, m.ae, m.an, tx[i11]); smV(xa, yb, zt, m.ae, m.an, tx[i01]);
+                    }
+                }
                 if (b.h >= 7) for (int i = 0; i < n2; i++) {                      // atika plochých střech
                     int j = (i + 1) % n2; int cc = shade(wc, 0.8);
                     smV(re[i], rn[i], top, m.ae, m.an, cc); smV(re[j], rn[j], top, m.ae, m.an, cc); smV(re[j], rn[j], top + 0.5, m.ae, m.an, cc);
@@ -3092,8 +3133,54 @@ abstract class SimBase extends View implements TileCache.Listener {
         return m;
     }
 
+    // ------------------------------------------------------------ popisky: bez překrývání (první vykreslený vyhrává) a názvy měst a obcí na horizontu
+    final ArrayList<float[]> lblRects = new ArrayList<float[]>();
+    /** Je místo pro popisek (obdélník x, y vlevo nahoře, w, h)? Když ano, zabere ho. */
+    boolean lblFree(float x, float y, float w, float h) {
+        for (float[] r : lblRects) if (x < r[2] && x + w > r[0] && y < r[3] && y + h > r[1]) return false;
+        lblRects.add(new float[] { x, y, x + w, y + h }); return true;
+    }
+    public boolean placeNamesOn = true; Places placesDb;
+    private final Paint plcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    void drawPlaceNames(Canvas c) {
+        if (!placeNamesOn || mode == MODCAM || mode == OPCAM) return;
+        if (placesDb == null) placesDb = new Places(getContext().getFilesDir(), new TileCache.Listener() { public void onTile() { postInvalidate(); } });
+        double R = 60000 * k20, cwx = ox + cx * k20, cwy = oy - cy * k20;
+        List<Places.Place> l = placesDb.in(cwx - R, cwy - R, cwx + R, cwy + R, 11, cwx, cwy);
+        if (l.isEmpty()) return;
+        final double[] dd = new double[l.size()]; Integer[] ord = new Integer[l.size()];
+        final double[] RNG = { 60000, 35000, 12000, 5000, 4000, 2000 };
+        for (int i = 0; i < ord.length; i++) { Places.Place p = l.get(i); ord[i] = i; dd[i] = Math.hypot((p.wx - ox) / k20 - cx, -(p.wy - oy) / k20 - cy); }
+        final List<Places.Place> fl = l;
+        java.util.Arrays.sort(ord, new Comparator<Integer>() { public int compare(Integer a, Integer b) { int r = fl.get(a).rank - fl.get(b).rank; return r != 0 ? r : Double.compare(dd[a], dd[b]); } });
+        float[] a = new float[3];
+        plcPaint.setShadowLayer(3 * d, 0, 0, 0xFF000000);
+        int shown = 0;
+        for (int oi : ord) {
+            Places.Place p = l.get(oi); int rk = Math.max(0, Math.min(5, p.rank));
+            if (dd[oi] > RNG[rk] || dd[oi] < 80 || p.name == null || p.name.length() == 0) continue;
+            double e = (p.wx - ox) / k20, n = -(p.wy - oy) / k20, g = ground(e, n);
+            if (Double.isNaN(g)) g = Double.isNaN(h0) ? 0 : h0;
+            if (!proj(e, n, g + Math.max(15, dd[oi] * 0.015), a)) continue;
+            if (a[0] < -50 || a[0] > W + 50 || a[1] < 0 || a[1] > H) continue;
+            boolean behind = hidden(a[0], a[1], a[2]);
+            float ts = (rk == 0 ? 15 : rk == 1 ? 13.5f : rk == 2 ? 12.5f : 11) * d; plcPaint.setTextSize(ts);
+            String s = p.name, s2 = dd[oi] >= 1000 ? String.format(Locale.US, "%.0f km", dd[oi] / 1000) : String.format(Locale.US, "%.0f m", dd[oi]);
+            float w1 = plcPaint.measureText(s); plcPaint.setTextSize(ts * 0.8f); float w2 = plcPaint.measureText(s2); float tw = Math.max(w1, w2);
+            if (!lblFree(a[0] - tw / 2 - 3 * d, a[1] - ts * 1.9f, tw + 6 * d, ts * 2.1f)) continue;
+            int col = rk <= 1 ? 0xFFFFF59D : rk == 2 ? 0xFFFFFFFF : 0xFFE0E0E0;
+            if (behind) col = (col & 0x00FFFFFF) | 0xA0000000;                   // za kopcem: průhledně (směr pro orientaci)
+            plcPaint.setColor(col); plcPaint.setTextSize(ts); plcPaint.setFakeBoldText(rk <= 1);
+            c.drawText(s, a[0] - w1 / 2, a[1] - ts * 0.9f, plcPaint);
+            plcPaint.setFakeBoldText(false); plcPaint.setTextSize(ts * 0.8f); plcPaint.setColor((col & 0x00FFFFFF) | (behind ? 0x90000000 : 0xD0000000));
+            c.drawText(s2, a[0] - w2 / 2, a[1] + ts * 0.05f, plcPaint);
+            if (++shown >= 40) break;
+        }
+        plcPaint.setShadowLayer(0, 0, 0, 0);
+    }
+
     void drawScene(Canvas c) {
-        blds.clear();
+        blds.clear(); lblRects.clear();
         boolean anyProp = !propList().isEmpty();
         if (gs != null) glBuildings();                                       // GPU: budovy z VBO po dlaždicích, ne po jedné
         if (gs != null) glTrees();                                           // přídavná vrstva stromů
@@ -3135,6 +3222,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (!vDone) drawVehicle(c);
         drawShots(c);
         drawMarkers(c);
+        drawPlaceNames(c);
         if (modValid && mode != MODCAM) {                              // skutecny robot (modul) podle jeho GPS a kurzu
             double[] w = en(modLat, modLon), l = sunVec();
             Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_ROBOT, w[0], w[1], ground(w[0], w[1]), modYaw, 0, 0, 1.5, l[0], l[1], l[2]);
@@ -3157,7 +3245,8 @@ abstract class SimBase extends View implements TileCache.Listener {
             if (hidden(a[0], a[1], a[2]) && hidden(b[0], b[1], b[2])) continue;
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f * d); p.setColor(col); c.drawLine(a[0], a[1], b[0], b[1], p);
             p.setStyle(Paint.Style.FILL); c.drawCircle(b[0], b[1], 5 * d, p);
-            c.drawText((t == 0 ? "Modul" : "Operátor") + String.format(Locale.US, " %.1f km", dist / 1000), b[0] + 8 * d, b[1] + 4 * d, txt);
+            String ml = (t == 0 ? "Modul" : "Operátor") + String.format(Locale.US, " %.1f km", dist / 1000);
+            lblFree(b[0] + 6 * d, b[1] - 8 * d, txt.measureText(ml) + 4 * d, 15 * d); c.drawText(ml, b[0] + 8 * d, b[1] + 4 * d, txt);
             if (mode == AIRVIEW && t == target && !Double.isNaN(rpE) && proj(rpE, rpN, rpU, b)) {
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor((col & 0x00FFFFFF) | 0x99000000);
                 c.drawLine(b[0], b[1], a[0], a[1], p);

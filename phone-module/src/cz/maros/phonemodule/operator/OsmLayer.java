@@ -47,6 +47,8 @@ public class OsmLayer {
         public int roofCol;                                  // barva střechy z ortofota (0 = zatím neznámá)
         /** Tvar střechy z ortofota: 0 neznámý (valba), 1 sedlová s hřebenem podél hrany 0, 2 podél hrany 1, 3 plochá. */
         public byte ridge;
+        /** Velká plochá střecha: mřížka barev z ortofota (fotografická textura), krok texStep [px z20] od (x0, y0); null = jen roofCol. */
+        public int[] roofTex; public int texW, texH; public double texStep;
     }
 
     /** Silnice: lomena cara (px z20), sirka [m], druh (0 dalnice .. 6 pesina), most. */
@@ -407,6 +409,18 @@ public class OsmLayer {
         } catch (Exception e) { return def; }
     }
 
+    /** Most: každý druh (estakáda, viadukt, kolejový most, lávka…), ne jen bridge=yes; bridge=no ne. */
+    static boolean isBridge(JSONObject tg) {
+        String b = tg.optString("bridge", "").trim();
+        return b.length() > 0 && !b.equals("no") || tg.optString("bridge:structure", "").length() > 0 && !b.equals("no");
+    }
+    /** Tunel podle názvu („Pisárecký tunel“, „Husovický tunel“), když chybí tunnel=yes; tunnel=no má přednost. */
+    static boolean tunnelByName(JSONObject tg) {
+        if ("no".equals(tg.optString("tunnel"))) return false;
+        String n = (tg.optString("name", "") + " " + tg.optString("tunnel:name", "")).toLowerCase(java.util.Locale.ROOT);
+        return n.contains("tunel") || n.contains("tunnel") || tg.has("tunnel:name");
+    }
+
     private static int roadKind(String h) {
         if (h.startsWith("motorway") || h.startsWith("trunk")) return 0;
         if (h.startsWith("primary")) return 1;
@@ -456,8 +470,9 @@ public class OsmLayer {
                     used[k] = true; grew = true; break;
                 }
             }
-            if (X.size() < 4) continue;
-            int n = X.size() - (Math.abs(X.get(0) - X.get(X.size() - 1)) < 0.5 ? 1 : 0);
+            boolean closed = X.size() >= 4 && Math.abs(X.get(0) - X.get(X.size() - 1)) < 0.5 && Math.abs(Y.get(0) - Y.get(Y.size() - 1)) < 0.5;
+            if (!closed) continue;                                             // neuzavřený kruh (část relace mimo stažené okolí): nespojovat přes souš – voda by se rozlila
+            int n = X.size() - 1;
             double[] ax = new double[n], ay = new double[n]; for (int q = 0; q < n; q++) { ax[q] = X.get(q); ay[q] = Y.get(q); }
             rx.add(ax); ry.add(ay);
         }
@@ -573,8 +588,8 @@ public class OsmLayer {
                 r.x = java.util.Arrays.copyOf(xs, m); r.y = java.util.Arrays.copyOf(ys, m);
                 r.kind = rw.equals("tram") || rw.equals("light_rail") ? TRAM : RAIL;
                 r.w = 1.435f;
-                r.bridge = "yes".equals(tg.optString("bridge")) || "viaduct".equals(tg.optString("bridge"));
-                String tu = tg.optString("tunnel", ""); r.tunnel = tu.equals("yes") || tu.equals("building_passage");
+                r.bridge = isBridge(tg);
+                String tu = tg.optString("tunnel", ""); r.tunnel = tu.equals("yes") || tu.equals("building_passage") || tunnelByName(tg);
                 r.layer = (int) num(tg.optString("layer", null), 0) * (tg.optString("layer", "").trim().startsWith("-") ? -1 : 1);
                 String sv = tg.optString("service", ""); r.service = sv.equals("yard") ? 4 : sv.equals("siding") ? 5 : sv.equals("spur") ? 6 : 0;
                 String nm = tg.optString("name", "").trim(), ref = tg.optString("ref", "").trim();
@@ -589,11 +604,11 @@ public class OsmLayer {
                 r.kind = roadKind(h);
                 float lanes = num(tg.optString("lanes", null), -1);
                 r.w = num(tg.optString("width", null), lanes > 0 && r.kind <= 4 ? Math.max(KIND_W[r.kind] * 0.6f, lanes * 3.25f) : KIND_W[r.kind]);
-                r.bridge = "yes".equals(tg.optString("bridge")) || "viaduct".equals(tg.optString("bridge"));
+                r.bridge = isBridge(tg);
                 String nm = tg.optString("name", "").trim(), ref = tg.optString("ref", "").trim();
                 r.name = nm.length() > 0 ? nm : ref;
                 String tu = tg.optString("tunnel", "");
-                r.tunnel = tu.equals("yes") || tu.equals("building_passage");
+                r.tunnel = tu.equals("yes") || tu.equals("building_passage") || tunnelByName(tg);
                 r.layer = (int) num(tg.optString("layer", null), 0) * (tg.optString("layer", "").trim().startsWith("-") ? -1 : 1);
                 r.track = h.equals("track");
                 String sf = tg.optString("surface", "");

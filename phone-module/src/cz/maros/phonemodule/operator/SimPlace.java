@@ -174,7 +174,8 @@ abstract class SimPlace extends SimFlight {
             plPaint.setStrokeWidth(2 * d); c.drawLine(a[0], a[1], b[0], b[1], plPaint);
             plPaint.setStyle(Paint.Style.FILL); c.drawCircle(b[0], b[1], 5 * d, plPaint);
             plPaint.setColor(0xFFFFFFFF); plPaint.setTextSize(12 * d);
-            c.drawText("P" + p.id + (p.type > 0 ? " " + MissionPoints.TYPE[p.type] : "") + (p.hasHdg() ? " " + Math.round(p.hdg) + "°" : ""), b[0] + 8 * d, b[1] + 4 * d, plPaint);
+            String lb = "P" + p.id + (p.type > 0 ? " " + MissionPoints.TYPE[p.type] : "") + (p.hasHdg() ? " " + Math.round(p.hdg) + "°" : "");
+            if (lblFree(b[0] + 6 * d, b[1] - 9 * d, plPaint.measureText(lb) + 4 * d, 16 * d)) c.drawText(lb, b[0] + 8 * d, b[1] + 4 * d, plPaint);   // překrytý popisek vynechat (jen značka)
         }
         double hd = p.hasHdg() ? p.hdg * D2R : 0;
         if (p.type == 1) drawBaseStation(c, ee, nn, g, p.tripod, hd, rtkLedColor());
