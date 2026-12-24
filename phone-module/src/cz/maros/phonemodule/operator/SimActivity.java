@@ -1989,14 +1989,15 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     private void layers() {
         SimTrees tr = sim.trees;
-        final String[] names = { "Letecká mapa (místo OSM)", "Silnice, chodníky, parkoviště, voda a koleje" + (sim.rnInfo.length() > 0 ? " (" + sim.rnInfo + ")" : "") + (SharedMaps.osm().upgradePending() > 0 ? " · doplňuje se voda/koleje u " + SharedMaps.osm().upgradePending() + " dlaždic" : ""), "3D budovy (i srážky)", "Výškový terén", "Skutečný letecký provoz (ADS-B)",
+        final String[] names = { "Letecká mapa (místo OSM)", "Silnice, chodníky, parkoviště, voda a koleje" + (sim.rnInfo.length() > 0 ? " (" + sim.rnInfo + ")" : "") + (SharedMaps.osm().upgradePending() > 0 ? " · doplňuje se voda/koleje u " + SharedMaps.osm().upgradePending() + " dlaždic" : ""), "Předpočítávat a ukládat mapu ve volné kapacitě (MAROS/cache)" + (sim.prefetchInfo.length() > 0 ? " · " + sim.prefetchInfo : ""), "3D budovy (i srážky)", "Výškový terén", "Skutečný letecký provoz (ADS-B)",
                 "Stromy – přídavná vrstva (" + (tr == null ? "načítá se" : tr.n == 0 ? "žádný soubor" : tr.n + " stromů") + ")" };
-        final boolean[] on = { sim.aerial, sim.roadsOn, sim.bldOn, sim.terrainOn, sim.airOn, sim.treesOn };
+        final boolean[] on = { sim.aerial, sim.roadsOn, sim.prefetchOn, sim.bldOn, sim.terrainOn, sim.airOn, sim.treesOn };
         new AlertDialog.Builder(this).setTitle("Vrstvy simulace").setMultiChoiceItems(names, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("OK", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dl, int w) {
-                sim.aerial = on[0]; sim.roadsOn = on[1]; sim.bldOn = on[2]; sim.terrainOn = on[3]; sim.airOn = on[4]; sim.treesOn = on[5];
+                sim.aerial = on[0]; sim.roadsOn = on[1]; sim.prefetchOn = on[2]; sim.bldOn = on[3]; sim.terrainOn = on[4]; sim.airOn = on[5]; sim.treesOn = on[6];
+                mp.edit().putBoolean("sim.prefetch", sim.prefetchOn).commit();
                 sim.savePrefs(); sim.invalidate();
             }
         }).setNeutralButton("Stromy – pomocník…", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { treeFiles(); } })
