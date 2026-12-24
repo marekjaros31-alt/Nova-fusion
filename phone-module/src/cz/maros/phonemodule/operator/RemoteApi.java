@@ -85,6 +85,27 @@ public class RemoteApi {
         });
     }
 
+    public interface Bytes { void done(byte[] b, String err); }
+    /** GET binárních dat (soubor z modulu, např. mračno PLY). */
+    public void getBytes(final String path, final Bytes cb) {
+        final String b = base;
+        if (b.length() == 0) return;
+        cmd.execute(new Runnable() {
+            public void run() {
+                byte[] out = null; String err = null; HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(b + path).openConnection(); c.setConnectTimeout(5000); c.setReadTimeout(60000);
+                    if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
+                    java.io.InputStream in = c.getInputStream(); java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); byte[] buf = new byte[65536];
+                    try { for (int r; (r = in.read(buf)) > 0; ) bo.write(buf, 0, r); } finally { in.close(); }
+                    out = bo.toByteArray();
+                } catch (Exception e) { err = e.getMessage(); } finally { if (c != null) c.disconnect(); }
+                final byte[] o2 = out; final String e2 = err;
+                main.post(new Runnable() { public void run() { cb.done(o2, e2); } });
+            }
+        });
+    }
+
     /** POST na jiny modul (ne aktualni), napr. poloha operatora do vsech modulu. */
     public void postTo(final String b, final String path, final Map<String, String> params) {
         if (b == null || b.length() == 0) return;

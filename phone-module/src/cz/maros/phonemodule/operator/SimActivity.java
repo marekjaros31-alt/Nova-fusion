@@ -1148,6 +1148,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         realBar.addView(pbtn("Trasa", new Runnable() { public void run() { realTargets(false, false); } }));
         realBar.addView(pbtn("Hlídka", new Runnable() { public void run() { realTargets(false, true); } }));
         realBar.addView(pbtn("Domů", new Runnable() { public void run() { realNav("home", "1", "Robot jede na start"); } }));
+        realBar.addView(pbtn("Záznamník trasy", new Runnable() { public void run() { teachSim(); } }));
         realBar.addView(pbtn("STOP / ručně", new Runnable() { public void run() { realNav("stop", "1", "Stop – ruční řízení páčkami (SLAM mapuje dál)"); realManual = true; h.removeCallbacks(realDrive); h.post(realDrive); } }));
         realBar.addView(pbtn("Podvozek / rychlost", new Runnable() { public void run() {
             api.get("/api/nav", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
@@ -1197,6 +1198,73 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         toast("Reálný robot: poloha, sken, SLAM mapa a odometrie z modulu. Páčky řídí skutečný robot, autonomie v liště nahoře.");
     }
     /** Povel navigaci reálného modulu (/api/nav). */
+    /** Záznamník trasy reálného robota / auta: záznam, opakování, navázání, zobrazení trasy a změn z měření v simulaci. */
+    private void teachSim() {
+        api.get("/api/nav", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            final org.json.JSONObject t = o != null ? o.optJSONObject("teach") : null;
+            if (t == null) { toast(o == null ? "Modul neodpovídá" : "Modul nemá záznamník – aktualizuj ho"); return; }
+            final boolean rec = t.optBoolean("recording");
+            final org.json.JSONArray routes = t.optJSONArray("routes");
+            final String[] it = rec ? new String[] { "Bod měření tady", "Ukončit a uložit záznam" }
+                    : new String[] { "Začít záznam trasy", "Opakovat trasu (měřit 3D a porovnat)…", "Navázat od nejbližšího bodu…", "Zobrazit trasu a změny v simulaci…" };
+            String st = rec ? String.format(java.util.Locale.US, "Nahrávám: %.1f m, %d měření", t.optDouble("lenM", 0), t.optInt("marks")) : t.optString("msg", "Záznamník trasy");
+            new AlertDialog.Builder(SimActivity.this).setTitle(st.length() > 0 ? st : "Záznamník trasy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                java.util.Map<String, String> q = new java.util.HashMap<String, String>();
+                if (rec) { q.put("rec", w == 0 ? "mark" : "stop"); api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) { toast(r != null ? (r.has("error") ? r.optString("error") : "OK") : "Modul neodpověděl: " + e2); } }); return; }
+                if (w == 0) { q.put("rec", "start"); q.put("name", "trasa " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date())); api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) { toast(r != null ? "Nahrávám trasu – jeď (ručně nebo autonomně)" : "Modul neodpověděl: " + e2); } }); return; }
+                if (routes == null || routes.length() == 0) { toast("Zatím žádná uložená trasa"); return; }
+                final String[] rn = new String[routes.length()]; for (int i = 0; i < rn.length; i++) rn[i] = routes.optString(i);
+                final int mode = w;
+                new AlertDialog.Builder(SimActivity.this).setTitle("Trasa").setItems(rn, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                    if (mode == 3) { showTeach(rn[k]); return; }
+                    java.util.Map<String, String> q2 = new java.util.HashMap<String, String>(); q2.put("repeat", rn[k]); q2.put("from", mode == 2 ? "near" : "start"); q2.put("scan", "1");
+                    api.post("/api/nav", q2, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) {
+                        org.json.JSONObject nv = r != null ? r.optJSONObject("nav") : null, tt = nv != null ? nv.optJSONObject("teach") : null;
+                        toast(r == null ? "Modul neodpověděl: " + e2 : r.has("error") ? r.optString("error") : tt != null ? tt.optString("msg") : "Jedu");
+                    } });
+                    showTeach(rn[k]);
+                } }).show();
+            } }).show();
+        } });
+    }
+    /** Trasa z modulu do simulace (podle GPS bodů) a mračno změn posledního průjezdu do MAROS/clouds. */
+    private void showTeach(final String name) {
+        api.get("/api/teach?route=" + android.net.Uri.encode(name), new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            if (o == null) { toast("Trasa: " + err); return; }
+            org.json.JSONArray pa = o.optJSONArray("pts"); if (pa == null) return;
+            java.util.List<double[]> ll = new java.util.ArrayList<double[]>();
+            for (int i = 0; i < pa.length(); i++) { org.json.JSONArray q = pa.optJSONArray(i); if (q == null || q.isNull(3)) continue; ll.add(new double[] { q.optDouble(3), q.optDouble(4) }); }
+            String info;
+            if (ll.size() >= 2) {
+                cz.maros.phonemodule.RoutePlan r = new cz.maros.phonemodule.RoutePlan(); r.mode = cz.maros.phonemodule.RoutePlan.ROAD; r.profile = "foot"; r.cruise = 1;
+                double[] la = new double[ll.size()], lo = new double[ll.size()], al = new double[ll.size()];
+                for (int i = 0; i < la.length; i++) { la[i] = ll.get(i)[0]; lo[i] = ll.get(i)[1]; al[i] = Double.NaN; }
+                r.wps.add(new cz.maros.phonemodule.RoutePlan.Wp(la[0], lo[0], 0)); r.wps.add(new cz.maros.phonemodule.RoutePlan.Wp(la[la.length - 1], lo[lo.length - 1], 0));
+                r.setGeometry(la, lo, al);
+                sim.setRoute(r, false);
+                info = String.format(java.util.Locale.US, "Trasa „%s“ v simulaci (%.0f m)", name, o.optDouble("lenM", 0));
+            } else info = "Trasa „" + name + "“ nemá GPS body (jen uvnitř podle SLAM) – v simulaci ji uvidíš v SLAM mapě";
+            org.json.JSONArray runs = o.optJSONArray("runs");
+            if (runs != null && runs.length() > 0) {
+                final org.json.JSONObject last = runs.optJSONObject(runs.length() - 1);
+                info += "\n" + last.optString("summary");
+                if (last.optBoolean("changes")) {
+                    final String run = last.optString("run");
+                    api.getBytes("/api/teach/ply?route=" + android.net.Uri.encode(name) + "&run=" + run + "&what=changes", new RemoteApi.Bytes() { public void done(byte[] b, String e3) {
+                        if (b == null) return;
+                        try {
+                            java.io.File d = new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/clouds"); d.mkdirs();
+                            java.io.File f = new java.io.File(d, name.replaceAll("[^\\p{L}\\p{N}._-]+", "_") + "_" + run + "_zmeny.ply");
+                            java.io.FileOutputStream os = new java.io.FileOutputStream(f); try { os.write(b); } finally { os.close(); }
+                            toast("Změny z měření uloženy: MAROS/clouds/" + f.getName() + " (zelená přibylo, červená ubylo)");
+                        } catch (Exception ex) { toast("Uložení změn: " + ex.getMessage()); }
+                    } });
+                }
+            }
+            new AlertDialog.Builder(SimActivity.this).setTitle(name).setMessage(info).setPositiveButton("OK", null).show();
+        } });
+    }
+
     private void realNav(String k, String v, final String ok) {
         realManual = false;
         java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put(k, v);

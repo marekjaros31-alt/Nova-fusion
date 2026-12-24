@@ -476,10 +476,11 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     private void tasksDialog() {
         final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
-                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…" };
+                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…" };
         new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 8) { taskSettings(); return; }
             if (w == 10) { chassisSpeed(); return; }
+            if (w == 11) { teachDialog(); return; }
             if (w == 9) {
                 new AlertDialog.Builder(OperatorActivity.this).setTitle("Mapovat bez plánu domu?").setMessage("Připravená mapa (plán domu) se z robota smaže a SLAM začne volně mapovat od aktuální polohy. Plán v panelu Domy zůstane – můžeš ho kdykoli nahrát znovu.")
                         .setPositiveButton("Smazat plán z robota", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/slam/prior", p("clear", "1"), toastResult("SLAM mapuje bez plánu domu")); } })
@@ -505,6 +506,47 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                         } });
                     } }).setNegativeButton("Zrušit", null).show();
         } }).show();
+    }
+
+    /** Záznamník trasy v modulu (Navigator / TeachRepeat): záznam jízdy, body měření, přesné opakování a navázání, porovnání průjezdů. */
+    private void teachDialog() {
+        api.get("/api/nav", new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            if (o == null) { hud.showToast("Modul nedostupný: " + err); return; }
+            final JSONObject t = o.optJSONObject("teach");
+            if (t == null) { hud.showToast("Modul má starší verzi bez záznamníku – aktualizuj MAROS Phone v modulu"); return; }
+            final boolean rec = t.optBoolean("recording");
+            final org.json.JSONArray routes = t.optJSONArray("routes");
+            String st = rec ? String.format(java.util.Locale.US, "Nahrávám „%s“: %.1f m, %d bodů, %d měření", t.optString("name"), t.optDouble("lenM", 0), t.optInt("pts"), t.optInt("marks")) : t.optString("msg", "");
+            final String[] it = rec ? new String[] { "Bod měření tady (značka)", "Ukončit a uložit záznam" }
+                    : new String[] { "Začít záznam trasy (jeď ručně nebo autonomně)", "Opakovat trasu od začátku…", "Navázat na trasu od nejbližšího bodu…" };
+            new AlertDialog.Builder(OperatorActivity.this).setTitle(st.length() > 0 ? st : "Záznamník trasy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                if (rec) { api.post("/api/nav", w == 0 ? p("rec", "mark") : p("rec", "stop"), toastResult(w == 0 ? "Bod měření označen" : "Trasa uložena")); return; }
+                if (w == 0) {
+                    final android.widget.EditText ed = new android.widget.EditText(OperatorActivity.this); ed.setText("trasa " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date()));
+                    new AlertDialog.Builder(OperatorActivity.this).setTitle("Název trasy").setView(ed).setPositiveButton("Nahrávat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                        Map<String, String> q = new HashMap<String, String>(); q.put("rec", "start"); q.put("name", ed.getText().toString()); api.post("/api/nav", q, toastResult("Nahrávám trasu – jeď"));
+                    } }).setNegativeButton("Zrušit", null).show();
+                    return;
+                }
+                if (routes == null || routes.length() == 0) { hud.showToast("Zatím žádná uložená trasa"); return; }
+                final String[] rn = new String[routes.length()]; for (int i = 0; i < rn.length; i++) rn[i] = routes.optString(i);
+                final boolean near = w == 2;
+                new AlertDialog.Builder(OperatorActivity.this).setTitle(near ? "Navázat na trasu" : "Opakovat trasu").setItems(rn, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, final int k) {
+                    new AlertDialog.Builder(OperatorActivity.this).setTitle(rn[k]).setMessage("Robot pojede trasu sám (SLAM, překážky objede lidarem). Převezmeš ho joystickem nebo STOP.\n\nNahrát cestou nové 3D mračno (lidar D800) a po dojetí ho porovnat s minulým průjezdem?")
+                        .setPositiveButton("Jet a měřit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int w3) { goRepeat(rn[k], near, true); } })
+                        .setNeutralButton("Jen jet", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int w3) { goRepeat(rn[k], near, false); } })
+                        .setNegativeButton("Zrušit", null).show();
+                } }).show();
+            } }).show();
+        } });
+    }
+    private void goRepeat(String name, boolean near, boolean scan) {
+        Map<String, String> q = new HashMap<String, String>(); q.put("repeat", name); q.put("from", near ? "near" : "start"); if (scan) q.put("scan", "1");
+        navArmed = true;
+        api.post("/api/nav", q, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            JSONObject nv = o != null ? o.optJSONObject("nav") : null; JSONObject t = nv != null ? nv.optJSONObject("teach") : null;
+            hud.showToast(err != null ? "Trasa: " + err : o.has("error") ? "Trasa: " + o.optString("error") : t != null ? t.optString("msg") : "Jedu");
+        } });
     }
 
     /** Rozměr podvozku (průjezd navigací) a rychlost autonomie 10-300 % (overdrive). */

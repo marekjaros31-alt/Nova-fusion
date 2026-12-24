@@ -206,6 +206,8 @@ public final class Lidar3D {
         return b;
     }
 
+    /** Kopie bodů (x východ, y sever, z nahoru [m]) pro uložení průjezdu trasy. */
+    public synchronized float[] snapshot() { return java.util.Arrays.copyOf(p, 3 * n); }
     /** Celé mračno jako PLY (binární, x východ, y sever, z nahoru [m]). */
     public synchronized byte[] ply() {
         String h = "ply\nformat binary_little_endian 1.0\ncomment MAROS 3D lidar (x vychod, y sever, z nahoru, m)\nelement vertex " + n

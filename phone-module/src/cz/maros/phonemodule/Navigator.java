@@ -39,6 +39,61 @@ public class Navigator extends Thread {
 
     public void quit() { alive = false; interrupt(); }
 
+    // ------------------------------------------------------------ záznamník trasy: zaznamenat, přesně opakovat, navázat, porovnat průjezdy
+    public final TeachRepeat teach = new TeachRepeat(new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/missions"));
+    private String repeatName = null, runMsg = ""; private boolean repeatScan; private long repeatStart;
+    public synchronized String recStart(String name) { teach.start(name, "", System.currentTimeMillis()); return null; }
+    public synchronized String recStop() {
+        try { TeachRepeat.Route r = teach.stop(); if (r == null) return "nic nezaznamenáno";
+            try { svc.slam.save(new java.io.File(teach.dir(r.name), "map")); } catch (Exception ignored) { }   // kontext: SLAM mapa, ve které trasa vznikla
+            runMsg = String.format(java.util.Locale.US, "trasa „%s“ uložena: %.1f m, %d bodů, %d měření", r.name, r.length(), r.pts.size(), r.marks()); return null; }
+        catch (Exception e) { return "uložení trasy: " + e.getMessage(); }
+    }
+    public synchronized String recMark(String kind) {
+        double[] pz = svc.slam.pose(); double[] g = gps();
+        return teach.mark(kind, pz[0], pz[1], pz[2], g[0], g[1], System.currentTimeMillis()) ? null : "záznam neběží";
+    }
+    /** Opakovat uloženou trasu: od začátku, nebo navázat od nejbližšího bodu (from = "near"); scan = nové 3D mračno pro porovnání. */
+    public synchronized String repeat(String name, boolean near, boolean scan) {
+        TeachRepeat.Route r;
+        try { r = teach.load(name); } catch (Exception e) { return "trasa: " + e.getMessage(); }
+        if (r == null || r.pts.size() < 2) return "trasa „" + name + "“ neexistuje";
+        int from = 0;
+        if (near) { double[] pz = svc.slam.pose(); from = TeachRepeat.resumeIndex(r, pz[0], pz[1], pz[2], 8); if (from < 0) return "robot není u trasy (do 8 m, stejný směr) – dojeď k ní nebo opakuj od začátku"; }
+        java.util.List<double[]> pts = TeachRepeat.toNav(r, from, 0.05);
+        if (pts.size() < 2) return "zbývá méně než 2 body trasy";
+        endMission(null); stop((String) null);
+        routeI(pts, false, r.name, from > 0 ? "navázání trasy" : "opakování trasy");
+        repeatName = r.name; repeatScan = scan; repeatStart = System.currentTimeMillis();
+        Lidar3D l = svc.lidar3d; if (scan && l != null) l.reset();
+        runMsg = (from > 0 ? "navazuji od bodu " + from + " z " + r.pts.size() : "opakuji trasu") + " „" + r.name + "“";
+        return null;
+    }
+    double[] gps() {
+        try { org.json.JSONObject g = svc.sensors.gpsJson(); if (g.optBoolean("fix")) return new double[] { g.optDouble("lat"), g.optDouble("lon"), g.optDouble("acc", Double.NaN) }; } catch (Throwable ignored) { }
+        return new double[] { Double.NaN, Double.NaN, Double.NaN };
+    }
+    private int recTick;
+    /** Z řídicí smyčky: záznam polohy, konec opakování -> uložit průjezd a porovnat s předchozím. */
+    private void teachTick() {
+        if (teach.recording() && recTick++ % 5 == 0) { double[] pz = svc.slam.pose(); double[] g = gps(); teach.feed(pz[0], pz[1], pz[2], g[0], g[1], g[2], System.currentTimeMillis()); }
+        if (repeatName != null && core.mode == NavCore.IDLE) {
+            final String name = repeatName; final boolean done = "trasa dokončena".equals(core.state); final boolean scan = repeatScan;
+            repeatName = null;
+            if (!done) { runMsg = "opakování „" + name + "“ přerušeno: " + core.msg + " (navázat lze od nejbližšího bodu)"; return; }
+            Lidar3D l = svc.lidar3d;
+            if (!scan || l == null) { runMsg = "trasa „" + name + "“ projeta"; return; }
+            final float[] xyz = l.snapshot(); final long dur = (System.currentTimeMillis() - repeatStart) / 1000;
+            runMsg = "ukládám průjezd „" + name + "“…";
+            new Thread(new Runnable() { public void run() {
+                try {
+                    String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date());
+                    runMsg = CloudDiff.saveRun(teach.dir(name), stamp, xyz, xyz.length / 3, "jízda " + dur + " s");
+                } catch (Exception e) { runMsg = "uložení průjezdu: " + e.getMessage(); }
+            } }, "run-save").start();
+        }
+    }
+
     public synchronized void goTo(double x, double y) { endMission(null); goToI(x, y); }
     private void goToI(double x, double y) { routeIdx = -1; task = "na místo"; core.goTo(x, y); }
     public synchronized void explore() { endMission(null); exploreI(); }
@@ -328,6 +383,7 @@ public class Navigator extends Thread {
         while (alive) {
             try {
                 ctl(tick++ % 3 == 0);                  // rizeni 25 Hz, planovani a DWA kazdy 3. krok (~8 Hz)
+                synchronized (this) { teachTick(); }
                 if (tick % 6 == 0) diagTick();          // diagnostika mereni ~4 Hz (i bez navigace - rucni jizda)
                 if (core.mode != NavCore.IDLE && SystemClock.uptimeMillis() - lastSave > 30000) { lastSave = SystemClock.uptimeMillis(); synchronized (this) { save(); } }  // kalibrace
                 Thread.sleep(40);
@@ -554,6 +610,10 @@ public class Navigator extends Thread {
             }
             o.put("state", core.state);
             o.put("msg", core.msg);
+            JSONObject tj = new JSONObject().put("recording", teach.recording()).put("msg", runMsg).put("repeating", repeatName != null);
+            TeachRepeat.Route cr = teach.current(); if (cr != null) tj.put("name", cr.name).put("pts", cr.pts.size()).put("lenM", Math.round(cr.length() * 10) / 10.0).put("marks", cr.marks());
+            JSONArray rl = new JSONArray(); for (String n : teach.list()) rl.put(n); tj.put("routes", rl);
+            o.put("teach", tj);
             if (core.hasGoal) o.put("goal", new JSONArray().put(r2(core.gx)).put(r2(core.gy)));
             JSONArray pa = new JSONArray();
             for (double[] q : core.path) pa.put(new JSONArray().put(r2(q[0])).put(r2(q[1])));

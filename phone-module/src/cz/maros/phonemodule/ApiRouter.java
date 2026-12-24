@@ -127,6 +127,25 @@ public class ApiRouter implements HttpServer.Handler {
                 return;
             }
             if (p.equals("/api/lidar3d/ply")) { res.send(200, "application/octet-stream", svc.lidar3d.ply()); return; }
+            if (p.equals("/api/teach")) {                   // ?route=název -> body trasy (SLAM x, y, kurz, GPS) a průjezdy; bez route seznam tras
+                String rn = req.q("route", null);
+                if (rn == null) { JSONArray l = new JSONArray(); for (String n : svc.nav.teach.list()) l.put(n); res.sendJson(new JSONObject().put("routes", l).toString()); return; }
+                TeachRepeat.Route r = svc.nav.teach.load(rn);
+                if (r == null) { res.sendError(404, "trasa neexistuje"); return; }
+                JSONArray pa = new JSONArray();
+                for (TeachRepeat.Pt q : r.pts) { JSONArray a2 = new JSONArray().put(Math.round(q.x * 1000) / 1000.0).put(Math.round(q.y * 1000) / 1000.0).put(Math.round(q.th)); a2.put(Double.isNaN(q.lat) ? JSONObject.NULL : (Object) q.lat).put(Double.isNaN(q.lon) ? JSONObject.NULL : (Object) q.lon).put(q.mark == null ? "" : q.mark); pa.put(a2); }
+                JSONArray runs = new JSONArray(); java.io.File[] rs = new java.io.File(svc.nav.teach.dir(rn), "runs").listFiles();
+                if (rs != null) { java.util.Arrays.sort(rs); for (java.io.File d : rs) { java.io.File sm = new java.io.File(d, "summary.txt"); String txt = ""; try { if (sm.isFile()) txt = new String(CloudDiff.readFile(sm), "UTF-8"); } catch (Exception ignored) { }
+                    runs.put(new JSONObject().put("run", d.getName()).put("summary", txt).put("changes", new java.io.File(d, "changes.ply").isFile())); } }
+                res.sendJson(new JSONObject().put("name", r.name).put("lenM", Math.round(r.length() * 10) / 10.0).put("pts", pa).put("runs", runs).toString());
+                return;
+            }
+            if (p.equals("/api/teach/ply")) {               // ?route=&run=&what=cloud|changes
+                java.io.File f = new java.io.File(new java.io.File(new java.io.File(svc.nav.teach.dir(req.q("route", "")), "runs"), req.q("run", "").replaceAll("[^0-9A-Za-z_-]", "")), "changes".equals(req.q("what", "cloud")) ? "changes.ply" : "cloud.ply");
+                if (!f.isFile()) { res.sendError(404, "není"); return; }
+                res.send(200, "application/octet-stream", CloudDiff.readFile(f));
+                return;
+            }
             if (p.equals("/api/lidar")) {
                 JSONObject l = svc.lidar.scan();
                 if (l == null) res.sendError(404, "zadny sken z LiDAR Bridge (lidar_wifi_enabled v lidarbridge.yaml, stejna Wi-Fi)");
@@ -320,6 +339,12 @@ public class ApiRouter implements HttpServer.Handler {
                     svc.nav.route(pts, req.qb("loop"), req.q("name", ""));
                 }
                 String err = null;
+                String rec = req.q("rec", null);                   // záznamník trasy: rec=start&name= | rec=stop | rec=mark&kind=
+                if ("start".equals(rec)) err = svc.nav.recStart(req.q("name", "trasa"));
+                else if ("stop".equals(rec)) err = svc.nav.recStop();
+                else if ("mark".equals(rec)) err = svc.nav.recMark(req.q("kind", "mereni"));
+                String rpt = req.q("repeat", null);                // repeat=název&from=near|start&scan=1
+                if (rpt != null) err = svc.nav.repeat(rpt, "near".equals(req.q("from", "start")), req.qb("scan"));
                 String ms = req.q("mission", null);                // automap | vacuum | mapvacuum | mow | JSON pole kroku
                 if (ms != null) {
                     try {
