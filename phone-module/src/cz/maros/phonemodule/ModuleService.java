@@ -117,12 +117,15 @@ public class ModuleService extends Service {
         nav = new Navigator(this);      // autonomni jizda po SLAM mape (stoji, dokud ji nekdo nespusti)
         nav.start();
         fenceLoad();
-        udp.gate = new UdpLink.DriveGate() { public double scale(int sg, double hdg, boolean rel, boolean st) {   // hranice oblasti hlídá každý povel podvozku
-            Navigator nv = nav; if (nv == null || !fence.active()) return 1;
+        udp.gate = new UdpLink.DriveGate() { public double scale(int sg, double mag, double hdg, boolean rel, boolean st) {   // ToF záchranná brzda + hranice oblasti hlídají každý povel podvozku
+            Navigator nv = nav; if (nv == null) return 1;
+            double k = 1;
+            if (sg > 0 && !st) k = nv.tof.gate(nv.tofFront(), nv.groundSpeed(), mag * nv.cmdSpeedK(), true);
+            if (k == 0 || !fence.active()) return k;
             double[] g = nv.gps(); double dir;
             if (Double.isNaN(hdg)) dir = nv.headingNorth(); else dir = rel ? nv.northOfImu(hdg) : hdg;
             if (!Double.isNaN(dir) && sg < 0) dir = (dir + 180) % 360;
-            return fence.gate(g[0], g[1], Double.isNaN(g[2]) ? 9 : g[2], dir, st, sg, android.os.SystemClock.uptimeMillis());
+            return Math.min(k, fence.gate(g[0], g[1], Double.isNaN(g[2]) ? 9 : g[2], dir, st, sg, android.os.SystemClock.uptimeMillis()));
         } };
         router = new ApiRouter(this);
         try { bcastLock = wm.createMulticastLock("maros:gnss"); bcastLock.setReferenceCounted(false); bcastLock.acquire(); } catch (Throwable ignored) { }   // nektere telefony bez nej zahazuji broadcast

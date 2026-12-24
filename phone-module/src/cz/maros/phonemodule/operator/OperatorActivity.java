@@ -476,7 +476,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     private void tasksDialog() {
         final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
-                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…", "Fúze polohy: RTK + optický tok PMW3901 + lidar…", "Objíždění překážek na trase (bez SLAM)…" };
+                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…", "Fúze polohy: RTK + optický tok PMW3901 + lidar…", "Překážky: ToF záchranná brzda a objíždění (lidar)…" };
         new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 8) { taskSettings(); return; }
             if (w == 10) { chassisSpeed(); return; }
@@ -548,17 +548,23 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             if (err != null) { hud.showToast("Nastavení: " + err); return; }
             JSONObject nv = o.optJSONObject("nav"); if (nv == null) nv = o; JSONObject pr = nv.optJSONObject("params"); if (pr == null) pr = new JSONObject();
             LinearLayout l = new LinearLayout(OperatorActivity.this); l.setOrientation(LinearLayout.VERTICAL); int pd = (int) (16 * getResources().getDisplayMetrics().density); l.setPadding(pd, pd / 3, pd, 0);
-            final android.widget.CheckBox en = new android.widget.CheckBox(OperatorActivity.this); en.setText("Objíždět překážky (jinak stát a čekat)"); en.setChecked(pr.optBoolean("bypass", true)); l.addView(en);
+            final android.widget.CheckBox tg = new android.widget.CheckBox(OperatorActivity.this); tg.setText("ToF záchranná brzda vpředu – zastaví každou jízdu (i ruční) podle rychlosti"); tg.setChecked(pr.optBoolean("tofGuard", true)); l.addView(tg);
+            TextView tz = new TextView(OperatorActivity.this); tz.setText("Brzdné zpomalení vozidla [m/s²] (RC auto, které jen dobíhá, ~1; s brzdou 2–4)"); l.addView(tz);
+            final android.widget.EditText dc = new android.widget.EditText(OperatorActivity.this); dc.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); dc.setText(String.format(java.util.Locale.US, "%.1f", pr.optDouble("tofDecel", 2))); l.addView(dc);
+            TextView tm = new TextView(OperatorActivity.this); tm.setText("Rezerva před překážkou [m]"); l.addView(tm);
+            final android.widget.EditText mg = new android.widget.EditText(OperatorActivity.this); mg.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); mg.setText(String.format(java.util.Locale.US, "%.2f", pr.optDouble("tofMargin", 0.3))); l.addView(mg);
+            final android.widget.CheckBox en = new android.widget.CheckBox(OperatorActivity.this); en.setText("Objíždět překážky na trase (jen s lidarem; jinak stát a čekat)"); en.setChecked(pr.optBoolean("bypass", true)); l.addView(en);
             TextView t1 = new TextView(OperatorActivity.this); t1.setText("Nejdál od trasy [m] (objíždí jen uvnitř hranice oblasti)"); l.addView(t1);
             final android.widget.EditText mx = new android.widget.EditText(OperatorActivity.this); mx.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); mx.setText(String.format(java.util.Locale.US, "%.1f", pr.optDouble("bypassMax", 3))); l.addView(mx);
             TextView t2 = new TextView(OperatorActivity.this); t2.setText("Čekat před objížděním [s] (člověk, zvíře může odejít)"); l.addView(t2);
             final android.widget.EditText wt = new android.widget.EditText(OperatorActivity.this); wt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); wt.setText(String.format(java.util.Locale.US, "%.0f", pr.optDouble("bypassWait", 2))); l.addView(wt);
-            TextView t3 = new TextView(OperatorActivity.this); t3.setTextSize(12); t3.setText("S lidarem volí stranu s volnem. Jen s ToF objíždí na výchozí stranu (vpravo) a natáčí se víc; o úzký roh může zavadit – při zaseknutí to pozná a natočí se znovu."); l.addView(t3);
-            new AlertDialog.Builder(OperatorActivity.this).setTitle("Objíždění překážek").setView(l)
+            TextView t3 = new TextView(OperatorActivity.this); t3.setTextSize(12); t3.setText("ToF je jen orientační záchrana vpředu: brzdná dráha = rezerva + rychlost × 0,3 s + rychlost² / (2 × zpomalení). Couvání a otáčení nebrzdí. Objíždí jen robot s lidarem (volí stranu s volnem); bez lidaru zastaví a čeká."); l.addView(t3);
+            new AlertDialog.Builder(OperatorActivity.this).setTitle("Překážky").setView(l)
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                     Map<String, String> q = new HashMap<String, String>(); q.put("bypass", en.isChecked() ? "1" : "0");
+                    q.put("tofGuard", tg.isChecked() ? "1" : "0"); q.put("tofDecel", dc.getText().toString().replace(',', '.')); q.put("tofMargin", mg.getText().toString().replace(',', '.'));
                     q.put("bypassMax", mx.getText().toString().replace(',', '.')); q.put("bypassWait", wt.getText().toString().replace(',', '.'));
-                    api.post("/api/nav", q, toastResult("Objíždění uloženo"));
+                    api.post("/api/nav", q, toastResult("Překážky: nastavení uloženo"));
                 } }).setNegativeButton("Zrušit", null).show();
         } });
     }

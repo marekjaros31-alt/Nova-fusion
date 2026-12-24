@@ -431,6 +431,10 @@ public class Navigator extends Thread {
             if (q.containsKey("turn")) core.maxTurn = cl(Double.parseDouble(q.get("turn")), 0.1, 1.0);
             if (q.containsKey("look")) core.look = cl(Double.parseDouble(q.get("look")), 0.15, 1.5);
             if (q.containsKey("stopDist")) core.stopDist = cl(Double.parseDouble(q.get("stopDist")), 0.15, 2.0);
+            if (q.containsKey("tofGuard")) tof.enabled = "1".equals(q.get("tofGuard")) || "true".equals(q.get("tofGuard"));
+            if (q.containsKey("tofMargin")) tof.margin = cl(Double.parseDouble(q.get("tofMargin")), 0.05, 3);
+            if (q.containsKey("tofDecel")) tof.decel = cl(Double.parseDouble(q.get("tofDecel")), 0.3, 10);
+            if (q.containsKey("tofReact")) tof.react = cl(Double.parseDouble(q.get("tofReact")), 0, 2);
             if (q.containsKey("bypass")) bypass.enabled = "1".equals(q.get("bypass")) || "true".equals(q.get("bypass"));
             if (q.containsKey("bypassMax")) bypass.maxDev = cl(Double.parseDouble(q.get("bypassMax")), 0.5, 10);
             if (q.containsKey("bypassWait")) bypass.waitMs = (long) (cl(Double.parseDouble(q.get("bypassWait")), 0, 30) * 1000);
@@ -473,7 +477,7 @@ public class Navigator extends Thread {
 
     private void save() {
         prefs().edit().putFloat("len", (float) len).putFloat("wid", (float) wid).putFloat("ovd", (float) core.ovd).putFloat("radius", (float) core.radius).putFloat("margin", (float) core.margin).putFloat("speed", (float) core.maxFwd)
-                .putFloat("turn", (float) core.maxTurn).putFloat("look", (float) core.look).putFloat("stopDist", (float) core.stopDist).putBoolean("bypass", bypass.enabled).putFloat("bypassMax", (float) bypass.maxDev).putLong("bypassWait", bypass.waitMs)
+                .putFloat("turn", (float) core.maxTurn).putFloat("look", (float) core.look).putFloat("stopDist", (float) core.stopDist).putBoolean("tofGuard", tof.enabled).putFloat("tofMargin", (float) tof.margin).putFloat("tofDecel", (float) tof.decel).putFloat("tofReact", (float) tof.react).putBoolean("bypass", bypass.enabled).putFloat("bypassMax", (float) bypass.maxDev).putLong("bypassWait", bypass.waitMs)
                 .putFloat("goalTol", (float) core.goalTol).putFloat("unknownCost", (float) core.unknownCost).putBoolean("unknown", core.allowUnknown)
                 .putFloat("vCal", (float) core.vCal).putFloat("wCal", (float) core.wCal).putBoolean("calib", core.calibrate)
                 .putBoolean("pid", core.usePid).putFloat("hKp", (float) core.hKp).putFloat("hAcc", (float) core.hAcc).putFloat("rKp", (float) core.rKp)
@@ -500,6 +504,7 @@ public class Navigator extends Thread {
         segMode = p.getBoolean("seg", true);
         vacW = p.getFloat("vacW", (float) vacW); mowW = p.getFloat("mowW", (float) mowW); overlap = p.getFloat("overlap", (float) overlap); vacSpeed = p.getFloat("vacSpeed", (float) vacSpeed); mowSpeed = p.getFloat("mowSpeed", (float) mowSpeed); core.maxFwd = p.getFloat("speed", 0.35f);
         core.maxTurn = p.getFloat("turn", 0.45f); core.look = p.getFloat("look", 0.4f); core.stopDist = p.getFloat("stopDist", 0.35f);
+        tof.enabled = p.getBoolean("tofGuard", true); tof.margin = p.getFloat("tofMargin", 0.3f); tof.decel = p.getFloat("tofDecel", 2f); tof.react = p.getFloat("tofReact", 0.3f);
         bypass.enabled = p.getBoolean("bypass", true); bypass.maxDev = p.getFloat("bypassMax", 3f); bypass.waitMs = p.getLong("bypassWait", 2000);
         core.goalTol = p.getFloat("goalTol", 0.2f); core.unknownCost = p.getFloat("unknownCost", 3); core.allowUnknown = p.getBoolean("unknown", true);
         len = p.getFloat("len", 0); wid = p.getFloat("wid", 0); core.ovd = p.getFloat("ovd", 1.0f);
@@ -521,7 +526,7 @@ public class Navigator extends Thread {
         while (alive) {
             try {
                 ctl(tick++ % 3 == 0);                  // rizeni 25 Hz, planovani a DWA kazdy 3. krok (~8 Hz)
-                synchronized (this) { teachTick(); if (tick % 2 == 0) gpsTick(SystemClock.uptimeMillis()); }
+                synchronized (this) { teachTick(); speedTick(SystemClock.uptimeMillis()); if (tick % 2 == 0) gpsTick(SystemClock.uptimeMillis()); }
                 if (tick % 2 == 0) fusionTick(SystemClock.uptimeMillis());
                 if (tick % 6 == 0) diagTick();          // diagnostika mereni ~4 Hz (i bez navigace - rucni jizda)
                 if (core.mode != NavCore.IDLE && SystemClock.uptimeMillis() - lastSave > 30000) { lastSave = SystemClock.uptimeMillis(); synchronized (this) { save(); } }  // kalibrace
@@ -593,6 +598,11 @@ public class Navigator extends Thread {
         };
         int bs0 = bypass.state;
         double stopAt = core.radius + Math.max(0.35, core.stopDist);
+        if (lastObsN >= 0 && tof.enabled) {                                          // s lidarem: zastavení ToF brzdou je pro objíždění taky překážka
+            double td = tofFront();
+            if (!Double.isNaN(td)) { double ts = tof.stopDist(Math.max(tof.minSpeed, Double.isNaN(groundSpeed()) ? 0 : groundSpeed())) + 0.15; fr = Math.min(fr, td + core.radius); stopAt = Math.max(stopAt, ts + core.radius); }
+            blocked = o != 0 && fr < stopAt;
+        }
         g.shift = o == 0 ? g.shift : bypass.step(fr, stopAt, g.along, g.xtrack, g.travel, now, pr, 1);
         if (o != 0) {
             int sd = bypass.side == 0 ? 1 : bypass.side;
@@ -608,7 +618,8 @@ public class Navigator extends Thread {
                 driving = true; core.state = bypass.msg; return;
             }
         }
-        if (bypass.state != Bypass.IDLE && bypass.msg.length() > 0) core.state = bypass.msg + " · " + g.msg;
+        if (tof.scale == 0 && tof.state.length() > 0) core.state = tof.state + " – čekám";
+        else if (bypass.state != Bypass.IDLE && bypass.msg.length() > 0) core.state = bypass.msg + " · " + g.msg;
         else if (bs0 != Bypass.IDLE && bypass.state == Bypass.IDLE) core.state = g.msg;
         double vce = Math.max(0.1, core.vce());
         if (o == 1) { svc.udp.heading((float) g.hdg, (float) cl(g.power * g.vmax / vce, -1, 1), true, (float) core.ovd); driving = true; }
@@ -616,6 +627,31 @@ public class Navigator extends Thread {
         else { svc.udp.drive(0, 0); driving = false; }
     }
     private final Bypass bypass = new Bypass(); private int lastObsN = -1;
+    /** ToF záchranná brzda vpředu (volitelná): kolizní kurz podle rychlosti, u každé jízdy. */
+    public final TofGuard tof = new TofGuard();
+    private double gsE = Double.NaN, gsN, gsV = Double.NaN; private long gsT;
+    /** ToF vpředu [m] (podvozek ±25° od předku, hlava natočená dopředu), NaN = neměří. */
+    public double tofFront() {
+        double best = Double.NaN;
+        try {
+            JSONObject ch = svc.udp.chassis();
+            if (ch != null && ch.optLong("ageMs", 9999) < 300 && ch.optInt("tofMm", -1) > 30 && Math.abs(ch.optDouble("tofAz", 0)) < 25) best = ch.optInt("tofMm") / 1000.0;
+            JSONObject hd = svc.head.status();
+            if (hd != null && hd.optLong("ageMs", -1) >= 0 && hd.optLong("ageMs") < 300 && hd.optInt("tofMm", -1) > 30 && Math.abs(hd.optDouble("pan", 0)) < 25) { double r = hd.optInt("tofMm") / 1000.0; best = Double.isNaN(best) ? r : Math.min(best, r); }
+        } catch (Throwable ignored) { }
+        return best;
+    }
+    /** Rychlost po zemi [m/s] z fúze polohy (NaN = neznámá). */
+    public double groundSpeed() { return SystemClock.uptimeMillis() - gsT < 1500 ? gsV : Double.NaN; }
+    /** Převod povelu 0..1 na m/s pro odhad brzdné dráhy. */
+    public double cmdSpeedK() { return Math.max(0.3, core.vce()); }
+    private void speedTick(long now) {
+        FlowFusion f = fusion; if (!f.have) return;
+        if (Double.isNaN(gsE)) { gsE = f.e; gsN = f.n; gsT = now; return; }
+        if (now - gsT < 200) return;
+        double v = Math.hypot(f.e - gsE, f.n - gsN) / ((now - gsT) / 1000.0);
+        gsV = Double.isNaN(gsV) ? v : gsV + (v - gsV) * 0.5; gsE = f.e; gsN = f.n; gsT = now;
+    }
     /** Volno v pásu šířky podvozku směrem rel [° od předku, po směru hodin] do vzdálenosti L (lidar); null = lidar není. */
     private Boolean corridorFree(double relDeg, double L) {
         int n = lastObsN; if (n < 0) return null;
@@ -628,11 +664,7 @@ public class Navigator extends Thread {
         double best = Double.POSITIVE_INFINITY;
         int n = obstacles(); lastObsN = n;
         if (n >= 0) { for (int i = 0; i < n; i++) if (of[i] > -core.radius * 0.5 && of[i] < 3 && Math.abs(orr[i]) < core.radius + 0.15) best = Math.min(best, Math.max(0, of[i])); return best; }
-        try {
-            JSONObject ch = svc.udp.chassis();
-            if (ch != null && ch.optLong("ageMs", 9999) < 800 && ch.optInt("tofMm", -1) > 30 && Math.abs(ch.optDouble("tofAz", 0)) < 25) best = ch.optInt("tofMm") / 1000.0;
-        } catch (Throwable ignored) { }
-        return best;
+        return best;                                                                   // bez lidaru neobjíždí: ToF je jen záchranná brzda (TofGuard v povelu)
     }
 
     private boolean lidarDown;
@@ -813,6 +845,7 @@ public class Navigator extends Thread {
                     .put("spacing", r2(lastCov.spacing)));
             o.put("task", core.mode == NavCore.IDLE && routeIdx < 0 && gpsRun == null ? "" : task);
             try { if (svc.fence.active()) o.put("fence", svc.fence.status()); } catch (Throwable ignored) { }
+            if (tof.state.length() > 0) o.put("tof", new JSONObject().put("state", tof.state).put("distM", Double.isNaN(tof.distM) ? JSONObject.NULL : (Object) r2(tof.distM)).put("stopM", Double.isNaN(tof.stopM) ? JSONObject.NULL : (Object) r2(tof.stopM)));
             GpsRoute gr = gpsRun;
             if (gr != null) o.put("gpsRoute", new JSONObject().put("along", r2(gr.along)).put("len", r2(gr.length())).put("xtrack", r2(gr.xtrack)).put("off", Double.isNaN(gr.off) ? JSONObject.NULL : (Object) r2(gr.off)).put("aligning", gr.state == GpsRoute.ALIGN).put("marks", gr.marksPassed));
             if (routeIdx >= 0) {
@@ -839,7 +872,7 @@ public class Navigator extends Thread {
             o.put("explored", core.explored);
             o.put("recoveries", core.recoveries);
             o.put("params", new JSONObject().put("len", len).put("wid", wid).put("ovd", core.ovd).put("car", carMode).put("radius", core.radius).put("margin", core.margin).put("speed", core.maxFwd).put("turn", core.maxTurn)
-                    .put("look", core.look).put("stopDist", core.stopDist).put("bypass", bypass.enabled).put("bypassMax", bypass.maxDev).put("bypassWait", bypass.waitMs / 1000.0).put("goalTol", core.goalTol).put("unknownCost", core.unknownCost)
+                    .put("look", core.look).put("stopDist", core.stopDist).put("tofGuard", tof.enabled).put("tofMargin", tof.margin).put("tofDecel", tof.decel).put("tofReact", tof.react).put("bypass", bypass.enabled).put("bypassMax", bypass.maxDev).put("bypassWait", bypass.waitMs / 1000.0).put("goalTol", core.goalTol).put("unknownCost", core.unknownCost)
                     .put("unknown", core.allowUnknown).put("vCal", r2(core.vCal)).put("wCal", Math.round(core.wCal)).put("calib", core.calibrate)
                     .put("pid", core.usePid).put("hKp", core.hKp).put("hAcc", core.hAcc).put("rKp", core.rKp).put("rKi", core.rKi).put("rKd", core.rKd)
                     .put("minTurn", r2(core.minTurn)).put("hTol", core.hTol).put("lag", r2(core.lag)).put("autoLag", core.autoLag)

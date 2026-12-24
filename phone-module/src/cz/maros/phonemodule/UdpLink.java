@@ -130,18 +130,18 @@ public class UdpLink implements Runnable {
     /** x = turn (-1..1), y = forward (-1..1). */
     /** Povel navigace s rychlostí autonomie k (0,1-3, overdrive): podvozek násobí výkon. */
     /** Hranice oblasti (geofence): povolený podíl rychlosti pro povel. dirSign +1 vpřed / −1 vzad, hdg = kurz povelu (NaN = aktuální), rel = v souřadnicích IMU. */
-    public interface DriveGate { double scale(int dirSign, double hdg, boolean rel, boolean stationary); }
+    public interface DriveGate { double scale(int dirSign, double mag, double hdg, boolean rel, boolean stationary); }
     public volatile DriveGate gate;
     private volatile float rawDriveY;
     private float gateY(float x, float y) {
         DriveGate g = gate; if (g == null) return y;
         boolean st = Math.abs(y) < 0.02f;
-        double s; try { s = g.scale(y >= 0 ? 1 : -1, Double.NaN, false, st); } catch (Throwable e) { s = 1; }
+        double s; try { s = g.scale(y >= 0 ? 1 : -1, Math.abs(y), Double.NaN, false, st); } catch (Throwable e) { s = 1; }
         return (float) (y * Math.max(0, Math.min(1, s)));
     }
     private float gateP(float h, float p, boolean rel) {
         DriveGate g = gate; if (g == null) return p;
-        double s; try { s = g.scale(p >= 0 ? 1 : -1, h, rel, Math.abs(p) < 0.02f); } catch (Throwable e) { s = 1; }
+        double s; try { s = g.scale(p >= 0 ? 1 : -1, Math.abs(p), h, rel, Math.abs(p) < 0.02f); } catch (Throwable e) { s = 1; }
         return (float) (p * Math.max(0, Math.min(1, s)));
     }
     public void drive(float x, float y, float k) {
