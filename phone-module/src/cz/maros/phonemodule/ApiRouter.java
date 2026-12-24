@@ -127,6 +127,8 @@ public class ApiRouter implements HttpServer.Handler {
                 return;
             }
             if (p.equals("/api/lidar3d/ply")) { res.send(200, "application/octet-stream", svc.lidar3d.ply()); return; }
+            if (p.equals("/api/guard")) { res.sendJson(svc.nav.guardJson().toString()); return; }   // stav pojistek a polohy (panel MAROS ve webu zařízení)
+            if (p.equals("/api/devices")) { res.sendJson(devicesJson().toString()); return; }    // všechna zařízení projektu, která modul vidí (s odkazy na jejich web)
             if (p.equals("/api/fence")) {                   // hranice oblasti: GET zóny + stav; POST JSON {"enabled","margin","zones":[{"name","allow","pts":[[lat,lon],..]}]}; POST ?enable=0|1
                 if (post) {
                     String en = req.q("enable", null);
@@ -490,6 +492,36 @@ public class ApiRouter implements HttpServer.Handler {
     }
 
     // ------------------------------------------------------------ GUI
+
+    /** Zařízení projektu viditelná z modulu: podvozek, Pan-Tilt hlava, lidary, uzly GNSS (RTK base, Sensor Huby…). */
+    JSONObject devicesJson() throws org.json.JSONException {
+        JSONArray a = new JSONArray(); java.util.Map<String, JSONObject> byIp = new java.util.LinkedHashMap<String, JSONObject>();
+        a.put(new JSONObject().put("kind", "module").put("name", "Modul telefonu " + svc.version).put("state", "toto webové rozhraní").put("url", "/"));
+        try {
+            JSONObject ch = svc.udp.chassis(); String ip = svc.udp.chassisIp();
+            if (ch != null) dev(byIp, ip, "chassis", ch.optString("dev", ch.optString("name", "Podvozek")), ch.optLong("ageMs", -1) < 2000 ? "spojeno" : "ztraceno", ch.optLong("ageMs", -1));
+        } catch (Throwable ignored) { }
+        try {
+            JSONObject hd = svc.head.status(); String ip = hd == null ? "" : hd.optString("from", "");
+            if (ip.length() > 0) dev(byIp, ip, "head", "Pan-Tilt hlava", hd.optLong("ageMs", -1) >= 0 && hd.optLong("ageMs") < 2000 ? "spojeno" : "ztraceno", hd.optLong("ageMs", -1));
+        } catch (Throwable ignored) { }
+        try {
+            JSONObject li = svc.lidar.info(); JSONArray ss = li == null ? null : li.optJSONArray("sources");
+            if (ss != null) for (int i = 0; i < ss.length(); i++) { JSONObject q = ss.getJSONObject(i); String ip = q.optString("from", "").replaceAll(":.*", "").replace("/", ""); dev(byIp, ip, "lidar", q.optString("name"), q.optLong("ageMs") < 2000 ? q.optInt("rpm") + " ot./min" : "ztraceno", q.optLong("ageMs")); }
+        } catch (Throwable ignored) { }
+        try {
+            JSONArray gn = svc.gnodes.json(svc.gnodes.now()).optJSONArray("rx");
+            if (gn != null) for (int i = 0; i < gn.length(); i++) { JSONObject q = gn.getJSONObject(i); dev(byIp, q.optString("ip", ""), "gnss", q.optString("dev", "uzel GNSS") + (q.optString("chip").length() > 0 ? " (" + q.optString("chip") + ")" : ""), q.optBoolean("fresh") ? "spojeno" : "ztraceno", q.optLong("age")); }
+        } catch (Throwable ignored) { }
+        for (JSONObject d : byIp.values()) a.put(d);
+        return new JSONObject().put("devices", a);
+    }
+    private static void dev(java.util.Map<String, JSONObject> m, String ip, String kind, String name, String state, long age) throws org.json.JSONException {
+        String k = ip == null || ip.length() == 0 ? kind + ":" + name : ip;
+        JSONObject d = m.get(k);
+        if (d == null) { d = new JSONObject().put("kind", kind).put("name", name).put("state", state); if (age >= 0) d.put("ageMs", age); if (ip != null && ip.length() > 0) d.put("ip", ip).put("url", "http://" + ip + "/"); m.put(k, d); }
+        else if (!d.optString("name").contains(name)) d.put("name", d.optString("name") + " · " + name);
+    }
 
     private void index(Response res) throws IOException {
         byte[] b = indexHtml;

@@ -118,6 +118,7 @@ pre{font-family:var(--mono);font-size:12px;white-space:pre-wrap;margin:0}
 #slamSpark{width:100%;height:60px;background:#0b0d10;border-radius:6px;display:block;margin-top:6px}
 body.slamwin header,body.slamwin .slamside,body.slamwin #slamBar{display:none!important}
 body.slamwin main{padding:0}body.slamwin .slamgrid{display:block}body.slamwin #slamC{height:100vh;border-radius:0}
+#t-drive input[type=number],#sFind{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 6px}#t-drive h4{font-size:13px;color:var(--dim);font-weight:600}#dList td,#rList td,#lList td,#sList td{padding:5px 6px;border-top:1px solid var(--line)}
 .st table{table-layout:fixed}
 .st table td{font-family:var(--mono);font-size:12px;padding:5px 6px;word-break:break-all}
 </style>
@@ -129,6 +130,9 @@ body.slamwin main{padding:0}body.slamwin .slamgrid{display:block}body.slamwin #s
     <button data-t="live" class="on">Živě</button>
     <button data-t="map">Mapa</button>
     <button data-t="slam">SLAM</button>
+    <button data-t="drive">Jízda</button>
+    <button data-t="devs">Zařízení</button>
+    <button data-t="svc">Služby</button>
     <button data-t="photos">Fotky</button>
     <button data-t="files">Soubory</button>
     <button data-t="status">Stav</button>
@@ -369,6 +373,52 @@ body.slamwin main{padding:0}body.slamwin .slamgrid{display:block}body.slamwin #s
 </section>
 
 <!-- ============================== STATUS ============================== -->
+<section class="tab" id="t-drive">
+  <div class="card" style="margin-bottom:12px"><div class="bar" style="align-items:center">
+    <div id="gChips" style="flex:1;display:flex;flex-wrap:wrap;gap:6px"></div>
+    <button class="btn dng" id="gStop" title="Zastaví jízdu, trasu i podvozek">⏹ STOP</button></div></div>
+  <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(330px,1fr))">
+    <div class="card"><h3>1 · Poloha</h3><div class="kv" id="pKv"></div>
+      <div class="bar" style="margin-top:8px;flex-wrap:wrap">
+        <label class="ctl">PMW3901 výška [cm] <input id="pH" type="number" step="1" style="width:70px"></label>
+        <label class="ctl">Otočení <select id="pRot"><option>0</option><option>90</option><option>180</option><option>270</option></select></label>
+        <label class="ctl"><input type="checkbox" id="pMir"> zrcadlit</label>
+        <label class="ctl"><input type="checkbox" id="pOdo"> kolové enkodéry</label>
+        <button class="btn" id="pSave">Uložit</button><button class="btn" id="pReset">Měřítka na 1,0</button></div>
+      <div class="muted" id="pHelp" style="margin-top:6px"></div></div>
+    <div class="card"><h3>2 · Pojistky</h3>
+      <h4 style="margin:6px 0 4px">Hranice oblasti</h4><div id="fList" class="muted">–</div>
+      <div class="bar" style="margin-top:6px;flex-wrap:wrap"><label class="ctl">Rezerva [m] <input id="fMargin" type="number" step="0.1" style="width:70px"></label>
+        <button class="btn" id="fSave">Uložit</button><button class="btn" id="fOn">Zapnout</button><button class="btn" id="fOff">Vypnout</button>
+        <button class="btn" id="fExp">⬇ Export</button><label class="btn">⬆ Import<input type="file" id="fImp" accept=".json" style="display:none"></label></div>
+      <div class="muted" style="margin:4px 0 8px">Zóny se kreslí v aplikaci (Plánovač tras → Hranice oblasti) nebo importem souboru.</div>
+      <h4 style="margin:6px 0 4px">ToF záchranná brzda</h4>
+      <div class="bar" style="flex-wrap:wrap"><label class="ctl"><input type="checkbox" id="tOn"> zapnuta</label>
+        <label class="ctl">Zpomalení [m/s²] <input id="tDec" type="number" step="0.1" style="width:70px"></label>
+        <label class="ctl">Rezerva [m] <input id="tMar" type="number" step="0.05" style="width:70px"></label></div>
+      <h4 style="margin:10px 0 4px">Objíždění překážek (jen s lidarem)</h4>
+      <div class="bar" style="flex-wrap:wrap"><label class="ctl"><input type="checkbox" id="bOn"> zapnuto</label>
+        <label class="ctl">Nejdál od trasy [m] <input id="bMax" type="number" step="0.5" style="width:70px"></label>
+        <label class="ctl">Čekat [s] <input id="bWait" type="number" step="1" style="width:60px"></label>
+        <button class="btn" id="gSave">Uložit pojistky</button></div></div>
+    <div class="card"><h3>3 · Trasy</h3><div id="rState" class="muted" style="margin-bottom:6px"></div>
+      <table id="rList" style="width:100%"></table>
+      <div class="muted" style="margin-top:6px">Trasy se plánují v aplikaci (klikáním na mapě / ve 3D, jízdou, z bodů) a nahrají do modulu. „Od nejbližšího“ naváže tam, kde robot stojí.</div></div>
+    <div class="card"><h3>4 · Záznamy jízd</h3><table id="lList" style="width:100%"></table>
+      <canvas id="lC" width="600" height="300" style="width:100%;height:240px;background:var(--panel2);border-radius:8px;margin-top:8px;display:none"></canvas>
+      <div class="bar" id="lBar" style="display:none;margin-top:6px"><button class="btn" id="lPlay">▶</button><input type="range" id="lPos" min="0" max="1000" value="0" style="flex:1"><button class="btn" id="lNext">Další zastavení</button></div>
+      <div class="muted" id="lInfo" aria-live="polite" style="margin-top:4px"></div></div>
+  </div>
+</section>
+<section class="tab" id="t-devs">
+  <div class="card"><h3>Zařízení projektu</h3><div class="muted" style="margin-bottom:8px">Co modul vidí po Wi-Fi a ESP-NOW. Odkaz otevře vlastní webové rozhraní zařízení (údaje, ovládání a panel MAROS s převzatými informacemi).</div>
+    <table id="dList" style="width:100%"></table></div>
+</section>
+<section class="tab" id="t-svc">
+  <div class="card"><h3>Webové služby modulu</h3><div class="muted" style="margin-bottom:8px">Přehled HTTP API modulu (port 8080). Služby, které jen čtou, jde vyzkoušet tlačítkem; povely k jízdě se tady neposílají.</div>
+    <input id="sFind" placeholder="hledat…" style="width:240px;margin-bottom:8px"><div id="sList"></div>
+    <pre id="sOut" style="display:none;max-height:340px;overflow:auto;background:var(--panel2);padding:8px;border-radius:8px;font-size:12px"></pre></div>
+</section>
 <section class="tab" id="t-status">
   <div class="card" id="netBox" style="margin-bottom:12px">
     <h3>Vzdálený přístup (ZeroTier / VPN)</h3>
@@ -1063,6 +1113,127 @@ $('sWin').onclick=()=>window.open(location.pathname+'#slamwin','maros_slam','wid
 if(location.hash==='#slamwin'){document.body.classList.add('slamwin');document.title='MAROS SLAM';showTab('slam');addEventListener('resize',drawSlam)}
 {const t=location.hash.replace('#','');if(['live','map','slam','photos','files','status'].includes(t))showTab(t);else if(t!=='slamwin')updateStream();}
 addEventListener('hashchange',()=>{const t=location.hash.replace('#','');if(['live','map','slam','photos','files','status'].includes(t))showTab(t)});
+
+/* ------------------------------------------------ Jízda · Zařízení · Služby */
+(function(){
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const f1=v=>v==null||isNaN(v)?'–':(Math.round(v*10)/10).toString().replace('.',',');
+function chip(box,t,c){const s=el('span',null,t);s.style.cssText='padding:2px 8px;border-radius:6px;font-size:13px;background:'+({g:'#1e3b28',o:'#3d2f12',x:'#3f1d1d',n:'#222'}[c])+';color:'+({g:'#a5d6a7',o:'#ffd180',x:'#ef9a9a',n:'#ccc'}[c]);box.appendChild(s)}
+async function guard(){
+  const g=await api('/api/guard').catch(()=>null),b=$('gChips');b.textContent='';if(!g){chip(b,'modul neodpovídá','x');return}
+  const p=g.pos;if(p){const s=p.sig;chip(b,'Poloha '+p.src+(s==null?'':s<0.1?' ±'+Math.round(s*100)+' cm':' ±'+f1(s)+' m'),p.q==1?'g':(s!=null&&s>1.5)?'x':'o')}
+  const fe=g.fence;if(fe){const st=fe.state.indexOf('STOP')==0;chip(b,st?fe.state:'Hranice '+(fe.clear==null?fe.state:f1(fe.clear)+' m'),st?'x':fe.scale<1?'o':'g')}
+  const tf=g.tof;if(tf)chip(b,tf.scale==0?'ToF STOP '+f1(tf.d)+' m':'ToF '+f1(tf.d)+' m',tf.scale==0?'x':tf.scale<1?'o':'n');
+  if(g.bypass)chip(b,g.bypass,'o');
+  const rt=g.route;if(rt)chip(b,rt.len!=null?'Trasa '+rt.name+' '+rt.along+'/'+rt.len+' m':'Úloha '+rt.name,'n');
+  if(g.log)chip(b,'● záznam','x');
+}
+$('gStop').onclick=()=>{post('/api/nav',{stop:1}).catch(()=>{});post('/api/drive',{x:0,y:0}).then(()=>toast('STOP odeslán')).catch(e=>toast('STOP: '+e.message,1))};
+async function pos(){
+  const o=await api('/api/fusion').catch(()=>null);if(!o)return;const k=$('pKv');k.textContent='';
+  const add=(l,v)=>{const d=el('div');d.appendChild(el('small',null,l));d.appendChild(el('b',null,v));k.appendChild(d)};
+  add('Zdroj',o.have?o.src:'–');add('Přesnost',o.sigmaM==null?'–':o.sigmaM<0.1?'±'+Math.round(o.sigmaM*100)+' cm':'±'+f1(o.sigmaM)+' m');add('Od fixu',o.travelSinceFixM==null?'–':f1(o.travelSinceFixM)+' m');
+  add('Měřítko toku',o.scale==null?'–':o.scale.toFixed(3)+' ('+(o.calibrations||0)+'×)');add('Měřítko kol',o.odoScale==null?'–':o.odoScale.toFixed(3)+(o.odoLive?'':' – neposílá'));
+  add('IMU vůči severu',o.imuNorth==null?'nezaměřeno':(o.imuNorth>0?'+':'')+f1(o.imuNorth)+'°');
+  if(document.activeElement.closest&&document.activeElement.closest('#t-drive .card'))return;
+  $('pH').value=o.height!=null?Math.round(o.height*100):'';$('pRot').value=String(o.rot||0);$('pMir').checked=!!o.mirror;$('pOdo').checked=o.useOdo!==false;
+  $('pHelp').textContent=o.imuNorth==null?'Kurz IMU se zaměří sám: s RTK fixem popojeď rovně asi 2 m.':'';
+}
+$('pSave').onclick=()=>post('/api/fusion',{height:($('pH').value||0)/100,rot:$('pRot').value,mirror:$('pMir').checked?1:0,useOdo:$('pOdo').checked?1:0}).then(()=>toast('Fúze uložena')).catch(e=>toast(e.message,1));
+$('pReset').onclick=()=>post('/api/fusion',{scale:1,odoScale:1}).then(()=>toast('Měřítka toku a kol na 1,0')).catch(e=>toast(e.message,1));
+let fenceJ=null;
+async function fence(){
+  const o=await api('/api/fence').catch(()=>null);if(!o)return;fenceJ=o;const l=$('fList');l.textContent='';
+  if(!o.zones||!o.zones.length){l.textContent='Žádné zóny – hranice nic neomezuje.';}
+  else o.zones.forEach((z,i)=>{const r=el('div');r.style.cssText='display:flex;gap:8px;align-items:center;padding:3px 0';
+    r.appendChild(el('span',null,(z.allow?'🟩 ':'🟥 ')+z.name+' · '+z.pts.length+' bodů'));const d=el('button','btn','Smazat');d.style.padding='2px 8px';
+    d.onclick=()=>{if(!confirm('Smazat zónu „'+z.name+'“ v modulu?'))return;const n=Object.assign({},fenceJ);delete n.status;n.zones=fenceJ.zones.filter((_,j)=>j!=i);sendFence(n)};r.appendChild(d);l.appendChild(r)});
+  const st=o.status||{};const s=el('div',null,(o.enabled?'zapnuta':'VYPNUTA')+(st.state?' · '+st.state:''));s.className='muted';l.appendChild(s);
+  if(document.activeElement!==$('fMargin'))$('fMargin').value=o.margin;
+}
+function sendFence(n){return fetch('/api/fence',{method:'POST',body:JSON.stringify(n)}).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);toast('Hranice uloženy');fence()}).catch(e=>toast(e.message,1))}
+$('fSave').onclick=()=>{if(!fenceJ)return;const n=Object.assign({},fenceJ);delete n.status;n.margin=parseFloat($('fMargin').value)||0;sendFence(n)};
+$('fOn').onclick=()=>post('/api/fence',{enable:1}).then(fence);$('fOff').onclick=()=>post('/api/fence',{enable:0}).then(fence);
+$('fExp').onclick=()=>{if(!fenceJ)return;const n=Object.assign({},fenceJ);delete n.status;const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(n,null,1)],{type:'application/json'}));a.download='geofence.json';a.click()};
+$('fImp').onchange=e=>{const fl=e.target.files[0];if(!fl)return;fl.text().then(t=>{const n=JSON.parse(t);if(!n.zones)throw new Error('soubor nemá zóny');return sendFence(n)}).catch(er=>toast('Import: '+er.message,1));e.target.value=''};
+async function params(){
+  const o=await api('/api/nav').catch(()=>null);if(!o)return;const nv=o.nav||o,p=nv.params||{};
+  const t=nv.teach||{};$('rState').textContent=nv.state?('Stav: '+nv.state):'';
+  if(document.activeElement.closest&&document.activeElement.closest('#t-drive .card'))return;
+  $('tOn').checked=p.tofGuard!==false;$('tDec').value=p.tofDecel!=null?p.tofDecel:2;$('tMar').value=p.tofMargin!=null?p.tofMargin:0.3;
+  $('bOn').checked=p.bypass!==false;$('bMax').value=p.bypassMax!=null?p.bypassMax:3;$('bWait').value=p.bypassWait!=null?p.bypassWait:2;
+}
+$('gSave').onclick=()=>post('/api/nav',{tofGuard:$('tOn').checked?1:0,tofDecel:$('tDec').value,tofMargin:$('tMar').value,bypass:$('bOn').checked?1:0,bypassMax:$('bMax').value,bypassWait:$('bWait').value}).then(()=>toast('Pojistky uloženy')).catch(e=>toast(e.message,1));
+async function routes(){
+  const o=await api('/api/teach').catch(()=>null);if(!o)return;const t=$('rList');t.textContent='';
+  if(!o.routes||!o.routes.length){t.appendChild(el('tr')).appendChild(el('td','muted','V modulu nejsou žádné trasy.'));return}
+  for(const n of o.routes){const tr=el('tr');tr.appendChild(el('td',null,n));const a=el('td','act');a.style.textAlign='right';
+    const go=(near)=>{if(!confirm('Robot se rozjede sám po trase „'+n+'“. Pokračovat?'))return;post('/api/nav',{repeat:n,from:near?'near':'start',scan:1}).then(j=>toast((j.nav&&j.nav.state)||'Jede')).catch(e=>toast(e.message,1))};
+    const b1=el('button','btn','▶ Od začátku');b1.onclick=()=>go(false);const b2=el('button','btn','▶ Od nejbližšího');b2.onclick=()=>go(true);
+    const b3=el('button','btn dng','Smazat');b3.onclick=()=>{if(confirm('Smazat trasu „'+n+'“ v modulu?'))post('/api/teach/delete',{route:n}).then(routes).catch(e=>toast(e.message,1))};
+    a.appendChild(b1);a.appendChild(b2);a.appendChild(b3);tr.appendChild(a);t.appendChild(tr)}
+}
+let LG=null,lT=0,lPlay=false;
+async function logs(){
+  const o=await api('/api/drivelog').catch(()=>null);if(!o)return;const t=$('lList');t.textContent='';
+  if(!o.logs||!o.logs.length){t.appendChild(el('tr')).appendChild(el('td','muted','Zatím žádný záznam – zapisuje se sám při každé jízdě.'));return}
+  o.logs.slice(0,12).forEach(x=>{const tr=el('tr'),m=x.name.match(/jizda_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)/);
+    tr.appendChild(el('td',null,(m?m[3]+'.'+m[2]+'. '+m[4]+':'+m[5]:x.name)+(x.name==o.current?' ● zapisuje':'')));tr.appendChild(el('td','muted',fmtSize(x.size)));
+    const a=el('td','act');a.style.textAlign='right';const pl=el('button','btn','Přehrát');pl.onclick=()=>loadLog(x.name);const dl=el('a','btn','⬇');dl.href='/api/drivelog?name='+encodeURIComponent(x.name);dl.download=x.name;
+    a.appendChild(pl);a.appendChild(dl);tr.appendChild(a);t.appendChild(tr)});
+}
+async function loadLog(n){
+  const r=await fetch('/api/drivelog?name='+encodeURIComponent(n),{cache:'no-store'});const tx=await r.text();
+  const rows=tx.split('\n').filter(l=>l.trim()).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(Boolean);
+  if(!rows.length){toast('Záznam je prázdný',1);return}LG=rows;lT=0;lPlay=false;$('lC').style.display='';$('lBar').style.display='';drawLog();
+}
+const stopped=r=>r.raw!=null&&Math.abs(r.raw)>0.05&&Math.abs(r.out)<0.01;
+function desc(r){const sn=['bez fúze','RTK','tok','SLAM','GPS','kola'];const d=new Date(r.t);let s=d.toTimeString().slice(0,8);
+  s+=r.lat!=null?' · '+(sn[r.src]||'?')+' ±'+f1(r.sig)+' m':' · bez polohy';if(r.v!=null)s+=' · '+f1(r.v)+' m/s';if(r.cmd)s+=' · povel '+f1(r.raw)+'→'+f1(r.out);
+  if(stopped(r))s+=' ZASTAVENO';if(r.fence)s+=' · hranice: '+r.fence;if(r.tof)s+=' · '+r.tof;else if(r.td!=null)s+=' · ToF '+f1(r.td)+' m';if(r.bm)s+=' · '+r.bm;if(r.rm)s+=' · '+r.rm;else if(r.nav)s+=' · '+r.nav;return s}
+function drawLog(){
+  const c=$('lC'),x=c.getContext('2d'),W=c.width,H=c.height;x.clearRect(0,0,W,H);if(!LG)return;
+  const P=LG.filter(r=>r.lat!=null);const i=Math.min(LG.length-1,Math.round(lT*(LG.length-1)));const cur=LG[i];$('lInfo').textContent=desc(cur);$('lPos').value=Math.round(lT*1000);
+  if(P.length<2){x.fillStyle='#888';x.fillText('Záznam nemá polohu',10,20);return}
+  let a=1e9,b=-1e9,c1=1e9,d=-1e9;P.forEach(r=>{a=Math.min(a,r.lon);b=Math.max(b,r.lon);c1=Math.min(c1,r.lat);d=Math.max(d,r.lat)});
+  const kx=Math.cos(c1*Math.PI/180),sx=(b-a)*kx||1e-6,sy=(d-c1)||1e-6,sc=Math.min((W-20)/sx,(H-20)/sy);
+  const X=r=>10+(r.lon-a)*kx*sc+(W-20-sx*sc)/2,Y=r=>H-10-(r.lat-c1)*sc-(H-20-sy*sc)/2;
+  x.lineWidth=3;for(let k=1;k<LG.length;k++){const p=LG[k-1],q=LG[k];if(p.lat==null||q.lat==null)continue;x.strokeStyle=stopped(q)?'#ef5350':k<=i?'#4fc3f7':'#4fc3f755';x.beginPath();x.moveTo(X(p),Y(p));x.lineTo(X(q),Y(q));x.stroke()}
+  if(cur.lat!=null){x.fillStyle=stopped(cur)?'#ef5350':'#ffea00';x.beginPath();x.arc(X(cur),Y(cur),6,0,7);x.fill();if(cur.hdg!=null){x.strokeStyle=x.fillStyle;x.beginPath();x.moveTo(X(cur),Y(cur));x.lineTo(X(cur)+16*Math.sin(cur.hdg*Math.PI/180),Y(cur)-16*Math.cos(cur.hdg*Math.PI/180));x.stroke()}}
+}
+$('lPos').oninput=e=>{lT=e.target.value/1000;drawLog()};
+$('lPlay').onclick=()=>{lPlay=!lPlay;$('lPlay').textContent=lPlay?'❚❚':'▶';if(lT>=1)lT=0};
+$('lNext').onclick=()=>{if(!LG)return;const i0=Math.round(lT*(LG.length-1))+15;let was=true;for(let k=0;k<LG.length;k++){const s=stopped(LG[k]);if(k>=i0&&s&&!was){lT=Math.max(0,(k-20)/(LG.length-1));lPlay=false;$('lPlay').textContent='▶';drawLog();return}was=s}toast('Další zastavení pojistkou v záznamu není')};
+setInterval(()=>{if(lPlay&&LG){lT=Math.min(1,lT+1/LG.length);if(lT>=1){lPlay=false;$('lPlay').textContent='▶'}drawLog()}},100);
+async function devs(){
+  const o=await api('/api/devices').catch(()=>null);if(!o)return;const t=$('dList');t.textContent='';
+  const h=el('tr');['Zařízení','Stav','Webové rozhraní'].forEach(x=>{const d=el('td',null,x);d.style.fontWeight='600';h.appendChild(d)});t.appendChild(h);
+  (o.devices||[]).forEach(d=>{const tr=el('tr');tr.appendChild(el('td',null,d.name));tr.appendChild(el('td',d.state=='ztraceno'?'bad':null,(d.state||'')+(d.ageMs!=null?' · před '+Math.round(d.ageMs/1000)+' s':'')));
+    const c=el('td');if(d.url&&d.kind!='module'){const a=el('a',null,d.ip);a.href=d.url;a.target='_blank';c.appendChild(a)}else c.textContent=d.kind=='module'?'toto rozhraní':'–';tr.appendChild(c);t.appendChild(tr)});
+  if((o.devices||[]).length<2){const tr=el('tr'),td=el('td','muted','Modul zatím nevidí další zařízení. Podvozek, hlava, lidar a uzly GNSS se objeví, jakmile začnou posílat telemetrii.');td.colSpan=3;tr.appendChild(td);t.appendChild(tr)}
+}
+const SV=[
+ ['Stav a události',[['GET','/api/status','Stav modulu (baterie, Wi-Fi, verze, oprávnění)'],['GET','/api/events','Proud událostí 10× za s (IMU, podvozek, lidar, GPS, pojistky)'],['GET','/api/guard','Stav pojistek a polohy (poloha, hranice, ToF, objíždění, trasa)'],['GET','/api/devices','Zařízení projektu, která modul vidí'],['GET','/api/diag','Diagnostika pohybu'],['GET','/api/net','Síť a vzdálený přístup']]],
+ ['Jízda a podvozek',[['POST','/api/drive','Povel joysticku x, y (projde pojistkami)'],['POST','/api/drive/hdg','Jízda v kurzu'],['POST','/api/drive/hold','Držet kurz'],['GET','/api/chassis','Telemetrie podvozku'],['POST','/api/chassis/tune','Ladění regulace'],['GET','/api/chassis/odo','Odometrie'],['POST','/api/chassis/profile','Profil podvozku'],['POST','/api/cmd','Příkaz podvozku']]],
+ ['Navigace, trasy, pojistky',[['GET','/api/nav','Navigace: stav, parametry, záznamník (POST: goto, route, repeat, rec, stop, nastavení)'],['GET','/api/teach','Trasy a průjezdy'],['POST','/api/teach/upload','Nahrát naplánovanou trasu'],['POST','/api/teach/delete','Smazat trasu'],['POST','/api/teach/scan','Sken z ruky jako průjezd'],['GET','/api/fence','Hranice oblasti (POST: zóny, enable)'],['GET','/api/drivelog','Černá skříňka: záznamy jízd (?name= stažení)'],['GET','/api/route','Trasa navigace']]],
+ ['Poloha a GNSS',[['GET','/api/fusion','Fúze RTK + tok + kola + SLAM (POST: nastavení)'],['GET','/api/gnss','GNSS telefonu'],['GET','/api/gnss/nodes','Uzly GNSS na ESP32 (RTK base, Sensor Huby)'],['POST','/api/gnss/agnss','A-GNSS pro uzly'],['GET','/api/gnss/eph','Efemeridy'],['GET','/api/track','Stopa polohy'],['GET','/api/navsens','Navigační čidla'],['POST','/api/imu/zero','Vynulovat IMU']]],
+ ['SLAM a lidar',[['GET','/api/slam','SLAM: stav (POST run, reset, save)'],['GET','/api/slam/map.png','Mapa SLAM (PNG)'],['GET','/api/slam/grid','Mřížka mapy'],['POST','/api/slam/geo','Georeference SLAM'],['POST','/api/slam/prior','Připravená mapa (plán domu)'],['GET','/api/slam/versions','Verze map'],['GET','/api/lidar','2D lidar: sken a zdroje'],['POST','/api/lidar/source','Volba zdroje lidaru'],['GET','/api/lidar3d','3D lidar: nastavení a stav'],['GET','/api/lidar3d/ply','Mračno bodů (PLY)'],['GET','/api/d800','D800 / STL-27L'],['GET','/api/d800/map.png','Mapa D800']]],
+ ['Kamera, hlava, telefon',[['GET','/api/camera','Kamera (POST nastavení)'],['GET','/api/cameras','Seznam kamer'],['GET','/stream.mjpg','Živý obraz MJPEG'],['GET','/snapshot.jpg','Snímek'],['POST','/api/photo','Vyfotit v plném rozlišení'],['GET','/api/photos','Fotky'],['GET','/api/head','Pan-Tilt hlava'],['POST','/api/phone','Telefon: vibrace, pípnutí, displej'],['GET','/api/operator','Poloha operátora']]],
+ ['Soubory a mapy',[['GET','/api/roots','Kořeny úložiště'],['GET','/api/list','Výpis složky'],['GET','/dl','Stažení souboru'],['POST','/api/upload','Nahrání'],['POST','/api/mkdir','Nová složka'],['POST','/api/rename','Přejmenovat'],['POST','/api/delete','Smazat'],['GET','/api/thumb','Náhled'],['GET','/api/tiles','Mapové dlaždice'],['GET','/api/tile','Dlaždice']]]];
+function svc(){
+  const q=($('sFind').value||'').toLowerCase(),box=$('sList');box.textContent='';
+  SV.forEach(([g,l])=>{const it=l.filter(x=>!q||(x[1]+' '+x[2]+' '+g).toLowerCase().includes(q));if(!it.length)return;box.appendChild(el('h4',null,g));
+    const t=el('table');t.style.width='100%';it.forEach(([m,p,d])=>{const tr=el('tr');const mm=el('td',null,m);mm.style.cssText='font-family:var(--mono);width:52px;color:'+(m=='GET'?'var(--ok)':'var(--warn)');tr.appendChild(mm);
+      const pp=el('td',null,p);pp.style.cssText='font-family:var(--mono);width:190px';tr.appendChild(pp);tr.appendChild(el('td','muted',d));const a=el('td','act');a.style.textAlign='right';
+      if(m=='GET'&&!/png|mjpg|jpg|ply|^\/dl|events|tile|thumb/.test(p)){const b=el('button','btn','Vyzkoušet');b.onclick=()=>fetch(p,{cache:'no-store'}).then(r=>r.text()).then(tx=>{const o=$('sOut');o.style.display='';try{o.textContent=p+'\n'+JSON.stringify(JSON.parse(tx),null,1).slice(0,20000)}catch(e){o.textContent=p+'\n'+tx.slice(0,20000)}o.scrollIntoView({block:'nearest'})});a.appendChild(b)}
+      else if(m=='GET'){const b=el('a','btn','Otevřít');b.href=p;b.target='_blank';a.appendChild(b)}
+      tr.appendChild(a);t.appendChild(tr)});box.appendChild(t)});
+}
+$('sFind').oninput=svc;svc();
+let slow=0;
+setInterval(()=>{if(curTab=='drive'){guard();if(slow%3==0){pos();params()}if(slow%10==0){fence();routes();logs()}}if(curTab=='devs'&&slow%5==0)devs();slow++},1000);
+document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{slow=0;if(b.dataset.t=='drive'){guard();pos();params();fence();routes();logs()}if(b.dataset.t=='devs')devs()}));
+})();
 </script>
 </body>
 </html>

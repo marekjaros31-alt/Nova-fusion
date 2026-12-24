@@ -93,6 +93,8 @@ public class UdpLink implements Runnable {
 
     // ---- primy (unicast) kanal na podvozek: broadcast se na Wi-Fi neopakuje pri ztrate, jde nejnizsi rychlosti a jen v DTIM intervalech
     private volatile InetAddress chassisAddr;
+    /** IP podvozku (z jeho telemetrie), "" = zatím neznámá. */
+    public String chassisIp() { InetAddress a = chassisAddr; return a == null ? "" : a.getHostAddress(); }
     private final long[] rxTimes = new long[25]; private int rxIdx; public volatile long chassisRx, unicastTx, broadcastTx;
 
     /** Kvalita spojeni s podvozkem [%]: prijate stavy za posledni 2 s proti ocekavanym 5/s. */
