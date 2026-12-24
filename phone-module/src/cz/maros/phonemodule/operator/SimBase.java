@@ -1375,6 +1375,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     void wait(String s) { if (now() - msgUntil > -2500) msg(s); }
 
     void camera(double dt) {
+        if (mapPick) { cyaw = 0; cpitch = -89.5; croll = 0; double g = ground(cx, cy); cz = (Double.isNaN(g) ? 0 : g) + mapH; return; }   // plánovač: mapa shora
         if (mode == OPCAM) {
             if (opValid) geoCam(opLat, opLon, 1.5, opYaw, opPitch, opRoll, dt); else wait("Čekám na GPS a orientaci telefonu");
             return;
@@ -1649,9 +1650,61 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     float tx0, ty0; double pd0 = -1;
 
+    // ------------------------------------------------------------ klikání bodů (plánovač tras): na zem v simulaci (3D) nebo na mapě shora (2D)
+    public interface TapSink { void tap(double e, double n, double lat, double lon); }
+    public volatile TapSink tapSink;
+    public volatile boolean mapPick; public double mapH = 120; private double[] mapSave; private int mapSaveMode;
+    private float tapX0, tapY0; private long tapT0; private boolean tapMoved;
+    /** 2D mapa shora (ortofoto pod kamerou): tah = posun, dva prsty = přiblížení, klepnutí = bod. */
+    public void mapPickOn(boolean on) {
+        if (on && !mapPick) { mapSave = new double[] { cx, cy, cz, cyaw, cpitch }; mapSaveMode = mode; if (mode != FREE) { cx = e; cy = n; } }
+        else if (!on && mapPick && mapSave != null && mode == FREE && mapSaveMode == FREE) { cx = mapSave[0]; cy = mapSave[1]; cz = mapSave[2]; cyaw = mapSave[3]; cpitch = mapSave[4]; }
+        mapPick = on;
+    }
+    /** Paprsek z bodu obrazovky na zem (terén): {východ, sever} nebo null (nebe / za dohledem). */
+    public double[] pickGround(float sx, float sy) {
+        double Xr = sx - W / 2.0, Yr = H / 2.0 - sy, X = Xr * cR + Yr * sR, Y = -Xr * sR + Yr * cR;
+        double dx = sY * cP + X / F * cY + Y / F * (-sY * sP), dy = cY * cP + X / F * (-sY) + Y / F * (-cY * sP), dz = sP + Y / F * cP;
+        double L = Math.sqrt(dx * dx + dy * dy + dz * dz); dx /= L; dy /= L; dz /= L;
+        double tp = 0, t = 0.3, st = 0.3;
+        if (cz < ground(cx, cy)) return null;
+        while (t < 6000) {
+            double ge = cx + dx * t, gn = cy + dy * t, g = ground(ge, gn);
+            if (!Double.isNaN(g) && cz + dz * t <= g) {
+                double a0 = tp, b0 = t;
+                for (int i = 0; i < 22; i++) { double m = (a0 + b0) / 2, gm = ground(cx + dx * m, cy + dy * m); if (!Double.isNaN(gm) && cz + dz * m <= gm) b0 = m; else a0 = m; }
+                return new double[] { cx + dx * b0, cy + dy * b0 };
+            }
+            tp = t; st = Math.min(25, st * 1.07); t += st;
+        }
+        return null;
+    }
+    private boolean tapTouch(MotionEvent ev, int a) {
+        TapSink ts = tapSink;
+        if (ts == null && !mapPick) return false;
+        if (a == MotionEvent.ACTION_DOWN) { tapX0 = ev.getX(); tapY0 = ev.getY(); tapT0 = SystemClock.uptimeMillis(); tapMoved = false; }
+        else if (a == MotionEvent.ACTION_MOVE && Math.hypot(ev.getX() - tapX0, ev.getY() - tapY0) > 12 * d) tapMoved = true;
+        else if (a == MotionEvent.ACTION_POINTER_DOWN) tapMoved = true;
+        else if (a == MotionEvent.ACTION_UP && !tapMoved && SystemClock.uptimeMillis() - tapT0 < 450 && ts != null) {
+            double[] g = pickGround(ev.getX(), ev.getY());
+            if (g != null) ts.tap(g[0], g[1], lat(g[1]), lon(g[0]));
+        }
+        if (!mapPick) return false;
+        if (ev.getPointerCount() >= 2) {                             // mapa: dva prsty = výška nad mapou
+            double dd = Math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1));
+            if (pd0 > 0 && dd > 10) mapH = clamp(mapH * pd0 / dd, 12, 3000);
+            pd0 = dd; return true;
+        }
+        if (a == MotionEvent.ACTION_DOWN) { tx0 = ev.getX(); ty0 = ev.getY(); pd0 = -1; }
+        else if (a == MotionEvent.ACTION_MOVE) { double k = mapH / Math.max(1, F); cx -= (ev.getX() - tx0) * k; cy += (ev.getY() - ty0) * k; tx0 = ev.getX(); ty0 = ev.getY(); }
+        else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) pd0 = -1;
+        return true;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         int a = ev.getAction() & MotionEvent.ACTION_MASK;
+        if (tapTouch(ev, a)) return true;
         if (camMode(mode)) return true;                              // kamerove rezimy rizeni dat (letadlo, telefon, modul)
         doorTouch(ev, a);
         if (ev.getPointerCount() >= 2) {

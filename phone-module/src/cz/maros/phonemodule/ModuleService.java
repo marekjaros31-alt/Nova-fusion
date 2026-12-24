@@ -130,6 +130,7 @@ public class ModuleService extends Service {
             public double[] gps() {
                 try {
                     double[] r = gnodes.bestFix(gnodes.now());
+                    if (nav != null) { FlowFusion f = nav.fusion; if (f.have && (f.src == 1 || f.src == 2)) return new double[] { f.lat(), f.lon(), r != null && r.length > 2 ? r[2] : 0, f.sigma }; }   // fúze RTK + optický tok (bez SLAM)
                     if (r != null) return r;
                     org.json.JSONObject g = sensors.gpsJson();
                     if (!g.optBoolean("fix") || g.optLong("locAge", 99) > 3) return null;

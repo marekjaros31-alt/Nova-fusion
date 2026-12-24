@@ -42,7 +42,23 @@ public class Navigator extends Thread {
     // ------------------------------------------------------------ záznamník trasy: zaznamenat, přesně opakovat, navázat, porovnat průjezdy
     public final TeachRepeat teach = new TeachRepeat(new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/missions"));
     private String repeatName = null, runMsg = ""; private boolean repeatScan; private long repeatStart;
-    public synchronized String recStart(String name) { teach.start(name, "", System.currentTimeMillis()); return null; }
+    public synchronized String recStart(String name) {
+        recGps = !slamUsable();
+        if (recGps && Double.isNaN(gps()[0])) return "bez SLAM se trasa zaznamenává podle polohy – zatím není poloha (RTK / GPS)";
+        recLat0 = Double.NaN; teach.start(name, recGps ? "gps" : "", System.currentTimeMillis()); return null; }
+    private boolean recGps; private double recLat0 = Double.NaN, recLon0;
+    /** SLAM je k dispozici pro jízdu: běží, má polohu v mapě a lidar posílá skeny. */
+    boolean slamUsable() {
+        try { if (!svc.slam.isRunning() || !svc.slam.localized()) return false; JSONObject li = svc.lidar.info(); return li != null && li.optLong("ageMs", 9999) < 1500; } catch (Throwable e) { return false; }
+    }
+    /** Poloha pro záznamník: SLAM, nebo bez SLAM místní metry z GPS / fúze (x východ, y sever) a kurz IMU podvozku. */
+    private double[] recPose() {
+        if (!recGps) return svc.slam.pose();
+        double[] g = gps(); if (Double.isNaN(g[0])) return null;
+        if (Double.isNaN(recLat0)) { recLat0 = g[0]; recLon0 = g[1]; }
+        double h = svc.udp.chassisHeading();
+        return new double[] { (g[1] - recLon0) * 111320.0 * Math.cos(Math.toRadians(recLat0)), (g[0] - recLat0) * 111320.0, Double.isNaN(h) ? 0 : h };
+    }
     public synchronized String recStop() {
         try { TeachRepeat.Route r = teach.stop(); if (r == null) return "nic nezaznamenáno";
             try { svc.slam.save(new java.io.File(teach.dir(r.name), "map")); } catch (Exception ignored) { }   // kontext: SLAM mapa, ve které trasa vznikla
@@ -50,14 +66,31 @@ public class Navigator extends Thread {
         catch (Exception e) { return "uložení trasy: " + e.getMessage(); }
     }
     public synchronized String recMark(String kind) {
-        double[] pz = svc.slam.pose(); double[] g = gps();
+        double[] pz = recPose(); double[] g = gps(); if (pz == null) return "není poloha";
         return teach.mark(kind, pz[0], pz[1], pz[2], g[0], g[1], System.currentTimeMillis()) ? null : "záznam neběží";
     }
     /** Opakovat uloženou trasu: od začátku, nebo navázat od nejbližšího bodu (from = "near"); scan = nové 3D mračno pro porovnání. */
-    public synchronized String repeat(String name, boolean near, boolean scan) {
+    public synchronized String repeat(String name, boolean near, boolean scan) { return repeat(name, near, scan, "auto"); }
+    /** by = "auto" (SLAM, když je, jinak poloha), "slam", "gps" (jen RTK / fúze + IMU podvozku, bez lidaru a SLAM). */
+    public synchronized String repeat(String name, boolean near, boolean scan, String by) {
         TeachRepeat.Route r;
         try { r = teach.load(name); } catch (Exception e) { return "trasa: " + e.getMessage(); }
         if (r == null || r.pts.size() < 2) return "trasa „" + name + "“ neexistuje";
+        boolean geo = TeachRepeat.hasGeo(r), gpsOnly = "gps".equals(r.map);
+        boolean useGps = "gps".equals(by) || gpsOnly || (!"slam".equals(by) && !slamUsable());
+        if (useGps) {
+            if (!geo) return "trasa nemá zeměpisné body – jede jen se SLAM (zapni lidar a SLAM)";
+            GpsRoute g = new GpsRoute(TeachRepeat.geoList(r), TeachRepeat.markList(r));
+            g.vmax = core.maxFwd; g.look = Math.max(0.8, core.look * 3);
+            int from = 0;
+            if (near) { double[] p = gps(); from = Double.isNaN(p[0]) ? -1 : g.nearest(p[0], p[1], 8); if (from < 0) return "robot není u trasy (do 8 m) nebo není poloha – dojeď k ní nebo opakuj od začátku"; g.startAt(from); }
+            endMission(null); stop((String) null);
+            gpsRun = g; repeatName = r.name; repeatScan = scan; repeatStart = System.currentTimeMillis(); task = from > 0 ? "navázání trasy (poloha)" : "trasa podle polohy";
+            Lidar3D l = svc.lidar3d; if (scan && l != null) l.reset();
+            runMsg = (from > 0 ? "navazuji od bodu " + from : "jedu trasu") + " „" + r.name + "“ podle polohy (RTK / fúze), bez SLAM";
+            return null;
+        }
+        if (gpsOnly) return "trasa je jen zeměpisná";
         int from = 0;
         if (near) { double[] pz = svc.slam.pose(); from = TeachRepeat.resumeIndex(r, pz[0], pz[1], pz[2], 8); if (from < 0) return "robot není u trasy (do 8 m, stejný směr) – dojeď k ní nebo opakuj od začátku"; }
         java.util.List<double[]> pts = TeachRepeat.toNav(r, from, 0.05);
@@ -146,11 +179,13 @@ public class Navigator extends Thread {
     private int recTick;
     /** Z řídicí smyčky: záznam polohy, konec opakování -> uložit průjezd a porovnat s předchozím. */
     private void teachTick() {
-        if (teach.recording() && recTick++ % 5 == 0) { double[] pz = svc.slam.pose(); double[] g = gps(); teach.feed(pz[0], pz[1], pz[2], g[0], g[1], g[2], System.currentTimeMillis()); }
-        if (repeatName != null && core.mode == NavCore.IDLE) {
-            final String name = repeatName; final boolean done = "trasa dokončena".equals(core.state); final boolean scan = repeatScan;
+        if (teach.recording() && recTick++ % 5 == 0) { double[] pz = recPose(); double[] g = gps(); if (pz != null) teach.feed(pz[0], pz[1], pz[2], g[0], g[1], g[2], System.currentTimeMillis()); }
+        if (repeatName != null && gpsRun == null && core.mode == NavCore.IDLE) finishRun("trasa dokončena".equals(core.state), core.msg);
+    }
+    private void finishRun(boolean done, String why) {
+        {   final String name = repeatName; final boolean scan = repeatScan;
             repeatName = null;
-            if (!done) { runMsg = "opakování „" + name + "“ přerušeno: " + core.msg + " (navázat lze od nejbližšího bodu)"; return; }
+            if (!done) { runMsg = "opakování „" + name + "“ přerušeno: " + why + " (navázat lze od nejbližšího bodu)"; return; }
             Lidar3D l = svc.lidar3d;
             if (!scan || l == null) { runMsg = "trasa „" + name + "“ projeta"; return; }
             final float[] xyz = l.snapshot(); final long dur = (System.currentTimeMillis() - repeatStart) / 1000;
@@ -299,6 +334,7 @@ public class Navigator extends Thread {
     public synchronized void stop(String why) {
         if (why != null) endMission(null);
         routeIdx = -1;
+        if (gpsRun != null) { gpsRun = null; svc.udp.drive(0, 0); driving = false; if (repeatName != null) finishRun(false, why == null ? "zastaveno" : why); }
         boolean was = core.mode != NavCore.IDLE;
         core.stop(why);
         core.success = false;
@@ -455,7 +491,7 @@ public class Navigator extends Thread {
         while (alive) {
             try {
                 ctl(tick++ % 3 == 0);                  // rizeni 25 Hz, planovani a DWA kazdy 3. krok (~8 Hz)
-                synchronized (this) { teachTick(); }
+                synchronized (this) { teachTick(); if (tick % 2 == 0) gpsTick(SystemClock.uptimeMillis()); }
                 if (tick % 2 == 0) fusionTick(SystemClock.uptimeMillis());
                 if (tick % 6 == 0) diagTick();          // diagnostika mereni ~4 Hz (i bez navigace - rucni jizda)
                 if (core.mode != NavCore.IDLE && SystemClock.uptimeMillis() - lastSave > 30000) { lastSave = SystemClock.uptimeMillis(); synchronized (this) { save(); } }  // kalibrace
@@ -497,6 +533,37 @@ public class Navigator extends Thread {
             }
         } catch (Throwable ignored) { }
         return n;
+    }
+
+    // ------------------------------------------------------------ trasa jen podle polohy (RTK / fúze + IMU), bez SLAM: RC auto bez lidaru, jeden D800
+    private GpsRoute gpsRun;
+    private void gpsTick(long now) {
+        GpsRoute g = gpsRun; if (g == null) return;
+        double[] p = gps(); double chH = svc.udp.chassisHeading();
+        int o = g.step(p[0], p[1], Double.isNaN(p[2]) ? 9 : p[2], chH, now);
+        core.state = g.msg;
+        if (g.state == GpsRoute.DONE || g.state == GpsRoute.FAIL) {
+            svc.udp.drive(0, 0); driving = false; gpsRun = null; boolean ok = g.state == GpsRoute.DONE; core.state = g.msg;
+            if (repeatName != null) finishRun(ok, g.msg);
+            return;
+        }
+        double fr = frontClear();
+        if (o != 0 && fr < core.radius + Math.max(0.35, core.stopDist)) { svc.udp.drive(0, 0); driving = false; core.state = String.format(java.util.Locale.US, "překážka vpředu %.2f m – čekám", fr); return; }
+        double vce = Math.max(0.1, core.vce());
+        if (o == 1) { svc.udp.heading((float) g.hdg, (float) cl(g.power * g.vmax / vce, -1, 1), true, (float) core.ovd); driving = true; }
+        else if (o == 2) { svc.udp.drive((float) g.turn, (float) cl(g.fwd * g.vmax / vce, -1, 1)); driving = true; }
+        else { svc.udp.drive(0, 0); driving = false; }
+    }
+    /** Volno vpředu [m] v pásu šířky podvozku: lidar (je-li) + ToF podvozku a hlavy; bez senzorů nekonečno (dozor operátora). */
+    private double frontClear() {
+        double best = Double.POSITIVE_INFINITY;
+        int n = obstacles();
+        if (n >= 0) { for (int i = 0; i < n; i++) if (of[i] > 0 && of[i] < 3 && Math.abs(orr[i]) < core.radius + 0.08) best = Math.min(best, of[i]); return best; }
+        try {
+            JSONObject ch = svc.udp.chassis();
+            if (ch != null && ch.optLong("ageMs", 9999) < 800 && ch.optInt("tofMm", -1) > 30 && Math.abs(ch.optDouble("tofAz", 0)) < 25) best = ch.optInt("tofMm") / 1000.0;
+        } catch (Throwable ignored) { }
+        return best;
     }
 
     private boolean lidarDown;
@@ -675,7 +742,9 @@ public class Navigator extends Thread {
             }
             if (lastCov != null) o.put("coverage", new JSONObject().put("lanes", lastCov.lanes).put("areaM2", Math.round(lastCov.area * 10) / 10.0).put("lenM", Math.round(lastCov.length)).put("angle", lastCov.angleUsed)
                     .put("spacing", r2(lastCov.spacing)));
-            o.put("task", core.mode == NavCore.IDLE && routeIdx < 0 ? "" : task);
+            o.put("task", core.mode == NavCore.IDLE && routeIdx < 0 && gpsRun == null ? "" : task);
+            GpsRoute gr = gpsRun;
+            if (gr != null) o.put("gpsRoute", new JSONObject().put("along", r2(gr.along)).put("len", r2(gr.length())).put("xtrack", r2(gr.xtrack)).put("off", Double.isNaN(gr.off) ? JSONObject.NULL : (Object) r2(gr.off)).put("aligning", gr.state == GpsRoute.ALIGN).put("marks", gr.marksPassed));
             if (routeIdx >= 0) {
                 JSONArray rp = new JSONArray();
                 for (double[] q : route) rp.put(new JSONArray().put(r2(q[0])).put(r2(q[1])));
@@ -683,7 +752,7 @@ public class Navigator extends Thread {
             }
             o.put("state", core.state);
             o.put("msg", core.msg);
-            JSONObject tj = new JSONObject().put("recording", teach.recording()).put("msg", runMsg).put("repeating", repeatName != null);
+            JSONObject tj = new JSONObject().put("recording", teach.recording()).put("msg", runMsg).put("repeating", repeatName != null).put("byGps", gpsRun != null).put("slam", slamUsable());
             TeachRepeat.Route cr = teach.current(); if (cr != null) tj.put("name", cr.name).put("pts", cr.pts.size()).put("lenM", Math.round(cr.length() * 10) / 10.0).put("marks", cr.marks());
             JSONArray rl = new JSONArray(); for (String n : teach.list()) rl.put(n); tj.put("routes", rl);
             o.put("teach", tj);

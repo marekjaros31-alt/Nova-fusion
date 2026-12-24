@@ -143,7 +143,7 @@ public class ApiRouter implements HttpServer.Handler {
                 JSONArray runs = new JSONArray(); java.io.File[] rs = new java.io.File(svc.nav.teach.dir(rn), "runs").listFiles();
                 if (rs != null) { java.util.Arrays.sort(rs); for (java.io.File d : rs) { java.io.File sm = new java.io.File(d, "summary.txt"); String txt = ""; try { if (sm.isFile()) txt = new String(CloudDiff.readFile(sm), "UTF-8"); } catch (Exception ignored) { }
                     runs.put(new JSONObject().put("run", d.getName()).put("summary", txt).put("changes", new java.io.File(d, "changes.ply").isFile())); } }
-                res.sendJson(new JSONObject().put("name", r.name).put("lenM", Math.round(r.length() * 10) / 10.0).put("pts", pa).put("runs", runs).toString());
+                res.sendJson(new JSONObject().put("name", r.name).put("gpsOnly", "gps".equals(r.map)).put("geo", TeachRepeat.hasGeo(r)).put("lenM", Math.round(r.length() * 10) / 10.0).put("pts", pa).put("runs", runs).toString());
                 return;
             }
             if (p.equals("/api/teach/upload") && post) {   // naplánovaná trasa z telefonu: {"name":..,"frame":"geo"|"slam","pts":[[lat,lon,"značka"],..]}
@@ -151,17 +151,19 @@ public class ApiRouter implements HttpServer.Handler {
                 JSONArray pa = b.optJSONArray("pts"); if (pa == null || pa.length() < 2) { res.sendError(400, "trasa potřebuje aspoň 2 body"); return; }
                 boolean geo = !"slam".equals(b.optString("frame", "geo"));
                 JSONObject g = slamGeo();
-                if (geo && g == null) { res.sendError(409, "SLAM mapa robota není srovnaná s mapou (Synchronizace → srovnat SLAM) – zeměpisnou trasu nejde převést"); return; }
+                boolean gpsOnly = geo && g == null;          // bez georeference SLAM: trasa jen zeměpisná – pojede podle RTK / fúze (RC auto bez lidaru, jeden D800)
                 java.util.List<double[]> xy = new java.util.ArrayList<double[]>(), ll = new java.util.ArrayList<double[]>(); java.util.List<String> mk = new java.util.ArrayList<String>();
                 for (int i = 0; i < pa.length(); i++) {
                     JSONArray q = pa.getJSONArray(i);
-                    if (geo) { double la = q.getDouble(0), lo = q.getDouble(1); xy.add(TeachRepeat.geoToSlam(la, lo, g.getDouble("x0"), g.getDouble("y0"), g.getDouble("lat"), g.getDouble("lon"), g.getDouble("rot"))); ll.add(new double[] { la, lo }); }
+                    if (gpsOnly) { double la = q.getDouble(0), lo = q.getDouble(1); JSONArray q0 = pa.getJSONArray(0); xy.add(TeachRepeat.geoToLocal(la, lo, q0.getDouble(0), q0.getDouble(1))); ll.add(new double[] { la, lo }); }
+                    else if (geo) { double la = q.getDouble(0), lo = q.getDouble(1); xy.add(TeachRepeat.geoToSlam(la, lo, g.getDouble("x0"), g.getDouble("y0"), g.getDouble("lat"), g.getDouble("lon"), g.getDouble("rot"))); ll.add(new double[] { la, lo }); }
                     else xy.add(new double[] { q.getDouble(0), q.getDouble(1) });
                     mk.add(q.length() > 2 ? q.optString(2, "") : "");
                 }
                 TeachRepeat.Route r = TeachRepeat.planned(b.optString("name", "trasa"), xy, geo ? ll : null, mk, System.currentTimeMillis());
+                if (gpsOnly) r.map = "gps";
                 svc.nav.teach.save(r);
-                res.sendJson(new JSONObject().put("ok", true).put("name", r.name).put("lenM", Math.round(r.length() * 10) / 10.0).put("pts", r.pts.size()).toString());
+                res.sendJson(new JSONObject().put("ok", true).put("gpsOnly", gpsOnly).put("name", r.name).put("lenM", Math.round(r.length() * 10) / 10.0).put("pts", r.pts.size()).toString());
                 return;
             }
             if (p.equals("/api/teach/delete") && post) { boolean ok = svc.nav.teach.delete(req.q("route", "")); res.sendJson(new JSONObject().put("ok", ok).toString()); return; }
@@ -378,7 +380,7 @@ public class ApiRouter implements HttpServer.Handler {
                 else if ("stop".equals(rec)) err = svc.nav.recStop();
                 else if ("mark".equals(rec)) err = svc.nav.recMark(req.q("kind", "mereni"));
                 String rpt = req.q("repeat", null);                // repeat=název&from=near|start&scan=1
-                if (rpt != null) err = svc.nav.repeat(rpt, "near".equals(req.q("from", "start")), req.qb("scan"));
+                if (rpt != null) err = svc.nav.repeat(rpt, "near".equals(req.q("from", "start")), req.qb("scan"), req.q("by", "auto"));
                 String ms = req.q("mission", null);                // automap | vacuum | mapvacuum | mow | JSON pole kroku
                 if (ms != null) {
                     try {

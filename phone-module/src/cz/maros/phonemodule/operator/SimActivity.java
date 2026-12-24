@@ -497,6 +497,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         buildAlignBar(root);
         buildSyncBar(root);
         buildVrBar(root);
+        buildClickBar(root);
         doorUiInit();
 
         LinearLayout ud = new LinearLayout(this);
@@ -1257,13 +1258,15 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             } }).show();
             return;
         }
-        final String[] it = { "Nahrát trasu jízdou v simulaci (jeď prostředkem nebo operátorem)", "Sestavit trasu z bodů na mapě…", "Otevřít trasu uloženou v telefonu…", "Stáhnout trasu z modulu robota…",
+        final String[] it = { "Nahrát trasu jízdou v simulaci (jeď prostředkem nebo operátorem)", "Klikáním na mapě shora (2D – klepni = bod)", "Klikáním na zem v simulaci (3D – klepni = bod)",
+                "Sestavit trasu z uložených bodů…", "Otevřít trasu uloženou v telefonu…", "Stáhnout trasu z modulu robota…",
                 plan.size() >= 2 ? "Upravit rozpracovanou „" + planName + "“ (" + plan.size() + " bodů)" : "Nová prázdná trasa (body přidáš ručně)" };
         new AlertDialog.Builder(this).setTitle("Plánovač tras").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             if (w == 0) { synchronized (sim.planRecPts) { sim.planRecPts.clear(); } sim.planRec = true; toast("Nahrávám trasu – jeď. Konec: Plánovač tras → Ukončit"); }
-            else if (w == 1) planFromPoints();
-            else if (w == 2) planOpen();
-            else if (w == 3) planFromModule();
+            else if (w == 1 || w == 2) { plan.clear(); planMk.clear(); planName = "klikaná " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date()); planClick(w == 1); }
+            else if (w == 3) planFromPoints();
+            else if (w == 4) planOpen();
+            else if (w == 5) planFromModule();
             else { if (plan.size() < 2) { plan.clear(); planMk.clear(); planName = "plán"; } planEdit(); }
         } }).show();
     }
@@ -1310,7 +1313,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         planShow();
         int mk = 0; for (String m : planMk) if (m.length() > 0) mk++;
         final String[] it = { "＋ Přidat bod na konec tady (kde stojíš / kam se díváš)", "＋ Vložit bod tady před nejbližší", "↔ Přesunout nejbližší bod sem", "✕ Smazat nejbližší bod",
-                "◎ Značka měření u nejbližšího bodu (zapnout / vypnout)", "Přejmenovat…", "Uložit do telefonu (MAROS/routes)", "Nahrát do modulu robota", "Nahrát do modulu a spustit (jet a měřit)" };
+                "◎ Značka měření u nejbližšího bodu (zapnout / vypnout)", "Přejmenovat…", "Uložit do telefonu (MAROS/routes)", "Nahrát do modulu robota", "Nahrát do modulu a spustit (jet a měřit)",
+                "Přidávat body klikáním na mapě (2D)", "Přidávat body klikáním na zem (3D)" };
         new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "%s: %d bodů, %.0f m, %d měření", planName, plan.size(), planLen(), mk)).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             double[] h = sim.poiHere(); int ni = planNearest();
             if (w == 0) { plan.add(new double[] { h[0], h[1] }); planMk.add(""); }
@@ -1322,8 +1326,43 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 new AlertDialog.Builder(SimActivity.this).setTitle("Název trasy").setView(ed).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { planName = ed.getText().toString().trim(); if (planName.isEmpty()) planName = "plán"; planEdit(); } }).show(); return; }
             else if (w == 6) { planSaveLocal(); }
             else if (w == 7 || w == 8) { planUpload(w == 8); return; }
+            else if (w == 9 || w == 10) { planClick(w == 9); return; }
             planEdit();
         } }).setNegativeButton("Zavřít", null).show();
+    }
+    // klikání bodů: 2D mapa shora (posun tahem, dva prsty výška) nebo 3D – klepnutí na zem = nový bod na konec trasy
+    private LinearLayout clickBar; private android.widget.TextView clickInfo; private boolean clickMap;
+    private void buildClickBar(FrameLayout root) {
+        clickBar = new LinearLayout(this); clickBar.setOrientation(LinearLayout.HORIZONTAL); clickBar.setBackgroundColor(0xCC0B2418); clickBar.setVisibility(View.GONE);
+        clickInfo = new android.widget.TextView(this); clickInfo.setTextColor(Color.WHITE); clickInfo.setTextSize(12); clickInfo.setPadding((int) (8 * d), 0, (int) (8 * d), 0); clickInfo.setGravity(Gravity.CENTER_VERTICAL);
+        clickBar.addView(clickInfo, new LinearLayout.LayoutParams(-2, (int) (46 * d)));
+        clickBar.addView(pbtn("Hotovo – upravit", new Runnable() { public void run() { planClickEnd(true); } }));
+        clickBar.addView(pbtn("↶ Zpět", new Runnable() { public void run() { if (!plan.isEmpty()) { plan.remove(plan.size() - 1); planMk.remove(planMk.size() - 1); } planShow(); clickLabel(); } }));
+        clickBar.addView(pbtn("◎ Měření", new Runnable() { public void run() { if (!plan.isEmpty()) { int i = plan.size() - 1; planMk.set(i, planMk.get(i).length() > 0 ? "" : "mereni"); } clickLabel(); } }));
+        clickBar.addView(pbtn("2D / 3D", new Runnable() { public void run() { clickMap = !clickMap; sim.mapPickOn(clickMap); clickLabel(); } }));
+        clickBar.addView(pbtn("Zrušit", new Runnable() { public void run() { planClickEnd(false); } }));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins((int) (8 * d), 0, (int) (8 * d), (int) (8 * d));
+        root.addView(hscroll(clickBar), lp);
+    }
+    private void clickLabel() {
+        if (clickInfo == null) return;
+        int mk = 0; for (String m : planMk) if (m.length() > 0) mk++;
+        String last = planMk.isEmpty() ? "" : planMk.get(planMk.size() - 1).length() > 0 ? " · poslední = měření" : "";
+        clickInfo.setText(String.format(java.util.Locale.US, "%s · %d bodů · %.0f m · %d měření%s", clickMap ? "Mapa 2D" : "Zem 3D", plan.size(), planLen(), mk, last));
+    }
+    private void planClick(boolean map) {
+        clickMap = map;
+        sim.tapSink = new SimBase.TapSink() { public void tap(double e, double n, double la, double lo) {
+            plan.add(new double[] { la, lo }); planMk.add(""); planShow(); clickLabel(); sim.postInvalidate();
+        } };
+        sim.mapPickOn(map);
+        ((View) clickBar.getParent()).setVisibility(View.VISIBLE); clickBar.setVisibility(View.VISIBLE); clickLabel();
+        toast(map ? "Mapa shora: tah = posun, dva prsty = přiblížení, klepnutí = bod trasy" : "Klepni na zem = bod trasy (pohled ovládáš jako obvykle)");
+    }
+    private void planClickEnd(boolean edit) {
+        sim.tapSink = null; sim.mapPickOn(false); clickBar.setVisibility(View.GONE);
+        if (edit) { if (plan.size() < 2) toast("Trasa má zatím " + plan.size() + " bod(y) – přidej další v editoru"); planEdit(); }
     }
     private org.json.JSONObject planJson() throws org.json.JSONException {
         org.json.JSONArray a = new org.json.JSONArray();
@@ -1377,7 +1416,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         api.postJson("/api/teach/upload", body, new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
             if (o == null || !o.optBoolean("ok")) { toast("Nahrání: " + (o != null && o.has("error") ? o.optString("error") : err)); return; }
             final String nm = o.optString("name");
-            toast(String.format(java.util.Locale.US, "Trasa „%s“ v modulu: %.0f m", nm, o.optDouble("lenM", 0)));
+            toast(String.format(java.util.Locale.US, "Trasa „%s“ v modulu: %.0f m%s", nm, o.optDouble("lenM", 0), o.optBoolean("gpsOnly") ? " – pojede podle polohy (RTK / fúze), bez SLAM" : ""));
             if (!run) return;
             java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("repeat", nm); q.put("from", "near"); q.put("scan", "1");
             api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) {

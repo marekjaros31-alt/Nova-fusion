@@ -112,6 +112,12 @@ public final class TeachRepeat {
         }
         return r;
     }
+    /** Má trasa zeměpisné body (všechny)? Pak jde jet i bez SLAM podle RTK / fúze. */
+    public static boolean hasGeo(Route r) { if (r.pts.size() < 2) return false; for (Pt p : r.pts) if (Double.isNaN(p.lat) || Double.isNaN(p.lon) || (p.lat == 0 && p.lon == 0)) return false; return true; }
+    public static List<double[]> geoList(Route r) { List<double[]> o = new ArrayList<double[]>(); for (Pt p : r.pts) o.add(new double[] { p.lat, p.lon }); return o; }
+    public static List<Boolean> markList(Route r) { List<Boolean> o = new ArrayList<Boolean>(); for (Pt p : r.pts) o.add(p.mark != null); return o; }
+    /** Zeměpisné body -> místní metry od prvního bodu (x východ, y sever) pro trasu bez SLAM. */
+    public static double[] geoToLocal(double lat, double lon, double lat0, double lon0) { return new double[] { (lon - lon0) * 111320.0 * Math.cos(Math.toRadians(lat0)), (lat - lat0) * 111320.0 }; }
     /** Zeměpisné body -> SLAM přes georeferenci (x0, y0 ↔ lat, lon; rot = světový azimut − SLAM kurz). */
     public static double[] geoToSlam(double lat, double lon, double x0, double y0, double gLat, double gLon, double rot) {
         double e = (lon - gLon) * 111320.0 * Math.cos(Math.toRadians(gLat)), n = (lat - gLat) * 111320.0, r = Math.toRadians(rot);
