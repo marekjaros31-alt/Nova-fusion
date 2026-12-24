@@ -401,7 +401,9 @@ public final class RoadNet {
                 for (int q = 0; q < r.k; q++) { int i = f ? q : r.k - 1 - q; s[m] = s0 + (f ? r.s[i] : L - r.s[i]); raw[m] = dem.h(r.e[i], r.n[i]); br[m] = r.bridge || r.under; m++; }
                 s0 += L;
             }
-            for (int i = 0; i < m; i++) if (Double.isNaN(raw[i])) raw[i] = i > 0 ? raw[i - 1] : 0;
+            int firstOk = -1; for (int i = 0; i < m; i++) if (!Double.isNaN(raw[i])) { firstOk = i; break; }
+            if (firstOk < 0) continue;
+            for (int i = 0; i < m; i++) if (Double.isNaN(raw[i])) raw[i] = i > 0 && !Double.isNaN(raw[i - 1]) ? raw[i - 1] : raw[firstOk];
             // most: přímka mezi terénem u opěr (údolí pod ním se nepromítne)
             for (int i = 0; i < m; ) {
                 if (!br[i]) { i++; continue; }
@@ -409,10 +411,12 @@ public final class RoadNet {
                 double za = raw[Math.max(0, a - 1)], zb = raw[Math.min(m - 1, b + 1)], sa = s[Math.max(0, a - 1)], sb = s[Math.min(m - 1, b + 1)];
                 for (int j = a; j <= b; j++) raw[j] = sb > sa ? za + (zb - za) * (s[j] - sa) / (sb - sa) : za;
             }
+            // výškopis (DMR) už násep i zářez obsahuje: profil = vyhlazený terén, sklon se srovná jen tam, kde je to do ±1,2 m od dat
             double g = ch.get(0).src.service >= 4 ? 0.02 : 0.025;
-            double[] z = gauss(s, raw, 40);
+            double[] base = gauss(s, raw, 25), z = base.clone();
             for (int pass = 0; pass < 3; pass++) limitGrade(s, z, g);
-            z = gauss(s, z, 12); limitGrade(s, z, g);                              // zaoblení lomů sklonu
+            for (int i = 0; i < m; i++) z[i] = br[i] ? z[i] : base[i] + Math.max(-1.2, Math.min(1.2, z[i] - base[i]));
+            z = gauss(s, z, 10);
             m = 0;
             for (int c = 0; c < ch.size(); c++) { R r = ch.get(c); boolean f = dir.get(c); for (int q = 0; q < r.k; q++) { int i = f ? q : r.k - 1 - q; r.z[i] = z[m++]; } }
         }
@@ -504,7 +508,7 @@ public final class RoadNet {
             double cosA = Math.abs(adx * bdx + ady * bdy) / Math.max(1e-9, Math.hypot(adx, ady) * Math.hypot(bdx, bdy)), sinA = Math.max(0.35, Math.sqrt(Math.max(0, 1 - cosA * cosA)));
             double halfD = (D.hw[id] + Math.max(D.sl[id], D.sr[id]) + 2.5) / sinA, halfU = (U.hw[iu] + Math.max(U.sl[iu], U.sr[iu]) + 2.0) / sinA;
             if (!U.bridge && !U.path) { List<double[]> l = spans.get(U); if (l == null) spans.put(U, l = new ArrayList<double[]>()); l.add(new double[] { su - halfD, su + halfD }); }
-            if (zu - zd < (U.rail ? 4.6 : CLEAR) && D.flat && !D.rail) dips.add(new Object[] { D, sd, (U.rail ? 4.6 : CLEAR) - (zu - zd), halfU });
+            if (zu - zd < (U.rail ? 4.6 : CLEAR) && D.flat && !D.rail) dips.add(new Object[] { D, sd, Math.min(U.rail ? 2.0 : 99, (U.rail ? 4.6 : CLEAR) - (zu - zd)), halfU });   // pod tratí podle dat (výšky už podjezd mají), nejvýš 2 m
         }
         HashMap<R, double[]> cuts = new HashMap<R, double[]>();
         for (Object[] d : dips) {                                               // dolní silnici zahloubit (rampy do 7 %), více křížení = nejhlubší
