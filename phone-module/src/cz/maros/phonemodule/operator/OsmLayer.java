@@ -676,6 +676,9 @@ public class OsmLayer {
     }
 
     private final List<Long> upgrade = new ArrayList<Long>();       // naposledy zobrazene posledni (stahuje se odzadu)
+    private final java.util.HashMap<Long, Integer> upTries = new java.util.HashMap<Long, Integer>();
+    /** Kolik dlaždic ještě čeká na doplnění (voda, koleje) ze serveru. */
+    public int upgradePending() { synchronized (mem) { return upgrade.size(); } }
 
     private void upgradeOne(long k) {
         int tx = (int) (k >> 32), ty = (int) k;
@@ -693,6 +696,10 @@ public class OsmLayer {
             fails++;
             lastError = String.valueOf(e.getMessage());
             backoffUntil = System.currentTimeMillis() + (lastError.contains("429") || lastError.contains("504") ? 60000 : 15000);
+            synchronized (mem) {                                                                  // server nedal: zkusit znovu později (dřív se na dlaždici zapomnělo a voda nepřišla)
+                Integer n = upTries.get(k); int nn = n == null ? 1 : n + 1; upTries.put(k, nn);
+                if (nn <= 6 && !upgrade.contains(k)) upgrade.add(0, k);
+            }
         }
     }
 

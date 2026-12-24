@@ -2167,9 +2167,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (rnNew != null) return;                                                      // čeká se na nahrání předchozí
         boolean need = h == null || h.ox != ox || h.oy != oy || h.k != k20 || Math.hypot(cx - h.net.cx, cy - h.net.cy) > 380 || rnTer != terrainOn;
         if (!need && now - rnSigAt > 1200) {
-            rnSigAt = now; int sig = 0;
-            for (OsmLayer.Tile t : osm.around(wx(cx), wy(cy), RN_R * k20)) sig = sig * 31 + System.identityHashCode(t);
-            need = sig != rnTileSig;
+            rnSigAt = now;
+            need = rnSig(osm.around(wx(cx), wy(cy), RN_R * k20), osm.around(wx(cx), wy(cy), 1600 * k20)) != rnTileSig;   // i dlaždice s vodou dál od středu
         }
         if (!need && dem.version != rnDemVer && now - rnAt > 15000) need = true;
         if (!need && rnFitVer != rnFitUsed && now - rnAt > 2500) need = true;
@@ -2177,11 +2176,12 @@ abstract class SimBase extends View implements TileCache.Listener {
         startRoadNet();
     }
 
+    static int rnSig(List<OsmLayer.Tile> a, List<OsmLayer.Tile> b) { int sig = 0; for (OsmLayer.Tile t : a) sig = sig * 31 + System.identityHashCode(t); for (OsmLayer.Tile t : b) sig = sig * 37 + System.identityHashCode(t); return sig; }
     void startRoadNet() {
         final double ox0 = ox, oy0 = oy, k = k20, ccx = cx, ccy = cy, hDef = Double.isNaN(h0) ? 0 : h0;
         final boolean ter = terrainOn, glOn = gl != null;
         final List<OsmLayer.Tile> ts = osm.around(wx(cx), wy(cy), RN_R * k20), tw = osm.around(wx(cx), wy(cy), 1600 * k20);
-        int sig = 0; for (OsmLayer.Tile t : ts) sig = sig * 31 + System.identityHashCode(t);
+        int sig = rnSig(ts, tw);
         rnTileSig = sig; rnDemVer = dem.version; rnAt = lastT; rnTer = terrainOn; rnFitUsed = rnFitVer;
         final java.util.HashMap<Long, Float> fitSnap; synchronized (rnFit) { fitSnap = new java.util.HashMap<Long, Float>(rnFit); }
         rnBusy = true;
@@ -2257,7 +2257,10 @@ abstract class SimBase extends View implements TileCache.Listener {
                     List<double[]> found = net.parkedCars(orthoSampler(ox0, oy0, k, 19), 450, 450), cars = new ArrayList<double[]>();
                     RoadNet.Q pq = new RoadNet.Q();
                     for (double[] c : found) { double g = dm.h(c[0], c[1]); net.probe(c[0], c[1], g, pq); double z = Double.isNaN(pq.surf) ? g : pq.surf; if (!Double.isNaN(z)) cars.add(new double[] { c[0], c[1], c[2], c[3], z, c.length > 4 ? c[4] : 4.4, c.length > 5 ? c[5] : 1.8 }); }
-                    parkNew = new Object[] { hd, cars, carStatic(cars, ccx, ccy) };
+                    List<double[]> yard = new ArrayList<double[]>();
+                    try { for (double[] y : net.yardItems(orthoSampler(ox0, oy0, k, 19), 350, 120)) { double z = dm.h(y[0], y[1]); if (!Double.isNaN(z)) yard.add(new double[] { y[0], y[1], y[2], y[3], y[4], z }); } } catch (Throwable ignored) { }
+                    yardInfo = yard.size();
+                    parkNew = new Object[] { hd, cars, carStatic(cars, yard, ccx, ccy) };
                     postInvalidate();
                 }
             } catch (Throwable e) { rnInfo = "chyba: " + e; }
@@ -2270,9 +2273,45 @@ abstract class SimBase extends View implements TileCache.Listener {
     public boolean parkedOn = true, pedsOn = true;
     volatile Object[] parkNew; double[][] parked = new double[0][]; GlTerrain.Static parkSt; double[] parkA = { 0, 0 }; RnHold parkFor;
     final java.util.HashMap<Long, int[]> parkGrid = new java.util.HashMap<Long, int[]>();
-    GlTerrain.Static carStatic(List<double[]> cars, double ae, double an) {
+    public volatile int yardInfo;
+    GlTerrain.Static carStatic(List<double[]> cars, double ae, double an) { return carStatic(cars, null, ae, an); }
+    /** Nadzemní kulatý bazén (stěna, lem, hladina vody) nebo trampolína (rám, plachta, nohy). */
+    void yardMesh(double[] y, double ae, double an, double lx, double ly) {
+        double e0 = y[0], n0 = y[1], R = y[3] / 2, z = y[5]; int seg = 20;
+        if (y[2] == 0) {
+            int wall = 0xFF7FA7C4, rim = 0xFFE0E4E8, water = 0xFD000000 | ((int) (long) y[4] & 0xFFFFFF);
+            double h = 1.1;
+            for (int i = 0; i < seg; i++) {
+                double a0 = i * 2 * Math.PI / seg, a1 = (i + 1) * 2 * Math.PI / seg;
+                double x0 = e0 + Math.sin(a0) * R, y0 = n0 + Math.cos(a0) * R, x1 = e0 + Math.sin(a1) * R, y1 = n0 + Math.cos(a1) * R;
+                int c = shade(wall, 0.75 + 0.35 * Math.max(-0.3, Math.sin((a0 + a1) / 2) * lx + Math.cos((a0 + a1) / 2) * ly));
+                smV(x0, y0, z - 0.1, ae, an, c); smV(x1, y1, z - 0.1, ae, an, c); smV(x1, y1, z + h, ae, an, c);
+                smV(x0, y0, z - 0.1, ae, an, c); smV(x1, y1, z + h, ae, an, c); smV(x0, y0, z + h, ae, an, c);
+                double r2 = R - 0.12;                                                   // lem
+                smV(x0, y0, z + h, ae, an, rim); smV(x1, y1, z + h, ae, an, rim); smV(e0 + Math.sin(a1) * r2, n0 + Math.cos(a1) * r2, z + h, ae, an, rim);
+                smV(x0, y0, z + h, ae, an, rim); smV(e0 + Math.sin(a1) * r2, n0 + Math.cos(a1) * r2, z + h, ae, an, rim); smV(e0 + Math.sin(a0) * r2, n0 + Math.cos(a0) * r2, z + h, ae, an, rim);
+                smV(e0, n0, z + h - 0.12, ae, an, water); smV(e0 + Math.sin(a0) * r2, n0 + Math.cos(a0) * r2, z + h - 0.12, ae, an, water); smV(e0 + Math.sin(a1) * r2, n0 + Math.cos(a1) * r2, z + h - 0.12, ae, an, water);
+            }
+        } else {
+            int mat = 0xFF1E1F22, pad = 0xFF1E88E5, leg = 0xFF9EA4A8; double h = 0.9, rp = R + 0.35;
+            for (int i = 0; i < seg; i++) {
+                double a0 = i * 2 * Math.PI / seg, a1 = (i + 1) * 2 * Math.PI / seg;
+                smV(e0, n0, h + z, ae, an, mat); smV(e0 + Math.sin(a0) * R, n0 + Math.cos(a0) * R, z + h, ae, an, mat); smV(e0 + Math.sin(a1) * R, n0 + Math.cos(a1) * R, z + h, ae, an, mat);
+                double x0 = e0 + Math.sin(a0) * R, y0 = n0 + Math.cos(a0) * R, x1 = e0 + Math.sin(a1) * R, y1 = n0 + Math.cos(a1) * R, X0 = e0 + Math.sin(a0) * rp, Y0 = n0 + Math.cos(a0) * rp, X1 = e0 + Math.sin(a1) * rp, Y1 = n0 + Math.cos(a1) * rp;
+                smV(x0, y0, z + h + 0.03, ae, an, pad); smV(X0, Y0, z + h + 0.05, ae, an, pad); smV(X1, Y1, z + h + 0.05, ae, an, pad);
+                smV(x0, y0, z + h + 0.03, ae, an, pad); smV(X1, Y1, z + h + 0.05, ae, an, pad); smV(x1, y1, z + h + 0.03, ae, an, pad);
+                int cs = shade(pad, 0.7);
+                smV(X0, Y0, z + h - 0.12, ae, an, cs); smV(X1, Y1, z + h - 0.12, ae, an, cs); smV(X1, Y1, z + h + 0.05, ae, an, cs);
+                smV(X0, Y0, z + h - 0.12, ae, an, cs); smV(X1, Y1, z + h + 0.05, ae, an, cs); smV(X0, Y0, z + h + 0.05, ae, an, cs);
+            }
+            for (int i = 0; i < 6; i++) { double a = i * Math.PI / 3, le = e0 + Math.sin(a) * (R + 0.1), ln = n0 + Math.cos(a) * (R + 0.1);
+                box(le, ln, z, z + h - 0.1, Math.sin(a), Math.cos(a), Math.cos(a), -Math.sin(a), -0.03, 0.03, -0.03, 0.03, leg, leg, ae, an, lx, ly); }
+        }
+    }
+    GlTerrain.Static carStatic(List<double[]> cars, List<double[]> yard, double ae, double an) {
         smN = 0;
         double sa = LIGHT_AZ * D2R, lx = Math.sin(sa), ly = Math.cos(sa);
+        if (yard != null) for (double[] y : yard) yardMesh(y, ae, an, lx, ly);
         for (double[] c : cars) {
             double z = c.length > 4 ? c[4] : groundRaw(c[0], c[1]);
             int col = (int) (long) c[3];

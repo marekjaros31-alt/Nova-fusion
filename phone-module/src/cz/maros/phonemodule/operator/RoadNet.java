@@ -1458,7 +1458,7 @@ public final class RoadNet {
         for (int ri = 0; ri < roads.size(); ri++) {
             R r = roads.get(ri);
             if (!r.flat || Double.isNaN(r.z[0])) continue;
-            boolean aisle = r.service == 1, street = r.kind >= 2 && r.kind <= 5 && r.service != 1;
+            boolean aisle = r.service == 1, street = r.kind >= 3 && r.kind <= 5 && r.service != 1;   // silnice II. třídy a vyšší: krajnice ne; III. třída a ulice jen v zástavbě
             if (!aisle && !street) continue;
             double step = aisle ? 2.5 : 3.0;
             for (double st = step / 2; st < r.s[r.k - 1]; st += step) {
@@ -1474,9 +1474,11 @@ public final class RoadNet {
                         if (probe(pe, pn, Double.NaN, q).type != PARK) continue;
                         out.add(new double[] { pe, pn, hd + sd * Math.PI / 2, 4.4, 1.85, e, n });
                     } else {                                                      // mimo vozovku: krajnice (podél) a předzahrádka (kolmo k ulici)
-                        double outer = r.hw[j] + (sd > 0 ? r.sl[j] : r.sr[j]);
+                        double sw = sd > 0 ? r.sl[j] : r.sr[j], outer = r.hw[j] + sw;
+                        if (!nearHouse(e + sd * nv[0] * (outer + 4), n + sd * nv[1] * (outer + 4), 30)) continue;   // jen v zástavbě (mimo obec štěrková krajnice, ne parkování)
                         for (int kind2 = 0; kind2 < 2; kind2++) {
                             boolean par = kind2 == 0;
+                            if (par && sw > 0.8) continue;                              // za chodníkem podél ulice nikdo nestojí, jen kolmo v předzahrádce / vjezdu
                             double off = outer + (par ? 1.2 : 2.7), pe = e + sd * nv[0] * off, pn = n + sd * nv[1] * off;
                             double h2 = par ? hd + (sd > 0 ? Math.PI : 0) : hd + sd * Math.PI / 2, fx = Math.sin(h2), fy = Math.cos(h2);
                             boolean ok = true;
@@ -1533,10 +1535,20 @@ public final class RoadNet {
                 int d2 = ref2 == 0 ? 999 : Math.abs(r - ((ref2 >> 16) & 255)) + Math.abs(g - ((ref2 >> 8) & 255)) + Math.abs(bb - (ref2 & 255));
                 if (d > 55 && d2 > 55) cs[diff++] = c;
             }
-            if (tot < 10 || green * 3 > tot || diff * 5 < tot * (ref2 != 0 ? 3 : 2)) continue;
+            if (tot < 10 || green * 5 > tot || diff * 5 < tot * (ref2 != 0 ? 3 : 2)) continue;
             double ml = 0, ml2 = 0; for (int i = 0; i < diff; i++) { double l = lumi(cs[i]) / 10.0; ml += l; ml2 += l * l; }
             ml /= diff; double sd2 = Math.sqrt(Math.max(0, ml2 / diff - ml * ml));
-            if (ml < 32 || sd2 > (ref2 != 0 ? 38 : 50)) continue;              // stín stromu / domu, pestrá zahrada: ne auto
+            long ar = 0, ag = 0, ab = 0; int dark = 0;
+            for (int i = 0; i < diff; i++) { ar += (cs[i] >> 16) & 255; ag += (cs[i] >> 8) & 255; ab += cs[i] & 255; if (lumi(cs[i]) / 10.0 < ml * 0.62) dark++; }
+            ar /= diff; ag /= diff; ab /= diff;
+            long sat = Math.max(ar, Math.max(ag, ab)) - Math.min(ar, Math.min(ag, ab));
+            if (ml < 32 || sd2 > (sat < 28 ? 95 : ref2 != 0 ? 38 : 50)) continue;   // stín stromu / domu, pestrá zahrada: ne auto (šedé auto má tmavá skla)
+            if (ag > ar + 6 && ag >= ab + 2) continue;                          // zelenavé = keř / tráva, ne auto
+            if (sat < 28) {                                                     // šedé / stříbrné: jako štěrk a asfalt – chce okna (tmavé pixely) a silný kontrast
+                int strong = 0;
+                for (int i = 0; i < diff; i++) { int cc = cs[i]; int d = Math.abs(((cc >> 16) & 255) - ((ref >> 16) & 255)) + Math.abs(((cc >> 8) & 255) - ((ref >> 8) & 255)) + Math.abs((cc & 255) - (ref & 255)); if (d > 90) strong++; }
+                if (dark < 2 || strong * 3 < diff * 2 || ar > ab + 14 && ag > ab + 8 && sat > 14) continue;   // béžový štěrk / písek ne
+            }
             int[] ls = Arrays.copyOf(cs, diff); Integer[] ix = new Integer[diff]; for (int i = 0; i < diff; i++) ix[i] = ls[i];
             Arrays.sort(ix, new java.util.Comparator<Integer>() { public int compare(Integer p, Integer q) { return lumi(p) - lumi(q); } });
             long sr = 0, sg = 0, sb = 0; int m = 0;                           // barva karoserie: střední jasy (bez skel a odlesků)
@@ -1545,6 +1557,67 @@ public final class RoadNet {
             out.add(new double[] { sl[0], sl[1], sl[2], c, sl[3], sl[4] });
         }
         return out;
+    }
+    /** Dvorky za domy (na straně od silnice): kulaté bazény (modrá / tyrkysová) a trampolíny (tmavý kruh 2,6–4,8 m se světlým okolím).
+     *  {e, n, druh 0 bazén / 1 trampolína, průměr, barva}. */
+    public List<double[]> yardItems(Ortho o, double maxDist, int max) {
+        List<double[]> out = new ArrayList<double[]>(); final double c = 0.5; Q q = new Q();
+        java.util.HashSet<Long> done = new java.util.HashSet<Long>();
+        for (Poly b : blds) {
+            if (out.size() >= max) break;
+            double bx = (b.x0 + b.x1) / 2, by = (b.y0 + b.y1) / 2, area = (b.x1 - b.x0) * (b.y1 - b.y0);
+            if (Math.hypot(bx - cx, by - cy) > maxDist || area < 40 || area > 500) continue;
+            // směr k nejbližší silnici
+            double best = 1e9, rx = 0, ry = 0;
+            for (R r : roads) { if (r.rail || r.path) continue; for (int i = 0; i < r.k; i += 2) { double d = Math.hypot(r.e[i] - bx, r.n[i] - by); if (d < best) { best = d; rx = r.e[i] - bx; ry = r.n[i] - by; } } }
+            if (best > 80) continue;
+            double rl = Math.max(1e-6, Math.hypot(rx, ry)); rx /= rl; ry /= rl;
+            double R0 = 26; int N = (int) (2 * R0 / c);
+            byte[] cls = new byte[N * N]; int[] col = new int[N * N];
+            for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) {
+                double e = bx - R0 + (i + 0.5) * c, n = by - R0 + (j + 0.5) * c;
+                if ((e - bx) * rx + (n - by) * ry > 2) continue;                 // jen za domem / po stranách, ne před ním k silnici
+                if (inBuilding(e, n) || probe(e, n, Double.NaN, q).type != OUT || !Double.isNaN(q.waterZ)) continue;
+                int v = o.rgb(e, n); if (v == 0) continue;
+                int rr = (v >> 16) & 255, gg = (v >> 8) & 255, bb = v & 255, l = (rr * 3 + gg * 6 + bb) / 10, sat = Math.max(rr, Math.max(gg, bb)) - Math.min(rr, Math.min(gg, bb));
+                col[j * N + i] = v;
+                if (bb > rr + 35 && gg > rr + 8 && bb >= gg - 25 && l > 70) cls[j * N + i] = 1;            // bazén
+                else if (l < 52 && sat < 32) cls[j * N + i] = 2;                                          // tmavá plachta trampolíny / stín
+                else cls[j * N + i] = 3;                                                                  // ostatní (tráva, dlažba)
+            }
+            int[] stack = new int[N * N], mem = new int[N * N]; boolean[] seen = new boolean[N * N];
+            for (int st = 0; st < N * N; st++) {
+                if (seen[st] || cls[st] != 1 && cls[st] != 2) continue;
+                byte k = cls[st]; int sp = 0, cnt = 0; double se = 0, sn = 0; stack[sp++] = st; seen[st] = true; long sr = 0, sg = 0, sb = 0; boolean edge = false;
+                int mm = 0;
+                while (sp > 0) {
+                    int p = stack[--sp]; int i = p % N, j = p / N; cnt++; se += i; sn += j; mem[mm++] = p;
+                    sr += (col[p] >> 16) & 255; sg += (col[p] >> 8) & 255; sb += col[p] & 255;
+                    if (i == 0 || j == 0 || i == N - 1 || j == N - 1) edge = true;
+                    for (int d = 0; d < 4; d++) { int ii = i + (d == 0 ? 1 : d == 1 ? -1 : 0), jj = j + (d == 2 ? 1 : d == 3 ? -1 : 0); if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue; int pp = jj * N + ii; if (!seen[pp] && cls[pp] == k) { seen[pp] = true; stack[sp++] = pp; } }
+                }
+                if (edge || cnt < 12) continue;
+                double mi = se / cnt, mj = sn / cnt, rmax = 0;
+                for (int t = 0; t < mm; t++) { int p = mem[t]; rmax = Math.max(rmax, Math.hypot(p % N - mi, p / N - mj)); }
+                double A = cnt * c * c, D = 2 * Math.sqrt(A / Math.PI), round = A / (Math.PI * Math.pow((rmax + 0.5) * c, 2));
+                if (round < 0.62) continue;                                          // kulatý tvar
+                if (k == 1 ? D < 2.3 || D > 7.5 : D < 2.6 || D > 4.9) continue;
+                if (k == 2) {                                                        // trampolína: kolem světlo (ne stín stromu / domu)
+                    int ring = 0, light = 0; double R1 = D / 2 / c + 1.2;
+                    for (int a2 = 0; a2 < 24; a2++) { double an = a2 * Math.PI / 12; int ii = (int) Math.round(mi + Math.sin(an) * R1), jj = (int) Math.round(mj + Math.cos(an) * R1); if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue; ring++; if (cls[jj * N + ii] == 3) light++; }
+                    if (ring < 18 || light * 10 < ring * 8) continue;
+                }
+                double e = bx - R0 + (mi + 0.5) * c, n = by - R0 + (mj + 0.5) * c;
+                long key = ((long) Math.floor(e / 3) << 32) ^ ((long) Math.floor(n / 3) & 0xFFFFFFFFL); if (!done.add(key)) continue;
+                out.add(new double[] { e, n, k == 1 ? 0 : 1, D, 0xFF000000 | (int) (sr / cnt) << 16 | (int) (sg / cnt) << 8 | (int) (sb / cnt) });
+                if (out.size() >= max) break;
+            }
+        }
+        return out;
+    }
+    boolean nearHouse(double e, double n, double rad) {
+        for (int k = 0; k < 12; k++) { double a = k * Math.PI / 6, rr = k % 2 == 0 ? rad : rad * 0.55; if (inBuilding(e + rr * Math.sin(a), n + rr * Math.cos(a))) return true; }
+        return inBuilding(e, n);
     }
     static int lumi(int c) { return ((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255); }
 
