@@ -476,12 +476,13 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     private void tasksDialog() {
         final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
-                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…", "Fúze polohy: RTK + optický tok PMW3901 + lidar…" };
+                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…", "Fúze polohy: RTK + optický tok PMW3901 + lidar…", "Objíždění překážek na trase (bez SLAM)…" };
         new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 8) { taskSettings(); return; }
             if (w == 10) { chassisSpeed(); return; }
             if (w == 11) { teachDialog(); return; }
             if (w == 12) { fusionDialog(); return; }
+            if (w == 13) { bypassDialog(); return; }
             if (w == 9) {
                 new AlertDialog.Builder(OperatorActivity.this).setTitle("Mapovat bez plánu domu?").setMessage("Připravená mapa (plán domu) se z robota smaže a SLAM začne volně mapovat od aktuální polohy. Plán v panelu Domy zůstane – můžeš ho kdykoli nahrát znovu.")
                         .setPositiveButton("Smazat plán z robota", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/slam/prior", p("clear", "1"), toastResult("SLAM mapuje bez plánu domu")); } })
@@ -539,6 +540,26 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                         .setNegativeButton("Zrušit", null).show();
                 } }).show();
             } }).show();
+        } });
+    }
+    /** Objíždění překážek při jízdě po trase podle polohy (Bypass v modulu): zapnout, jak daleko od trasy, jak dlouho čekat. */
+    private void bypassDialog() {
+        api.get("/api/nav", new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            if (err != null) { hud.showToast("Nastavení: " + err); return; }
+            JSONObject nv = o.optJSONObject("nav"); if (nv == null) nv = o; JSONObject pr = nv.optJSONObject("params"); if (pr == null) pr = new JSONObject();
+            LinearLayout l = new LinearLayout(OperatorActivity.this); l.setOrientation(LinearLayout.VERTICAL); int pd = (int) (16 * getResources().getDisplayMetrics().density); l.setPadding(pd, pd / 3, pd, 0);
+            final android.widget.CheckBox en = new android.widget.CheckBox(OperatorActivity.this); en.setText("Objíždět překážky (jinak stát a čekat)"); en.setChecked(pr.optBoolean("bypass", true)); l.addView(en);
+            TextView t1 = new TextView(OperatorActivity.this); t1.setText("Nejdál od trasy [m] (objíždí jen uvnitř hranice oblasti)"); l.addView(t1);
+            final android.widget.EditText mx = new android.widget.EditText(OperatorActivity.this); mx.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); mx.setText(String.format(java.util.Locale.US, "%.1f", pr.optDouble("bypassMax", 3))); l.addView(mx);
+            TextView t2 = new TextView(OperatorActivity.this); t2.setText("Čekat před objížděním [s] (člověk, zvíře může odejít)"); l.addView(t2);
+            final android.widget.EditText wt = new android.widget.EditText(OperatorActivity.this); wt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); wt.setText(String.format(java.util.Locale.US, "%.0f", pr.optDouble("bypassWait", 2))); l.addView(wt);
+            TextView t3 = new TextView(OperatorActivity.this); t3.setTextSize(12); t3.setText("S lidarem volí stranu s volnem. Jen s ToF objíždí na výchozí stranu (vpravo) a natáčí se víc; o úzký roh může zavadit – při zaseknutí to pozná a natočí se znovu."); l.addView(t3);
+            new AlertDialog.Builder(OperatorActivity.this).setTitle("Objíždění překážek").setView(l)
+                .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    Map<String, String> q = new HashMap<String, String>(); q.put("bypass", en.isChecked() ? "1" : "0");
+                    q.put("bypassMax", mx.getText().toString().replace(',', '.')); q.put("bypassWait", wt.getText().toString().replace(',', '.'));
+                    api.post("/api/nav", q, toastResult("Objíždění uloženo"));
+                } }).setNegativeButton("Zrušit", null).show();
         } });
     }
     /** Fúze polohy v modulu (FlowFusion): stav, výška PMW3901 nad zemí, montáž senzoru. */

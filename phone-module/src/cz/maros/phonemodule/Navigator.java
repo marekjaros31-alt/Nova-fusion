@@ -86,7 +86,7 @@ public class Navigator extends Thread {
             int from = 0;
             if (near) { double[] p = gps(); from = Double.isNaN(p[0]) ? -1 : g.nearest(p[0], p[1], 8); if (from < 0) return "robot není u trasy (do 8 m) nebo není poloha – dojeď k ní nebo opakuj od začátku"; g.startAt(from); }
             endMission(null); stop((String) null);
-            gpsRun = g; repeatName = r.name; repeatScan = scan; repeatStart = System.currentTimeMillis(); task = from > 0 ? "navázání trasy (poloha)" : "trasa podle polohy";
+            bypass.reset(); gpsRun = g; repeatName = r.name; repeatScan = scan; repeatStart = System.currentTimeMillis(); task = from > 0 ? "navázání trasy (poloha)" : "trasa podle polohy";
             Lidar3D l = svc.lidar3d; if (scan && l != null) l.reset();
             runMsg = (from > 0 ? "navazuji od bodu " + from : "jedu trasu") + " „" + r.name + "“ podle polohy (RTK / fúze), bez SLAM";
             return null;
@@ -431,6 +431,9 @@ public class Navigator extends Thread {
             if (q.containsKey("turn")) core.maxTurn = cl(Double.parseDouble(q.get("turn")), 0.1, 1.0);
             if (q.containsKey("look")) core.look = cl(Double.parseDouble(q.get("look")), 0.15, 1.5);
             if (q.containsKey("stopDist")) core.stopDist = cl(Double.parseDouble(q.get("stopDist")), 0.15, 2.0);
+            if (q.containsKey("bypass")) bypass.enabled = "1".equals(q.get("bypass")) || "true".equals(q.get("bypass"));
+            if (q.containsKey("bypassMax")) bypass.maxDev = cl(Double.parseDouble(q.get("bypassMax")), 0.5, 10);
+            if (q.containsKey("bypassWait")) bypass.waitMs = (long) (cl(Double.parseDouble(q.get("bypassWait")), 0, 30) * 1000);
             if (q.containsKey("goalTol")) core.goalTol = cl(Double.parseDouble(q.get("goalTol")), 0.05, 1.0);
             if (q.containsKey("unknownCost")) core.unknownCost = cl(Double.parseDouble(q.get("unknownCost")), 1, 20);
             if (q.containsKey("unknown")) core.allowUnknown = "1".equals(q.get("unknown")) || "true".equals(q.get("unknown"));
@@ -470,7 +473,7 @@ public class Navigator extends Thread {
 
     private void save() {
         prefs().edit().putFloat("len", (float) len).putFloat("wid", (float) wid).putFloat("ovd", (float) core.ovd).putFloat("radius", (float) core.radius).putFloat("margin", (float) core.margin).putFloat("speed", (float) core.maxFwd)
-                .putFloat("turn", (float) core.maxTurn).putFloat("look", (float) core.look).putFloat("stopDist", (float) core.stopDist)
+                .putFloat("turn", (float) core.maxTurn).putFloat("look", (float) core.look).putFloat("stopDist", (float) core.stopDist).putBoolean("bypass", bypass.enabled).putFloat("bypassMax", (float) bypass.maxDev).putLong("bypassWait", bypass.waitMs)
                 .putFloat("goalTol", (float) core.goalTol).putFloat("unknownCost", (float) core.unknownCost).putBoolean("unknown", core.allowUnknown)
                 .putFloat("vCal", (float) core.vCal).putFloat("wCal", (float) core.wCal).putBoolean("calib", core.calibrate)
                 .putBoolean("pid", core.usePid).putFloat("hKp", (float) core.hKp).putFloat("hAcc", (float) core.hAcc).putFloat("rKp", (float) core.rKp)
@@ -497,6 +500,7 @@ public class Navigator extends Thread {
         segMode = p.getBoolean("seg", true);
         vacW = p.getFloat("vacW", (float) vacW); mowW = p.getFloat("mowW", (float) mowW); overlap = p.getFloat("overlap", (float) overlap); vacSpeed = p.getFloat("vacSpeed", (float) vacSpeed); mowSpeed = p.getFloat("mowSpeed", (float) mowSpeed); core.maxFwd = p.getFloat("speed", 0.35f);
         core.maxTurn = p.getFloat("turn", 0.45f); core.look = p.getFloat("look", 0.4f); core.stopDist = p.getFloat("stopDist", 0.35f);
+        bypass.enabled = p.getBoolean("bypass", true); bypass.maxDev = p.getFloat("bypassMax", 3f); bypass.waitMs = p.getLong("bypassWait", 2000);
         core.goalTol = p.getFloat("goalTol", 0.2f); core.unknownCost = p.getFloat("unknownCost", 3); core.allowUnknown = p.getBoolean("unknown", true);
         len = p.getFloat("len", 0); wid = p.getFloat("wid", 0); core.ovd = p.getFloat("ovd", 1.0f);
         core.vCal = p.getFloat("vCal", 0.5f); core.wCal = p.getFloat("wCal", 120); core.calibrate = p.getBoolean("calib", true);
@@ -574,17 +578,56 @@ public class Navigator extends Thread {
             return;
         }
         double fr = frontClear();
-        if (o != 0 && fr < core.radius + Math.max(0.35, core.stopDist)) { svc.udp.drive(0, 0); driving = false; core.state = String.format(java.util.Locale.US, "překážka vpředu %.2f m – čekám", fr); return; }
+        boolean blocked = o != 0 && fr < core.radius + Math.max(0.35, core.stopDist);
+        final GpsRoute gg = g; final double hN = headingNorth();
+        Bypass.Probe pr = new Bypass.Probe() {
+            public Boolean free(double sh) {
+                if (lastObsN < 0 || Double.isNaN(hN)) return null;                    // jen ToF / neznámý kurz: volno pozná až po natočení
+                double b = gg.aimBearing(sh); if (Double.isNaN(b)) return null;
+                return corridorFree(((b - hN) % 360 + 540) % 360 - 180, 1.0);
+            }
+            public boolean fenceOk(double sh) {
+                if (!svc.fence.active()) return true;
+                double[] q = gg.shiftedLatLon(sh); return svc.fence.clearance(q[0], q[1]) >= svc.fence.margin + 0.3;
+            }
+        };
+        int bs0 = bypass.state;
+        double stopAt = core.radius + Math.max(0.35, core.stopDist);
+        g.shift = o == 0 ? g.shift : bypass.step(fr, stopAt, g.along, g.xtrack, g.travel, now, pr, 1);
+        if (o != 0) {
+            int sd = bypass.side == 0 ? 1 : bypass.side;
+            if (bypass.reverse) { svc.udp.drive(0, -0.25f); driving = true; core.state = bypass.msg; return; }
+            if (bypass.state == Bypass.WAIT || bypass.state == Bypass.FAIL || (blocked && !bypass.turn)) { svc.udp.drive(0, 0); driving = false; core.state = String.format(java.util.Locale.US, "%s (%.2f m)", bypass.msg, fr); return; }
+            if (bypass.turn) {                                                       // natočit se k volnu: robot na místě, auto couvá s protočeným volantem
+                if (carMode) svc.udp.drive(-sd * 0.8f, -0.25f); else svc.udp.drive(sd * 0.5f, 0);
+                driving = true; core.state = bypass.msg; return;
+            }
+            if (bypass.straight) {                                                   // kus rovně stranou v aktuálním kurzu
+                double ch = svc.udp.chassisHeading();
+                if (carMode || Double.isNaN(ch)) svc.udp.drive(0, 0.3f); else svc.udp.heading((float) ch, 0.3f, true);
+                driving = true; core.state = bypass.msg; return;
+            }
+        }
+        if (bypass.state != Bypass.IDLE && bypass.msg.length() > 0) core.state = bypass.msg + " · " + g.msg;
+        else if (bs0 != Bypass.IDLE && bypass.state == Bypass.IDLE) core.state = g.msg;
         double vce = Math.max(0.1, core.vce());
         if (o == 1) { svc.udp.heading((float) g.hdg, (float) cl(g.power * g.vmax / vce, -1, 1), true, (float) core.ovd); driving = true; }
         else if (o == 2) { svc.udp.drive((float) g.turn, (float) cl(g.fwd * g.vmax / vce, -1, 1)); driving = true; }
         else { svc.udp.drive(0, 0); driving = false; }
     }
+    private final Bypass bypass = new Bypass(); private int lastObsN = -1;
+    /** Volno v pásu šířky podvozku směrem rel [° od předku, po směru hodin] do vzdálenosti L (lidar); null = lidar není. */
+    private Boolean corridorFree(double relDeg, double L) {
+        int n = lastObsN; if (n < 0) return null;
+        double c = Math.cos(Math.toRadians(relDeg)), sn = Math.sin(Math.toRadians(relDeg)), w = core.radius + 0.1;
+        for (int i = 0; i < n; i++) { double a = of[i] * c + orr[i] * sn, l = -of[i] * sn + orr[i] * c; if (a > 0 && a < L + core.radius && Math.abs(l) < w) return Boolean.FALSE; }
+        return Boolean.TRUE;
+    }
     /** Volno vpředu [m] v pásu šířky podvozku: lidar (je-li) + ToF podvozku a hlavy; bez senzorů nekonečno (dozor operátora). */
     private double frontClear() {
         double best = Double.POSITIVE_INFINITY;
-        int n = obstacles();
-        if (n >= 0) { for (int i = 0; i < n; i++) if (of[i] > 0 && of[i] < 3 && Math.abs(orr[i]) < core.radius + 0.08) best = Math.min(best, of[i]); return best; }
+        int n = obstacles(); lastObsN = n;
+        if (n >= 0) { for (int i = 0; i < n; i++) if (of[i] > -core.radius * 0.5 && of[i] < 3 && Math.abs(orr[i]) < core.radius + 0.15) best = Math.min(best, Math.max(0, of[i])); return best; }
         try {
             JSONObject ch = svc.udp.chassis();
             if (ch != null && ch.optLong("ageMs", 9999) < 800 && ch.optInt("tofMm", -1) > 30 && Math.abs(ch.optDouble("tofAz", 0)) < 25) best = ch.optInt("tofMm") / 1000.0;
@@ -796,7 +839,7 @@ public class Navigator extends Thread {
             o.put("explored", core.explored);
             o.put("recoveries", core.recoveries);
             o.put("params", new JSONObject().put("len", len).put("wid", wid).put("ovd", core.ovd).put("car", carMode).put("radius", core.radius).put("margin", core.margin).put("speed", core.maxFwd).put("turn", core.maxTurn)
-                    .put("look", core.look).put("stopDist", core.stopDist).put("goalTol", core.goalTol).put("unknownCost", core.unknownCost)
+                    .put("look", core.look).put("stopDist", core.stopDist).put("bypass", bypass.enabled).put("bypassMax", bypass.maxDev).put("bypassWait", bypass.waitMs / 1000.0).put("goalTol", core.goalTol).put("unknownCost", core.unknownCost)
                     .put("unknown", core.allowUnknown).put("vCal", r2(core.vCal)).put("wCal", Math.round(core.wCal)).put("calib", core.calibrate)
                     .put("pid", core.usePid).put("hKp", core.hKp).put("hAcc", core.hAcc).put("rKp", core.rKp).put("rKi", core.rKi).put("rKd", core.rKd)
                     .put("minTurn", r2(core.minTurn)).put("hTol", core.hTol).put("lag", r2(core.lag)).put("autoLag", core.autoLag)
