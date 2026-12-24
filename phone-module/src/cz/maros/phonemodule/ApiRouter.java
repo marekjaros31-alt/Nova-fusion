@@ -127,6 +127,11 @@ public class ApiRouter implements HttpServer.Handler {
                 return;
             }
             if (p.equals("/api/lidar3d/ply")) { res.send(200, "application/octet-stream", svc.lidar3d.ply()); return; }
+            if (p.equals("/api/fusion")) {                  // fúze polohy RTK + PMW3901 + SLAM; POST height=&rot=&mirror=&minQ=&scale=
+                if (post) svc.nav.fusionSet(req.query);
+                res.sendJson(svc.nav.fusionJson().toString());
+                return;
+            }
             if (p.equals("/api/teach")) {                   // ?route=název -> body trasy (SLAM x, y, kurz, GPS) a průjezdy; bez route seznam tras
                 String rn = req.q("route", null);
                 if (rn == null) { JSONArray l = new JSONArray(); for (String n : svc.nav.teach.list()) l.put(n); res.sendJson(new JSONObject().put("routes", l).toString()); return; }

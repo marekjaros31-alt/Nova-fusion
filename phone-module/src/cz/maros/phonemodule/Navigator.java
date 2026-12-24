@@ -70,8 +70,56 @@ public class Navigator extends Thread {
         return null;
     }
     double[] gps() {
+        FlowFusion f = fusion;
+        if (f.have && f.src != 0) return new double[] { f.lat(), f.lon(), f.sigma };          // fúze: RTK, při výpadku tok / SLAM
         try { org.json.JSONObject g = svc.sensors.gpsJson(); if (g.optBoolean("fix")) return new double[] { g.optDouble("lat"), g.optDouble("lon"), g.optDouble("acc", Double.NaN) }; } catch (Throwable ignored) { }
         return new double[] { Double.NaN, Double.NaN, Double.NaN };
+    }
+
+    // ------------------------------------------------------------ fúze polohy: RTK + optický tok PMW3901 (podvozek) + lidar SLAM
+    public final FlowFusion fusion = new FlowFusion();
+    private long fuseGpsAt, flowSeq = -1;
+    private void fusionTick(long now) {
+        try {
+            FlowFusion f = fusion;
+            if (now - fuseGpsAt >= 200) {                                   // GPS 5 Hz: nejlepší uzel (RTK base / rover) nebo GPS telefonu
+                fuseGpsAt = now;
+                double[] b = svc.gnodes.bestFix(svc.gnodes.now());
+                if (b != null) f.onGps(b[0], b[1], b[3] <= 0.1 ? 4 : b[3] <= 0.6 ? 5 : 1, b[3], now);
+                else { org.json.JSONObject g = svc.sensors.gpsJson(); if (g.optBoolean("fix")) f.onGps(g.optDouble("lat"), g.optDouble("lon"), 1, g.optDouble("acc", 5), now); }
+            }
+            JSONObject ch = svc.udp.chassis();                                   // PMW3901 v telemetrii podvozku: fdx, fdy (county od min. paketu), fq, fseq
+            if (ch != null && ch.has("fdx") && ch.optLong("ageMs", 9999) < 300) {
+                long sq = ch.optLong("fseq", -1);
+                if (sq != flowSeq) { flowSeq = sq; double hd = svc.udp.chassisHeading(); if (Double.isNaN(hd)) hd = mapNorth(svc.slam.pose()[2]); f.onFlow(ch.optInt("fdx"), ch.optInt("fdy"), ch.optInt("fq", 0), hd, now); }
+            }
+            double[] p = svc.slam.pose();
+            f.onSlam(p[0], p[1], p[2], geoRot(), p[6] == 0 && svc.slam.localized(), now);
+        } catch (Throwable ignored) { }
+    }
+    /** Otočení SLAM mapy vůči severu [°] z georeference (srovnání SLAM s mapou), jinak 0. */
+    double geoRot() {
+        try { String g = svc.getSharedPreferences("maros", 0).getString("slamGeo", null); if (g != null) return new JSONObject(g).optDouble("rot", 0); } catch (Throwable ignored) { }
+        return 0;
+    }
+    double mapNorth(double th) { return (th + geoRot() + 720) % 360; }
+    public synchronized void fusionSet(java.util.Map<String, String> q) {
+        try {
+            if (q.containsKey("height")) fusion.height = Math.max(0.02, Math.min(3, Double.parseDouble(q.get("height"))));
+            if (q.containsKey("rot")) fusion.rot = Integer.parseInt(q.get("rot"));
+            if (q.containsKey("mirror")) fusion.mirror = "1".equals(q.get("mirror"));
+            if (q.containsKey("minQ")) fusion.minQ = Integer.parseInt(q.get("minQ"));
+            if (q.containsKey("scale")) fusion.scale = Double.parseDouble(q.get("scale"));
+            synchronized (this) { save(); }
+        } catch (Exception ignored) { }
+    }
+    public JSONObject fusionJson() throws org.json.JSONException {
+        FlowFusion f = fusion;
+        JSONObject o = new JSONObject().put("src", f.srcName()).put("have", f.have).put("sigmaM", Math.round(f.sigma * 1000) / 1000.0).put("travelSinceFixM", Math.round(f.travelSinceFix * 10) / 10.0)
+            .put("height", f.height).put("rot", f.rot).put("mirror", f.mirror).put("minQ", f.minQ).put("scale", Math.round(f.scale * 1000) / 1000.0).put("calibrations", f.calN);
+        if (!Double.isNaN(f.checkPct)) o.put("checkPct", Math.round(f.checkPct * 10) / 10.0);
+        if (f.have) o.put("lat", f.lat()).put("lon", f.lon());
+        return o;
     }
     private int recTick;
     /** Z řídicí smyčky: záznam polohy, konec opakování -> uložit průjezd a porovnat s předchozím. */
@@ -348,11 +396,13 @@ public class Navigator extends Thread {
                 .putFloat("lag", (float) core.lag).putBoolean("autoLag", core.autoLag)
                 .putBoolean("sup", core.supervised).putFloat("sideTol", (float) core.sideTol).putFloat("narrowTol", (float) core.narrowTol).putFloat("narrowSpeed", (float) core.narrowSpeed)
                 .putFloat("vacW", (float) vacW).putFloat("mowW", (float) mowW).putFloat("overlap", (float) overlap).putFloat("vacSpeed", (float) vacSpeed).putFloat("mowSpeed", (float) mowSpeed)
-                .putBoolean("r350", true).putBoolean("w300", true).putBoolean("chassisHdg", chassisMode).putBoolean("seg", segMode).commit();
+                .putBoolean("r350", true).putBoolean("w300", true).putBoolean("chassisHdg", chassisMode).putBoolean("seg", segMode)
+                .putFloat("flH", (float) fusion.height).putInt("flRot", fusion.rot).putBoolean("flMir", fusion.mirror).putInt("flQ", fusion.minQ).putFloat("flScale", (float) fusion.scale).commit();
     }
 
     private void load() {
         android.content.SharedPreferences p = prefs();
+        fusion.height = p.getFloat("flH", 0.08f); fusion.rot = p.getInt("flRot", 0); fusion.mirror = p.getBoolean("flMir", false); fusion.minQ = p.getInt("flQ", 30); fusion.scale = p.getFloat("flScale", 1f);
         if (!p.contains("radius")) return;
         core.radius = p.getFloat("radius", 0.15f); core.margin = p.getFloat("margin", 0.12f);
         if (!p.getBoolean("r350", false) && Math.abs(core.radius - 0.25) < 1e-3) { core.radius = 0.18; core.margin = 0.12; }
@@ -384,6 +434,7 @@ public class Navigator extends Thread {
             try {
                 ctl(tick++ % 3 == 0);                  // rizeni 25 Hz, planovani a DWA kazdy 3. krok (~8 Hz)
                 synchronized (this) { teachTick(); }
+                if (tick % 2 == 0) fusionTick(SystemClock.uptimeMillis());
                 if (tick % 6 == 0) diagTick();          // diagnostika mereni ~4 Hz (i bez navigace - rucni jizda)
                 if (core.mode != NavCore.IDLE && SystemClock.uptimeMillis() - lastSave > 30000) { lastSave = SystemClock.uptimeMillis(); synchronized (this) { save(); } }  // kalibrace
                 Thread.sleep(40);

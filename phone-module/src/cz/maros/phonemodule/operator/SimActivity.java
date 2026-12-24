@@ -958,15 +958,26 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final java.util.List<MissionPoints.P> l = new java.util.ArrayList<MissionPoints.P>();
         for (MissionPoints.P p : sim.points().all()) if (p.type != 2 && p.hasHdg()) l.add(p);
         if (l.isEmpty()) { toast("Nejdřív laserem ulož bod Synchronizace / Start / RTK base (se směrem)"); return; }
+        java.util.Collections.sort(l, new java.util.Comparator<MissionPoints.P>() { public int compare(MissionPoints.P a, MissionPoints.P b) { return (a.type == 3 ? 0 : 1) - (b.type == 3 ? 0 : 1); } });   // bod Synchronizace první
+        int nSync = 0; MissionPoints.P only = null; for (MissionPoints.P p : l) if (p.type == 3) { nSync++; only = p; }
+        if (nSync == 1) { syncAt(only, false); return; }                 // jediný bod Synchronizace: rovnou v něm
         String[] it = new String[l.size()];
         for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
         new AlertDialog.Builder(this).setTitle("Bod synchronizace – kde komponenty stojí").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
-            if (sync == null) { sync = new SyncSession(SimActivity.this); sim.sync = sync; }
-            sync.point = l.get(w); sync.active = true; sync.odoAnch = false;
-            placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); syncBar.setVisibility(View.VISIBLE);
-            toast("Hledám komponenty…");
-            h.postDelayed(new Runnable() { public void run() { syncChoose(); } }, 2500);
+            syncAt(l.get(w), false);
         } }).show();
+    }
+    /** Synchronizace v bodu (typicky uložený bod Synchronizace); thenMission = po zápisu korekcí pokračovat průvodcem mise ze startu. */
+    private boolean syncThenMission;
+    private void syncAt(MissionPoints.P pt, boolean thenMission) {
+        if (module == null) { if (thenMission) missionVehicle(); else toast("Modul není připojen – spusť simulaci z Operátora"); return; }
+        if (sync == null) { sync = new SyncSession(SimActivity.this); sim.sync = sync; }
+        sync.point = pt; sync.active = true; sync.odoAnch = false; syncThenMission = thenMission;
+        sim.moveTo(pt.lat, pt.lon, pt.hasHdg() ? pt.hdg : Double.NaN);           // simulace stojí v bodu synchronizace
+        placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); syncBar.setVisibility(View.VISIBLE);
+        toast("Synchronizace v " + label(pt) + ": postav prostředek na bod ve směru " + (pt.hasHdg() ? Math.round(pt.hdg) + "°" : "–") + " · hledám komponenty…"
+                + (thenMission ? " · po zápisu korekcí dej Konec – pokračuje start mise" : ""));
+        h.postDelayed(new Runnable() { public void run() { syncChoose(); } }, 2500);
     }
     /** 2) výběr komponent, které se synchronizují (podle toho, co právě posílá data). */
     private void syncChoose() {
@@ -1044,6 +1055,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             .setNeutralButton("Smazat tabulku", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { sync.clearCorr(); } }).show();
     }
     private void syncStop() {
+        if (syncThenMission) { syncThenMission = false; h.post(new Runnable() { public void run() { if (misPt != null) { toast("Korekce zapsány – start mise z " + label(misPt)); missionVehicle(); } } }); }
         if (sync != null) { sync.active = false; sync.odoAnch = false; }
         syncBar.setVisibility(View.GONE);
         if (sim.placeActive) { placeBar.setVisibility(View.VISIBLE); pMeasure.setVisibility(View.VISIBLE); }
@@ -1517,12 +1529,18 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     private void missionWizard() {
         final java.util.List<MissionPoints.P> l = new java.util.ArrayList<MissionPoints.P>();
-        for (MissionPoints.P p : sim.points().all()) if (p.type == 3 || p.type == 4) l.add(p);
+        MissionPoints.P stP = null, syP = null;
+        for (MissionPoints.P p : sim.points().all()) { if (p.type == 3 || p.type == 4) l.add(p); if (p.type == 4 && stP == null) stP = p; if (p.type == 3 && p.hasHdg() && syP == null) syP = p; }
         if (l.isEmpty()) { toast("Nejdřív laserem ulož bod Synchronizace nebo Start mise"); return; }
-        String[] it = new String[l.size()];
-        for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
+        final MissionPoints.P fStart = stP, fSync = syP;
+        final boolean combo = fStart != null && fSync != null && module != null;     // reálný prostředek: nejdřív srovnat v bodu synchronizace, pak start
+        final String[] it = new String[l.size() + (combo ? 1 : 0)];
+        int k = 0;
+        if (combo) it[k++] = "▶ Synchronizovat v " + label(fSync) + ", pak start z " + label(fStart);
+        for (MissionPoints.P p : l) it[k++] = label(p);
         new AlertDialog.Builder(this).setTitle("Mise 1/5 – bod startu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
-            misPt = l.get(w); missionVehicle();
+            if (combo && w == 0) { misPt = fStart; syncAt(fSync, true); return; }
+            misPt = l.get(w - (combo ? 1 : 0)); missionVehicle();
         } }).show();
     }
     private void missionVehicle() {

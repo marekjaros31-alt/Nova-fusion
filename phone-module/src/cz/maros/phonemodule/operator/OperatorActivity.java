@@ -476,11 +476,12 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     private void tasksDialog() {
         final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
-                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…" };
+                "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…", "Fúze polohy: RTK + optický tok PMW3901 + lidar…" };
         new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 8) { taskSettings(); return; }
             if (w == 10) { chassisSpeed(); return; }
             if (w == 11) { teachDialog(); return; }
+            if (w == 12) { fusionDialog(); return; }
             if (w == 9) {
                 new AlertDialog.Builder(OperatorActivity.this).setTitle("Mapovat bez plánu domu?").setMessage("Připravená mapa (plán domu) se z robota smaže a SLAM začne volně mapovat od aktuální polohy. Plán v panelu Domy zůstane – můžeš ho kdykoli nahrát znovu.")
                         .setPositiveButton("Smazat plán z robota", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/slam/prior", p("clear", "1"), toastResult("SLAM mapuje bez plánu domu")); } })
@@ -538,6 +539,33 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                         .setNegativeButton("Zrušit", null).show();
                 } }).show();
             } }).show();
+        } });
+    }
+    /** Fúze polohy v modulu (FlowFusion): stav, výška PMW3901 nad zemí, montáž senzoru. */
+    private void fusionDialog() {
+        api.get("/api/fusion", new RemoteApi.Result() { public void done(JSONObject o, String err) {
+            if (o == null) { hud.showToast("Modul nedostupný nebo starší verze: " + err); return; }
+            android.widget.LinearLayout l = new android.widget.LinearLayout(OperatorActivity.this); l.setOrientation(android.widget.LinearLayout.VERTICAL); l.setPadding(40, 10, 40, 0);
+            android.widget.TextView tv = new android.widget.TextView(OperatorActivity.this);
+            tv.setText(String.format(java.util.Locale.US, "Poloha z: %s · přesnost %.2f m\nOd posledního RTK fixu ujeto %.1f m\nMěřítko toku %.3f (kalibrací z RTK: %d)%s",
+                    o.optString("src"), o.optDouble("sigmaM", 0), o.optDouble("travelSinceFixM", 0), o.optDouble("scale", 1), o.optInt("calibrations"),
+                    o.has("checkPct") ? String.format(java.util.Locale.US, "\nKontrola tok vs. RTK: %+.1f %%", o.optDouble("checkPct")) : ""));
+            l.addView(tv);
+            final android.widget.EditText hH = new android.widget.EditText(OperatorActivity.this); hH.setHint("výška čočky PMW3901 nad zemí [cm]"); hH.setText(String.valueOf(Math.round(o.optDouble("height", 0.08) * 100)));
+            hH.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); l.addView(hH);
+            final android.widget.Spinner rot = new android.widget.Spinner(OperatorActivity.this);
+            rot.setAdapter(new android.widget.ArrayAdapter<String>(OperatorActivity.this, android.R.layout.simple_spinner_dropdown_item, new String[] { "Senzor X vpřed (0°)", "otočený 90°", "otočený 180°", "otočený 270°" }));
+            rot.setSelection(((o.optInt("rot", 0) / 90) % 4 + 4) % 4); l.addView(rot);
+            final android.widget.CheckBox mir = new android.widget.CheckBox(OperatorActivity.this); mir.setText("Zrcadlit (senzor obráceně)"); mir.setChecked(o.optBoolean("mirror")); l.addView(mir);
+            new AlertDialog.Builder(OperatorActivity.this).setTitle("Fúze polohy RTK + PMW3901").setView(l)
+                .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                    Map<String, String> q = new HashMap<String, String>();
+                    try { q.put("height", String.valueOf(Double.parseDouble(hH.getText().toString().replace(',', '.')) / 100.0)); } catch (Exception ignored) { }
+                    q.put("rot", String.valueOf(rot.getSelectedItemPosition() * 90)); q.put("mirror", mir.isChecked() ? "1" : "0");
+                    api.post("/api/fusion", q, toastResult("Fúze polohy uložena"));
+                } })
+                .setNeutralButton("Smazat kalibraci", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/fusion", p("scale", "1"), toastResult("Měřítko toku vráceno na 1,0")); } })
+                .setNegativeButton("Zavřít", null).show();
         } });
     }
     private void goRepeat(String name, boolean near, boolean scan) {
