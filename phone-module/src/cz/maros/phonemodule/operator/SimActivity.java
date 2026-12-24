@@ -1233,7 +1233,12 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             if (o == null) { toast("Trasa: " + err); return; }
             org.json.JSONArray pa = o.optJSONArray("pts"); if (pa == null) return;
             java.util.List<double[]> ll = new java.util.ArrayList<double[]>();
-            for (int i = 0; i < pa.length(); i++) { org.json.JSONArray q = pa.optJSONArray(i); if (q == null || q.isNull(3)) continue; ll.add(new double[] { q.optDouble(3), q.optDouble(4) }); }
+            int gpsN = 0, slamN = 0; double[] w = new double[2];
+            for (int i = 0; i < pa.length(); i++) {
+                org.json.JSONArray q = pa.optJSONArray(i); if (q == null) continue;
+                if (!q.isNull(3) && !Double.isNaN(q.optDouble(3))) { ll.add(new double[] { q.optDouble(3), q.optDouble(4) }); gpsN++; }
+                else if (sim.lidar2w(q.optDouble(0), q.optDouble(1), w)) { ll.add(new double[] { sim.lat(w[1]), sim.lon(w[0]) }); slamN++; }   // uvnitř bez GPS: přes georeferenci SLAM mapy
+            }
             String info;
             if (ll.size() >= 2) {
                 cz.maros.phonemodule.RoutePlan r = new cz.maros.phonemodule.RoutePlan(); r.mode = cz.maros.phonemodule.RoutePlan.ROAD; r.profile = "foot"; r.cruise = 1;
@@ -1242,8 +1247,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 r.wps.add(new cz.maros.phonemodule.RoutePlan.Wp(la[0], lo[0], 0)); r.wps.add(new cz.maros.phonemodule.RoutePlan.Wp(la[la.length - 1], lo[lo.length - 1], 0));
                 r.setGeometry(la, lo, al);
                 sim.setRoute(r, false);
-                info = String.format(java.util.Locale.US, "Trasa „%s“ v simulaci (%.0f m)", name, o.optDouble("lenM", 0));
-            } else info = "Trasa „" + name + "“ nemá GPS body (jen uvnitř podle SLAM) – v simulaci ji uvidíš v SLAM mapě";
+                info = String.format(java.util.Locale.US, "Trasa „%s“ v simulaci (%.0f m)%s", name, o.optDouble("lenM", 0), slamN > 0 ? (gpsN > 0 ? " · část bez GPS podle SLAM mapy" : " · podle SLAM mapy srovnané s mapou") : "");
+            } else info = "Trasa „" + name + "“ nemá GPS body a SLAM mapa ještě není srovnaná s mapou – srovnej ji (Synchronizace → srovnat SLAM), pak se trasa ukáže v simulaci";
             org.json.JSONArray runs = o.optJSONArray("runs");
             if (runs != null && runs.length() > 0) {
                 final org.json.JSONObject last = runs.optJSONObject(runs.length() - 1);
