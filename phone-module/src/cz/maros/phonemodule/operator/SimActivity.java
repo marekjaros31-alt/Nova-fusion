@@ -1260,15 +1260,126 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         }
         final String[] it = { "Nahrát trasu jízdou v simulaci (jeď prostředkem nebo operátorem)", "Klikáním na mapě shora (2D – klepni = bod)", "Klikáním na zem v simulaci (3D – klepni = bod)",
                 "Sestavit trasu z uložených bodů…", "Otevřít trasu uloženou v telefonu…", "Stáhnout trasu z modulu robota…",
-                plan.size() >= 2 ? "Upravit rozpracovanou „" + planName + "“ (" + plan.size() + " bodů)" : "Nová prázdná trasa (body přidáš ručně)" };
+                plan.size() >= 2 ? "Upravit rozpracovanou „" + planName + "“ (" + plan.size() + " bodů)" : "Nová prázdná trasa (body přidáš ručně)",
+                "⬡ Hranice oblasti (geofence)…" };
         new AlertDialog.Builder(this).setTitle("Plánovač tras").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             if (w == 0) { synchronized (sim.planRecPts) { sim.planRecPts.clear(); } sim.planRec = true; toast("Nahrávám trasu – jeď. Konec: Plánovač tras → Ukončit"); }
             else if (w == 1 || w == 2) { plan.clear(); planMk.clear(); planName = "klikaná " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date()); planClick(w == 1); }
             else if (w == 3) planFromPoints();
             else if (w == 4) planOpen();
             else if (w == 5) planFromModule();
+            else if (w == 7) fenceDialog();
             else { if (plan.size() < 2) { plan.clear(); planMk.clear(); planName = "plán"; } planEdit(); }
         } }).show();
+    }
+
+    // ---- hranice oblasti (geofence): povolené oblasti a zakázané zóny, jak si je nastavíš; hlídá je modul při jakékoli jízdě
+    private final cz.maros.phonemodule.Geofence fence = new cz.maros.phonemodule.Geofence();
+    private boolean fenceLoaded; private java.util.List<double[]> fenceNew; private boolean fenceNewAllow;
+    private java.io.File fenceFile() { return new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/geofence_plan.json"); }
+    private void fenceLoad() {
+        if (fenceLoaded) return; fenceLoaded = true;
+        try { java.io.File f = fenceFile(); if (f.exists()) fence.set(new org.json.JSONObject(new String(cz.maros.phonemodule.CloudDiff.readFile(f), "UTF-8"))); } catch (Throwable e) { toast("Hranice: " + e.getMessage()); }
+        sim.simFence = fence;
+    }
+    private void fenceSaveLocal() {
+        try { java.io.File f = fenceFile(); f.getParentFile().mkdirs(); java.io.FileOutputStream o = new java.io.FileOutputStream(f); try { o.write(fence.json().toString(1).getBytes("UTF-8")); } finally { o.close(); } }
+        catch (Throwable e) { toast("Uložení hranic: " + e.getMessage()); }
+        sim.simFence = fence; sim.postInvalidate();
+    }
+    private void fenceChange(int remove, String name, Boolean allow, java.util.List<double[]> pts) {
+        try {
+            org.json.JSONObject o = fence.json(); org.json.JSONArray zs = o.getJSONArray("zones"), nz = new org.json.JSONArray();
+            for (int i = 0; i < zs.length(); i++) {
+                if (i == remove && name == null && allow == null) continue;                         // smazat
+                org.json.JSONObject z = zs.getJSONObject(i);
+                if (i == remove) { if (name != null) z.put("name", name); if (allow != null) z.put("allow", allow.booleanValue()); }
+                nz.put(z);
+            }
+            if (remove < 0 && pts != null) {
+                org.json.JSONArray pa = new org.json.JSONArray(); for (double[] q : pts) pa.put(new org.json.JSONArray().put(q[0]).put(q[1]));
+                nz.put(new org.json.JSONObject().put("name", name).put("allow", allow == null || allow.booleanValue()).put("pts", pa));
+            }
+            o.put("zones", nz); fence.set(o); fenceSaveLocal();
+        } catch (Throwable e) { toast("Hranice: " + e.getMessage()); }
+    }
+    static double polyArea(java.util.List<double[]> ll) {
+        if (ll.size() < 3) return 0; double la0 = ll.get(0)[0], k = 111320 * Math.cos(Math.toRadians(la0)), a = 0;
+        for (int i = 0, j = ll.size() - 1; i < ll.size(); j = i++) a += ((ll.get(j)[1] - ll.get(0)[1]) * k) * ((ll.get(i)[0] - la0) * 111320) - ((ll.get(i)[1] - ll.get(0)[1]) * k) * ((ll.get(j)[0] - la0) * 111320);
+        return Math.abs(a) / 2;
+    }
+    private void fenceDialog() {
+        fenceLoad();
+        final java.util.List<String> it = new java.util.ArrayList<String>();
+        it.add("＋ Nová povolená oblast – klikáním"); it.add("＋ Nová zakázaná zóna – klikáním");
+        for (cz.maros.phonemodule.Geofence.Zone z : fence.zones) it.add((z.allow ? "🟩 " : "🟥 ") + z.name + String.format(java.util.Locale.US, " · %d bodů · %.0f m²", z.ll.size(), polyArea(z.ll)));
+        final int nz = fence.zones.size();
+        it.add(String.format(java.util.Locale.US, "Rezerva od hranice: %.1f m…", fence.margin));
+        it.add(sim.fenceTry ? "Zkoušet v simulaci: ZAPNUTO (vypnout)" : "Zkoušet v simulaci s vozidlem (zapnout)");
+        it.add("Nahrát do modulu robota (hlídá každou jízdu)"); it.add("Stáhnout z modulu"); it.add("Vypnout hranici v modulu"); it.add("Zapnout hranici v modulu");
+        new AlertDialog.Builder(this).setTitle("Hranice oblasti – " + nz + " zón").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            if (w == 0 || w == 1) { fenceNew = new java.util.ArrayList<double[]>(); fenceNewAllow = w == 0; fenceClick(true); return; }
+            if (w < 2 + nz) { fenceZone(w - 2); return; }
+            int k = w - 2 - nz;
+            if (k == 0) fenceMargin();
+            else if (k == 1) { sim.fenceTry = !sim.fenceTry; toast(sim.fenceTry ? "Vozidlo v simulaci hlídá hranice (kód modulu)" : "Zkoušení hranic vypnuto"); }
+            else if (k == 2) fenceUpload();
+            else if (k == 3) fenceDownload();
+            else fenceEnable(k == 5);
+        } }).show();
+    }
+    private void fenceZone(final int i) {
+        final cz.maros.phonemodule.Geofence.Zone z = fence.zones.get(i);
+        new AlertDialog.Builder(this).setTitle(z.name).setItems(new String[] { "Přejmenovat…", z.allow ? "Změnit na zakázanou zónu" : "Změnit na povolenou oblast", "Překreslit klikáním", "Smazat" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            if (w == 0) {
+                final android.widget.EditText ed = new android.widget.EditText(SimActivity.this); ed.setText(z.name);
+                new AlertDialog.Builder(SimActivity.this).setTitle("Název").setView(ed).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface a, int b) { fenceChange(i, ed.getText().toString().trim(), null, null); fenceDialog(); } }).show();
+            } else if (w == 1) { fenceChange(i, null, !z.allow, null); fenceDialog(); }
+            else if (w == 2) { fenceNew = new java.util.ArrayList<double[]>(); fenceNewAllow = z.allow; final String nm = z.name; fenceChange(i, null, null, null); fenceNewName = nm; fenceClick(true); }
+            else { fenceChange(i, null, null, null); fenceDialog(); }
+        } }).show();
+    }
+    private String fenceNewName;
+    private void fenceClick(boolean map) {
+        clickFence = true; sim.fenceEdit = fenceNew; sim.fenceEditAllow = fenceNewAllow;
+        planClick(map);
+        toast((fenceNewAllow ? "Povolená oblast" : "Zakázaná zóna") + ": klepej rohy po obvodu (aspoň 3), Hotovo uzavře");
+    }
+    private void fenceClickDone(boolean keep) {
+        java.util.List<double[]> pts = fenceNew; sim.fenceEdit = null; clickFence = false; fenceNew = null;
+        if (keep && pts != null) {
+            if (pts.size() < 3) toast("Zóna potřebuje aspoň 3 body – zahozena");
+            else { String nm = fenceNewName != null ? fenceNewName : (fenceNewAllow ? "oblast " : "zóna ") + (fence.zones.size() + 1); fenceChange(-1, nm, fenceNewAllow, pts); }
+        }
+        fenceNewName = null;
+        fenceDialog();
+    }
+    private void fenceMargin() {
+        final android.widget.EditText ed = new android.widget.EditText(this); ed.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        ed.setText(String.format(java.util.Locale.US, "%.1f", fence.margin));
+        new AlertDialog.Builder(this).setTitle("Rezerva od hranice [m]").setMessage("Robot zastaví tak daleko před hranicí (+ nejistota polohy). U RC auta počítej i s brzdnou dráhou.").setView(ed)
+            .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface a, int b) {
+                try { org.json.JSONObject o = fence.json(); o.put("margin", Double.parseDouble(ed.getText().toString().replace(',', '.'))); fence.set(o); fenceSaveLocal(); } catch (Throwable e) { toast("Neplatné číslo"); }
+                fenceDialog();
+            } }).show();
+    }
+    private void fenceUpload() {
+        try {
+            api.postJson("/api/fence", fence.json().toString(), new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+                if (err != null) { toast("Nahrání hranic: " + err); return; }
+                toast("Hranice v modulu: " + fence.zones.size() + " zón · hlídá každou jízdu");
+            } });
+        } catch (Throwable e) { toast("Hranice: " + e.getMessage()); }
+    }
+    private void fenceDownload() {
+        api.get("/api/fence", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            if (err != null) { toast("Stažení hranic: " + err); return; }
+            try { o.remove("status"); fence.set(o); fenceSaveLocal(); toast("Staženo " + fence.zones.size() + " zón z modulu"); fenceDialog(); } catch (Throwable e) { toast("Hranice: " + e.getMessage()); }
+        } });
+    }
+    private void fenceEnable(final boolean on) {
+        java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("enable", on ? "1" : "0");
+        api.post("/api/fence", q, new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) { toast(err != null ? "Hranice: " + err : on ? "Hranice v modulu zapnuta" : "Hranice v modulu vypnuta"); } });
     }
     /** Douglas–Peucker na místních metrech (q = {e, n, …}). */
     static java.util.List<double[]> simplify(java.util.List<double[]> p, double eps) {
@@ -1355,14 +1466,16 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             .setNegativeButton("Zrušit", null).show();
     }
     // klikání bodů: 2D mapa shora (posun tahem, dva prsty výška) nebo 3D – klepnutí na zem = nový bod na konec trasy
-    private LinearLayout clickBar; private android.widget.TextView clickInfo; private boolean clickMap;
+    private LinearLayout clickBar; private android.widget.TextView clickInfo; private boolean clickMap, clickFence;
     private void buildClickBar(FrameLayout root) {
         clickBar = new LinearLayout(this); clickBar.setOrientation(LinearLayout.HORIZONTAL); clickBar.setBackgroundColor(0xCC0B2418); clickBar.setVisibility(View.GONE);
         clickInfo = new android.widget.TextView(this); clickInfo.setTextColor(Color.WHITE); clickInfo.setTextSize(12); clickInfo.setPadding((int) (8 * d), 0, (int) (8 * d), 0); clickInfo.setGravity(Gravity.CENTER_VERTICAL);
         clickBar.addView(clickInfo, new LinearLayout.LayoutParams(-2, (int) (46 * d)));
         clickBar.addView(pbtn("Hotovo – upravit", new Runnable() { public void run() { planClickEnd(true); } }));
-        clickBar.addView(pbtn("↶ Zpět", new Runnable() { public void run() { if (!plan.isEmpty()) { plan.remove(plan.size() - 1); planMk.remove(planMk.size() - 1); } planShow(); clickLabel(); } }));
-        clickBar.addView(pbtn("◎ Měření", new Runnable() { public void run() { if (!plan.isEmpty()) { int i = plan.size() - 1; planMk.set(i, planMk.get(i).length() > 0 ? "" : "mereni"); } clickLabel(); } }));
+        clickBar.addView(pbtn("↶ Zpět", new Runnable() { public void run() {
+            if (clickFence) { if (fenceNew != null && !fenceNew.isEmpty()) fenceNew.remove(fenceNew.size() - 1); sim.postInvalidate(); clickLabel(); return; }
+            if (!plan.isEmpty()) { plan.remove(plan.size() - 1); planMk.remove(planMk.size() - 1); } planShow(); clickLabel(); } }));
+        clickBar.addView(pbtn("◎ Měření", new Runnable() { public void run() { if (clickFence) return; if (!plan.isEmpty()) { int i = plan.size() - 1; planMk.set(i, planMk.get(i).length() > 0 ? "" : "mereni"); } clickLabel(); } }));
         clickBar.addView(pbtn("2D / 3D", new Runnable() { public void run() { clickMap = !clickMap; sim.mapPickOn(clickMap); clickLabel(); } }));
         clickBar.addView(pbtn("Zrušit", new Runnable() { public void run() { planClickEnd(false); } }));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -1371,6 +1484,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
     private void clickLabel() {
         if (clickInfo == null) return;
+        if (clickFence) { java.util.List<double[]> f = fenceNew; clickInfo.setText(String.format(java.util.Locale.US, "%s · %s · %d rohů · %.0f m²", clickMap ? "Mapa 2D" : "Zem 3D", fenceNewAllow ? "povolená oblast" : "zakázaná zóna", f == null ? 0 : f.size(), f == null ? 0 : polyArea(f))); return; }
         int mk = 0; for (String m : planMk) if (m.length() > 0) mk++;
         String last = planMk.isEmpty() ? "" : planMk.get(planMk.size() - 1).length() > 0 ? " · poslední = měření" : "";
         clickInfo.setText(String.format(java.util.Locale.US, "%s · %d bodů · %.0f m · %d měření%s", clickMap ? "Mapa 2D" : "Zem 3D", plan.size(), planLen(), mk, last));
@@ -1378,14 +1492,16 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void planClick(boolean map) {
         clickMap = map;
         sim.tapSink = new SimBase.TapSink() { public void tap(double e, double n, double la, double lo) {
+            if (clickFence) { if (fenceNew != null) fenceNew.add(new double[] { la, lo }); clickLabel(); sim.postInvalidate(); return; }
             plan.add(new double[] { la, lo }); planMk.add(""); planShow(); clickLabel(); sim.postInvalidate();
         } };
         sim.mapPickOn(map);
         ((View) clickBar.getParent()).setVisibility(View.VISIBLE); clickBar.setVisibility(View.VISIBLE); clickLabel();
-        toast(map ? "Mapa shora: tah = posun, dva prsty = přiblížení, klepnutí = bod trasy" : "Klepni na zem = bod trasy (pohled ovládáš jako obvykle)");
+        if (!clickFence) toast(map ? "Mapa shora: tah = posun, dva prsty = přiblížení, klepnutí = bod trasy" : "Klepni na zem = bod trasy (pohled ovládáš jako obvykle)");
     }
     private void planClickEnd(boolean edit) {
         sim.tapSink = null; sim.mapPickOn(false); clickBar.setVisibility(View.GONE);
+        if (clickFence) { fenceClickDone(edit); return; }
         if (edit) { if (plan.size() < 2) toast("Trasa má zatím " + plan.size() + " bod(y) – přidej další v editoru"); planEdit(); }
     }
     private org.json.JSONObject planJson() throws org.json.JSONException {

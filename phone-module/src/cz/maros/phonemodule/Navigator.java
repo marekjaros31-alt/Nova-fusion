@@ -157,6 +157,20 @@ public class Navigator extends Thread {
         try { String g = svc.getSharedPreferences("maros", 0).getString("slamGeo", null); if (g != null) return new JSONObject(g).optDouble("rot", 0); } catch (Throwable ignored) { }
         return 0;
     }
+    /** Kurz podvozku od severu: IMU zaměřené fúzí / jízdou po trase, jinak SLAM s georeferencí; NaN = neznámý. */
+    public double headingNorth() {
+        double h = svc.udp.chassisHeading();
+        double n = northOfImu(h); if (!Double.isNaN(n)) return n;
+        try { if (slamUsable() && svc.getSharedPreferences("maros", 0).getString("slamGeo", null) != null) return mapNorth(svc.slam.pose()[2]); } catch (Throwable ignored) { }
+        return Double.NaN;
+    }
+    /** Kurz v souřadnicích IMU podvozku -> od severu (NaN, dokud není odchylka zaměřená). */
+    public double northOfImu(double h) {
+        if (Double.isNaN(h)) return h;
+        if (fusion.hdgOffN > 0) return fusion.north(h);
+        GpsRoute g = gpsRun; if (g != null && !Double.isNaN(g.off)) return ((h + g.off) % 360 + 360) % 360;
+        return Double.NaN;
+    }
     double mapNorth(double th) { return (th + geoRot() + 720) % 360; }
     public synchronized void fusionSet(java.util.Map<String, String> q) {
         try {
@@ -755,6 +769,7 @@ public class Navigator extends Thread {
             if (lastCov != null) o.put("coverage", new JSONObject().put("lanes", lastCov.lanes).put("areaM2", Math.round(lastCov.area * 10) / 10.0).put("lenM", Math.round(lastCov.length)).put("angle", lastCov.angleUsed)
                     .put("spacing", r2(lastCov.spacing)));
             o.put("task", core.mode == NavCore.IDLE && routeIdx < 0 && gpsRun == null ? "" : task);
+            try { if (svc.fence.active()) o.put("fence", svc.fence.status()); } catch (Throwable ignored) { }
             GpsRoute gr = gpsRun;
             if (gr != null) o.put("gpsRoute", new JSONObject().put("along", r2(gr.along)).put("len", r2(gr.length())).put("xtrack", r2(gr.xtrack)).put("off", Double.isNaN(gr.off) ? JSONObject.NULL : (Object) r2(gr.off)).put("aligning", gr.state == GpsRoute.ALIGN).put("marks", gr.marksPassed));
             if (routeIdx >= 0) {

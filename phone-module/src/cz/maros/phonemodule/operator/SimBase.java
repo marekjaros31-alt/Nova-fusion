@@ -2,6 +2,7 @@ package cz.maros.phonemodule.operator;
 
 import cz.maros.phonemodule.ChassisSize;
 import cz.maros.phonemodule.FlowFusion;
+import cz.maros.phonemodule.Geofence;
 import cz.maros.phonemodule.GpsRoute;
 import cz.maros.phonemodule.NavCore;
 import cz.maros.phonemodule.RouteFollower;
@@ -1296,6 +1297,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (vrStep(dt)) { stepShots(dt); return; }                                             // virtuální robot: skutečný SLAM + navigace modulu
         if (route != null && routeAp && rf != null && mode != FREE && gpsSim == null) routeAutopilot();
         if (gpsSim != null && mode != FREE) gpsSimTick(dt);
+        if (fenceTry && mode != FREE) fenceTick();
         switch (mode) {
             case FREE: stepFree(dt); return;
             case DRONE: stepDrone(dt); break;
@@ -1794,6 +1796,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         try {
             if (roadsOn) drawRoads(c);
             drawRoute(c);
+            drawFence(c);
             shadow(c);
             drawScene(c);
             if (airOn) drawPlanes(c);
@@ -3946,8 +3949,52 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (g.state == GpsRoute.DONE || g.state == GpsRoute.FAIL) { msg(g.msg + String.format(Locale.US, " · od trasy průměr %.2f m, max %.2f m", gsXtN > 0 ? gsXtSum / gsXtN : 0, gsXtMax)); gpsSim = null; lx = 0; ly = (float) clamp(-spd * 0.5, -1, 0); }
     }
 
+    // ------------------------------------------------------------ hranice oblasti (geofence): kreslení a zkoušení v simulaci stejným kódem jako modul
+    public volatile Geofence simFence; public volatile java.util.List<double[]> fenceEdit; public volatile boolean fenceEditAllow = true;
+    public boolean fenceTry; public String fenceInfo = "";
+    private void fenceTick() {
+        Geofence g = simFence; if (g == null || !g.active()) { fenceInfo = ""; return; }
+        if (!(mode == ROBOT || mode == RC || mode == CAR)) return;
+        boolean st = Math.abs(ly) < 0.02f; int sg = ly >= 0 ? 1 : -1;
+        if (sg < 0 && spd > 0.3 && (mode == CAR || mode == RC)) return;                         // brzda při jízdě vpřed se neomezuje
+        double dir = sg > 0 ? yaw : yaw + 180;
+        double k = g.gate(lat(n), lon(e), 0.02, ((dir % 360) + 360) % 360, st, sg, (long) (SystemClock.uptimeMillis()));
+        if (k < 1) { ly = (float) (ly * k); if (k == 0 && spd > 0.3 && (mode == CAR || mode == RC)) ly = -0.6f; }   // auto: plyn na nulu a brzda
+        fenceInfo = String.format(Locale.US, "Hranice: %s%s", g.state, Double.isNaN(g.clear) ? "" : String.format(Locale.US, " · volno %.1f m", g.clear));
+    }
+    void drawFence(Canvas c) {
+        Geofence g = simFence; java.util.List<double[]> ed = fenceEdit;
+        if ((g == null || g.zones.isEmpty()) && (ed == null || ed.isEmpty())) return;
+        p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
+        if (g != null) for (Geofence.Zone z : g.zones) fencePoly(c, z.ll, z.allow ? 0xFF00E676 : 0xFFFF1744, true);
+        if (ed != null && !ed.isEmpty()) fencePoly(c, ed, 0xFFFFEA00, ed.size() >= 3);
+    }
+    private final float[] fa = new float[3], fb = new float[3];
+    private void fencePoly(Canvas c, java.util.List<double[]> ll, int col, boolean closed) {
+        int m = ll.size(); if (m == 0) return;
+        double[][] q = new double[m][]; for (int i = 0; i < m; i++) q[i] = en(ll.get(i)[0], ll.get(i)[1]);
+        int segs = closed ? m : m - 1;
+        for (int i = 0; i < segs; i++) {
+            double[] A = q[i], B = q[(i + 1) % m]; double L = Math.hypot(B[0] - A[0], B[1] - A[1]); int st = Math.max(1, (int) Math.min(200, L / 1.5));
+            boolean hv = false;
+            for (int k = 0; k <= st; k++) {
+                double t = (double) k / st, ee = A[0] + (B[0] - A[0]) * t, nn = A[1] + (B[1] - A[1]) * t;
+                if (Math.hypot(ee - cx, nn - cy) > 2500) { hv = false; continue; }
+                boolean v = projVis(ee, nn, ground(ee, nn) + 0.25, fb);
+                if (v && hv) { p.setColor(0x90000000); p.setStrokeWidth(6 * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); p.setColor(col); p.setStrokeWidth(3.5f * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); }
+                if (v) { fa[0] = fb[0]; fa[1] = fb[1]; } hv = v;
+            }
+        }
+        for (int i = 0; i < m; i++) {                                                         // sloupky v rozích
+            double g0 = ground(q[i][0], q[i][1]);
+            if (projVis(q[i][0], q[i][1], g0, fa) && projVis(q[i][0], q[i][1], g0 + 1.5, fb)) { p.setColor(col); p.setStrokeWidth(3 * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); }
+        }
+    }
+
     /** Radek HUD o trase. */
     String routeLine() {
+        if (fenceTry && fenceInfo.length() > 0 && gpsSim == null && route == null) return fenceInfo;
+        if (fenceTry && fenceInfo.length() > 0 && gpsSim != null) return gsInfo + " · " + fenceInfo;
         if (gpsSim != null) return gsInfo;
         if (route == null) return null;
         if (rs == null) return "Trasa: " + route.summary() + (routeAp ? " · autopilot čeká" : "");

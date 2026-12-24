@@ -42,6 +42,16 @@ public class ModuleService extends Service {
     D800Link d800;
     D800Slam d800slam;
     private volatile boolean d800Run;
+    public final Geofence fence = new Geofence();
+    java.io.File fenceFile() { return new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/geofence.json"); }
+    void fenceLoad() {
+        try { java.io.File f = fenceFile(); if (!f.exists()) return; byte[] b = new byte[(int) f.length()]; java.io.FileInputStream in = new java.io.FileInputStream(f); try { int o = 0; while (o < b.length) { int r = in.read(b, o, b.length - o); if (r < 0) break; o += r; } } finally { in.close(); }
+            fence.set(new org.json.JSONObject(new String(b, "UTF-8"))); } catch (Throwable e) { android.util.Log.w("MAROS", "geofence: " + e); }
+    }
+    public void fenceSave() throws Exception {
+        java.io.File f = fenceFile(); f.getParentFile().mkdirs(); java.io.FileOutputStream o = new java.io.FileOutputStream(f);
+        try { o.write(fence.json().toString().getBytes("UTF-8")); } finally { o.close(); }
+    }
     Navigator nav;
     UdpLink udp;
     LidarLink lidar;
@@ -106,6 +116,14 @@ public class ModuleService extends Service {
         slam.start();
         nav = new Navigator(this);      // autonomni jizda po SLAM mape (stoji, dokud ji nekdo nespusti)
         nav.start();
+        fenceLoad();
+        udp.gate = new UdpLink.DriveGate() { public double scale(int sg, double hdg, boolean rel, boolean st) {   // hranice oblasti hlídá každý povel podvozku
+            Navigator nv = nav; if (nv == null || !fence.active()) return 1;
+            double[] g = nv.gps(); double dir;
+            if (Double.isNaN(hdg)) dir = nv.headingNorth(); else dir = rel ? nv.northOfImu(hdg) : hdg;
+            if (!Double.isNaN(dir) && sg < 0) dir = (dir + 180) % 360;
+            return fence.gate(g[0], g[1], Double.isNaN(g[2]) ? 9 : g[2], dir, st, sg, android.os.SystemClock.uptimeMillis());
+        } };
         router = new ApiRouter(this);
         try { bcastLock = wm.createMulticastLock("maros:gnss"); bcastLock.setReferenceCounted(false); bcastLock.acquire(); } catch (Throwable ignored) { }   // nektere telefony bez nej zahazuji broadcast
         gnodes = new GnssNodes(new GnssNodes.Pos() {

@@ -129,9 +129,24 @@ public class UdpLink implements Runnable {
 
     /** x = turn (-1..1), y = forward (-1..1). */
     /** Povel navigace s rychlostí autonomie k (0,1-3, overdrive): podvozek násobí výkon. */
+    /** Hranice oblasti (geofence): povolený podíl rychlosti pro povel. dirSign +1 vpřed / −1 vzad, hdg = kurz povelu (NaN = aktuální), rel = v souřadnicích IMU. */
+    public interface DriveGate { double scale(int dirSign, double hdg, boolean rel, boolean stationary); }
+    public volatile DriveGate gate;
+    private volatile float rawDriveY;
+    private float gateY(float x, float y) {
+        DriveGate g = gate; if (g == null) return y;
+        boolean st = Math.abs(y) < 0.02f;
+        double s; try { s = g.scale(y >= 0 ? 1 : -1, Double.NaN, false, st); } catch (Throwable e) { s = 1; }
+        return (float) (y * Math.max(0, Math.min(1, s)));
+    }
+    private float gateP(float h, float p, boolean rel) {
+        DriveGate g = gate; if (g == null) return p;
+        double s; try { s = g.scale(p >= 0 ? 1 : -1, h, rel, Math.abs(p) < 0.02f); } catch (Throwable e) { s = 1; }
+        return (float) (p * Math.max(0, Math.min(1, s)));
+    }
     public void drive(float x, float y, float k) {
         if (Math.abs(k - 1) < 0.01f) { drive(x, y); return; }
-        driveX = clamp(x); driveY = clamp(y); lastDrive = SystemClock.uptimeMillis(); driveActive = true;
+        driveX = clamp(x); rawDriveY = clamp(y); driveY = gateY(driveX, rawDriveY); lastDrive = SystemClock.uptimeMillis(); driveActive = true;
         driveK = k; sendControl(driveJsonK()); lastDriveTx = lastDrive;
     }
     private volatile float driveK = 1f;
@@ -139,7 +154,7 @@ public class UdpLink implements Runnable {
     public void drive(float x, float y) {
         driveK = 1f;
         driveX = clamp(x);
-        driveY = clamp(y);
+        rawDriveY = clamp(y); driveY = gateY(driveX, rawDriveY);
         lastDrive = SystemClock.uptimeMillis();
         driveActive = true;
         sendControl(driveJson(driveX, driveY)); lastDriveTx = lastDrive;
@@ -173,12 +188,13 @@ public class UdpLink implements Runnable {
     /** rel = kurz v souradnicich podvozku (jeho aktualni kurz + zmena): podvozek ho vede svym IMU i bez kompasu. */
     public void heading(float h, float p, boolean rel, float k) {
         if (Math.abs(k - 1) < 0.01f) { heading(h, p, rel); return; }
-        lastDrive = SystemClock.uptimeMillis(); driveActive = false;
+        lastDrive = SystemClock.uptimeMillis(); driveActive = false; p = gateP(h, p, rel);
         sendControl("{\"src\":\"maros-phone\",\"cmd\":\"hdg\",\"h\":" + Math.round(h * 10) / 10.0 + ",\"p\":" + Math.round(clamp(p) * 100) / 100.0 + (rel ? ",\"rel\":1" : "") + ",\"k\":" + Math.round(k * 100) / 100.0 + "}");
     }
     public void heading(float h, float p, boolean rel) {
         lastDrive = SystemClock.uptimeMillis();
         driveActive = false;                  // kurz vede podvozek, ne joystick (nepřepisovat ho nulovým povelem)
+        p = gateP(h, p, rel);
         sendControl("{\"src\":\"maros-phone\",\"cmd\":\"hdg\",\"h\":" + Math.round(h * 10) / 10.0 + ",\"p\":" + Math.round(clamp(p) * 100) / 100.0 + (rel ? ",\"rel\":1" : "") + "}");
     }
 
@@ -483,7 +499,7 @@ public class UdpLink implements Runnable {
                 if (a != null) sendTo(beacon(SensorHub.ipString(wifi.getConnectionInfo() != null ? wifi.getConnectionInfo().getIpAddress() : 0), false), a, BEACON_PORT);
             }
             // opakovani posledniho povelu joysticku 10x/s (dokud GUI zije): podvozek ma timeout 0,5 s, HTTP z ovladace kolisa
-            if (driveActive && now - lastDrive <= DEADMAN_MS && now - lastDriveTx >= 100) { sendControl(driveJsonK()); lastDriveTx = now; }
+            if (driveActive && now - lastDrive <= DEADMAN_MS && now - lastDriveTx >= 100) { driveY = gateY(driveX, rawDriveY); sendControl(driveJsonK()); lastDriveTx = now; }
             // dead-man: GUI stopped sending drive commands -> send stop once
             if (driveActive && now - lastDrive > DEADMAN_MS) {
                 driveActive = false;
