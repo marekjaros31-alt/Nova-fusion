@@ -1476,7 +1476,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             } else {
                 final EditText e = new EditText(SimActivity.this); e.setHint("název bodu");
                 new AlertDialog.Builder(SimActivity.this).setTitle("Uložit bod zájmu").setView(e).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
-                    MissionPoints.P p = sim.points().add(0, sim.posLat(), sim.posLon(), 0, 0, 0);
+                    double[] here = sim.poiHere(); MissionPoints.P p = sim.points().add(0, here[0], here[1], 0, 0, 0);
                     p.name = e.getText().toString().trim(); sim.points().setHeading(p, sim.posHdg(), sim.slots());
                     toast("Uloženo P" + p.id + (p.name.length() > 0 ? " " + p.name : ""));
                 } }).setNegativeButton("Zrušit", null).show();

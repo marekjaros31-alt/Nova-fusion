@@ -1128,8 +1128,9 @@ abstract class SimBase extends View implements TileCache.Listener {
         PropertyActivity.store(getContext()).save(p);
     }
 
-    double lat(double nn) { return lat0 + nn / 111320.0; }
-    double lon(double ee) { return lon0 + ee / (111320.0 * Math.cos(lat0 * D2R)); }
+    /** Přesná inverze en() (Mercator jako mapa): dřív se počítalo lineárně od startu a body dál od místa startu simulace se ukazovaly o metry vedle. */
+    double lat(double nn) { double N = 256.0 * (1 << OsmLayer.ZW), wy = oy - nn * k20, t = 4 * Math.PI * (0.5 - wy / N); return Math.toDegrees(Math.asin(Math.tanh(t / 2))); }
+    double lon(double ee) { double N = 256.0 * (1 << OsmLayer.ZW), wx = ox + ee * k20; return wx / N * 360 - 180; }
 
     public void reset(boolean airborne) {
         e = n = 0;
