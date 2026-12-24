@@ -45,6 +45,8 @@ public class OsmLayer {
         public float base = Float.NaN;                       // teren pod budovou [m n. m.] (z vyskovych dat, jednou)
         public int[] roof;                                   // trojúhelníky střechy (OpenGL), spočítané jednou
         public int roofCol;                                  // barva střechy z ortofota (0 = zatím neznámá)
+        /** Tvar střechy z ortofota: 0 neznámý (valba), 1 sedlová s hřebenem podél hrany 0, 2 podél hrany 1, 3 plochá. */
+        public byte ridge;
     }
 
     /** Silnice: lomena cara (px z20), sirka [m], druh (0 dalnice .. 6 pesina), most. */
@@ -571,7 +573,10 @@ public class OsmLayer {
                 r.x = java.util.Arrays.copyOf(xs, m); r.y = java.util.Arrays.copyOf(ys, m);
                 r.kind = rw.equals("tram") || rw.equals("light_rail") ? TRAM : RAIL;
                 r.w = 1.435f;
-                r.bridge = "yes".equals(tg.optString("bridge"));
+                r.bridge = "yes".equals(tg.optString("bridge")) || "viaduct".equals(tg.optString("bridge"));
+                String tu = tg.optString("tunnel", ""); r.tunnel = tu.equals("yes") || tu.equals("building_passage");
+                r.layer = (int) num(tg.optString("layer", null), 0) * (tg.optString("layer", "").trim().startsWith("-") ? -1 : 1);
+                String sv = tg.optString("service", ""); r.service = sv.equals("yard") ? 4 : sv.equals("siding") ? 5 : sv.equals("spur") ? 6 : 0;
                 String nm = tg.optString("name", "").trim(), ref = tg.optString("ref", "").trim();
                 r.name = nm.length() > 0 ? nm : ref;
                 finish(r);
@@ -698,7 +703,7 @@ public class OsmLayer {
         DataOutputStream o = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp)));
         try {
             double ox = t.tx * (double) TILE_W, oy = t.ty * (double) TILE_W;
-            o.writeInt(0x4F534D36);
+            o.writeInt(0x4F534D37);
             o.writeInt(t.b.size());
             for (Bld b : t.b) {
                 o.writeFloat(b.h); o.writeFloat(b.minH); o.writeInt(b.color); o.writeShort(b.x.length);
@@ -713,7 +718,8 @@ public class OsmLayer {
             }
             o.writeInt(t.rail.size());
             for (Road r : t.rail) {
-                o.writeByte(r.kind); o.writeBoolean(r.bridge); o.writeUTF(r.name.length() > 200 ? r.name.substring(0, 200) : r.name); o.writeShort(r.x.length);
+                o.writeByte(r.kind); o.writeBoolean(r.bridge); o.writeUTF(r.name.length() > 200 ? r.name.substring(0, 200) : r.name);
+                o.writeBoolean(r.tunnel); o.writeByte(r.layer); o.writeByte(r.service); o.writeShort(r.x.length);
                 for (int i = 0; i < r.x.length; i++) { o.writeFloat((float) (r.x[i] - ox)); o.writeFloat((float) (r.y[i] - oy)); }
             }
             o.writeInt(t.area.size());
@@ -736,11 +742,11 @@ public class OsmLayer {
         DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f), 65536));
         try {
             int magic = in.readInt();
-            if (magic < 0x4F534D32 || magic > 0x4F534D36) throw new Exception("format");   // starsi format (bez nazvu) se stahne znovu
+            if (magic < 0x4F534D32 || magic > 0x4F534D37) throw new Exception("format");   // starsi format (bez nazvu) se stahne znovu
             Tile t = new Tile(tx, ty);
             boolean v4 = magic >= 0x4F534D34, noRail = magic == 0x4F534D32;
-            boolean v6 = magic == 0x4F534D36;
-            t.old = !v6;                                           // starší: přepočítá se z uložené odpovědi (barvy fasád…)                                                           // starsi: pouzije se a prepocita z ulozene odpovedi / dostahne
+            boolean v6 = magic >= 0x4F534D36, v7 = magic == 0x4F534D37;
+            t.old = !v7;                                           // starší: přepočítá se z uložené odpovědi (barvy fasád…)                                                           // starsi: pouzije se a prepocita z ulozene odpovedi / dostahne
             double ox = tx * (double) TILE_W, oy = ty * (double) TILE_W;
             int nb = in.readInt();
             for (int k = 0; k < nb; k++) {
@@ -768,6 +774,7 @@ public class OsmLayer {
                 for (int k = 0; k < nl; k++) {
                     Road r = new Road();
                     r.kind = in.readByte(); r.w = 1.435f; r.bridge = in.readBoolean(); r.name = in.readUTF();
+                    if (v7) { r.tunnel = in.readBoolean(); r.layer = in.readByte(); r.service = in.readByte(); }
                     int n = in.readShort() & 0xFFFF;
                     r.x = new double[n]; r.y = new double[n];
                     for (int i = 0; i < n; i++) { r.x[i] = ox + in.readFloat(); r.y[i] = oy + in.readFloat(); }

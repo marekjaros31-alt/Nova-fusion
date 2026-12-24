@@ -2001,13 +2001,15 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     static final int REQ_TREES = 52;
     private void treeFiles() {
         String info = sim.treesInfo == null || sim.treesInfo.isEmpty() ? "načítá se…" : sim.treesInfo;
-        final String[] it = { "Najít stromy tady – pomocník (výšky ČÚZK + ortofoto)…", "Přidat soubor stromů (z PC / GeoJSON)…", "Načíst znovu", "Smazat vrstvy stromů…" };
+        final String[] it = { "Najít stromy tady – pomocník (výšky ČÚZK + ortofoto)…", "Přidat soubor stromů (z PC / GeoJSON)…", "Načíst znovu", "Smazat vrstvy stromů…",
+                "Automaticky kolem polohy: " + (sim.autoTrees ? "ZAPNUTO" : "vypnuto") + " (čtverce 500 m, ukládá se jako záloha)" + (sim.autoTreeInfo.length() > 0 ? " · " + sim.autoTreeInfo : "") };
         new AlertDialog.Builder(this).setTitle("Stromy: " + info).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) treeGenDialog();
             else if (w == 1) {
                 android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT); i.setType("*/*"); i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
                 try { startActivityForResult(android.content.Intent.createChooser(i, "Vrstva stromů (.json / .geojson)"), REQ_TREES); } catch (Exception e) { toast("Zkopíruj soubor do MAROS/layers"); }
             } else if (w == 2) { sim.loadTrees(); toast("Načítám stromy…"); }
+            else if (w == 4) { sim.autoTrees = !sim.autoTrees; mp.edit().putBoolean("sim.autoTrees", sim.autoTrees).commit(); toast(sim.autoTrees ? "Stromy se budou samy dopočítávat kolem tebe (MAROS/layers/stromy auto …)" : "Automatické stromy vypnuté"); }
             else deleteTreeFiles();
         } }).show();
     }

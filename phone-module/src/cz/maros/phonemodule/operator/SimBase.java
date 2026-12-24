@@ -49,7 +49,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         k20 = 1 / (156543.03392 * Math.cos(lat * D2R) / (1 << 20));
         grid = SharedMaps.grid();
         aerial = prefs.getBoolean("sim.aerial", true); roadsOn = prefs.getBoolean("sim.roads", true); bldOn = prefs.getBoolean("sim.bld", true);
-        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true);
+        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true); autoTrees = prefs.getBoolean("sim.autoTrees", true);
         loadTrees(); loadCloudPlaces();
         mode = prefs.getInt("sim.mode", DRONE); view = prefs.getInt("sim.view", 0); target = prefs.getInt("sim.target", 0);
         if (mode < 0 || mode >= MODE_NAME.length) mode = DRONE;
@@ -177,6 +177,48 @@ abstract class SimBase extends View implements TileCache.Listener {
             } catch (Throwable e) { treesInfo = "Stromy: " + e; }
         } }, "sim-trees").start();
     }
+    // ---------------------------------------------------------------- stromy automaticky kolem polohy (čtverce 500 m), uložené jako záloha
+    public boolean autoTrees = true; volatile boolean autoTreeBusy; long autoTreeAt; public volatile String autoTreeInfo = "";
+    final java.util.HashMap<Long, Long> autoTreeTried = new java.util.HashMap<Long, Long>();
+    static final double AUTO_CELL = 500;
+    static java.io.File autoTreeFile(long ix, long iy) { return new java.io.File(new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/layers"), "stromy auto " + ix + "_" + iy + ".json"); }
+    void autoTreesTick() {
+        if (!autoTrees || !treesOn || autoTreeBusy || lastT - autoTreeAt < 4000) return;
+        autoTreeAt = lastT;
+        double pe = mode == FREE || camMode(mode) ? cx : e, pn = mode == FREE || camMode(mode) ? cy : n;
+        double cs = AUTO_CELL * k20, x = wx(pe), y = wy(pn);
+        long bi = 0, bj = 0; double bd = 1e18; boolean any = false;
+        long i0 = (long) Math.floor(x / cs), j0 = (long) Math.floor(y / cs);
+        for (long i = i0 - 1; i <= i0 + 1; i++) for (long j = j0 - 1; j <= j0 + 1; j++) {
+            double ccx = (i + 0.5) * cs, ccy = (j + 0.5) * cs, d = Math.hypot(ccx - x, ccy - y);
+            if (d > 700 * k20) continue;
+            long key = (i << 32) ^ (j & 0xFFFFFFFFL);
+            Long tr = autoTreeTried.get(key); if (tr != null && System.currentTimeMillis() - tr < 600000) continue;
+            if (autoTreeFile(i, j).isFile()) { autoTreeTried.put(key, Long.MAX_VALUE / 2); continue; }
+            SimTrees t = trees;
+            if (t != null && t.n > 0) {                                        // pokrytý ruční vrstvou: nedělat znovu
+                java.util.ArrayList<Integer> nb = new java.util.ArrayList<Integer>(); t.near(ccx, ccy, 150 * k20, nb);
+                if (nb.size() > 20) { autoTreeTried.put(key, Long.MAX_VALUE / 2); continue; }
+            }
+            if (d < bd) { bd = d; bi = i; bj = j; any = true; }
+        }
+        if (!any) return;
+        final long ci = bi, cj = bj; autoTreeTried.put((ci << 32) ^ (cj & 0xFFFFFFFFL), System.currentTimeMillis());
+        final double cxw = (ci + 0.5) * cs, cyw = (cj + 0.5) * cs;
+        final double la = lat(bn(cyw)), lo = lon(be(cxw));
+        autoTreeBusy = true;
+        Thread th = new Thread(new Runnable() { public void run() {
+            try {
+                autoTreeInfo = "počítám čtverec " + ci + "_" + cj + "…";
+                TreeGen.Result r = TreeGen.run(la, lo, AUTO_CELL / 2, "auto " + ci + "_" + cj, tiles, osm, new TreeGen.Options(), null);
+                autoTreeInfo = "čtverec " + ci + "_" + cj + ": " + r.trees + " stromů (" + r.method + ")";
+                if (r.trees > 0) loadTrees();
+            } catch (Throwable ex) { autoTreeInfo = "stromy: " + ex.getMessage(); }
+            finally { autoTreeBusy = false; }
+        } }, "auto-trees");
+        th.setPriority(Thread.MIN_PRIORITY); th.start();
+    }
+
     public int mode = DRONE, view = 0;
 
     // kamera
@@ -1680,6 +1722,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         sky(c);
         zbReset();
         roadNetTick();
+        autoTreesTick();
         drawGround(c);
         if (gl != null) skyDots(c);
         osmVisible();
@@ -2152,6 +2195,13 @@ abstract class SimBase extends View implements TileCache.Listener {
                         for (int i = 0; i < m; i++) { w.e[i] = (r.x[i] - ox0) / k; w.n[i] = -(r.y[i] - oy0) / k; }
                         w.w = r.w; w.kind = r.kind; w.bridge = r.bridge; w.tunnel = r.tunnel; w.track = r.track; w.unpaved = r.unpaved; w.footSidewalk = r.footSidewalk;
                         w.sidewalk = r.sidewalk; w.service = r.service; w.layer = r.layer; w.key = r.key(); w.src = r;
+                        ways.add(w);
+                    }
+                    for (OsmLayer.Road r : t.rail) {                               // koleje: trať na náspu, tramvaj v ulici
+                        if (r.tunnel || r.x1 < wx0 - lim || r.x0 > wx0 + lim || r.y1 < wy0 - lim || r.y0 > wy0 + lim) continue;
+                        RoadNet.Way w = new RoadNet.Way(); int m = r.x.length; w.e = new double[m]; w.n = new double[m];
+                        for (int i = 0; i < m; i++) { w.e[i] = (r.x[i] - ox0) / k; w.n[i] = -(r.y[i] - oy0) / k; }
+                        w.w = 3.8; w.kind = r.kind == OsmLayer.TRAM ? RoadNet.K_TRAM : RoadNet.K_RAIL; w.bridge = r.bridge; w.layer = r.layer; w.service = r.service; w.key = r.key() ^ 0x5A5A5A5AL; w.src = r;
                         ways.add(w);
                     }
                     for (OsmLayer.Area a : t.area) {
@@ -2653,9 +2703,9 @@ abstract class SimBase extends View implements TileCache.Listener {
     void sampleRoofs(OsmLayer.Tile t) {
         double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
         for (OsmLayer.Bld b : t.b) { x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); }
-        final int Z = 17, F = 1 << (20 - Z);                                    // px z20 → px z17
+        final int Z = 18, F = 1 << (20 - Z);                                    // px z20 → px z18 (~0,4 m/px: pozná i hřeben střechy)
         int tx0 = (int) Math.floor(x0 / F / 256), tx1 = (int) Math.floor(x1 / F / 256), ty0 = (int) Math.floor(y0 / F / 256), ty1 = (int) Math.floor(y1 / F / 256);
-        if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 36) return;
+        if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 64) return;
         double la = lat0, lo = lon0;
         TileCache.Source src = la > 48.5 && la < 51.1 && lo > 12 && lo < 18.9 ? TileCache.CUZK : TileCache.ESRI;
         java.util.HashMap<Long, int[]> px = new java.util.HashMap<Long, int[]>();
@@ -2686,11 +2736,35 @@ abstract class SimBase extends View implements TileCache.Listener {
             for (int i = k / 4; i < Math.max(k / 4 + 1, k - k / 4); i++) { int c = o[i]; r += (c >> 16) & 255; gg += (c >> 8) & 255; bl += c & 255; m++; }
             r /= m; gg /= m; bl /= m;
             if (gg > r + 25 && gg > bl + 15) continue;                         // zelená = strom přes střechu, nechat výchozí
+            b.ridge = ridgeOf(b, px, F);
             b.roofCol = 0xFF000000 | Math.min(255, (int) (r * 1.08)) << 16 | Math.min(255, (int) (gg * 1.08)) << 8 | Math.min(255, (int) (bl * 1.08));
         }
         t.roofVer++;
     }
     static int lum(int c) { return ((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255); }
+    /** Osa hřebene z ortofota (obdélníkový dům): poloviny sedlové střechy mají od slunce různý jas. */
+    static byte ridgeOf(OsmLayer.Bld b, java.util.HashMap<Long, int[]> px, int F) {
+        if (b.x.length != 4) return 0;
+        double cxp = (b.x[0] + b.x[1] + b.x[2] + b.x[3]) / 4, cyp = (b.y[0] + b.y[1] + b.y[2] + b.y[3]) / 4;
+        double ux = (b.x[1] - b.x[0]) / 2, uy = (b.y[1] - b.y[0]) / 2, vx = (b.x[2] - b.x[1]) / 2, vy = (b.y[2] - b.y[1]) / 2;
+        double sA0 = 0, sA1 = 0, sB0 = 0, sB1 = 0, s1 = 0, s2 = 0; int nA0 = 0, nA1 = 0, nB0 = 0, nB1 = 0, m = 0;
+        for (int i = -4; i <= 4; i++) for (int j = -4; j <= 4; j++) {
+            if (i == 0 || j == 0) continue;
+            double a = i / 5.0, c = j / 5.0, x = cxp + ux * a + vx * c, y = cyp + uy * a + vy * c;
+            double zx = x / F, zy = y / F; int tx = (int) Math.floor(zx / 256), ty = (int) Math.floor(zy / 256);
+            int[] t = px.get(((long) tx << 32) | (ty & 0xFFFFFFFFL)); if (t == null) continue;
+            int ix = (int) (zx - tx * 256), iy = (int) (zy - ty * 256); if (ix < 0 || iy < 0 || ix > 255 || iy > 255) continue;
+            double l = lum(t[iy * 256 + ix]) / 10.0; s1 += l; s2 += l * l; m++;
+            if (c > 0) { sA1 += l; nA1++; } else { sA0 += l; nA0++; }        // rozdělení napříč hranou 1 → hřeben podél hrany 0
+            if (a > 0) { sB1 += l; nB1++; } else { sB0 += l; nB0++; }
+        }
+        if (m < 30 || nA0 == 0 || nA1 == 0 || nB0 == 0 || nB1 == 0) return 0;
+        double dA = Math.abs(sA1 / nA1 - sA0 / nA0), dB = Math.abs(sB1 / nB1 - sB0 / nB0), sd = Math.sqrt(Math.max(0, s2 / m - (s1 / m) * (s1 / m)));
+        if (Math.max(dA, dB) > 9 && Math.max(dA, dB) > 1.7 * Math.min(dA, dB)) return (byte) (dA > dB ? 1 : 2);
+        double area = Math.abs((b.x[1] - b.x[0]) * (b.y[2] - b.y[1]) - (b.y[1] - b.y[0]) * (b.x[2] - b.x[1]));
+        if (sd < 6 && area > 0) return 3;
+        return 0;
+    }
     final java.util.HashMap<OsmLayer.Tile, BldMesh> bldMeshes = new java.util.HashMap<OsmLayer.Tile, BldMesh>();
     int bldPropVer;
     float[] smXyz = new float[3 * 4096]; int[] smCol = new int[4096]; float[] smUv = new float[2 * 4096]; int smN;
@@ -2750,7 +2824,12 @@ abstract class SimBase extends View implements TileCache.Listener {
                     el[i] = Math.hypot(ax, ay);
                     if (Math.abs(ax * bx + ay * by) > 0.2 * el[i] * Math.hypot(bx, by)) rect = false;
                 }
-                if (rect) { r0 = el[0] >= el[1] ? 0 : 1; double sh = Math.min(el[0], el[1]); roofH = Math.min(b.h * 0.45, Math.max(1.5, Math.min(4.5, sh * 0.42))); }
+                if (rect && b.ridge == 3) rect = false;                          // plochá podle ortofota
+                if (rect) {
+                    r0 = b.ridge == 1 ? 0 : b.ridge == 2 ? 1 : el[0] >= el[1] ? 0 : 1;
+                    double sh = r0 == 0 ? el[1] : el[0];
+                    roofH = Math.min(b.h * (b.ridge != 0 ? 0.5 : 0.45), Math.max(1.5, Math.min(5.0, sh * (b.ridge != 0 ? 0.5 : 0.42))));
+                }
             }
             double wt = top - roofH, fh = 3.0; int lev = Math.max(1, (int) Math.round((wt - base) / fh)); fh = (wt - base) / lev;
             for (int i = 0; i < n2; i++) {
@@ -2772,7 +2851,8 @@ abstract class SimBase extends View implements TileCache.Listener {
                 int a0 = r0, a1 = (r0 + 1) % 4, a2 = (r0 + 2) % 4, a3 = (r0 + 3) % 4;
                 double cxr = (re[0] + re[1] + re[2] + re[3]) / 4, cyr = (rn[0] + rn[1] + rn[2] + rn[3]) / 4;
                 double ux = re[a1] - re[a0], uy = rn[a1] - rn[a0], L = Math.hypot(ux, uy), Wd = Math.hypot(re[a2] - re[a1], rn[a2] - rn[a1]); ux /= L; uy /= L;
-                double hl = Math.max(0, (L - Wd) / 2);
+                boolean gable = b.ridge == 1 || b.ridge == 2;
+                double hl = gable ? L / 2 : Math.max(0, (L - Wd) / 2);              // sedlová: hřeben přes celou délku, štíty
                 double R0e = cxr - ux * hl, R0n = cyr - uy * hl, R1e = cxr + ux * hl, R1n = cyr + uy * hl;
                 double[][] face = { { re[a0], rn[a0], re[a1], rn[a1], R1e, R1n, R0e, R0n }, { re[a2], rn[a2], re[a3], rn[a3], R0e, R0n, R1e, R1n } };
                 for (double[] f : face) {
@@ -2784,7 +2864,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 double[][] tri = { { re[a1], rn[a1], re[a2], rn[a2], R1e, R1n }, { re[a3], rn[a3], re[a0], rn[a0], R0e, R0n } };
                 for (double[] f : tri) {
                     double mx = (f[0] + f[2]) / 2 - cxr, my = (f[1] + f[3]) / 2 - cyr, ml = Math.max(1e-6, Math.hypot(mx, my));
-                    int cc = shade(rc, 0.78 + 0.35 * Math.max(-0.3, (mx * lx + my * ly) / ml));
+                    int cc = shade(gable ? wc : rc, (gable ? 0.66 : 0.78) + (gable ? 0.42 : 0.35) * Math.max(-0.3, (mx * lx + my * ly) / ml));   // štít v barvě fasády
                     smV(f[0], f[1], wt, m.ae, m.an, cc); smV(f[2], f[3], wt, m.ae, m.an, cc); smV(f[4], f[5], top, m.ae, m.an, cc);
                 }
             } else {
