@@ -450,10 +450,11 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         top.addView(bSound);
         raidPrefs();
         bRaid = btn("Nálet", new Runnable() { public void run() {
-            String[] it = { sim.raid ? "Ukončit útok" : "Spustit útok", "Nastavení útoku…" };
+            String[] it = { sim.raid && !sim.train ? "Ukončit útok" : "Spustit útok", "Nastavení útoku…", sim.train ? "Ukončit cvičný režim" : "Cvičný režim – tutoriál (cíle krouží, neútočí)" };
             new AlertDialog.Builder(SimActivity.this).setTitle("Cvičný útok").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 if (w == 1) { raidSettings(); return; }
-                sim.setRaid(!sim.raid);
+                if (w == 2) { sim.setTrain(!sim.train); bRaid.setBackgroundColor(sim.train ? 0xCC0277BD : 0x99101820); return; }
+                sim.setRaid(!(sim.raid && !sim.train));
                 bRaid.setBackgroundColor(sim.raid ? 0xCCC62828 : 0x99101820);
             } }).show();
         } });
@@ -1979,8 +1980,11 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     private void resetDialog() {
-        new AlertDialog.Builder(this).setTitle("Reset").setItems(new String[] { "Na výchozí místo (letadlo za letu, auto na silnici)", "Ve vzduchu (dron 30 m, letadlo 300 m)", "Letadlo na zemi (vzlet)" },
-                new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { if (w == 2) sim.groundStart = true; sim.reset(w == 1); } }).show();
+        new AlertDialog.Builder(this).setTitle("Reset").setItems(new String[] { "Na výchozí místo (letadlo za letu, auto na silnici)", "Ve vzduchu (dron 30 m, letadlo 300 m)", "Letadlo na zemi (vzlet)",
+                        "Výškovka letadel: " + (sim.invPitch ? "páčka nahoru = nos NAHORU (jako hra)" : "páčka nahoru = nos dolů (jako v letadle)") + " – přepnout" },
+                new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                    if (w == 3) { sim.invPitch = !sim.invPitch; mp.edit().putBoolean("sim.invPitch", sim.invPitch).commit(); toast(sim.invPitch ? "Páčka nahoru = stoupání" : "Páčka k sobě (dolů) = stoupání"); return; }
+                    if (w == 2) sim.groundStart = true; sim.reset(w == 1); } }).show();
     }
 
     private void layers() {

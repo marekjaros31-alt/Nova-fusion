@@ -49,7 +49,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         k20 = 1 / (156543.03392 * Math.cos(lat * D2R) / (1 << 20));
         grid = SharedMaps.grid();
         aerial = prefs.getBoolean("sim.aerial", true); roadsOn = prefs.getBoolean("sim.roads", true); bldOn = prefs.getBoolean("sim.bld", true);
-        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true); autoTrees = prefs.getBoolean("sim.autoTrees", true);
+        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true); autoTrees = prefs.getBoolean("sim.autoTrees", true); invPitch = prefs.getBoolean("sim.invPitch", false);
         loadTrees(); loadCloudPlaces();
         mode = prefs.getInt("sim.mode", DRONE); view = prefs.getInt("sim.view", 0); target = prefs.getInt("sim.target", 0);
         if (mode < 0 || mode >= MODE_NAME.length) mode = DRONE;
@@ -586,7 +586,7 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     /** Postavi vozidlo v (e, n): letadlo ve vzduchu za letu smerem k nejblizsimu skutecnemu letadlu, auto na silnici. */
     void place(boolean airborne) {
-        ve_ = vn_ = vu_ = 0; spd = 0; pitch = roll = 0; wrate = 0; pcar = null; thr = 0; crashed = false; orbDist = -1;
+        ve_ = vn_ = vu_ = 0; spd = 0; pitch = roll = 0; wrate = 0; pcar = null; thr = 0; crashed = false; orbDist = -1; gearDown = true; gearPos = 1;
         double g = ground(e, n);
         u = g; onGround = true;
         apOn = atOn = false;
@@ -594,7 +594,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         shots.clear();
         if (airplane() && airborne && rcModel()) { u = g + 40; spd = RC_VR[rcType] * 1.6; thr = lever = 0.6f; onGround = false; }   // RC model za letu 40 m nad operátorem
         else if (airplane() && airborne) {
-            u = g + (mode == JET ? 600 : 300); spd = mode == JET ? 220 : 50; thr = lever = mode == JET ? 0.7f : 0.62f; onGround = false;
+            u = g + (mode == JET ? 600 : 300); spd = mode == JET ? 220 : 50; thr = lever = mode == JET ? 0.7f : 0.62f; onGround = false; if (mode == JET) { gearDown = false; gearPos = 0; }
             AirTraffic.Track t = mode == PLANE ? air.nearestTrack(lat(n), lon(e), System.currentTimeMillis()) : null;   // stihacka drzi svuj kurz
             if (t != null) {
                 double[] st = t.state(System.currentTimeMillis()), w = en(st[0], st[1]);
@@ -1141,6 +1141,10 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     /** Letadlo jednou na zemi (volba v Resetu). */
     public boolean groundStart;
+    /** Obrácená výškovka letadel (páčka nahoru = nos nahoru, jako v některých hrách). */
+    public boolean invPitch;
+    /** Stíhačka: podvozek (cíl) a jeho poloha 0 zasunutý … 1 venku. */
+    public boolean gearDown = true; public double gearPos = 1;
 
     /** Autopilot: drzi kurz a vysku z okamziku zapnuti (pravou packou se meni). */
     public void toggleAp() {
@@ -3077,7 +3081,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         setAnim();
         try { Model3D.draw(c, p, pth, projector, cx, cy, cz, m, e, n, u, yaw, pitch, roll, ms, l[0], l[1], l[2], view == 1); } finally { Model3D.animOff(); }
         if (mode == JET) {                                                    // podvozek nizko, vyzbroj na zavesech
-            if (onGround || u - ground(e, n) < 40) Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_JET_GEAR, e, n, u, yaw, pitch, roll, 1, l[0], l[1], l[2]);
+            if (gearPos > 0.05) Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_JET_GEAR, e, n, u + (1 - gearPos) * 0.9, yaw, pitch, roll, 1, l[0], l[1], l[2]);   // vysouvá se z trupu
             for (int i = 0; i < 6; i++) {
                 boolean msl = i < 4;
                 if (!(msl ? mslOn[i] : bombOn[i - 4])) continue;
@@ -3698,14 +3702,15 @@ abstract class SimBase extends View implements TileCache.Listener {
         boolean dive;
         boolean hunt; double life, wpE, wpN, wpAlt, lostT; // FPV: lov hrace, vydrz baterie, bod hledani
         boolean jam, spotted;                              // šáhid zmaten rušičkou; spotted = našel pozorovací dron
+        boolean patrol; double pcE, pcN, orbR, orbA, orbDir = 1, pT, bank;   // cvičný režim: krouží kolem bodu, hledá, neútočí
 
-        String name() { return kind == K_CRUISE ? "střela" : kind == K_FPV ? "FPV" : "šáhid"; }
-        String name4() { return kind == K_CRUISE ? "střelu" : kind == K_FPV ? "FPV dron" : "šáhid"; }
-        String name7() { return kind == K_CRUISE ? "střelou" : kind == K_FPV ? "FPV dronem" : "šáhidem"; }
-        double radius() { return kind == K_CRUISE ? 2.5 : kind == K_FPV ? 0.7 : 1.5; }
+        String name() { return kind == K_CRUISE ? "střela" : kind == K_FPV ? "FPV" : kind == K_JETE ? "stíhačka" : kind == K_HELIE ? "vrtulník" : "šáhid"; }
+        String name4() { return kind == K_CRUISE ? "střelu" : kind == K_FPV ? "FPV dron" : kind == K_JETE ? "stíhačku" : kind == K_HELIE ? "vrtulník" : "šáhid"; }
+        String name7() { return kind == K_CRUISE ? "střelou" : kind == K_FPV ? "FPV dronem" : kind == K_JETE ? "stíhačkou" : kind == K_HELIE ? "vrtulníkem" : "šáhidem"; }
+        double radius() { return kind == K_CRUISE ? 2.5 : kind == K_FPV ? 0.7 : kind == K_JETE ? 6 : kind == K_HELIE ? 5 : 1.5; }
     }
 
-    static final int K_SHAHED = 0, K_CRUISE = 1, K_FPV = 2;
+    static final int K_SHAHED = 0, K_CRUISE = 1, K_FPV = 2, K_JETE = 3, K_HELIE = 4;
 
     // ------------------------------------------------------------ RTK zakladna (z modulu): stativ s anténou a popisek
     volatile double[] basePos;
@@ -4011,6 +4016,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     // ============================================================ cvičný pozemní útok: pěchota a technika (jen efekt v simulaci)
     static final class Unit {
         int kind; double e, n, u, hdg, hp, fireT, ph, amp, deadT, selT; boolean dead, spotted; int burst; double burstT; Object ftg;
+        boolean patrol; double wpE, wpN, wait;                // cvičný režim: hlídkuje po bodech, nestřílí
     }
     public int spotted;
 

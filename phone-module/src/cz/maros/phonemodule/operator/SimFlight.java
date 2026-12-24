@@ -362,6 +362,20 @@ abstract class SimFlight extends SimBase {
         final int rt = rcp ? rcType : 0;
         final double VS = jet ? 65 : rcp ? RC_VS[rt] : 26, VR = jet ? 75 : rcp ? RC_VR[rt] : 30, VMAX = jet ? 320 : rcp ? RC_VMAX[rt] : 70, TH = jet ? 16 : rcp ? RC_TH[rt] : 4.2, DK = jet ? 15.5 : rcp ? RC_TH[rt] : 4;
         final double ROLLR = jet ? 200 : rcp ? RC_ROLL[rt] : 70, PITCHR = jet ? 45 : rcp ? RC_PITCH[rt] : 25, ROLLMAX = jet ? 85 : 75, PITCHMAX = jet ? 85 : rcp ? 70 : 60;
+        if (invPitch) ry = -ry;                                             // obrácená výškovka (páčka nahoru = nos nahoru)
+        if (apOn && !onGround && (Math.abs(ry) > 0.3 || Math.abs(rx) > 0.3)) {   // pilot sáhl na páčku: autopilot pryč, řídí ručně
+            apOn = false; atOn = false; aimPending = false;
+            msg(routeAp ? "Řídíš ručně – autopilot trasy převezme za 3 s bez páčky" : "Autopilot vypnut – řídíš ručně");
+        }
+        // stíhačka: podvozek sám ven nízko a pomalu, zasune se po vzletu; s vysunutým podvozkem a klapkami menší pádová rychlost
+        double agl0 = u - ground(e, n);
+        if (jet) {
+            boolean want = onGround || agl0 < 25 && gearDown || agl0 < 400 && spd < 125;
+            if (!onGround && agl0 > 60 && vu_ > 2 && spd > 95) want = false;
+            if (want != gearDown) { gearDown = want; msg(want ? "Podvozek a klapky ven" : "Podvozek zasunut"); }
+            gearPos += clamp((gearDown ? 1 : 0) - gearPos, -dt / 4, dt / 4);
+        }
+        final double VSx = jet && gearPos > 0.5 ? 50 : VS;
         if (Math.abs(ly) > 0.05) { lever = (float) clamp(lever + ly * (rcp ? 1.2 : 0.4) * dt, 0, 1); atOn = false; }
         if (atOn && !onGround) {                                            // A/T: potrebny tah + korekce rychlosti, paka se pohybuje sama
             double need = (DK * Math.pow(spd / VMAX, 2) + G * Math.sin(pitch * D2R)) / TH + (jet ? 0.015 : 0.06) * (apSpd - spd);
@@ -373,13 +387,15 @@ abstract class SimFlight extends SimBase {
             spd = Math.max(0, spd - 5 * dt); roll *= 0.8; pitch *= 0.8; u = g;
             if (thr > 0.3 && spd < 0.5) msg(RC_NAME[rt] + " nemá podvozek – start z ruky operátora (tlačítko Z ruky)");
         } else if (onGround) {
-            double a = thr * TH - DK * Math.pow(spd / VMAX, 2) - (thr < 0.05 ? 1.5 : 0.15) * Math.signum(spd);
+            double brake = ly < -0.3 && lever <= 0.01 ? (rcp ? 3 : 6) * (-ly) : 0;  // plyn na nule a dál dolů = brzdy
+            double a = thr * TH - DK * Math.pow(spd / VMAX, 2) * (jet && gearPos > 0.5 ? 2.5 : 1) - (thr < 0.05 ? 1.5 : 0.15) * Math.signum(spd) - brake * Math.signum(spd);
             spd = Math.max(0, spd + a * dt);
             yaw = (yaw + (lx + rx) * (spd < (rcp ? 6 : 20) ? (rcp ? 60 : 25) : (rcp ? 20 : 6)) * dt + 360) % 360;
             roll *= 0.9;
             double pr = -ry * 12;
             pitch = spd > VR ? clamp(pitch + pr * dt, 0, 15) : Math.max(0, pitch - 5 * dt);
             if (spd > VR && pitch > 5) onGround = false;
+            if (spd > VR * 1.1 && pitch < 1 && Math.abs(ry) < 0.1) msg(invPitch ? "Vzlet: pravou páčku nahoru (nos nahoru)" : "Vzlet: přitáhni pravou páčku k sobě (dolů) – nos nahoru");
             u = g;
         } else {
             if (apOn) {                                                     // autopilot: packy meni cilovy kurz a vysku
@@ -395,8 +411,8 @@ abstract class SimFlight extends SimBase {
             } else {
                 // AKROBACIE: natočení v prostoru (bez omezení náklonu a sklonu) – výkrut, přemet, let na zádech
                 double rollR = ROLLR * (jet ? 1.6 : rcp ? 1 : 1.4);
-                aeroStep(dt, rx * rollR, -ry * PITCHR * (rcp ? 1 : 1.6), lx * (rcp ? RC_YAW[rt] : 20), VS, TH, DK, VMAX, jet ? 420 : rcp ? VMAX * 1.5 : 120);
-                if (spd < VS) msg("PŘETAŽENÍ – potlač, přidej plyn");
+                aeroStep(dt, rx * rollR, -ry * PITCHR * (rcp ? 1 : 1.6), lx * (rcp ? RC_YAW[rt] : 20), VSx, TH, DK * (jet && gearPos > 0.5 ? 1.6 : 1), VMAX, jet ? 420 : rcp ? VMAX * 1.5 : 120);
+                if (spd < VSx) msg("PŘETAŽENÍ – potlač, přidej plyn");
             }
             if (apOn) {
             if (spd < VS) { pitch -= (VS - spd) * 3 * dt; msg("PŘETAŽENÍ – potlač, přidej plyn"); }
@@ -407,14 +423,15 @@ abstract class SimFlight extends SimBase {
         }
         double cp = Math.cos(pitch * D2R);
         ve_ = spd * cp * Math.sin(yaw * D2R); vn_ = spd * cp * Math.cos(yaw * D2R);
-        vu_ = onGround ? 0 : spd * Math.sin(pitch * D2R) - (spd < VS ? (VS - spd) * 0.6 : 0);
+        vu_ = onGround ? 0 : spd * Math.sin(pitch * D2R) - (spd < VSx ? (VSx - spd) * 0.6 : 0);
         double ne = e + ve_ * dt, nn = n + vn_ * dt, nu = u + vu_ * dt;
         if (hitsBuilding(ne, nn, nu + (onGround ? (rcp ? 0.1 : 0.5) : 0), nu + (jet ? 4 : rcp ? 0.3 : 2), onGround ? (rcp ? 0.4 : 1.5) : jet ? 6 : rcp ? 0.7 : 4)) { crash("Náraz do budovy"); return; }
         e = ne; n = nn; u = nu;
         g = ground(e, n);
         if (!onGround && u <= g) {
-            if (vu_ < (jet ? -6 : rcp ? -3 : -4) || Math.abs(roll) > (rcp ? 30 : 20) || pitch < -8) { u = g; crash("Havárie při dosednutí"); return; }
-            u = g; onGround = true; msg("Přistání");
+            if (jet && gearPos < 0.9) { u = g; crash("Přistání bez podvozku (moc rychle – zpomal pod 450 km/h, podvozek vyjede sám)"); return; }
+            if (vu_ < (jet ? -7.5 : rcp ? -3 : -4) || Math.abs(roll) > (rcp ? 30 : jet ? 25 : 20) || pitch < -10) { u = g; crash(String.format(Locale.US, "Havárie při dosednutí (klesání %.1f m/s, náklon %.0f°)", -vu_, roll)); return; }
+            u = g; onGround = true; msg(String.format(Locale.US, "Přistání – dosednutí %.1f m/s · brzdi levou páčkou dolů", -vu_));
         }
         if (onGround) u = g;
     }

@@ -50,7 +50,20 @@ public final class Model3D {
             nPart = b.nPart; pKind = java.util.Arrays.copyOf(b.pKind, nPart + 1); pCh = java.util.Arrays.copyOf(b.pCh, nPart + 1);
             pPiv = java.util.Arrays.copyOf(b.pPiv, (nPart + 1) * 3); pAx = java.util.Arrays.copyOf(b.pAx, (nPart + 1) * 3); pR = java.util.Arrays.copyOf(b.pR, nPart + 1);
         }
+        /** Kopie s jinými barvami (nepřátelské maskování): světlé plochy do barvy c, skla a tmavé díly zůstanou. */
+        Mesh(Mesh o, int c) {
+            v = o.v; st = o.st; cnt = o.cnt; nrm = o.nrm; ctr = o.ctr; size = o.size; tag = o.tag; nPart = o.nPart; pKind = o.pKind; pCh = o.pCh; pPiv = o.pPiv; pAx = o.pAx; pR = o.pR;
+            col = new int[o.col.length];
+            for (int i = 0; i < col.length; i++) {
+                int q = o.col[i], r = (q >> 16) & 255, g = (q >> 8) & 255, bl = q & 255, l = (r * 3 + g * 6 + bl) / 10;
+                boolean glass = bl > r + 30 && bl > g;
+                if (glass || l < 70) { col[i] = q; continue; }
+                double k = 0.55 + 0.45 * l / 255.0;
+                col[i] = (q & 0xFF000000) | (int) Math.min(255, ((c >> 16) & 255) * k) << 16 | (int) Math.min(255, ((c >> 8) & 255) * k) << 8 | (int) Math.min(255, (c & 255) * k);
+            }
+        }
     }
+    public static Mesh M_JET_E, M_HELI_E;
 
     // ---------------------------------------------------------------- animace dílů (kola, řízení, pérování, kormidla)
     public static final int P_WHEEL = 1, P_SURF = 2;
@@ -1238,6 +1251,7 @@ public final class Model3D {
         return b.mesh();
     }
     static { M_POLICE_A = police(true); M_POLICE_B = police(false); M_PHELI_A = policeHeli(true); M_PHELI_B = policeHeli(false); }
+    static { M_JET_E = new Mesh(M_JET, 0xFF8A8F7A); M_HELI_E = new Mesh(M_HELI, 0xFF6B6A4A); }   // nepřítel: šedozelená / khaki
 
     /**
      * Nakresli model v (e, n, u) natoceny kurzem/klopenim/naklonem [st], zvetseny scale; kamera v (ce, cn, cu) pro odvracene steny;

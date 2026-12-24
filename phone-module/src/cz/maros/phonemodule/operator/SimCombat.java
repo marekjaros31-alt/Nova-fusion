@@ -279,7 +279,165 @@ abstract class SimCombat extends SimRobot {
     /** Volby útoku: vzdušné hrozby, pěchota, technika, cíl (0 = co právě řídíš, 1 = operátor, 2 = prostředek), intenzita 0–2, neomezená munice. */
     public boolean rShahed = true, rCruise = true, rFpv = true, rInf, rArmor, unlimited = true;
     public int raidTarget, raidLevel = 1;
+    // ================================================================ cvičný režim (tutoriál): cíle krouží a hledají, neútočí
+    public boolean train; double trainT, trainNext, trainCE, trainCN; public int trainStage;
+    public final int[] trainKills = new int[7];                       // šáhid, střela, FPV, stíhačka, vrtulník, technika, pěchota
+    static final String[] TRAIN_NAMES = { "šáhidy", "střely", "FPV drony", "stíhačky", "vrtulníky", "techniku", "pěchotu" };
+    static final int[] TRAIN_POP = { 3, 2, 3, 2, 2, 3, 4 };
+    static final String[][] TUT = {
+        { "Cvičný režim", "Kolem tebe krouží nepřátelé – letadla, střely, drony, vrtulníky i technika. Hledají cíl, ale neútočí. Červené kosočtverce = vzdušné cíle, u nich druh a vzdálenost." },
+        { "1 · Rozhlédni se", "Volnou kamerou nebo dronem se podívej kolem: stíhačky krouží vysoko a daleko, šáhidy a střely níž, vrtulníky a FPV drony nízko u země, technika jezdí po okolí." },
+        { "2 · Zaměř a sestřel", "Přepni na Stíhačku nebo Vrtulník, natoč nos k cíli do 8 km – objeví se žlutý rámeček ZAMČENO – a odpal naváděnou raketu. Sestřel 1 vzdušný cíl." },
+        { "3 · Pozemní technika", "Tank nebo BVP: vrtulníkem rakety / kanón, nebo pěšky Javelin (útok shora). Znič 1 kus techniky." },
+        { "4 · Malé cíle", "FPV drony a šáhidy jsou malé a rychlé: pěšky puška nebo PVO, z vrtulníku kanón. Sestřel 1 dron." },
+        { "Hotovo", "Základy umíš. Cíle se doplňují pořád – trénuj dál, nebo spusť ostrý Nálet." } };
+    public void setTrain(boolean on) {
+        if (on && raid && !train) setRaid(false);
+        train = on; raid = on; threats.clear(); units.clear(); sirenUntil = 0;
+        java.util.Arrays.fill(trainKills, 0); trainStage = 0; trainT = 0; trainNext = 1;
+        double[] c = raidCenter(); trainCE = c[0]; trainCN = c[1];
+        if (audio != null) audio.siren = false;
+        msg(on ? "Cvičný režim: cíle jen krouží a hledají, neútočí" : "Cvičný režim ukončen");
+    }
+    int trainCount(int k) {
+        int c = 0;
+        if (k <= 4) { for (Threat t : threats) if (t.patrol && t.kind == k) c++; }
+        else for (Unit u : units) if (u.patrol && !u.dead && (k == 5 ? u.kind != U_SOLDIER : u.kind == U_SOLDIER)) c++;
+        return c;
+    }
+    void stepTrain(double dt) {
+        trainT += dt;
+        double[] c = raidCenter();
+        if (Math.hypot(c[0] - trainCE, c[1] - trainCN) > 3000) { trainCE = c[0]; trainCN = c[1]; }   // hráč odletěl: hlídky se přesunou za ním
+        if (trainT > trainNext) {
+            trainNext = trainT + 2.5;
+            for (int k = 0; k < 7; k++) if (trainCount(k) < TRAIN_POP[k]) { trainSpawn(k); break; }
+        }
+        if (trainStage == 0 && trainT > 12) trainStage = 1;
+        else if (trainStage == 1 && trainT > 30) trainStage = 2;
+        int air = trainKills[0] + trainKills[1] + trainKills[3] + trainKills[4];
+        if (trainStage == 2 && air > 0) { trainStage = 3; msg("Výborně – vzdušný cíl sestřelen"); }
+        if (trainStage == 3 && trainKills[5] > 0) { trainStage = 4; msg("Výborně – technika zničena"); }
+        if (trainStage == 4 && trainKills[0] + trainKills[2] > 0) { trainStage = 5; msg("Výborně – tutoriál splněn"); }
+    }
+    void trainSpawn(int k) {
+        if (k >= 5) {                                                          // technika / pěchota: hlídka v okolí 300–1500 m
+            for (int tr = 0; tr < 12; tr++) {
+                double a = rnd.nextDouble() * 2 * Math.PI, dist = (k == 6 ? 250 : 500) + rnd.nextDouble() * 1000;
+                double ue = trainCE + dist * Math.sin(a), un = trainCN + dist * Math.cos(a), g = ground(ue, un);
+                int uk = k == 6 ? U_SOLDIER : rnd.nextBoolean() ? U_TANK : U_APC;
+                if (hitsBuilding(ue, un, g + 0.2, g + 2.5, uk == U_SOLDIER ? 0.4 : 2.5) || waterDepth(ue, un) > 0.3) continue;
+                Unit t = new Unit(); t.kind = uk; t.e = ue; t.n = un; t.u = g; t.patrol = true; t.hdg = rnd.nextDouble() * 360;
+                t.hp = uk == U_SOLDIER ? 100 : uk == U_APC ? 300 : 500; t.fireT = 1e9; trainWp(t);
+                units.add(t); return;
+            }
+            return;
+        }
+        Threat t = new Threat(); t.kind = k; t.cruise = k == K_CRUISE; t.patrol = true;
+        // poloměr kruhu, výška nad terénem, rychlost
+        double r0, r1, a0, a1, v;
+        if (k == K_JETE) { r0 = 3000; r1 = 6000; a0 = 1500; a1 = 3500; v = 190 + rnd.nextDouble() * 50; }
+        else if (k == K_CRUISE) { r0 = 4000; r1 = 8000; a0 = 50; a1 = 110; v = 220 + rnd.nextDouble() * 30; }
+        else if (k == K_SHAHED) { r0 = 1500; r1 = 4000; a0 = 150; a1 = 400; v = 45 + rnd.nextDouble() * 10; }
+        else if (k == K_HELIE) { r0 = 900; r1 = 2500; a0 = 60; a1 = 200; v = 45 + rnd.nextDouble() * 15; }
+        else { r0 = 250; r1 = 1200; a0 = 20; a1 = 60; v = 18; t.life = 1e9; }
+        t.orbR = r0 + rnd.nextDouble() * (r1 - r0); t.alt = a0 + rnd.nextDouble() * (a1 - a0); t.v = v;
+        t.orbDir = rnd.nextBoolean() ? 1 : -1; t.orbA = rnd.nextDouble() * 2 * Math.PI;
+        double off = rnd.nextDouble() * t.orbR * 0.5, oa = rnd.nextDouble() * 2 * Math.PI;      // střed kruhu kolem hráče posunutý
+        t.pcE = trainCE + off * Math.sin(oa); t.pcN = trainCN + off * Math.cos(oa);
+        double far = t.orbR + (k == K_JETE || k == K_CRUISE ? 8000 : 2500);                     // přilétá zvenku
+        t.e = t.pcE + far * Math.sin(t.orbA); t.n = t.pcN + far * Math.cos(t.orbA);
+        t.u = ground(t.e, t.n) + t.alt; t.hdg = Math.atan2(t.pcE - t.e, t.pcN - t.n) / D2R;
+        t.wpE = t.e; t.wpN = t.n; t.wpAlt = t.alt;
+        threats.add(t); raidSpawned++;
+    }
+    void trainWp(Unit t) {
+        for (int tr = 0; tr < 8; tr++) {
+            double r = (t.kind == U_SOLDIER ? 60 : 200) + rnd.nextDouble() * (t.kind == U_SOLDIER ? 200 : 700), a = rnd.nextDouble() * 2 * Math.PI;
+            double we = t.e + r * Math.sin(a), wn = t.n + r * Math.cos(a);
+            if (Math.hypot(we - trainCE, wn - trainCN) > 1800) { we = trainCE + (we - trainCE) * 0.5; wn = trainCN + (wn - trainCN) * 0.5; }
+            if (waterDepth(we, wn) > 0.3) continue;
+            t.wpE = we; t.wpN = wn; return;
+        }
+        t.wpE = trainCE; t.wpN = trainCN;
+    }
+    /** Hlídka: kruží po kružnici (hledá), občas přeletí na nový kruh; vrtulník chvíli visí, FPV bloudí po bodech. Drží odstup od hráče. */
+    void stepPatrol(Threat t, double dt) {
+        t.pT += dt;
+        double tx, ty;
+        if (t.kind == K_FPV) {
+            if (Math.hypot(t.wpE - t.e, t.wpN - t.n) < 40 || t.pT > 60) { t.pT = 0; double r = t.orbR * (0.3 + rnd.nextDouble()), a = rnd.nextDouble() * 2 * Math.PI; t.wpE = trainCE + r * Math.sin(a); t.wpN = trainCN + r * Math.cos(a); t.wpAlt = 20 + rnd.nextDouble() * 40; }
+            tx = t.wpE; ty = t.wpN;
+        } else {
+            double w = t.v / Math.max(100, t.orbR);                           // úhlová rychlost po kružnici
+            double dIn = Math.hypot(t.e - t.pcE, t.n - t.pcN);
+            if (dIn < t.orbR * 1.3) t.orbA += t.orbDir * w * dt;
+            double lead = t.orbDir * Math.min(0.6, 900 / t.orbR * 0.3 + 0.15);   // míří kus před sebe po kružnici
+            tx = t.pcE + t.orbR * Math.sin(t.orbA + lead); ty = t.pcN + t.orbR * Math.cos(t.orbA + lead);
+            if (t.pT > 40 + rnd.nextDouble() * 80 && dIn < t.orbR * 1.3) {      // přesun hledání jinam
+                t.pT = 0; double off = rnd.nextDouble() * t.orbR * 0.6, oa = rnd.nextDouble() * 2 * Math.PI;
+                t.pcE = trainCE + off * Math.sin(oa); t.pcN = trainCN + off * Math.cos(oa); if (rnd.nextInt(3) == 0) t.orbDir = -t.orbDir;
+            }
+        }
+        double[] q = prey(); double minD = t.kind == K_JETE ? 900 : t.kind == K_CRUISE ? 500 : t.kind == K_HELIE ? 250 : 60;
+        double pd = Math.hypot(q[0] - t.e, q[1] - t.n);
+        if (preyOn() && pd < minD * 1.6) { double ax = t.e - q[0], ay = t.n - q[1]; tx = t.e + ax / Math.max(1, pd) * 500; ty = t.n + ay / Math.max(1, pd) * 500; }   // uhnout, nenaletět do hráče
+        double want = Math.atan2(tx - t.e, ty - t.n) / D2R, dh = ((want - t.hdg + 540) % 360) - 180;
+        double rate = t.kind == K_JETE ? 9 : t.kind == K_CRUISE ? 5 : t.kind == K_SHAHED ? 10 : t.kind == K_HELIE ? 25 : 90;
+        double turn = clamp(dh, -rate * dt, rate * dt);
+        t.hdg = (t.hdg + turn + 360) % 360;
+        t.bank += (clamp(turn / Math.max(1e-3, dt) * (t.kind == K_HELIE ? 0.6 : 2.5), -55, 55) - t.bank) * Math.min(1, dt * 2);
+        double vt = t.v;
+        if (t.kind == K_HELIE) vt = (t.pT % 50) < 8 ? 3 : t.v;                  // vrtulník občas visí a rozhlíží se
+        double g = ground(t.e, t.n), ahead = ground(t.e + Math.sin(t.hdg * D2R) * Math.max(30, vt * 4), t.n + Math.cos(t.hdg * D2R) * Math.max(30, vt * 4));
+        double alt = t.kind == K_FPV ? t.wpAlt : t.alt, tu = Math.max(g, ahead) + alt;
+        if (t.kind == K_JETE) tu = Math.max(tu, raidAltBase(t) + t.alt);
+        double vz = clamp((tu - t.u) * 0.5, -Math.max(3, t.v * 0.15), Math.max(3, t.v * 0.2));
+        double hv = Math.sqrt(Math.max(0, vt * vt - vz * vz));
+        t.pitch = Math.atan2(vz, Math.max(1, hv)) / D2R;
+        t.e += Math.sin(t.hdg * D2R) * hv * dt; t.n += Math.cos(t.hdg * D2R) * hv * dt; t.u += vz * dt;
+        double gg = ground(t.e, t.n); if (t.u < gg + 5) t.u = gg + 5;
+    }
+    double raidAltBase(Threat t) { return ground(t.pcE, t.pcN); }
+    void stepPatrolUnit(Unit t, double dt) {
+        double dx = t.wpE - t.e, dy = t.wpN - t.n, dd = Math.hypot(dx, dy);
+        double sp = t.kind == U_SOLDIER ? 1.4 : t.kind == U_APC ? 8 : 6, turn = t.kind == U_SOLDIER ? 180 : 30, v = 0;
+        if (t.wait > 0) t.wait -= dt;
+        else if (dd < (t.kind == U_SOLDIER ? 3 : 10)) { t.wait = 3 + rnd.nextDouble() * (t.kind == U_SOLDIER ? 12 : 8); trainWp(t); }
+        else {
+            double want = Math.atan2(dx, dy) / D2R, dh = ((want - t.hdg + 540) % 360) - 180;
+            t.hdg = (t.hdg + clamp(dh, -turn * dt, turn * dt) + 360) % 360;
+            v = Math.abs(dh) > 60 ? sp * 0.3 : sp;
+            double ne = t.e + Math.sin(t.hdg * D2R) * v * dt, nn = t.n + Math.cos(t.hdg * D2R) * v * dt, g = ground(ne, nn);
+            if (hitsBuilding(ne, nn, g + 0.3, g + 2.5, t.kind == U_SOLDIER ? 0.35 : 2.2) || waterDepth(ne, nn) > 0.5) { trainWp(t); v = 0; }
+            else { t.e = ne; t.n = nn; t.u = g; }
+        }
+        t.ph = (t.ph + v * dt / 0.7 * Math.PI) % (Math.PI * 2); t.amp += (Math.min(1, v / 2.2) - t.amp) * Math.min(1, dt * 5);
+    }
+    /** Tutoriál: panel s aktuálním krokem a počty sestřelů. */
+    void drawTrain(Canvas c) {
+        if (!train) return;
+        String[] st = TUT[Math.min(trainStage, TUT.length - 1)];
+        float w = Math.min(c.getWidth() * 0.46f, 380 * d), x = c.getWidth() - w - 10 * d, y = 46 * d;
+        txt.setTextSize(11 * d);
+        List<String> lines = new ArrayList<String>(); String[] words = st[1].split(" "); StringBuilder ln = new StringBuilder();
+        for (String wd : words) { if (txt.measureText(ln + " " + wd) > w - 16 * d && ln.length() > 0) { lines.add(ln.toString()); ln.setLength(0); } if (ln.length() > 0) ln.append(' '); ln.append(wd); }
+        if (ln.length() > 0) lines.add(ln.toString());
+        StringBuilder sc = new StringBuilder("Sestřeleno: ");
+        int tot = 0; for (int k = 0; k < 7; k++) if (trainKills[k] > 0) { sc.append(tot > 0 ? ", " : "").append(trainKills[k]).append(' ').append(TRAIN_NAMES[k]); tot++; }
+        if (tot == 0) sc.append("nic");
+        float h = (lines.size() + 2.6f) * 14 * d;
+        p.setStyle(Paint.Style.FILL); p.setColor(0xB0101820); c.drawRect(x, y, x + w, y + h, p);
+        p.setColor(0xFF4FC3F7); c.drawRect(x, y, x + 3 * d, y + h, p);
+        txt.setColor(0xFF4FC3F7); txt.setFakeBoldText(true); c.drawText("CVIČNÝ REŽIM · " + st[0], x + 10 * d, y + 15 * d, txt); txt.setFakeBoldText(false);
+        txt.setColor(Color.WHITE);
+        for (int i = 0; i < lines.size(); i++) c.drawText(lines.get(i), x + 10 * d, y + (i + 2.2f) * 14 * d, txt);
+        txt.setColor(0xFFB0BEC5); c.drawText(sc.toString(), x + 10 * d, y + h - 6 * d, txt);
+        txt.setColor(Color.WHITE); txt.setTextSize(12 * d);
+    }
+
     public void setRaid(boolean on) {
+        if (on && train) { train = false; threats.clear(); units.clear(); }
         raid = on;
         if (on) {
             raidNext = 4; raidT = 0; sirenUntil = rShahed || rCruise || rFpv ? 60 : 0; raidDown = raidHit = raidSpawned = 0; threats.clear(); units.clear(); unitNext = 3; figHp = vehHp = 100;
@@ -389,6 +547,11 @@ abstract class SimCombat extends SimRobot {
         if (!raid) { if (audio != null) audio.siren = false; return; }
         raidT += dt;
         if (audio != null) audio.siren = raidT < sirenUntil;
+        if (train) {
+            stepTrain(dt);
+            for (Threat t : threats) if (t.patrol) stepPatrol(t, dt);
+            return;
+        }
         if ((rShahed || rCruise || rFpv) && raidT > raidNext && threats.size() < 6 + raidLevel * 5) { spawnThreat(); raidNext = raidT + (10 - raidLevel * 3) + rnd.nextDouble() * 10; }
         double[] pq = prey(); double qe = pq[0], qn = pq[1], qu = pq[2], qs = pq[3];
         if (!Double.isNaN(ppE) && dt > 1e-4) {                              // rychlost cíle (pro předstih FPV), vyhlazená
@@ -459,6 +622,7 @@ abstract class SimCombat extends SimRobot {
 
     void killThreat(Threat t, String how) {
         threats.remove(t);
+        if (t.patrol && t.kind >= 0 && t.kind <= 4) trainKills[t.kind]++;
         Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = t.cruise ? 18 : t.kind == K_FPV ? 4 : 9; booms.add(b);
         raidDown++;
         if (audio != null) audio.bang++;
@@ -467,6 +631,7 @@ abstract class SimCombat extends SimRobot {
 
     /** Cile naletu: model, blizko i znacka se vzdalenosti (vzdy viditelna, i za kopcem polopruhledne). */
     void drawRaid(Canvas c) {
+        drawTrain(c);
         drawUnits(c);
         drawDefs(c);
         drawUavs(c);
@@ -476,8 +641,9 @@ abstract class SimCombat extends SimRobot {
         Threat lk = lockTarget();
         for (Threat t : threats) {
             double dd = Math.sqrt((t.e - cx) * (t.e - cx) + (t.n - cy) * (t.n - cy) + (t.u - cz) * (t.u - cz));
-            if (dd < (t.kind == K_FPV ? 600 : 2500)) Model3D.draw(c, p, pth, projector, cx, cy, cz, t.cruise ? Model3D.M_CRUISE : t.kind == K_FPV ? Model3D.M_FPV : Model3D.M_ATKDRONE,
-                    t.e, t.n, t.u, t.hdg, t.kind == K_FPV ? -Math.min(35, t.v) : t.pitch, 0, 1, l[0], l[1], l[2]);   // FPV: nakloneny dopredu podle rychlosti
+            if (dd < (t.kind == K_FPV ? 600 : t.kind == K_JETE ? 7000 : t.kind == K_HELIE ? 4000 : 2500)) Model3D.draw(c, p, pth, projector, cx, cy, cz,
+                    t.cruise ? Model3D.M_CRUISE : t.kind == K_FPV ? Model3D.M_FPV : t.kind == K_JETE ? Model3D.M_JET_E : t.kind == K_HELIE ? Model3D.M_HELI_E : Model3D.M_ATKDRONE,
+                    t.e, t.n, t.u, t.hdg, t.kind == K_FPV ? -Math.min(35, t.v) : t.kind == K_HELIE ? t.pitch - 4 : t.pitch, t.patrol ? t.bank : 0, 1, l[0], l[1], l[2]);   // FPV: nakloneny dopredu podle rychlosti
             if (!proj(t.e, t.n, t.u, pt)) continue;
             boolean hid = hidden(pt[0], pt[1], pt[2]);
             float x = pt[0], y = pt[1], rr = 9 * d;
@@ -493,7 +659,7 @@ abstract class SimCombat extends SimRobot {
             p.setStyle(Paint.Style.FILL);
             txt.setColor(hid ? 0x99FFCDD2 : 0xFFFFCDD2);
             if (t.kind == K_FPV && t.hunt) txt.setColor(0xFFFF1744);
-            c.drawText(String.format(Locale.US, dd < 1000 ? "%s%s %.0f m" : "%s%s %.1f km", t.name(), t.kind == K_FPV ? (t.hunt ? " LOV" : " hledá") : "", dd < 1000 ? dd : dd / 1000), x + rr + 3 * d, y + 4 * d, txt);
+            c.drawText(String.format(Locale.US, dd < 1000 ? "%s%s %.0f m" : "%s%s %.1f km", t.name(), t.patrol ? " hledá" : t.kind == K_FPV ? (t.hunt ? " LOV" : " hledá") : "", dd < 1000 ? dd : dd / 1000), x + rr + 3 * d, y + 4 * d, txt);
         }
         txt.setColor(Color.WHITE);
         txt.setTextSize(12 * d);
@@ -593,6 +759,10 @@ abstract class SimCombat extends SimRobot {
         }
     }
     void stepUnits(double dt) {
+        if (raid && train) {
+            for (int i = units.size() - 1; i >= 0; i--) { Unit t = units.get(i); if (t.dead) { t.deadT += dt; if (t.deadT > (t.kind == U_SOLDIER ? 15 : 40)) units.remove(i); continue; } stepPatrolUnit(t, dt); }
+            return;
+        }
         if (!raid || !(rInf || rArmor)) { if (!raid) units.clear(); return; }
         int sol = 0, veh = 0;
         for (Unit t : units) if (!t.dead) { if (t.kind == U_SOLDIER) sol++; else veh++; }
@@ -717,6 +887,7 @@ abstract class SimCombat extends SimRobot {
         if (t.hp <= 0) {
             t.dead = true; unitsKilled++;
             if (t.kind != U_SOLDIER) { Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u + 1.5; b.size = 10; booms.add(b); if (audio != null) audio.bang++; }
+            if (t.patrol) trainKills[t.kind == U_SOLDIER ? 6 : 5]++;
             msg((t.kind == U_SOLDIER ? "Voják vyřazen " : t.kind == U_TANK ? "Tank zničen " : "BVP zničeno ") + how + String.format(Locale.US, " (vyřazeno %d)", unitsKilled));
         }
     }
