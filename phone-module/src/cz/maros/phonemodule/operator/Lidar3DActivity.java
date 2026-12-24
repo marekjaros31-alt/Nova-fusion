@@ -79,6 +79,7 @@ public class Lidar3DActivity extends Activity {
         addBtn(bar, "Motor…", 0xFF455A64, new Runnable() { public void run() { motorDialog(); } });
         addBtn(bar, "Zpracování…", 0xFF5E35B1, new Runnable() { public void run() { processDialog(); } });
         addBtn(bar, "Uložit", 0xFF00897B, new Runnable() { public void run() { save(); } });
+        addBtn(bar, "Porovnat…", 0xFF00695C, new Runnable() { public void run() { scanAsRun(); } });
         root.addView(bar);
         status = new TextView(this); status.setTextColor(0xFFCFD8DC); status.setTextSize(11); status.setPadding((int) (6 * d), (int) (2 * d), (int) (6 * d), (int) (2 * d));
         root.addView(status);
@@ -101,6 +102,36 @@ public class Lidar3DActivity extends Activity {
         bar.addView(b, lp); return b;
     }
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    /** Sken (z ruky i ze svislého lidaru) jako průjezd místa / trasy v modulu: uloží se a porovná s minulým skenem téhož místa. */
+    private void scanAsRun() {
+        if (urls.length == 0) { toast("Není připojený modul"); return; }
+        final String b0 = base();
+        new Thread(new Runnable() { public void run() {
+            final java.util.List<String> names = new java.util.ArrayList<String>();
+            try { JSONObject o = new JSONObject(new String(http(b0 + "/api/teach", "GET", 4000), "UTF-8"));
+                org.json.JSONArray a = o.optJSONArray("places"); if (a != null) for (int i = 0; i < a.length(); i++) names.add(a.optString(i));
+                a = o.optJSONArray("routes"); if (a != null) for (int i = 0; i < a.length(); i++) names.add(a.optString(i)); } catch (Exception ignored) { }
+            h.post(new Runnable() { public void run() {
+                final String[] it = new String[names.size() + 1]; it[0] = "＋ Nové místo…"; for (int i = 0; i < names.size(); i++) it[i + 1] = names.get(i);
+                new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Uložit sken jako průjezd a porovnat s minulým").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    if (w > 0) { sendScan(b0, it[w]); return; }
+                    final android.widget.EditText ed = new android.widget.EditText(Lidar3DActivity.this); ed.setHint("název místa (např. garáž, zahrada sever)");
+                    new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Nové místo").setView(ed).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                        String nm = ed.getText().toString().trim(); if (nm.isEmpty()) nm = "sken"; sendScan(b0, nm); } }).setNegativeButton("Zrušit", null).show();
+                } }).show();
+            } });
+        } }).start();
+    }
+    private void sendScan(final String b0, final String name) {
+        new Thread(new Runnable() { public void run() {
+            String msg;
+            try { JSONObject o = new JSONObject(new String(http(b0 + "/api/teach/scan?name=" + java.net.URLEncoder.encode(name, "UTF-8"), "POST", 60000), "UTF-8")); msg = o.optString("summary", "uloženo"); }
+            catch (Exception e) { msg = "Uložení selhalo: " + e.getMessage() + " (modul s verzí 1.185+?)"; }
+            final String m2 = msg;
+            h.post(new Runnable() { public void run() { new AlertDialog.Builder(Lidar3DActivity.this).setTitle(name).setMessage(m2).setPositiveButton("OK", null).show(); } });
+        } }).start();
+    }
 
     // ------------------------------------------------------------ síť
     static byte[] http(String u, String method, int timeout) throws java.io.IOException {

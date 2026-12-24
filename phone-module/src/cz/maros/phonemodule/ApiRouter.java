@@ -134,8 +134,9 @@ public class ApiRouter implements HttpServer.Handler {
             }
             if (p.equals("/api/teach")) {                   // ?route=název -> body trasy (SLAM x, y, kurz, GPS) a průjezdy; bez route seznam tras
                 String rn = req.q("route", null);
-                if (rn == null) { JSONArray l = new JSONArray(); for (String n : svc.nav.teach.list()) l.put(n); res.sendJson(new JSONObject().put("routes", l).toString()); return; }
+                if (rn == null) { JSONArray l = new JSONArray(); for (String n : svc.nav.teach.list()) l.put(n); JSONArray pl = new JSONArray(); for (String n : svc.nav.teach.places()) pl.put(n); res.sendJson(new JSONObject().put("routes", l).put("places", pl).toString()); return; }
                 TeachRepeat.Route r = svc.nav.teach.load(rn);
+                if (r == null && new java.io.File(svc.nav.teach.dir(rn), "runs").isDirectory()) { r = new TeachRepeat.Route(); r.name = rn; }   // místo jen se skeny (z ruky)
                 if (r == null) { res.sendError(404, "trasa neexistuje"); return; }
                 JSONArray pa = new JSONArray();
                 for (TeachRepeat.Pt q : r.pts) { JSONArray a2 = new JSONArray().put(Math.round(q.x * 1000) / 1000.0).put(Math.round(q.y * 1000) / 1000.0).put(Math.round(q.th)); a2.put(Double.isNaN(q.lat) ? JSONObject.NULL : (Object) q.lat).put(Double.isNaN(q.lon) ? JSONObject.NULL : (Object) q.lon).put(q.mark == null ? "" : q.mark); pa.put(a2); }
@@ -143,6 +144,34 @@ public class ApiRouter implements HttpServer.Handler {
                 if (rs != null) { java.util.Arrays.sort(rs); for (java.io.File d : rs) { java.io.File sm = new java.io.File(d, "summary.txt"); String txt = ""; try { if (sm.isFile()) txt = new String(CloudDiff.readFile(sm), "UTF-8"); } catch (Exception ignored) { }
                     runs.put(new JSONObject().put("run", d.getName()).put("summary", txt).put("changes", new java.io.File(d, "changes.ply").isFile())); } }
                 res.sendJson(new JSONObject().put("name", r.name).put("lenM", Math.round(r.length() * 10) / 10.0).put("pts", pa).put("runs", runs).toString());
+                return;
+            }
+            if (p.equals("/api/teach/upload") && post) {   // naplánovaná trasa z telefonu: {"name":..,"frame":"geo"|"slam","pts":[[lat,lon,"značka"],..]}
+                JSONObject b = new JSONObject(req.readBodyString(2 * 1024 * 1024));
+                JSONArray pa = b.optJSONArray("pts"); if (pa == null || pa.length() < 2) { res.sendError(400, "trasa potřebuje aspoň 2 body"); return; }
+                boolean geo = !"slam".equals(b.optString("frame", "geo"));
+                JSONObject g = slamGeo();
+                if (geo && g == null) { res.sendError(409, "SLAM mapa robota není srovnaná s mapou (Synchronizace → srovnat SLAM) – zeměpisnou trasu nejde převést"); return; }
+                java.util.List<double[]> xy = new java.util.ArrayList<double[]>(), ll = new java.util.ArrayList<double[]>(); java.util.List<String> mk = new java.util.ArrayList<String>();
+                for (int i = 0; i < pa.length(); i++) {
+                    JSONArray q = pa.getJSONArray(i);
+                    if (geo) { double la = q.getDouble(0), lo = q.getDouble(1); xy.add(TeachRepeat.geoToSlam(la, lo, g.getDouble("x0"), g.getDouble("y0"), g.getDouble("lat"), g.getDouble("lon"), g.getDouble("rot"))); ll.add(new double[] { la, lo }); }
+                    else xy.add(new double[] { q.getDouble(0), q.getDouble(1) });
+                    mk.add(q.length() > 2 ? q.optString(2, "") : "");
+                }
+                TeachRepeat.Route r = TeachRepeat.planned(b.optString("name", "trasa"), xy, geo ? ll : null, mk, System.currentTimeMillis());
+                svc.nav.teach.save(r);
+                res.sendJson(new JSONObject().put("ok", true).put("name", r.name).put("lenM", Math.round(r.length() * 10) / 10.0).put("pts", r.pts.size()).toString());
+                return;
+            }
+            if (p.equals("/api/teach/delete") && post) { boolean ok = svc.nav.teach.delete(req.q("route", "")); res.sendJson(new JSONObject().put("ok", ok).toString()); return; }
+            if (p.equals("/api/teach/scan") && post) {    // sken z ruky (3D lidar) jako průjezd místa / trasy: name=místo; porovná s minulým skenem
+                Lidar3D l = svc.lidar3d; if (l == null || l.count() == 0) { res.sendError(409, "3D lidar zatím nemá body"); return; }
+                final float[] xyz = l.snapshot(); String nm = req.q("name", "sken");
+                String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date());
+                String sum = CloudDiff.saveRun(svc.nav.teach.dir(nm), stamp, xyz, xyz.length / 3, "sken z ruky");
+                if (req.qb("reset")) l.reset();
+                res.sendJson(new JSONObject().put("ok", true).put("summary", sum).toString());
                 return;
             }
             if (p.equals("/api/teach/ply")) {               // ?route=&run=&what=cloud|changes

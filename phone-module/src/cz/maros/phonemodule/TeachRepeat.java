@@ -99,6 +99,38 @@ public final class TeachRepeat {
         k[m] = true; dp(p, a, m, eps, k); dp(p, m, b, eps, k);
     }
 
+    /** Trasa naplánovaná v telefonu (simulace / body na mapě): body v SLAM souřadnicích (xy) a volitelně GPS; kurz z následujícího bodu. */
+    public static Route planned(String name, List<double[]> xy, List<double[]> ll, List<String> marks, long now) {
+        Route r = new Route(); r.name = clean(name); r.created = now;
+        for (int i = 0; i < xy.size(); i++) {
+            Pt p = new Pt(); p.x = xy.get(i)[0]; p.y = xy.get(i)[1]; p.t = now;
+            int j = i + 1 < xy.size() ? i + 1 : i - 1;
+            p.th = j >= 0 && j < xy.size() ? (Math.toDegrees(Math.atan2((xy.get(Math.max(i, j))[0] - xy.get(Math.min(i, j))[0]), (xy.get(Math.max(i, j))[1] - xy.get(Math.min(i, j))[1]))) + 360) % 360 : 0;
+            if (ll != null && i < ll.size()) { p.lat = ll.get(i)[0]; p.lon = ll.get(i)[1]; }
+            String m = marks != null && i < marks.size() ? marks.get(i) : null; p.mark = m == null || m.isEmpty() ? null : clean(m);
+            r.pts.add(p);
+        }
+        return r;
+    }
+    /** Zeměpisné body -> SLAM přes georeferenci (x0, y0 ↔ lat, lon; rot = světový azimut − SLAM kurz). */
+    public static double[] geoToSlam(double lat, double lon, double x0, double y0, double gLat, double gLon, double rot) {
+        double e = (lon - gLon) * 111320.0 * Math.cos(Math.toRadians(gLat)), n = (lat - gLat) * 111320.0, r = Math.toRadians(rot);
+        // svět = R(rot)·(slam − s0): e = vx·cos r + vy·sin r, n = −vx·sin r + vy·cos r  →  inverze
+        double vx = e * Math.cos(r) - n * Math.sin(r), vy = e * Math.sin(r) + n * Math.cos(r);
+        return new double[] { x0 + vx, y0 + vy };
+    }
+    public synchronized boolean delete(String name) {
+        File d = dir(name); if (!d.isDirectory()) return false;
+        return rm(d);
+    }
+    static boolean rm(File f) { File[] c = f.listFiles(); if (c != null) for (File x : c) rm(x); return f.delete(); }
+    /** Místa se skeny (i bez trasy, např. sken z ruky). */
+    public synchronized List<String> places() {
+        List<String> out = new ArrayList<String>(); File[] fs = root.listFiles();
+        if (fs != null) for (File d : fs) if (new File(d, "runs").isDirectory() && !new File(d, "route.txt").isFile()) out.add(d.getName());
+        java.util.Collections.sort(out); return out;
+    }
+
     // ---------------------------------------------------------------- soubory
     public File dir(String name) { return new File(root, clean(name)); }
     public synchronized void save(Route r) throws Exception {

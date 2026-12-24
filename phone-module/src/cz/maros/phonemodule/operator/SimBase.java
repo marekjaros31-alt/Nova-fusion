@@ -1728,6 +1728,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         zbReset();
         roadNetTick();
         autoTreesTick();
+        planRecTick();
         if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.05) lastInputMs = SystemClock.uptimeMillis();
         if (prefetchOn && prefetchTh == null) prefetchStart(); else if (!prefetchOn && prefetchTh != null) prefetchStop();
         drawGround(c);
@@ -2278,6 +2279,17 @@ abstract class SimBase extends View implements TileCache.Listener {
             finally { rnBusy = false; }
         } }, "road-net");
         th.setPriority(Thread.MIN_PRIORITY); th.start();
+    }
+
+    // ---------------------------------------------------------------- plánovač trasy: nahrávání jízdy v simulaci (bod po 0,5 m)
+    public volatile boolean planRec; public final java.util.List<double[]> planRecPts = new java.util.ArrayList<double[]>();
+    void planRecTick() {
+        if (!planRec || mode == FREE || camMode(mode)) return;
+        double pe = fig && figCtl ? figE : e, pn = fig && figCtl ? figN : n;
+        synchronized (planRecPts) {
+            if (!planRecPts.isEmpty()) { double[] l = planRecPts.get(planRecPts.size() - 1); if (Math.hypot(l[2] - pe, l[3] - pn) < 0.5) return; }
+            planRecPts.add(new double[] { lat(pn), lon(pe), pe, pn });
+        }
     }
 
     // ---------------------------------------------------------------- trvalá záloha zpracované mapy (MAROS/cache) a předpočítávání ve volné kapacitě

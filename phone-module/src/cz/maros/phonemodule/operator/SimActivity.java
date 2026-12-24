@@ -479,6 +479,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         bModel = btn("Vložit model", new Runnable() { public void run() { pickModel(); } });
         top.addView(bModel);
         top.addView(btn("Spawnpointy", new Runnable() { public void run() { spawnDialog(); } }));
+        top.addView(btn("Plánovač tras", new Runnable() { public void run() { planDialog(); } }));
         top.addView(btn("Synchronizace", new Runnable() { public void run() { startActivity(new android.content.Intent(SimActivity.this, SyncActivity.class)); } }));
         top.addView(btn("Obrana", new Runnable() { public void run() { defenseDialog(); } }));
         if (route != null) {
@@ -1161,6 +1162,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         realBar.addView(pbtn("Hlídka", new Runnable() { public void run() { realTargets(false, true); } }));
         realBar.addView(pbtn("Domů", new Runnable() { public void run() { realNav("home", "1", "Robot jede na start"); } }));
         realBar.addView(pbtn("Záznamník trasy", new Runnable() { public void run() { teachSim(); } }));
+        realBar.addView(pbtn("Plánovač tras", new Runnable() { public void run() { planDialog(); } }));
         realBar.addView(pbtn("STOP / ručně", new Runnable() { public void run() { realNav("stop", "1", "Stop – ruční řízení páčkami (SLAM mapuje dál)"); realManual = true; h.removeCallbacks(realDrive); h.post(realDrive); } }));
         realBar.addView(pbtn("Podvozek / rychlost", new Runnable() { public void run() {
             api.get("/api/nav", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
@@ -1239,6 +1241,152 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             } }).show();
         } });
     }
+    // ============================================================ plánovač tras: jízdou v simulaci / z bodů na mapě → úpravy → telefon / modul robota
+    private String planName = "plán"; private final java.util.List<double[]> plan = new java.util.ArrayList<double[]>(); private final java.util.List<String> planMk = new java.util.ArrayList<String>();
+    private java.io.File planDir() { java.io.File d = new java.io.File(android.os.Environment.getExternalStorageDirectory(), "MAROS/routes"); d.mkdirs(); return d; }
+    private void planDialog() {
+        if (sim.planRec) {
+            new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "Nahrávám trasu: %d bodů", sim.planRecPts.size())).setItems(new String[] { "Ukončit nahrávání a upravit", "Zahodit" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                sim.planRec = false;
+                if (w == 1) { synchronized (sim.planRecPts) { sim.planRecPts.clear(); } toast("Zahozeno"); return; }
+                plan.clear(); planMk.clear();
+                synchronized (sim.planRecPts) { java.util.List<double[]> raw = new java.util.ArrayList<double[]>(); for (double[] q : sim.planRecPts) raw.add(new double[] { q[2], q[3], q[0], q[1] });
+                    for (double[] q : simplify(raw, 0.15)) { plan.add(new double[] { q[2], q[3] }); planMk.add(""); } sim.planRecPts.clear(); }
+                planName = "jízda " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date());
+                planEdit();
+            } }).show();
+            return;
+        }
+        final String[] it = { "Nahrát trasu jízdou v simulaci (jeď prostředkem nebo operátorem)", "Sestavit trasu z bodů na mapě…", "Otevřít trasu uloženou v telefonu…", "Stáhnout trasu z modulu robota…",
+                plan.size() >= 2 ? "Upravit rozpracovanou „" + planName + "“ (" + plan.size() + " bodů)" : "Nová prázdná trasa (body přidáš ručně)" };
+        new AlertDialog.Builder(this).setTitle("Plánovač tras").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+            if (w == 0) { synchronized (sim.planRecPts) { sim.planRecPts.clear(); } sim.planRec = true; toast("Nahrávám trasu – jeď. Konec: Plánovač tras → Ukončit"); }
+            else if (w == 1) planFromPoints();
+            else if (w == 2) planOpen();
+            else if (w == 3) planFromModule();
+            else { if (plan.size() < 2) { plan.clear(); planMk.clear(); planName = "plán"; } planEdit(); }
+        } }).show();
+    }
+    /** Douglas–Peucker na místních metrech (q = {e, n, …}). */
+    static java.util.List<double[]> simplify(java.util.List<double[]> p, double eps) {
+        if (p.size() < 3) return new java.util.ArrayList<double[]>(p);
+        boolean[] k = new boolean[p.size()]; k[0] = k[p.size() - 1] = true; dpS(p, 0, p.size() - 1, eps, k);
+        java.util.List<double[]> o = new java.util.ArrayList<double[]>(); for (int i = 0; i < k.length; i++) if (k[i]) o.add(p.get(i)); return o;
+    }
+    static void dpS(java.util.List<double[]> p, int a, int b, double eps, boolean[] k) {
+        if (b - a < 2) return; double[] A = p.get(a), B = p.get(b); double dx = B[0] - A[0], dy = B[1] - A[1], L = Math.max(1e-9, Math.hypot(dx, dy)); int m = -1; double md = eps;
+        for (int i = a + 1; i < b; i++) { double[] q = p.get(i); double dd = Math.abs((q[0] - A[0]) * dy - (q[1] - A[1]) * dx) / L; if (dd > md) { md = dd; m = i; } }
+        if (m < 0) return; k[m] = true; dpS(p, a, m, eps, k); dpS(p, m, b, eps, k);
+    }
+    private void planFromPoints() {
+        final java.util.List<MissionPoints.P> l = new java.util.ArrayList<MissionPoints.P>(sim.points().all());
+        if (l.size() < 2) { toast("Ulož aspoň 2 body (laserem nebo „Uložit bod zájmu“)"); return; }
+        java.util.Collections.sort(l, new java.util.Comparator<MissionPoints.P>() { public int compare(MissionPoints.P a, MissionPoints.P b) { return (a.type == 4 ? 0 : 1) - (b.type == 4 ? 0 : 1); } });   // Start mise první
+        final String[] it = new String[l.size()]; final boolean[] on = new boolean[l.size()];
+        for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
+        new AlertDialog.Builder(this).setTitle("Body trasy (v pořadí seznamu)").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() { public void onClick(DialogInterface d, int w, boolean v) { on[w] = v; } })
+            .setPositiveButton("Sestavit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                plan.clear(); planMk.clear();
+                for (int i = 0; i < on.length; i++) if (on[i]) { plan.add(new double[] { l.get(i).lat, l.get(i).lon }); planMk.add(l.get(i).type == 0 ? "mereni" : ""); }
+                if (plan.size() < 2) { toast("Vyber aspoň 2 body"); return; }
+                planName = "trasa z bodů"; planEdit();
+            } }).setNegativeButton("Zrušit", null).show();
+    }
+    private int planNearest() {
+        double[] h = sim.poiHere(); int bi = -1; double bd = 1e18;
+        for (int i = 0; i < plan.size(); i++) { double dd = Math.hypot((plan.get(i)[0] - h[0]) * 111320, (plan.get(i)[1] - h[1]) * 111320 * Math.cos(Math.toRadians(h[0]))); if (dd < bd) { bd = dd; bi = i; } }
+        return bi;
+    }
+    private double planLen() { double L = 0; for (int i = 1; i < plan.size(); i++) L += Math.hypot((plan.get(i)[0] - plan.get(i - 1)[0]) * 111320, (plan.get(i)[1] - plan.get(i - 1)[1]) * 111320 * Math.cos(Math.toRadians(plan.get(i)[0]))); return L; }
+    private void planShow() {
+        if (plan.size() < 2) return;
+        cz.maros.phonemodule.RoutePlan r = new cz.maros.phonemodule.RoutePlan(); r.mode = cz.maros.phonemodule.RoutePlan.ROAD; r.profile = "foot"; r.cruise = 1;
+        double[] la = new double[plan.size()], lo = new double[plan.size()], al = new double[plan.size()];
+        for (int i = 0; i < la.length; i++) { la[i] = plan.get(i)[0]; lo[i] = plan.get(i)[1]; al[i] = Double.NaN; }
+        for (int i = 0; i < la.length; i++) r.wps.add(new cz.maros.phonemodule.RoutePlan.Wp(la[i], lo[i], 0));
+        r.setGeometry(la, lo, al); sim.setRoute(r, false);
+    }
+    private void planEdit() {
+        planShow();
+        int mk = 0; for (String m : planMk) if (m.length() > 0) mk++;
+        final String[] it = { "＋ Přidat bod na konec tady (kde stojíš / kam se díváš)", "＋ Vložit bod tady před nejbližší", "↔ Přesunout nejbližší bod sem", "✕ Smazat nejbližší bod",
+                "◎ Značka měření u nejbližšího bodu (zapnout / vypnout)", "Přejmenovat…", "Uložit do telefonu (MAROS/routes)", "Nahrát do modulu robota", "Nahrát do modulu a spustit (jet a měřit)" };
+        new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "%s: %d bodů, %.0f m, %d měření", planName, plan.size(), planLen(), mk)).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+            double[] h = sim.poiHere(); int ni = planNearest();
+            if (w == 0) { plan.add(new double[] { h[0], h[1] }); planMk.add(""); }
+            else if (w == 1) { int at = ni < 0 ? plan.size() : ni; plan.add(at, new double[] { h[0], h[1] }); planMk.add(at, ""); }
+            else if (w == 2 && ni >= 0) plan.set(ni, new double[] { h[0], h[1] });
+            else if (w == 3 && ni >= 0) { plan.remove(ni); planMk.remove(ni); }
+            else if (w == 4 && ni >= 0) planMk.set(ni, planMk.get(ni).length() > 0 ? "" : "mereni");
+            else if (w == 5) { final EditText ed = new EditText(SimActivity.this); ed.setText(planName);
+                new AlertDialog.Builder(SimActivity.this).setTitle("Název trasy").setView(ed).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { planName = ed.getText().toString().trim(); if (planName.isEmpty()) planName = "plán"; planEdit(); } }).show(); return; }
+            else if (w == 6) { planSaveLocal(); }
+            else if (w == 7 || w == 8) { planUpload(w == 8); return; }
+            planEdit();
+        } }).setNegativeButton("Zavřít", null).show();
+    }
+    private org.json.JSONObject planJson() throws org.json.JSONException {
+        org.json.JSONArray a = new org.json.JSONArray();
+        for (int i = 0; i < plan.size(); i++) a.put(new org.json.JSONArray().put(plan.get(i)[0]).put(plan.get(i)[1]).put(planMk.get(i)));
+        return new org.json.JSONObject().put("name", planName).put("frame", "geo").put("pts", a);
+    }
+    private void planSaveLocal() {
+        try {
+            java.io.File f = new java.io.File(planDir(), planName.replaceAll("[^\\p{L}\\p{N}._-]+", "_") + ".json");
+            java.io.FileOutputStream o = new java.io.FileOutputStream(f); try { o.write(planJson().toString().getBytes("UTF-8")); } finally { o.close(); }
+            toast("Uloženo: MAROS/routes/" + f.getName());
+        } catch (Exception e) { toast("Uložení: " + e.getMessage()); }
+    }
+    private void planOpen() {
+        final java.io.File[] fs = planDir().listFiles(new java.io.FilenameFilter() { public boolean accept(java.io.File d, String n) { return n.endsWith(".json"); } });
+        if (fs == null || fs.length == 0) { toast("V MAROS/routes zatím žádná trasa"); return; }
+        java.util.Arrays.sort(fs); String[] it = new String[fs.length]; for (int i = 0; i < fs.length; i++) it[i] = fs[i].getName().replaceAll("\\.json$", "");
+        new AlertDialog.Builder(this).setTitle("Trasy v telefonu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+            try {
+                java.io.FileInputStream in = new java.io.FileInputStream(fs[w]); byte[] b; try { b = new byte[(int) fs[w].length()]; int o = 0, r; while (o < b.length && (r = in.read(b, o, b.length - o)) > 0) o += r; } finally { in.close(); }
+                org.json.JSONObject j = new org.json.JSONObject(new String(b, "UTF-8")); org.json.JSONArray a = j.getJSONArray("pts");
+                plan.clear(); planMk.clear(); for (int i = 0; i < a.length(); i++) { org.json.JSONArray q = a.getJSONArray(i); plan.add(new double[] { q.getDouble(0), q.getDouble(1) }); planMk.add(q.optString(2, "")); }
+                planName = j.optString("name", "plán"); planEdit();
+            } catch (Exception e) { toast("Trasa: " + e.getMessage()); }
+        } }).show();
+    }
+    private void planFromModule() {
+        api.get("/api/teach", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            org.json.JSONArray rs = o != null ? o.optJSONArray("routes") : null;
+            if (rs == null || rs.length() == 0) { toast(o == null ? "Modul neodpovídá: " + err : "V modulu zatím žádná trasa"); return; }
+            final String[] it = new String[rs.length()]; for (int i = 0; i < it.length; i++) it[i] = rs.optString(i);
+            new AlertDialog.Builder(SimActivity.this).setTitle("Trasy v modulu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, final int w) {
+                api.get("/api/teach?route=" + android.net.Uri.encode(it[w]), new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) {
+                    org.json.JSONArray pa = r != null ? r.optJSONArray("pts") : null; if (pa == null) { toast("Trasa: " + e2); return; }
+                    java.util.List<double[]> raw = new java.util.ArrayList<double[]>(); java.util.List<String> mks = new java.util.ArrayList<String>(); double[] wv = new double[2];
+                    for (int i = 0; i < pa.length(); i++) { org.json.JSONArray q = pa.optJSONArray(i); if (q == null) continue;
+                        double la, lo; if (!q.isNull(3) && !Double.isNaN(q.optDouble(3))) { la = q.optDouble(3); lo = q.optDouble(4); } else if (sim.lidar2w(q.optDouble(0), q.optDouble(1), wv)) { la = sim.lat(wv[1]); lo = sim.lon(wv[0]); } else continue;
+                        double[] en = sim.en(la, lo); raw.add(new double[] { en[0], en[1], la, lo, i }); mks.add(q.optString(5, "")); }
+                    if (raw.size() < 2) { toast("Trasa nemá GPS a SLAM mapa není srovnaná – nejde zobrazit"); return; }
+                    plan.clear(); planMk.clear();
+                    for (double[] q : simplify(raw, 0.1)) { plan.add(new double[] { q[2], q[3] }); planMk.add(mks.get(raw.indexOf(q))); }
+                    planName = it[w]; planEdit();
+                } });
+            } }).show();
+        } });
+    }
+    private void planUpload(final boolean run) {
+        if (plan.size() < 2) { toast("Trasa potřebuje aspoň 2 body"); return; }
+        if (module == null) { toast("Modul robota není připojen – trasa zůstává v telefonu (Uložit do telefonu)"); return; }
+        String body; try { body = planJson().toString(); } catch (Exception e) { return; }
+        api.postJson("/api/teach/upload", body, new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            if (o == null || !o.optBoolean("ok")) { toast("Nahrání: " + (o != null && o.has("error") ? o.optString("error") : err)); return; }
+            final String nm = o.optString("name");
+            toast(String.format(java.util.Locale.US, "Trasa „%s“ v modulu: %.0f m", nm, o.optDouble("lenM", 0)));
+            if (!run) return;
+            java.util.Map<String, String> q = new java.util.HashMap<String, String>(); q.put("repeat", nm); q.put("from", "near"); q.put("scan", "1");
+            api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) {
+                org.json.JSONObject nv = r != null ? r.optJSONObject("nav") : null, tt = nv != null ? nv.optJSONObject("teach") : null;
+                toast(r == null ? "Modul neodpověděl: " + e2 : r.has("error") ? r.optString("error") : tt != null ? tt.optString("msg") : "Jedu");
+            } });
+        } });
+    }
+
     /** Trasa z modulu do simulace (podle GPS bodů) a mračno změn posledního průjezdu do MAROS/clouds. */
     private void showTeach(final String name) {
         api.get("/api/teach?route=" + android.net.Uri.encode(name), new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
