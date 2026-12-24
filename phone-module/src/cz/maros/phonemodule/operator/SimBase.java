@@ -3492,6 +3492,9 @@ abstract class SimBase extends View implements TileCache.Listener {
     double[] rtE = new double[0], rtN = new double[0], rtA = new double[0], rtS = new double[0];
 
     /** Nastavi trasu; s autopilotem postavi vozidlo na start natocene po trase. */
+    boolean keepPos;
+    /** Nová trasa za jízdy (přepočet): bez přesunu vozidla na start trasy. */
+    void setRouteLive(RoutePlan r) { keepPos = true; try { setRoute(r, true); } finally { keepPos = false; } }
     public void setRoute(RoutePlan r, boolean ap) {
         route = r; routeAp = ap; rf = new RouteFollower(r); rs = null;
         // zhustena geometrie v mistnich souradnicich (po 20 m) pro kresleni
@@ -3510,7 +3513,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         int np = pts.size();
         rtE = new double[np]; rtN = new double[np]; rtA = new double[np]; rtS = new double[np];
         for (int i = 0; i < np; i++) { double[] q = pts.get(i); rtE[i] = q[0]; rtN[i] = q[1]; rtA[i] = q[2]; rtS[i] = q[3]; }
-        if (ap && np >= 2 && !camMode(mode) && mode != FREE) {
+        if (ap && np >= 2 && !camMode(mode) && mode != FREE && !keepPos) {
             e = rtE[0]; n = rtN[0];
             int j = 1; while (j < rtE.length - 1 && Math.hypot(rtE[j] - e, rtN[j] - n) < 3) j++;
             yaw = (Math.atan2(rtE[j] - e, rtN[j] - n) / D2R + 360) % 360;
@@ -3549,6 +3552,24 @@ abstract class SimBase extends View implements TileCache.Listener {
         return kind < 0 ? 50 : LIM[kind];
     }
 
+    double apAcc; long offSince, rerouteAt; volatile boolean rerouting;
+    /** Mimo trasu déle než 4 s a dál než 25 m: přepočítat trasu po silnicích z místa, kde auto je (ne se vracet přes pole). */
+    void rerouteTick(RouteFollower.State s) {
+        long now = SystemClock.uptimeMillis();
+        if (!s.off || Math.abs(s.xtrack) < 25) { offSince = 0; return; }
+        if (offSince == 0) offSince = now;
+        if (rerouting || now - offSince < 4000 || now - rerouteAt < 20000 || route == null || route.wps.size() < 2) return;
+        rerouteAt = now; rerouting = true;
+        RoutePlan p = route.copyInput();
+        RoutePlan.Wp last = p.wps.get(p.wps.size() - 1);
+        p.wps.clear(); p.wps.add(new RoutePlan.Wp(lat(n), lon(e), 0)); p.wps.add(last);
+        apState = "mimo trasu – přepočítávám po silnicích";
+        Router.compute(p, osm, new Router.Done() { public void done(final RoutePlan np, String err) {
+            rerouting = false;
+            if (np == null) { msg("Přepočet trasy nevyšel – vracím se na původní"); return; }
+            post(new Runnable() { public void run() { setRouteLive(np); msg(String.format(Locale.US, "Nová trasa z tohoto místa: %.1f km", np.dist / 1000)); } });
+        } });
+    }
     void routeAutopilot() {
         long now = SystemClock.uptimeMillis();
         yieldVeh = null;
@@ -3586,19 +3607,42 @@ abstract class SimBase extends View implements TileCache.Listener {
                 double lim = car ? roadLimitKmh(e, n) : 0;                    // rychlost podle druhu silnice z OSM (ne pevnych 50 km/h)
                 double cruise = car ? lim / 3.6 : mode == BIKE ? 5 : 6, wb = mode == CAR ? 2.93 : mode == MOTO ? 1.45 : mode == BIKE ? 1.05 : 0.27, maxSteer = car ? 35 : 30;
                 if (car) { apLimit = lim; if (!s.off) apState = String.format(Locale.US, "autopilot · limit %.0f km/h", lim); }
-                double ahead = car ? 45 : 12;
-                double[] p1 = route.at(s.along + 3), p2 = route.at(s.along + ahead);
-                double b2 = RoutePlan.bearing(p1[0], p1[1], p2[0], p2[1]);
-                double turn = Math.abs(((b2 - s.routeBrg + 540) % 360) - 180);
-                double vT = cruise * (turn > 70 ? 0.3 : turn > 35 ? 0.55 : turn > 15 ? 0.8 : 1);
+                double vT = cruise;
+                if (car) {
+                    // předvídání: zatáčky a nižší limity před sebou (výjezd z dálnice) → včas zpomalit; a_boční 3 m/s², brzdění 2,8 m/s²
+                    double aLat = 3.0, aBr = 2.8, scan = Math.min(s.remain, spd * spd / (2 * aBr) + 80);
+                    for (double d = 0; d < scan; d += 5) {
+                        double[] q0 = route.at(s.along + d), q1 = route.at(s.along + d + 8), q2 = route.at(s.along + d + 16);
+                        double ba = RoutePlan.bearing(q0[0], q0[1], q1[0], q1[1]), bb = RoutePlan.bearing(q1[0], q1[1], q2[0], q2[1]);
+                        double kap = Math.abs(((bb - ba + 540) % 360) - 180) * D2R / 8;          // křivost 1/m
+                        double vc = Math.sqrt(aLat / Math.max(kap, 1e-4));
+                        if (d > 20 && d % 20 < 5) { double[] w = en(q1[0], q1[1]); vc = Math.min(vc, roadLimitKmh(w[0], w[1]) / 3.6); }
+                        vT = Math.min(vT, Math.sqrt(vc * vc + 2 * aBr * Math.max(0, d + 8 - 4)));
+                    }
+                    if (vT < spd - 2 && !s.off) apState = String.format(Locale.US, "autopilot · zpomaluji na %.0f km/h (zatáčka / limit před sebou)", vT * 3.6);
+                } else {
+                    double ahead = 12;
+                    double[] p1 = route.at(s.along + 3), p2 = route.at(s.along + ahead);
+                    double b2 = RoutePlan.bearing(p1[0], p1[1], p2[0], p2[1]);
+                    double turn = Math.abs(((b2 - s.routeBrg + 540) % 360) - 180);
+                    vT = cruise * (turn > 70 ? 0.3 : turn > 35 ? 0.55 : turn > 15 ? 0.8 : 1);
+                }
                 vT = Math.min(vT, Math.sqrt(2 * 2.5 * Math.max(0, s.remain - 2)));
+                if (Math.abs(he) > 15) vT = Math.min(vT, Math.max(3, 4 + 22 * Math.max(0, 1 - (Math.abs(he) - 15) / 60)));   // velký úhel k trase: pomalu, ne prudký plyn
+                if (s.off) vT = Math.min(vT, car ? 9 : 3);                                   // mimo trasu: opatrně, než se napojí / přepočítá
+                if (car) rerouteTick(s);
                 yieldVeh = mustYield(Math.max(vT, spd) * Math.sin(yaw * D2R), Math.max(vT, spd) * Math.cos(yaw * D2R));
                 if (yieldVeh != null) { apState = "čekám – projíždí " + Transit.typeName(yieldVeh.type) + " " + yieldVeh.label(); vT = 0; }
                 double ld = Math.max(1, Math.hypot(aim[0] - e, aim[1] - n));
                 double delta = Math.atan2(2 * wb * Math.sin(he * D2R), ld) / D2R;          // pure pursuit
                 double eff = maxSteer / (1 + (car ? v * v / 300 : v * v / 400));
                 rx = (float) clamp(delta / eff, -1, 1);
-                ly = (float) clamp((vT - spd) * (car ? 0.35 : 0.5) + (vT > 0.5 ? 0.12 : 0), -1, 1);
+                if (car) {                                                                    // plyn přes požadované zrychlení: plynule, bez prudkých záběrů
+                    double aCmd = clamp((vT - spd) * 0.5, -6, Math.abs(he) > 15 || s.off ? 1.2 : 2.2);
+                    double dtA = 0.02;
+                    apAcc = aCmd < apAcc ? Math.max(aCmd, apAcc - 8 * dtA) : Math.min(aCmd, apAcc + 1.5 * dtA);   // přidávání plynu pomalu, brzdění rychle
+                    ly = (float) clamp(apAcc > 0 ? apAcc / 7 + spd * spd * 0.00008 : apAcc / 8, -1, 0.7);
+                } else ly = (float) clamp((vT - spd) * 0.5 + (vT > 0.5 ? 0.12 : 0), -1, 1);
                 break;
             }
             case DRONE: {
