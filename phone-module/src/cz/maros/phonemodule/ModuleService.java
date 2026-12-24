@@ -138,7 +138,7 @@ public class ModuleService extends Service {
             }
         });
         lidar.sink = new LidarLink.ScanSink() { public void scan(int src, int[] mm, long now, double[] imu, double[] att) { lidar3d.onScan(src, mm, now, imu, att); } };
-        gnodes.navSink = new GnssNodes.NavSink() { public void nav(String node, org.json.JSONObject o, long now) { lidar3d.onFlow(o, android.os.SystemClock.uptimeMillis()); } };
+        gnodes.navSink = new GnssNodes.NavSink() { public void nav(String node, org.json.JSONObject o, long now) { lidar3d.onFlow(o, android.os.SystemClock.uptimeMillis()); if (nav != null) nav.fusionNav(node, o, android.os.SystemClock.uptimeMillis()); } };
         startNeckSender();
         startOdoHeadingSender();
         try { cz.maros.phonemodule.operator.RadioLogSync.get(this).start(); } catch (Throwable t) { Log.w(TAG, "radio log sync", t); }   // GPS logger base -> CSV na pozadi

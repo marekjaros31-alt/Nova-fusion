@@ -557,11 +557,22 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             rot.setAdapter(new android.widget.ArrayAdapter<String>(OperatorActivity.this, android.R.layout.simple_spinner_dropdown_item, new String[] { "Senzor X vpřed (0°)", "otočený 90°", "otočený 180°", "otočený 270°" }));
             rot.setSelection(((o.optInt("rot", 0) / 90) % 4 + 4) % 4); l.addView(rot);
             final android.widget.CheckBox mir = new android.widget.CheckBox(OperatorActivity.this); mir.setText("Zrcadlit (senzor obráceně)"); mir.setChecked(o.optBoolean("mirror")); l.addView(mir);
+            // zdroj optického toku v sestavě: automaticky, podvozek, nebo Sensor Hub (podle toho, co právě posílá data)
+            final java.util.List<String> ids = new java.util.ArrayList<String>(), names = new java.util.ArrayList<String>();
+            ids.add("auto"); names.add("Zdroj toku: automaticky (podvozek, jinak hub)");
+            org.json.JSONArray fs = o.optJSONArray("flowSources");
+            if (fs != null) for (int i = 0; i < fs.length(); i++) { org.json.JSONObject x = fs.optJSONObject(i); if (x == null) continue; ids.add(x.optString("id")); names.add("Zdroj toku: " + x.optString("name") + (x.optLong("ageMs") < 2000 ? " (posílá)" : " (ticho)")); }
+            String cur = o.optString("flowSrc", "auto"); if (!ids.contains(cur)) { ids.add(cur); names.add("Zdroj toku: " + cur + " (teď ticho)"); }
+            if (!ids.contains("chassis")) { ids.add("chassis"); names.add("Zdroj toku: podvozek"); }
+            final android.widget.Spinner src = new android.widget.Spinner(OperatorActivity.this);
+            src.setAdapter(new android.widget.ArrayAdapter<String>(OperatorActivity.this, android.R.layout.simple_spinner_dropdown_item, names));
+            src.setSelection(Math.max(0, ids.indexOf(cur))); l.addView(src);
             new AlertDialog.Builder(OperatorActivity.this).setTitle("Fúze polohy RTK + PMW3901").setView(l)
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                     Map<String, String> q = new HashMap<String, String>();
                     try { q.put("height", String.valueOf(Double.parseDouble(hH.getText().toString().replace(',', '.')) / 100.0)); } catch (Exception ignored) { }
                     q.put("rot", String.valueOf(rot.getSelectedItemPosition() * 90)); q.put("mirror", mir.isChecked() ? "1" : "0");
+                    q.put("flowSrc", ids.get(Math.max(0, src.getSelectedItemPosition())));
                     api.post("/api/fusion", q, toastResult("Fúze polohy uložena"));
                 } })
                 .setNeutralButton("Smazat kalibraci", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/fusion", p("scale", "1"), toastResult("Měřítko toku vráceno na 1,0")); } })

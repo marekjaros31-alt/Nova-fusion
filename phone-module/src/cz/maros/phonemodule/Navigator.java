@@ -79,6 +79,21 @@ public class Navigator extends Thread {
     // ------------------------------------------------------------ fúze polohy: RTK + optický tok PMW3901 (podvozek) + lidar SLAM
     public final FlowFusion fusion = new FlowFusion();
     private long fuseGpsAt, flowSeq = -1;
+    /** Zdroj optického toku PMW3901 v sestavě: "auto" (podvozek, jinak hub), "chassis", nebo jméno uzlu (Sensor Hub). */
+    public volatile String flowSrc = "auto";
+    private long chassisFlowAt;
+    private final java.util.HashMap<String, long[]> hubFlow = new java.util.HashMap<String, long[]>();   // uzel -> {pořadí, čas}
+    /** Rychlý paket "nav" ze Sensor Hubu: PMW3901 county (pdx, pdy, pq, pseq). */
+    public void fusionNav(String node, JSONObject o, long now) {
+        if (!o.has("pdx") || node == null) return;
+        long sq = o.optLong("pseq", -1);
+        synchronized (hubFlow) { long[] h = hubFlow.get(node); if (h != null && h[0] == sq) return; hubFlow.put(node, new long[] { sq, now }); }
+        String src = flowSrc;
+        if ("chassis".equals(src) || !"auto".equals(src) && !node.equals(src)) return;
+        if ("auto".equals(src) && now - chassisFlowAt < 500) return;                 // automaticky: přednost má podvozek
+        double hd = svc.udp.chassisHeading(); if (Double.isNaN(hd)) hd = mapNorth(svc.slam.pose()[2]);
+        fusion.onFlow(o.optInt("pdx"), o.optInt("pdy"), o.optInt("pq", 0), hd, now);
+    }
     private void fusionTick(long now) {
         try {
             FlowFusion f = fusion;
@@ -91,7 +106,8 @@ public class Navigator extends Thread {
             JSONObject ch = svc.udp.chassis();                                   // PMW3901 v telemetrii podvozku: fdx, fdy (county od min. paketu), fq, fseq
             if (ch != null && ch.has("fdx") && ch.optLong("ageMs", 9999) < 300) {
                 long sq = ch.optLong("fseq", -1);
-                if (sq != flowSeq) { flowSeq = sq; double hd = svc.udp.chassisHeading(); if (Double.isNaN(hd)) hd = mapNorth(svc.slam.pose()[2]); f.onFlow(ch.optInt("fdx"), ch.optInt("fdy"), ch.optInt("fq", 0), hd, now); }
+                String fsrc = flowSrc;
+                if (sq != flowSeq && ("auto".equals(fsrc) || "chassis".equals(fsrc))) { flowSeq = sq; chassisFlowAt = now; double hd = svc.udp.chassisHeading(); if (Double.isNaN(hd)) hd = mapNorth(svc.slam.pose()[2]); f.onFlow(ch.optInt("fdx"), ch.optInt("fdy"), ch.optInt("fq", 0), hd, now); }
             }
             double[] p = svc.slam.pose();
             f.onSlam(p[0], p[1], p[2], geoRot(), p[6] == 0 && svc.slam.localized(), now);
@@ -110,6 +126,7 @@ public class Navigator extends Thread {
             if (q.containsKey("mirror")) fusion.mirror = "1".equals(q.get("mirror"));
             if (q.containsKey("minQ")) fusion.minQ = Integer.parseInt(q.get("minQ"));
             if (q.containsKey("scale")) fusion.scale = Double.parseDouble(q.get("scale"));
+            if (q.containsKey("flowSrc")) flowSrc = q.get("flowSrc").trim().isEmpty() ? "auto" : q.get("flowSrc").trim();
             synchronized (this) { save(); }
         } catch (Exception ignored) { }
     }
@@ -119,6 +136,11 @@ public class Navigator extends Thread {
             .put("height", f.height).put("rot", f.rot).put("mirror", f.mirror).put("minQ", f.minQ).put("scale", Math.round(f.scale * 1000) / 1000.0).put("calibrations", f.calN);
         if (!Double.isNaN(f.checkPct)) o.put("checkPct", Math.round(f.checkPct * 10) / 10.0);
         if (f.have) o.put("lat", f.lat()).put("lon", f.lon());
+        o.put("flowSrc", flowSrc);
+        JSONArray srcs = new JSONArray(); long now = SystemClock.uptimeMillis();
+        if (chassisFlowAt > 0) srcs.put(new JSONObject().put("id", "chassis").put("name", "Podvozek").put("ageMs", now - chassisFlowAt));
+        synchronized (hubFlow) { for (java.util.Map.Entry<String, long[]> en : hubFlow.entrySet()) srcs.put(new JSONObject().put("id", en.getKey()).put("name", en.getKey()).put("ageMs", now - en.getValue()[1])); }
+        o.put("flowSources", srcs);
         return o;
     }
     private int recTick;
@@ -397,12 +419,12 @@ public class Navigator extends Thread {
                 .putBoolean("sup", core.supervised).putFloat("sideTol", (float) core.sideTol).putFloat("narrowTol", (float) core.narrowTol).putFloat("narrowSpeed", (float) core.narrowSpeed)
                 .putFloat("vacW", (float) vacW).putFloat("mowW", (float) mowW).putFloat("overlap", (float) overlap).putFloat("vacSpeed", (float) vacSpeed).putFloat("mowSpeed", (float) mowSpeed)
                 .putBoolean("r350", true).putBoolean("w300", true).putBoolean("chassisHdg", chassisMode).putBoolean("seg", segMode)
-                .putFloat("flH", (float) fusion.height).putInt("flRot", fusion.rot).putBoolean("flMir", fusion.mirror).putInt("flQ", fusion.minQ).putFloat("flScale", (float) fusion.scale).commit();
+                .putFloat("flH", (float) fusion.height).putInt("flRot", fusion.rot).putBoolean("flMir", fusion.mirror).putInt("flQ", fusion.minQ).putFloat("flScale", (float) fusion.scale).putString("flSrc", flowSrc).commit();
     }
 
     private void load() {
         android.content.SharedPreferences p = prefs();
-        fusion.height = p.getFloat("flH", 0.08f); fusion.rot = p.getInt("flRot", 0); fusion.mirror = p.getBoolean("flMir", false); fusion.minQ = p.getInt("flQ", 30); fusion.scale = p.getFloat("flScale", 1f);
+        fusion.height = p.getFloat("flH", 0.08f); fusion.rot = p.getInt("flRot", 0); fusion.mirror = p.getBoolean("flMir", false); fusion.minQ = p.getInt("flQ", 30); fusion.scale = p.getFloat("flScale", 1f); flowSrc = p.getString("flSrc", "auto");
         if (!p.contains("radius")) return;
         core.radius = p.getFloat("radius", 0.15f); core.margin = p.getFloat("margin", 0.12f);
         if (!p.getBoolean("r350", false) && Math.abs(core.radius - 0.25) < 1e-3) { core.radius = 0.18; core.margin = 0.12; }
