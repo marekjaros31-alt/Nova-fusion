@@ -34,6 +34,9 @@ public final class Lidar3D {
     public volatile double mountRoll = 0, mountPitch = 90, mountYaw = 90;   // rovina lidaru vůči IMU / robotu (výchozí svislá napříč)
     public volatile double height = 0.30;      // výška středu skenovacího lidaru nad zemí [m]
     public volatile double fwd = 0;            // skenovací lidar před středem robota [m]
+    // poloha z GNSS (bez SLAM): anténa vůči středu skenovacího lidaru v rámci robota [m] (vpravo, vpřed, nahoru), výška z RTK, kurz IMU vůči severu z jízdy
+    public volatile double antR = 0, antF = 0, antU = 0; public volatile boolean gpsAlt = true, northLearn = false;   // northLearn: IMU bez kompasu (gyro) – zaměřit z jízdy
+    public double yawOff; public int yawOffN; private double yE0 = Double.NaN, yN0, yYaw0;
     public volatile int posSrc = 0;            // 0 automaticky, 1 SLAM, 2 GPS, 3 bez polohy (stojí), 4 optický tok (MTF-01P) + IMU, bez SLAM
     // otáčení skenovacího lidaru krokovým motorem (krk LiDAR Bridge, DRV8825)
     public volatile boolean neckSteps;         // úhel otáčení z kroků motoru (jinak z IMU na otočné části / rozdílu kurzů)
@@ -64,7 +67,7 @@ public final class Lidar3D {
 
     public Lidar3D(Pose pose) { this.pose = pose; }
 
-    public synchronized void reset() { n = 0; vox.clear(); scans = binsUsed = skipImu = skipPose = 0; lat0 = Double.NaN; neck0Set = false; synchronized (flowLock) { fx = fy = 0; flowT = 0; } }
+    public synchronized void reset() { n = 0; vox.clear(); scans = binsUsed = skipImu = skipPose = 0; lat0 = Double.NaN; yE0 = Double.NaN; neck0Set = false; synchronized (flowLock) { fx = fy = 0; flowT = 0; } }
 
     /** Rychlý paket senzorů dronu (MTF-01P přes FC, 10×/s): fx, fy = tok [°/s], bx, by = rotace těla [°/s], rf = výška [cm], fq = kvalita. */
     public void onFlow(JSONObject o, long now) {
@@ -148,8 +151,19 @@ public final class Lidar3D {
             lastPos = String.format(Locale.US, "optický tok %.2f, %.2f m, výška %.2f m", fl[0], fl[1], oz);
         } else if (useGps) {
             if (lat0 != lat0) { lat0 = g[0]; lon0 = g[1]; alt0 = g[2]; }
-            ox = (g[1] - lon0) * Math.cos(Math.toRadians(lat0)) * 111320.0; oy = (g[0] - lat0) * 110540.0; oz = height;
-            lastPos = String.format(Locale.US, "GPS ±%.1f m", g[3]);
+            double ge = (g[1] - lon0) * Math.cos(Math.toRadians(lat0)) * 111320.0, gn = (g[0] - lat0) * 111320.0;
+            boolean canLearn = northLearn && (!rotating || neckSteps);
+            if (canLearn) {
+                double yb = rotating && neckSteps ? yaw - stepDeg : yaw;          // kurz základny (bez otáčení krku)
+                learnYaw(ge, gn, yb, g[3]);
+                if (yawOffN == 0) { skipPose++; lastPos = "GPS: zaměřuji kurz IMU – popojeď rovně 2 m"; return; }
+                yaw += yawOff;
+            }
+            double[] L = body(antR, antF, antU, roll, pitch, yaw);           // anténa → lidar (náklon a kurz z IMU)
+            boolean useAlt = gpsAlt && g[3] > 0 && g[3] < 0.15 && g[2] == g[2] && g[2] != 0;
+            ox = ge - L[0]; oy = gn - L[1];
+            oz = (useAlt ? g[2] - alt0 : 0) + height + antU - L[2];
+            lastPos = String.format(Locale.US, "GPS ±%.2f m%s%s", g[3], useAlt ? " · výška z RTK" : "", canLearn ? String.format(Locale.US, " · kurz IMU %+.0f°", yawOff) : "");
         } else if (sl != null && posSrc != 3) {
             double h = Math.toRadians(sl[2]);
             ox = sl[0] + fwd * Math.sin(h); oy = sl[1] + fwd * Math.cos(h); oz = height; lastPos = "SLAM";
@@ -179,6 +193,25 @@ public final class Lidar3D {
         }
     }
 
+    /** Kurz IMU vůči severu z polohy GNSS při rovné jízdě ≥ 1,5 m (kurz se nezměnil o víc než 8°). */
+    void learnYaw(double ge, double gn, double imuYaw, double acc) {
+        if (acc > 0.5) return;
+        if (Double.isNaN(yE0) || Math.abs(wrap180(imuYaw - yYaw0)) > 8) { yE0 = ge; yN0 = gn; yYaw0 = imuYaw; return; }
+        double d = Math.hypot(ge - yE0, gn - yN0);
+        if (d < Math.max(1.5, 6 * acc)) return;
+        if (d < 8) {
+            double course = Math.toDegrees(Math.atan2(ge - yE0, gn - yN0)), o = wrap180(course - (yYaw0 + wrap180(imuYaw - yYaw0) / 2));
+            yawOff = yawOffN == 0 ? o : wrap180(yawOff + 0.3 * wrap180(o - yawOff)); yawOffN++;
+        }
+        yE0 = ge; yN0 = gn; yYaw0 = imuYaw;
+    }
+    /** Vektor v rámci robota (vpravo, vpřed, nahoru) -> svět stejnými rotacemi jako point() (roll, pitch, kurz). */
+    static double[] body(double x, double y, double z, double roll, double pitch, double yaw) {
+        double cr = Math.cos(Math.toRadians(roll)), sr = Math.sin(Math.toRadians(roll)), cp = Math.cos(Math.toRadians(pitch)), sp = Math.sin(Math.toRadians(pitch)), cy = Math.cos(Math.toRadians(yaw)), sy = Math.sin(Math.toRadians(yaw));
+        double x1 = x, y1 = cr * y - sr * z, z1 = sr * y + cr * z;
+        double x2 = cp * x1 + sp * z1, y2 = y1, z2 = -sp * x1 + cp * z1;
+        return new double[] { cy * x2 + sy * y2, -sy * x2 + cy * y2, z2 };
+    }
     /** Bod roviny lidaru -> svět bez posunu (stejné pořadí rotací jako cockpit_ui.h). */
     static double[] point(int a, double r, double mcr, double msr, double mcp, double msp, double mcy, double msy,
                           double cr, double sr, double cp, double sp, double cy, double sy) {
@@ -226,6 +259,8 @@ public final class Lidar3D {
         JSONObject o = new JSONObject();
         o.put("running", running); o.put("lidars", lidars); o.put("scanSrc", scanSrc); o.put("rotating", rotating);
         o.put("mountRoll", mountRoll); o.put("mountPitch", mountPitch); o.put("mountYaw", mountYaw);
+        o.put("antR", antR); o.put("antF", antF); o.put("antU", antU); o.put("gpsAlt", gpsAlt); o.put("northLearn", northLearn);
+        if (yawOffN > 0) { o.put("imuNorth", r1(yawOff)); o.put("imuNorthN", yawOffN); }
         o.put("height", height); o.put("fwd", fwd); o.put("posSrc", posSrc); o.put("voxel", voxel); o.put("minR", minR); o.put("maxR", maxR); o.put("binStep", binStep);
         o.put("points", n); o.put("max", MAX); o.put("scans", scans); o.put("skipImu", skipImu); o.put("skipPose", skipPose);
         o.put("scanAgeMs", lastScanAt == 0 ? -1 : now - lastScanAt); o.put("slamAgeMs", lastSlamAt == 0 ? -1 : now - lastSlamAt);
@@ -248,6 +283,11 @@ public final class Lidar3D {
             else if (k.equals("mountYaw")) mountYaw = Double.parseDouble(v);
             else if (k.equals("height")) height = Double.parseDouble(v);
             else if (k.equals("fwd")) fwd = Double.parseDouble(v);
+            else if (k.equals("antR")) antR = Math.max(-5, Math.min(5, Double.parseDouble(v)));
+            else if (k.equals("antF")) antF = Math.max(-5, Math.min(5, Double.parseDouble(v)));
+            else if (k.equals("antU")) antU = Math.max(-5, Math.min(5, Double.parseDouble(v)));
+            else if (k.equals("gpsAlt")) gpsAlt = "1".equals(v) || "true".equals(v);
+            else if (k.equals("northLearn")) { northLearn = "1".equals(v) || "true".equals(v); if (!northLearn) { yawOff = 0; yawOffN = 0; } }
             else if (k.equals("posSrc")) posSrc = Math.max(0, Math.min(4, Integer.parseInt(v)));
             else if (k.equals("neckSteps")) neckSteps = "1".equals(v) || "true".equals(v);
             else if (k.equals("spr")) spr = Math.max(4, Math.min(1000000, Integer.parseInt(v)));
@@ -264,7 +304,7 @@ public final class Lidar3D {
         } catch (NumberFormatException ignored) { }
     }
     public static final String[] KEYS = { "lidars", "scanSrc", "rotating", "mountRoll", "mountPitch", "mountYaw", "height", "fwd", "posSrc", "voxel", "minR", "maxR", "binStep",
-            "neckSteps", "spr", "neckOn", "neckCw", "neckDps", "flowRot", "flowMirror", "flowScale" };
+            "neckSteps", "spr", "neckOn", "neckCw", "neckDps", "flowRot", "flowMirror", "flowScale", "antR", "antF", "antU", "gpsAlt", "northLearn" };
 
     /** Povel krku pro LiDAR Bridge (UDP 4210, opakovat po 500 ms): rychlost ve krocích/s z °/s a kroků na otáčku. */
     public String neckJson(int seq) {

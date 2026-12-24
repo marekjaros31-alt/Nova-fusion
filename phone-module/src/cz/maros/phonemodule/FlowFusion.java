@@ -30,6 +30,13 @@ public final class FlowFusion {
     double calFlow, calRtk, calE0, calN0, calHdg0 = Double.NaN; public int calN; public double calLast = Double.NaN, checkPct = Double.NaN;
     double slamX = Double.NaN, slamY, slamTh; long flowMs, slamMs;
     public double travelSinceFix;
+    // kolové enkodéry (odometrie podvozku): měřítko z RTK, použijí se, když optický tok nedává kvalitní data
+    public double odoScale = 1.0; public boolean useOdo = true; public int odoCalN; public double odoCheckPct = Double.NaN;
+    double odoX = Double.NaN, odoY, calOdo, calOdoTot; long odoMs; long flowSeen;
+    // kurz IMU podvozku vůči severu (gyro nemusí mířit na sever): odchylka „sever − IMU“ z RTK při rovné jízdě
+    public double hdgOff = 0; public int hdgOffN; double lastImu = Double.NaN, offE0 = Double.NaN, offN0, offImu0, offFwd;
+    /** Kurz od severu z kurzu IMU (po zaměření z RTK). */
+    public double north(double imu) { return Double.isNaN(imu) ? imu : ((imu + hdgOff) % 360 + 360) % 360; }
 
     public double[] ll(double lat, double lon) {
         if (Double.isNaN(lat0)) { lat0 = lat; lon0 = lon; }
@@ -47,6 +54,7 @@ public final class FlowFusion {
             }
             boolean was = fixLive;
             fixE = p[0]; fixN = p[1]; fixMs = now; fixLive = true; travelSinceFix = 0;
+            learnHdg(p[0], p[1]);
             if (was) calibrate(p[0], p[1]); else resetCal();
             if (corrMs == 0 || now - corrMs > 5000) { e = p[0]; n = p[1]; corrMs = 0; }
             else { double k = 1 - (now - corrMs) / 5000.0; e = p[0] - corrE * k; n = p[1] - corrN * k; }
@@ -54,6 +62,10 @@ public final class FlowFusion {
             return;
         }
         if (fixLive && now - fixMs > 600) fixLive = false;
+        if (have && !fixLive && now - fixMs > 700 && now - lastDr > 700) {     // bez fixu a bez náhrady (tok, kola, SLAM): poloha nesmí zamrznout s přesností RTK
+            if (acc > 0) { e = p[0]; n = p[1]; sigma = acc; src = 4; } else sigma = Math.max(sigma, 5);
+            return;
+        }
         if (!have) { e = p[0]; n = p[1]; sigma = acc > 0 ? acc : 5; src = 4; have = true; return; }
         if (!fixLive && acc > 0) {                                        // slabé přimíchání obyčejné GPS do odhadu
             double w = sigma * sigma / (sigma * sigma + acc * acc) * 0.05;
@@ -61,19 +73,57 @@ public final class FlowFusion {
             sigma = Math.sqrt(1 / (1 / (sigma * sigma) + 0.05 / (acc * acc)));
         }
     }
+    /** Zaměření kurzu IMU: posun mezi fixy ≥ 1,5 m při rovné jízdě (IMU se nezměnilo o víc než 8°); couvání podle znaménka toku / kol. */
+    void learnHdg(double pe, double pn) {
+        if (Double.isNaN(lastImu)) return;
+        if (Double.isNaN(offE0) || Math.abs(wrap(lastImu - offImu0)) > 8) { offE0 = pe; offN0 = pn; offImu0 = lastImu; offFwd = 0; return; }
+        double d = Math.hypot(pe - offE0, pn - offN0);
+        if (d < 1.5) return;
+        if (d < 6) {
+            double course = Math.toDegrees(Math.atan2(pe - offE0, pn - offN0)); if (offFwd < -0.3 * d) course += 180;
+            double imu = offImu0 + wrap(lastImu - offImu0) / 2, o = wrap(course - imu);
+            hdgOff = hdgOffN == 0 ? o : wrap(hdgOff + 0.3 * wrap(o - hdgOff)); hdgOffN++;
+        }
+        offE0 = pe; offN0 = pn; offImu0 = lastImu; offFwd = 0;
+    }
+    /**
+     * Kolové enkodéry: odometrie podvozku x, y [m] v jejím rámci a natočení th [° proti směru hodin], imu = kurz IMU [°].
+     * Délka kroku × měřítko (kalibrace z RTK), směr z kurzu IMU (zaměřeného na sever), znaménko vpřed / vzad z rámce odometrie.
+     */
+    public void onOdo(double x, double y, double th, double imu, long now) {
+        if (!Double.isNaN(imu)) lastImu = imu;
+        double px = odoX, py = odoY; odoX = x; odoY = y;
+        if (!useOdo || Double.isNaN(px)) return;
+        double dx = x - px, dy = y - py, ds = Math.hypot(dx, dy);
+        if (ds > 2 || ds < 1e-4) return;                                     // reset odometrie / stojí
+        double t = Math.toRadians(th), sg = dx * Math.cos(t) + dy * Math.sin(t) >= 0 ? 1 : -1;
+        offFwd += sg * ds; calOdoTot += ds;
+        if (Double.isNaN(imu)) return;
+        if (Double.isNaN(calHdg0)) calHdg0 = imu; else if (Math.abs(wrap(imu - calHdg0)) > 12) resetCal();
+        calOdo += ds;
+        boolean flowOk = now - flowSeen < 500;
+        if (!have || flowOk) { odoMs = now; return; }                        // kvalitní optický tok má přednost
+        double d = ds * odoScale, h = Math.toRadians(north(imu));
+        e += sg * d * Math.sin(h); n += sg * d * Math.cos(h); odoMs = now;
+        if (fixFresh(now)) return;
+        travelSinceFix += d; sigma += d * (hdgOffN > 0 ? 0.02 : 0.08); src = 5; lastDr = now;
+    }
     /** PMW3901: dx, dy county za interval (osy senzoru), squal kvalita, kurz robota [° od severu] z IMU. */
     public void onFlow(int dx, int dy, int squal, double hdg, long now) {
         flowMs = now;
+        if (!Double.isNaN(hdg)) lastImu = hdg;
         if (squal < minQ || Double.isNaN(hdg)) return;
+        flowSeen = now;
         double k = height * radPerCount * scale, x = dx * k, y = dy * k;
         double r = mirror ? -y : y, f = x;                                 // výchozí: X senzoru = vpřed, Y = vpravo
         for (int i = ((rot / 90) % 4 + 4) % 4; i > 0; i--) { double t = r; r = -f; f = t; }
-        double h = Math.toRadians(hdg), de = f * Math.sin(h) + r * Math.cos(h), dn = f * Math.cos(h) - r * Math.sin(h), d = Math.hypot(de, dn);
+        offFwd += f;
+        double h = Math.toRadians(north(hdg)), de = f * Math.sin(h) + r * Math.cos(h), dn = f * Math.cos(h) - r * Math.sin(h), d = Math.hypot(de, dn);
         calFlowTot += d; calFlow += d; if (Double.isNaN(calHdg0)) calHdg0 = hdg; else if (Math.abs(wrap(hdg - calHdg0)) > 12) resetCal();   // kalibrace jen rovně
         if (!have) return;
         e += de; n += dn;                                                  // mezi fixy i při výpadku: posun z toku
         if (fixFresh(now)) return;
-        travelSinceFix += d; sigma += d * 0.01; src = 2; flowGood = now;
+        travelSinceFix += d; sigma += d * (hdgOffN > 0 ? 0.01 : 0.06); src = 2; flowGood = now; lastDr = now;
     }
     /** Lidar SLAM: poloha v mapě (x, y [m], kurz [°]) + offset kurzu mapa → sever [°]; použije se jen bez fixu a bez kvalitního toku. */
     public void onSlam(double x, double y, double th, double mapToNorth, boolean ok, long now) {
@@ -91,13 +141,13 @@ public final class FlowFusion {
         if (!Double.isNaN(slamX) && have && !fixFresh(now) && !flowOk) {
             double dx = x - slamX, dy = y - slamY, r = Math.toRadians(mapToNorth);
             double de = dx * Math.cos(r) + dy * Math.sin(r), dn = -dx * Math.sin(r) + dy * Math.cos(r), d = Math.hypot(de, dn);
-            if (d < 2) { e += de; n += dn; travelSinceFix += d; sigma += d * 0.005; src = 3; }
+            if (d < 2) { e += de; n += dn; travelSinceFix += d; sigma += d * 0.005; src = 3; lastDr = now; }
         }
         slamX = x; slamY = y; slamTh = th; slamMs = now;
     }
-    long flowGood; double calFlowTot, slamCal, slamCalFlow, slamCalHdg = Double.NaN; public int calSlam;
+    long flowGood, lastDr; double calFlowTot, slamCal, slamCalFlow, slamCalHdg = Double.NaN; public int calSlam;
     boolean fixFresh(long now) { return fixLive && now - fixMs < 600; }
-    void resetCal() { calFlow = 0; calRtk = 0; calE0 = fixE; calN0 = fixN; calHdg0 = Double.NaN; }
+    void resetCal() { calFlow = 0; calOdo = 0; calRtk = 0; calE0 = fixE; calN0 = fixN; calHdg0 = Double.NaN; }
     /** Kalibrace měřítka toku z RTK (každých ≥ 5 m rovné jízdy). */
     void calibrate(double pe, double pn) {
         calRtk = Math.hypot(pe - calE0, pn - calN0);
@@ -105,9 +155,16 @@ public final class FlowFusion {
             double ratio = calRtk / calFlow;                               // > 1 = tok měří málo
             checkPct = (calFlow - calRtk) / calRtk * 100;
             if (ratio > 0.5 && ratio < 2) { scale *= 1 + (ratio - 1) * 0.5; calN++; calLast = ratio; }
-            calFlow = 0; calE0 = pe; calN0 = pn; calHdg0 = Double.NaN; calRtk = 0;
+        }
+        if (calRtk >= 5 && calOdo > 1) {                                   // měřítko kol (prokluz, skutečný průměr kola)
+            double ro = calRtk / (calOdo * odoScale);
+            odoCheckPct = (calOdo * odoScale - calRtk) / calRtk * 100;
+            if (ro > 0.5 && ro < 2) { odoScale *= 1 + (ro - 1) * 0.5; odoCalN++; }
+        }
+        if (calRtk >= 5) {
+            calFlow = 0; calOdo = 0; calE0 = pe; calN0 = pn; calHdg0 = Double.NaN; calRtk = 0;
         }
     }
-    public String srcName() { return src == 1 ? "RTK fix" : src == 2 ? "optický tok (výpadek fixu)" : src == 3 ? "lidar SLAM (výpadek fixu)" : src == 4 ? "GPS" : "–"; }
+    public String srcName() { return src == 1 ? "RTK fix" : src == 2 ? "optický tok (výpadek fixu)" : src == 3 ? "lidar SLAM (výpadek fixu)" : src == 4 ? "GPS" : src == 5 ? "kolové enkodéry (výpadek fixu)" : "–"; }
     static double wrap(double a) { a %= 360; if (a > 180) a -= 360; if (a < -180) a += 360; return a; }
 }

@@ -549,7 +549,10 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             android.widget.TextView tv = new android.widget.TextView(OperatorActivity.this);
             tv.setText(String.format(java.util.Locale.US, "Poloha z: %s · přesnost %.2f m\nOd posledního RTK fixu ujeto %.1f m\nMěřítko toku %.3f (kalibrací z RTK: %d)%s",
                     o.optString("src"), o.optDouble("sigmaM", 0), o.optDouble("travelSinceFixM", 0), o.optDouble("scale", 1), o.optInt("calibrations"),
-                    o.has("checkPct") ? String.format(java.util.Locale.US, "\nKontrola tok vs. RTK: %+.1f %%", o.optDouble("checkPct")) : ""));
+                    o.has("checkPct") ? String.format(java.util.Locale.US, "\nKontrola tok vs. RTK: %+.1f %%", o.optDouble("checkPct")) : "")
+                    + String.format(java.util.Locale.US, "\nKola (enkodéry): %s · měřítko %.3f (kalibrací %d)%s", o.optBoolean("odoLive") ? "posílají" : "podvozek neposílá odometrii", o.optDouble("odoScale", 1), o.optInt("odoCal"),
+                        o.has("odoCheckPct") ? String.format(java.util.Locale.US, " · kola vs. RTK %+.1f %%", o.optDouble("odoCheckPct")) : "")
+                    + (o.isNull("imuNorth") || !o.has("imuNorth") ? "\nKurz IMU vůči severu: zatím nezaměřen (popojeď s RTK fixem rovně 2 m)" : String.format(java.util.Locale.US, "\nKurz IMU vůči severu: %+.1f° (zaměřeno %d×)", o.optDouble("imuNorth"), o.optInt("imuNorthN"))));
             l.addView(tv);
             final android.widget.EditText hH = new android.widget.EditText(OperatorActivity.this); hH.setHint("výška čočky PMW3901 nad zemí [cm]"); hH.setText(String.valueOf(Math.round(o.optDouble("height", 0.08) * 100)));
             hH.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); l.addView(hH);
@@ -557,6 +560,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             rot.setAdapter(new android.widget.ArrayAdapter<String>(OperatorActivity.this, android.R.layout.simple_spinner_dropdown_item, new String[] { "Senzor X vpřed (0°)", "otočený 90°", "otočený 180°", "otočený 270°" }));
             rot.setSelection(((o.optInt("rot", 0) / 90) % 4 + 4) % 4); l.addView(rot);
             final android.widget.CheckBox mir = new android.widget.CheckBox(OperatorActivity.this); mir.setText("Zrcadlit (senzor obráceně)"); mir.setChecked(o.optBoolean("mirror")); l.addView(mir);
+            final android.widget.CheckBox odo = new android.widget.CheckBox(OperatorActivity.this); odo.setText("Kolové enkodéry při výpadku RTK (když tok nestačí)"); odo.setChecked(o.optBoolean("useOdo", true)); l.addView(odo);
             // zdroj optického toku v sestavě: automaticky, podvozek, nebo Sensor Hub (podle toho, co právě posílá data)
             final java.util.List<String> ids = new java.util.ArrayList<String>(), names = new java.util.ArrayList<String>();
             ids.add("auto"); names.add("Zdroj toku: automaticky (podvozek, jinak hub)");
@@ -567,15 +571,15 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             final android.widget.Spinner src = new android.widget.Spinner(OperatorActivity.this);
             src.setAdapter(new android.widget.ArrayAdapter<String>(OperatorActivity.this, android.R.layout.simple_spinner_dropdown_item, names));
             src.setSelection(Math.max(0, ids.indexOf(cur))); l.addView(src);
-            new AlertDialog.Builder(OperatorActivity.this).setTitle("Fúze polohy RTK + PMW3901").setView(l)
+            new AlertDialog.Builder(OperatorActivity.this).setTitle("Fúze polohy RTK + PMW3901 + kola").setView(l)
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                     Map<String, String> q = new HashMap<String, String>();
                     try { q.put("height", String.valueOf(Double.parseDouble(hH.getText().toString().replace(',', '.')) / 100.0)); } catch (Exception ignored) { }
-                    q.put("rot", String.valueOf(rot.getSelectedItemPosition() * 90)); q.put("mirror", mir.isChecked() ? "1" : "0");
+                    q.put("rot", String.valueOf(rot.getSelectedItemPosition() * 90)); q.put("mirror", mir.isChecked() ? "1" : "0"); q.put("useOdo", odo.isChecked() ? "1" : "0");
                     q.put("flowSrc", ids.get(Math.max(0, src.getSelectedItemPosition())));
                     api.post("/api/fusion", q, toastResult("Fúze polohy uložena"));
                 } })
-                .setNeutralButton("Smazat kalibraci", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { api.post("/api/fusion", p("scale", "1"), toastResult("Měřítko toku vráceno na 1,0")); } })
+                .setNeutralButton("Smazat kalibraci", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { Map<String, String> q = p("scale", "1"); q.put("odoScale", "1"); api.post("/api/fusion", q, toastResult("Měřítko toku a kol vráceno na 1,0")); } })
                 .setNegativeButton("Zavřít", null).show();
         } });
     }

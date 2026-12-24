@@ -1314,7 +1314,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         int mk = 0; for (String m : planMk) if (m.length() > 0) mk++;
         final String[] it = { "＋ Přidat bod na konec tady (kde stojíš / kam se díváš)", "＋ Vložit bod tady před nejbližší", "↔ Přesunout nejbližší bod sem", "✕ Smazat nejbližší bod",
                 "◎ Značka měření u nejbližšího bodu (zapnout / vypnout)", "Přejmenovat…", "Uložit do telefonu (MAROS/routes)", "Nahrát do modulu robota", "Nahrát do modulu a spustit (jet a měřit)",
-                "Přidávat body klikáním na mapě (2D)", "Přidávat body klikáním na zem (3D)" };
+                "Přidávat body klikáním na mapě (2D)", "Přidávat body klikáním na zem (3D)", "▶ Jet v simulaci podle polohy (kód modulu, bez SLAM)…" };
         new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "%s: %d bodů, %.0f m, %d měření", planName, plan.size(), planLen(), mk)).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             double[] h = sim.poiHere(); int ni = planNearest();
             if (w == 0) { plan.add(new double[] { h[0], h[1] }); planMk.add(""); }
@@ -1327,8 +1327,32 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             else if (w == 6) { planSaveLocal(); }
             else if (w == 7 || w == 8) { planUpload(w == 8); return; }
             else if (w == 9 || w == 10) { planClick(w == 9); return; }
+            else if (w == 11) { planGpsSim(); return; }
             planEdit();
         } }).setNegativeButton("Zavřít", null).show();
+    }
+    /** Trasa podle polohy v simulaci: stejný kód jako modul robota (GpsRoute + fúze RTK / tok / kola), simulované senzory. */
+    private void planGpsSim() {
+        if (plan.size() < 2) { toast("Trasa potřebuje aspoň 2 body"); return; }
+        if (sim.mode != SimBase.ROBOT && sim.mode != SimBase.RC && sim.mode != SimBase.CAR) { toast("Přepni simulaci na robota, RC auto nebo auto"); return; }
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), (int) (6 * d), (int) (16 * d), 0);
+        final android.widget.Spinner sens = new android.widget.Spinner(this);
+        sens.setAdapter(new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, new String[] { "RTK + optický tok + kolové enkodéry", "RTK + kolové enkodéry (bez PMW3901)", "RTK + optický tok (bez enkodérů)", "Jen RTK" }));
+        l.addView(sens);
+        final android.widget.CheckBox out = new android.widget.CheckBox(this); out.setText("Výpadky RTK fixu (10 s každých 45 s, první po 25 s)"); out.setChecked(true); l.addView(out);
+        final android.widget.CheckBox off = new android.widget.CheckBox(this); off.setText("IMU podvozku nemíří na sever (náhodně otočené gyro)"); off.setChecked(true); l.addView(off);
+        android.widget.TextView t = new android.widget.TextView(this); t.setTextColor(0xFFB0BEC5); t.setTextSize(12);
+        t.setText("Vozidlo jede samo kódem modulu: na začátku zaměří kurz krátkou rovnou jízdou, pak sleduje trasu. Tok měří o 13 % málo a kola o 4 % víc – fúze je kalibruje z RTK. Ruční řízení přeruší jízdu (Zastavit v plánovači).");
+        l.addView(t);
+        new AlertDialog.Builder(this).setTitle("Jet podle polohy v simulaci").setView(l)
+            .setPositiveButton("Jet", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                java.util.List<Boolean> mk = new java.util.ArrayList<Boolean>(); for (String m : planMk) mk.add(m.length() > 0);
+                double io = off.isChecked() ? 30 + new java.util.Random().nextInt(300) : 0;
+                sim.gpsSimStart(new java.util.ArrayList<double[]>(plan), mk, sens.getSelectedItemPosition(), out.isChecked(), io);
+                planShow();
+            } })
+            .setNeutralButton("Zastavit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { sim.gpsSimStop(); } })
+            .setNegativeButton("Zrušit", null).show();
     }
     // klikání bodů: 2D mapa shora (posun tahem, dva prsty výška) nebo 3D – klepnutí na zem = nový bod na konec trasy
     private LinearLayout clickBar; private android.widget.TextView clickInfo; private boolean clickMap;

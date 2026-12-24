@@ -80,6 +80,7 @@ public class Lidar3DActivity extends Activity {
         addBtn(bar, "Zpracování…", 0xFF5E35B1, new Runnable() { public void run() { processDialog(); } });
         addBtn(bar, "Uložit", 0xFF00897B, new Runnable() { public void run() { save(); } });
         addBtn(bar, "Porovnat…", 0xFF00695C, new Runnable() { public void run() { scanAsRun(); } });
+        addBtn(bar, "Anténa GNSS…", 0xFF37474F, new Runnable() { public void run() { gnssDialog(); } });
         root.addView(bar);
         status = new TextView(this); status.setTextColor(0xFFCFD8DC); status.setTextSize(11); status.setPadding((int) (6 * d), (int) (2 * d), (int) (6 * d), (int) (2 * d));
         root.addView(status);
@@ -104,6 +105,32 @@ public class Lidar3DActivity extends Activity {
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
     /** Sken (z ruky i ze svislého lidaru) jako průjezd místa / trasy v modulu: uloží se a porovná s minulým skenem téhož místa. */
+    /** Mapování bez SLAM (jeden D800 + RTK): kde je anténa vůči lidaru, výška z RTK, kurz IMU vůči severu z jízdy. */
+    private void gnssDialog() {
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), (int) (6 * d), (int) (16 * d), 0);
+        TextView t = new TextView(this); t.setTextColor(0xFFB0BEC5); t.setTextSize(12);
+        t.setText("Poloha antény GNSS vůči středu skenovacího lidaru, v cm (při rovném podvozku). Bod mračna se počítá z antény přes náklon a kurz IMU, takže v kopci a při naklonění se mračno nekřiví.");
+        l.addView(t);
+        final android.widget.EditText[] e = new android.widget.EditText[3];
+        String[] k = { "antR", "antF", "antU" }, h = { "anténa vpravo od lidaru (+) / vlevo (−) [cm]", "anténa před lidarem (+) / za ním (−) [cm]", "anténa nad lidarem (+) / pod ním (−) [cm]" };
+        for (int i = 0; i < 3; i++) {
+            TextView lb = new TextView(this); lb.setText(h[i]); lb.setTextColor(0xFFCFD8DC); lb.setTextSize(12); l.addView(lb);
+            e[i] = new android.widget.EditText(this); e[i].setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+            double v = 0; try { v = Double.parseDouble(prefs.getString(k[i], "0")); } catch (Exception ignored) { }
+            e[i].setText(fmt(v * 100)); l.addView(e[i]);
+        }
+        final android.widget.CheckBox alt = new android.widget.CheckBox(this); alt.setText("Výška z RTK (při fixu ±15 cm a lépe) – jinak stálá výška nad zemí"); alt.setChecked(!"0".equals(prefs.getString("gpsAlt", "1"))); l.addView(alt);
+        final android.widget.CheckBox nl = new android.widget.CheckBox(this); nl.setText("IMU bez kompasu (jen gyro): kurz zaměřit na sever z jízdy – na začátku popojeď rovně 2 m. S kompasem nech vypnuté."); nl.setChecked("1".equals(prefs.getString("northLearn", "0"))); l.addView(nl);
+        if (st != null && st.has("imuNorth")) { TextView z = new TextView(this); z.setTextColor(0xFF80CBC4); z.setText(String.format(Locale.US, "Zaměřeno: IMU %+.1f° od severu (%d×)", st.optDouble("imuNorth"), st.optInt("imuNorthN"))); l.addView(z); }
+        new AlertDialog.Builder(this).setTitle("Anténa GNSS – mapování bez SLAM").setView(l)
+            .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                SharedPreferences.Editor ed = prefs.edit(); String[] kk = { "antR", "antF", "antU" }; StringBuilder q = new StringBuilder();
+                for (int i = 0; i < 3; i++) { double v = 0; try { v = Double.parseDouble(e[i].getText().toString().replace(',', '.')) / 100.0; } catch (Exception ignored) { } ed.putString(kk[i], fmt(v)); q.append('&').append(kk[i]).append('=').append(fmt(v)); }
+                ed.putString("gpsAlt", alt.isChecked() ? "1" : "0").putString("northLearn", nl.isChecked() ? "1" : "0").commit();
+                q.append("&gpsAlt=").append(alt.isChecked() ? 1 : 0).append("&northLearn=").append(nl.isChecked() ? 1 : 0);
+                post(q.substring(1), "Anténa GNSS uložena");
+            } }).setNegativeButton("Zrušit", null).show();
+    }
     private void scanAsRun() {
         if (urls.length == 0) { toast("Není připojený modul"); return; }
         final String b0 = base();
@@ -230,8 +257,8 @@ public class Lidar3DActivity extends Activity {
 
     private String cfgQuery() {
         StringBuilder q = new StringBuilder();
-        String[] k = { "lidars", "scanSrc", "rotating", "mountRoll", "mountPitch", "mountYaw", "height", "fwd", "posSrc", "voxel", "maxR", "neckSteps", "spr", "flowRot", "flowMirror" };
-        String[] def = { "1", "0", "0", "0", "0", "0", "1.2", "0", "0", "0.05", "12", "0", "3200", "0", "0" };
+        String[] k = { "lidars", "scanSrc", "rotating", "mountRoll", "mountPitch", "mountYaw", "height", "fwd", "posSrc", "voxel", "maxR", "neckSteps", "spr", "flowRot", "flowMirror", "antR", "antF", "antU", "gpsAlt", "northLearn" };
+        String[] def = { "1", "0", "0", "0", "0", "0", "1.2", "0", "0", "0.05", "12", "0", "3200", "0", "0", "0", "0", "0", "1", "0" };
         for (int i = 0; i < k.length; i++) q.append('&').append(k[i]).append('=').append(prefs.getString(k[i], def[i]));
         return q.toString();
     }

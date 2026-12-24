@@ -45,6 +45,8 @@ public final class GpsRoute {
         for (int i = 0; i < e.length; i++) { double d = Math.hypot(e[i] - pe, n[i] - pn); if (d < best) { best = d; bi = i; } }
         return bi;
     }
+    /** Odchylka IMU od severu je už známá (fúze ji zaměřila z RTK): rovnou sledovat trasu. */
+    public void preset(double offDeg) { off = wrap360(offDeg); state = FOLLOW; msg = "kurz IMU převzat z fúze"; }
     public void startAt(int i) { seg = Math.max(0, Math.min(e.length - 2, i)); along = cum[seg]; }
 
     /**

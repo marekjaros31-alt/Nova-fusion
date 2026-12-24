@@ -82,6 +82,7 @@ public class Navigator extends Thread {
             if (!geo) return "trasa nemá zeměpisné body – jede jen se SLAM (zapni lidar a SLAM)";
             GpsRoute g = new GpsRoute(TeachRepeat.geoList(r), TeachRepeat.markList(r));
             g.vmax = core.maxFwd; g.look = Math.max(0.8, core.look * 3);
+            if (fusion.hdgOffN >= 2) g.preset(fusion.hdgOff);                // kurz IMU už zaměřený fúzí z RTK: bez rovné jízdy na začátku
             int from = 0;
             if (near) { double[] p = gps(); from = Double.isNaN(p[0]) ? -1 : g.nearest(p[0], p[1], 8); if (from < 0) return "robot není u trasy (do 8 m) nebo není poloha – dojeď k ní nebo opakuj od začátku"; g.startAt(from); }
             endMission(null); stop((String) null);
@@ -142,11 +143,16 @@ public class Navigator extends Thread {
                 String fsrc = flowSrc;
                 if (sq != flowSeq && ("auto".equals(fsrc) || "chassis".equals(fsrc))) { flowSeq = sq; chassisFlowAt = now; double hd = svc.udp.chassisHeading(); if (Double.isNaN(hd)) hd = mapNorth(svc.slam.pose()[2]); f.onFlow(ch.optInt("fdx"), ch.optInt("fdy"), ch.optInt("fq", 0), hd, now); }
             }
+            if (ch != null && ch.optLong("ageMs", 9999) < 300) {                 // kolové enkodéry: "odo":[x mm, y mm, th*10 (CCW), dráha, prokluz, rozchod, čas]
+                JSONArray od = ch.optJSONArray("odo");
+                if (od != null && od.length() >= 7) { long ot = od.optLong(6); if (ot != odoT) { odoT = ot; f.onOdo(od.optDouble(0) / 1000.0, od.optDouble(1) / 1000.0, od.optDouble(2) / 10.0, svc.udp.chassisHeading(), now); } }
+            }
             double[] p = svc.slam.pose();
             f.onSlam(p[0], p[1], p[2], geoRot(), p[6] == 0 && svc.slam.localized(), now);
         } catch (Throwable ignored) { }
     }
     /** Otočení SLAM mapy vůči severu [°] z georeference (srovnání SLAM s mapou), jinak 0. */
+    private long odoT = -1;
     double geoRot() {
         try { String g = svc.getSharedPreferences("maros", 0).getString("slamGeo", null); if (g != null) return new JSONObject(g).optDouble("rot", 0); } catch (Throwable ignored) { }
         return 0;
@@ -159,6 +165,8 @@ public class Navigator extends Thread {
             if (q.containsKey("mirror")) fusion.mirror = "1".equals(q.get("mirror"));
             if (q.containsKey("minQ")) fusion.minQ = Integer.parseInt(q.get("minQ"));
             if (q.containsKey("scale")) fusion.scale = Double.parseDouble(q.get("scale"));
+            if (q.containsKey("useOdo")) fusion.useOdo = "1".equals(q.get("useOdo")) || "true".equals(q.get("useOdo"));
+            if (q.containsKey("odoScale")) fusion.odoScale = Math.max(0.3, Math.min(3, Double.parseDouble(q.get("odoScale"))));
             if (q.containsKey("flowSrc")) flowSrc = q.get("flowSrc").trim().isEmpty() ? "auto" : q.get("flowSrc").trim();
             synchronized (this) { save(); }
         } catch (Exception ignored) { }
@@ -169,7 +177,9 @@ public class Navigator extends Thread {
             .put("height", f.height).put("rot", f.rot).put("mirror", f.mirror).put("minQ", f.minQ).put("scale", Math.round(f.scale * 1000) / 1000.0).put("calibrations", f.calN);
         if (!Double.isNaN(f.checkPct)) o.put("checkPct", Math.round(f.checkPct * 10) / 10.0);
         if (f.have) o.put("lat", f.lat()).put("lon", f.lon());
-        o.put("flowSrc", flowSrc);
+        o.put("flowSrc", flowSrc).put("useOdo", f.useOdo).put("odoScale", Math.round(f.odoScale * 1000) / 1000.0).put("odoCal", f.odoCalN).put("odoLive", odoT >= 0)
+            .put("imuNorth", f.hdgOffN > 0 ? (Object) (Math.round(f.hdgOff * 10) / 10.0) : JSONObject.NULL).put("imuNorthN", f.hdgOffN);
+        if (!Double.isNaN(f.odoCheckPct)) o.put("odoCheckPct", Math.round(f.odoCheckPct * 10) / 10.0);
         JSONArray srcs = new JSONArray(); long now = SystemClock.uptimeMillis();
         if (chassisFlowAt > 0) srcs.put(new JSONObject().put("id", "chassis").put("name", "Podvozek").put("ageMs", now - chassisFlowAt));
         synchronized (hubFlow) { for (java.util.Map.Entry<String, long[]> en : hubFlow.entrySet()) srcs.put(new JSONObject().put("id", en.getKey()).put("name", en.getKey()).put("ageMs", now - en.getValue()[1])); }
@@ -455,12 +465,14 @@ public class Navigator extends Thread {
                 .putBoolean("sup", core.supervised).putFloat("sideTol", (float) core.sideTol).putFloat("narrowTol", (float) core.narrowTol).putFloat("narrowSpeed", (float) core.narrowSpeed)
                 .putFloat("vacW", (float) vacW).putFloat("mowW", (float) mowW).putFloat("overlap", (float) overlap).putFloat("vacSpeed", (float) vacSpeed).putFloat("mowSpeed", (float) mowSpeed)
                 .putBoolean("r350", true).putBoolean("w300", true).putBoolean("chassisHdg", chassisMode).putBoolean("seg", segMode)
-                .putFloat("flH", (float) fusion.height).putInt("flRot", fusion.rot).putBoolean("flMir", fusion.mirror).putInt("flQ", fusion.minQ).putFloat("flScale", (float) fusion.scale).putString("flSrc", flowSrc).commit();
+                .putFloat("flH", (float) fusion.height).putInt("flRot", fusion.rot).putBoolean("flMir", fusion.mirror).putInt("flQ", fusion.minQ).putFloat("flScale", (float) fusion.scale).putString("flSrc", flowSrc)
+                .putBoolean("flOdo", fusion.useOdo).putFloat("flOdoK", (float) fusion.odoScale).commit();
     }
 
     private void load() {
         android.content.SharedPreferences p = prefs();
         fusion.height = p.getFloat("flH", 0.08f); fusion.rot = p.getInt("flRot", 0); fusion.mirror = p.getBoolean("flMir", false); fusion.minQ = p.getInt("flQ", 30); fusion.scale = p.getFloat("flScale", 1f); flowSrc = p.getString("flSrc", "auto");
+        fusion.useOdo = p.getBoolean("flOdo", true); fusion.odoScale = p.getFloat("flOdoK", 1f);
         if (!p.contains("radius")) return;
         core.radius = p.getFloat("radius", 0.15f); core.margin = p.getFloat("margin", 0.12f);
         if (!p.getBoolean("r350", false) && Math.abs(core.radius - 0.25) < 1e-3) { core.radius = 0.18; core.margin = 0.12; }

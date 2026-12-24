@@ -1,6 +1,8 @@
 package cz.maros.phonemodule.operator;
 
 import cz.maros.phonemodule.ChassisSize;
+import cz.maros.phonemodule.FlowFusion;
+import cz.maros.phonemodule.GpsRoute;
 import cz.maros.phonemodule.NavCore;
 import cz.maros.phonemodule.RouteFollower;
 import cz.maros.phonemodule.RoutePlan;
@@ -1292,7 +1294,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (camMode(mode)) return;
         if (mode != FREE && followStep(dt)) { stepShots(dt); return; }      // synchronizace s reálným prostředkem: poloha z robota / dronu
         if (vrStep(dt)) { stepShots(dt); return; }                                             // virtuální robot: skutečný SLAM + navigace modulu
-        if (route != null && routeAp && rf != null && mode != FREE) routeAutopilot();
+        if (route != null && routeAp && rf != null && mode != FREE && gpsSim == null) routeAutopilot();
+        if (gpsSim != null && mode != FREE) gpsSimTick(dt);
         switch (mode) {
             case FREE: stepFree(dt); return;
             case DRONE: stepDrone(dt); break;
@@ -3884,8 +3887,68 @@ abstract class SimBase extends View implements TileCache.Listener {
         txt.setTextSize(12 * d);
     }
 
+    // ------------------------------------------------------------ trasa podle polohy kódem modulu (GpsRoute + FlowFusion) se simulovanými senzory
+    public GpsRoute gpsSim; public FlowFusion gpsFus;
+    /** sens: 0 RTK + optický tok + kola, 1 RTK + kola, 2 RTK + tok, 3 jen RTK; outage = výpadky fixu; imuOff = IMU vůči severu [°]. */
+    public int gsSens; public boolean gsOutage; public double gsImuOff; public String gsInfo = "";
+    private double gsMs, gsGpsAt, gsFlowAt, gsOx, gsOy, gsOth, gsYaw0, gsFe, gsFn, gsLy, gsErrMax, gsErrSum, gsXtMax, gsXtSum; private int gsErrN, gsXtN; private java.util.Random gsR;
+    private double gsOutStart;
+    public void gpsSimStart(java.util.List<double[]> ll, java.util.List<Boolean> marks, int sens, boolean outage, double imuOff) {
+        GpsRoute g = new GpsRoute(ll, marks);
+        double vm = mode == ROBOT ? 0.7 : mode == RC ? 2.5 : mode == CAR ? 7 : 1.2;
+        g.vmax = vm; g.look = Math.max(1.2, vm * 1.1); g.goalTol = mode == CAR ? 1.5 : 0.5; g.offTol = mode == CAR ? 5 : 3;
+        int near = g.nearest(lat(n), lon(e), 10); if (near > 0) g.startAt(near);
+        gpsFus = new FlowFusion(); gsSens = sens; gsOutage = outage; gsImuOff = imuOff;
+        gsMs = 0; gsGpsAt = -1e9; gsFlowAt = 0; gsOx = gsOy = 0; gsYaw0 = yaw; gsOth = 0; gsFe = gsFn = 0; gsLy = 0; gsR = new java.util.Random(4);
+        gsErrMax = gsErrSum = gsXtMax = gsXtSum = 0; gsErrN = gsXtN = 0; gsOutStart = 25000;
+        routeAp = false; gpsSim = g; msg("Trasa podle polohy – kód modulu (GpsRoute + fúze)");
+    }
+    public void gpsSimStop() { gpsSim = null; lx = ly = 0; }
+    private boolean gsOut() { return gsOutage && gsMs >= gsOutStart && (gsMs - gsOutStart) % 45000 < 10000; }   // 10 s bez fixu každých 45 s
+    private void gpsSimTick(double dt) {
+        GpsRoute g = gpsSim; FlowFusion f = gpsFus; if (g == null) return;
+        if (Math.abs(lx) > 0.3 || Math.abs(ly) > 0.3) { gpsSim = null; msg("Jízda podle polohy přerušena – řídíš ručně"); return; }
+        gsMs += dt * 1000; long now = (long) gsMs;
+        double imu = ((yaw - gsImuOff + 0.2 * gsR.nextGaussian()) % 360 + 360) % 360;
+        // pohyb za krok v rámci podvozku (vpřed, vpravo) pro tok a kola
+        double sy = Math.sin(yaw * D2R), cy = Math.cos(yaw * D2R), de = ve_ * dt, dn = vn_ * dt;
+        gsFe += de * sy + dn * cy; gsFn += de * cy - dn * sy;
+        double dd = Math.hypot(de, dn) * Math.signum(ve_ * sy + vn_ * cy + 1e-9) * 1.04;          // kola: o 4 % víc (prokluz / průměr)
+        gsOth = -(yaw - gsYaw0); double ot = Math.toRadians(gsOth); gsOx += dd * Math.cos(ot); gsOy += dd * Math.sin(ot);
+        if (gsMs - gsFlowAt >= 50) {
+            gsFlowAt = gsMs;
+            if (gsSens == 0 || gsSens == 2) {
+                double k = f.height * f.radPerCount * 1.15;                                    // senzor měří o 13 % málo: kalibrace z RTK
+                f.onFlow((int) Math.round(gsFe / k), (int) Math.round(gsFn / k), 90, imu, now);
+            }
+            gsFe = gsFn = 0;
+            if (gsSens == 0 || gsSens == 1) f.onOdo(gsOx, gsOy, gsOth, imu, now);
+        }
+        if (gsMs - gsGpsAt >= 200) {
+            gsGpsAt = gsMs;
+            boolean out = gsOut(); double sd = out ? 1.5 : 0.015;
+            f.onGps(lat(n + sd * gsR.nextGaussian()), lon(e + sd * gsR.nextGaussian()), out ? 1 : 4, out ? 3 : 0.02, now);
+        }
+        double sig = f.have ? f.sigma : 99;
+        int o = g.step(f.have ? f.lat() : Double.NaN, f.have ? f.lon() : Double.NaN, sig, imu, now);
+        if (f.have) { double[] p = f.ll(lat(n), lon(e)); double err = Math.hypot(p[0] - f.e, p[1] - f.n); gsErrMax = Math.max(gsErrMax, err); gsErrSum += err; gsErrN++; }
+        if (g.state == GpsRoute.FOLLOW && g.along > 2 && g.remain > 1) { gsXtMax = Math.max(gsXtMax, Math.abs(g.xtrack)); gsXtSum += Math.abs(g.xtrack); gsXtN++; }
+        double tgt = 0, steer = 0;
+        if (o == 1) { tgt = g.power * g.vmax; double err = ((g.hdg - imu) % 360 + 540) % 360 - 180; steer = clamp(err / 35, -1, 1); }   // podvozek drží kurz (jako firmware "hdg")
+        else if (o == 2) { tgt = g.fwd * g.vmax; steer = g.turn; }
+        if (o == 0) gsLy = (float) clamp(-spd * 0.5, -1, 0);
+        else gsLy = clamp(gsLy + (tgt - spd) * dt * (mode == CAR ? 0.25 : 1.2), -1, 1);
+        lx = (float) steer; ly = (float) gsLy; rx = ry = 0;
+        gsInfo = String.format(Locale.US, "Poloha (kód modulu): %s · fúze %s ±%.2f m · chyba odhadu %.2f m (max %.2f) · od trasy průměr %.2f / max %.2f m%s%s",
+                g.msg, f.srcName(), sig, gsErrN > 0 ? gsErrSum / gsErrN : 0, gsErrMax, gsXtN > 0 ? gsXtSum / gsXtN : 0, gsXtMax,
+                f.hdgOffN > 0 ? String.format(Locale.US, " · IMU zaměřeno %+.0f° (skutečně %+.0f°)", f.hdgOff, gsImuOff) : "",
+                gsOut() ? " · VÝPADEK RTK" : "");
+        if (g.state == GpsRoute.DONE || g.state == GpsRoute.FAIL) { msg(g.msg + String.format(Locale.US, " · od trasy průměr %.2f m, max %.2f m", gsXtN > 0 ? gsXtSum / gsXtN : 0, gsXtMax)); gpsSim = null; lx = 0; ly = (float) clamp(-spd * 0.5, -1, 0); }
+    }
+
     /** Radek HUD o trase. */
     String routeLine() {
+        if (gpsSim != null) return gsInfo;
         if (route == null) return null;
         if (rs == null) return "Trasa: " + route.summary() + (routeAp ? " · autopilot čeká" : "");
         RoutePlan.Step st = rs.step >= 0 && rs.step < route.steps.size() ? route.steps.get(rs.step) : null;
