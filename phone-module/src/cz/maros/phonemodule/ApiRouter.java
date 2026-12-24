@@ -129,7 +129,7 @@ public class ApiRouter implements HttpServer.Handler {
             if (p.equals("/api/lidar3d/ply")) { res.send(200, "application/octet-stream", svc.lidar3d.ply()); return; }
             if (p.equals("/api/guard")) { res.sendJson(svc.nav.guardJson().toString()); return; }   // stav pojistek a polohy (panel MAROS ve webu zařízení)
             if (p.equals("/api/devices")) { res.sendJson(devicesJson().toString()); return; }    // všechna zařízení projektu, která modul vidí (s odkazy na jejich web)
-            if (p.equals("/api/fence")) {                   // hranice oblasti: GET zóny + stav; POST JSON {"enabled","margin","zones":[{"name","allow","pts":[[lat,lon],..]}]}; POST ?enable=0|1
+            if (p.equals("/api/fence")) {                   // GET i POST – hranice oblasti: GET zóny + stav; POST JSON {"enabled","margin","zones":[{"name","allow","pts":[[lat,lon],..]}]}; POST ?enable=0|1
                 if (post) {
                     String en = req.q("enable", null);
                     if (en != null) svc.fence.enabled = "1".equals(en) || "true".equals(en);
@@ -139,7 +139,7 @@ public class ApiRouter implements HttpServer.Handler {
                 res.sendJson(svc.fence.json().put("status", svc.fence.status()).toString());
                 return;
             }
-            if (p.equals("/api/fusion")) {                  // fúze polohy RTK + PMW3901 + SLAM; POST height=&rot=&mirror=&minQ=&scale=
+            if (p.equals("/api/fusion")) {                  // GET i POST – fúze polohy RTK + PMW3901 + SLAM; POST height=&rot=&mirror=&minQ=&scale=
                 if (post) svc.nav.fusionSet(req.query);
                 res.sendJson(svc.nav.fusionJson().toString());
                 return;

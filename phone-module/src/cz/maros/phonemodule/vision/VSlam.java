@@ -303,7 +303,7 @@ public final class VSlam {
         for (P3 q : pts) {
             if (q.u < 0.1 || q.u > 2.0) continue;
             int ix = (int) Math.floor(q.e / 0.1), iy = (int) Math.floor(q.n / 0.1);
-            long k = ((long) ix << 32) ^ (iy & 0xFFFFFFFFL);
+            long k = ((long) ix << 32) ^ (iy & 0xFFFFFFFFL); k ^= k >>> 29; k *= 0xbf58476d1ce4e5b9L;  // promíchat (jen klíč mapy)
             int[] c = m.get(k); if (c == null) { c = new int[] { ix, iy, 0 }; m.put(k, c); } c[2]++;
         }
         return new ArrayList<int[]>(m.values());

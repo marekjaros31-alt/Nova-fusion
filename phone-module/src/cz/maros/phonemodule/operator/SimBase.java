@@ -3142,30 +3142,38 @@ abstract class SimBase extends View implements TileCache.Listener {
     }
     public boolean placeNamesOn = true; Places placesDb;
     private final Paint plcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    static final double[] PLC_RNG = { 60000, 35000, 12000, 5000, 4000, 2000 };
+    Places.Place[] plcList; long plcAt; double plcX, plcY; int plcRev = -1;
     void drawPlaceNames(Canvas c) {
         if (!placeNamesOn || mode == MODCAM || mode == OPCAM) return;
         if (placesDb == null) placesDb = new Places(getContext().getFilesDir(), new TileCache.Listener() { public void onTile() { postInvalidate(); } });
         double R = 60000 * k20, cwx = ox + cx * k20, cwy = oy - cy * k20;
-        List<Places.Place> l = placesDb.in(cwx - R, cwy - R, cwx + R, cwy + R, 11, cwx, cwy);
-        if (l.isEmpty()) return;
-        final double[] dd = new double[l.size()]; Integer[] ord = new Integer[l.size()];
-        final double[] RNG = { 60000, 35000, 12000, 5000, 4000, 2000 };
-        for (int i = 0; i < ord.length; i++) { Places.Place p = l.get(i); ord[i] = i; dd[i] = Math.hypot((p.wx - ox) / k20 - cx, -(p.wy - oy) / k20 - cy); }
-        final List<Places.Place> fl = l;
-        java.util.Arrays.sort(ord, new Comparator<Integer>() { public int compare(Integer a, Integer b) { int r = fl.get(a).rank - fl.get(b).rank; return r != 0 ? r : Double.compare(dd[a], dd[b]); } });
+        final double[] RNG = PLC_RNG;
+        long nowMs = android.os.SystemClock.uptimeMillis();
+        // dotaz do databáze míst + řazení jen 1× za sekundu nebo po posunu kamery o > 300 m (dřív každý snímek)
+        if (plcList == null || nowMs - plcAt > 1000 || Math.hypot(cwx - plcX, cwy - plcY) > 300 * k20 || plcRev != placesDb.rev()) {
+            final List<Places.Place> l = placesDb.in(cwx - R, cwy - R, cwx + R, cwy + R, 11, cwx, cwy);
+            final double[] dd = new double[l.size()]; Integer[] ord = new Integer[l.size()];
+            for (int i = 0; i < ord.length; i++) { Places.Place p = l.get(i); ord[i] = i; dd[i] = Math.hypot((p.wx - ox) / k20 - cx, -(p.wy - oy) / k20 - cy); }
+            java.util.Arrays.sort(ord, new Comparator<Integer>() { public int compare(Integer a, Integer b) { int r = l.get(a).rank - l.get(b).rank; return r != 0 ? r : Double.compare(dd[a], dd[b]); } });
+            Places.Place[] so = new Places.Place[ord.length]; for (int i = 0; i < so.length; i++) so[i] = l.get(ord[i]);
+            plcList = so; plcAt = nowMs; plcX = cwx; plcY = cwy; plcRev = placesDb.rev();
+        }
+        if (plcList.length == 0) return;
         float[] a = new float[3];
         plcPaint.setShadowLayer(3 * d, 0, 0, 0xFF000000);
         int shown = 0;
-        for (int oi : ord) {
-            Places.Place p = l.get(oi); int rk = Math.max(0, Math.min(5, p.rank));
-            if (dd[oi] > RNG[rk] || dd[oi] < 80 || p.name == null || p.name.length() == 0) continue;
-            double e = (p.wx - ox) / k20, n = -(p.wy - oy) / k20, g = ground(e, n);
+        for (Places.Place p : plcList) {
+            int rk = Math.max(0, Math.min(5, p.rank));
+            double e = (p.wx - ox) / k20, n = -(p.wy - oy) / k20, dist = Math.hypot(e - cx, n - cy);
+            if (dist > RNG[rk] || dist < 80 || p.name == null || p.name.length() == 0) continue;
+            double g = ground(e, n);
             if (Double.isNaN(g)) g = Double.isNaN(h0) ? 0 : h0;
-            if (!proj(e, n, g + Math.max(15, dd[oi] * 0.015), a)) continue;
+            if (!proj(e, n, g + Math.max(15, dist * 0.015), a)) continue;
             if (a[0] < -50 || a[0] > W + 50 || a[1] < 0 || a[1] > H) continue;
             boolean behind = hidden(a[0], a[1], a[2]);
             float ts = (rk == 0 ? 15 : rk == 1 ? 13.5f : rk == 2 ? 12.5f : 11) * d; plcPaint.setTextSize(ts);
-            String s = p.name, s2 = dd[oi] >= 1000 ? String.format(Locale.US, "%.0f km", dd[oi] / 1000) : String.format(Locale.US, "%.0f m", dd[oi]);
+            String s = p.name, s2 = dist >= 1000 ? Math.round(dist / 1000) + " km" : Math.round(dist) + " m";
             float w1 = plcPaint.measureText(s); plcPaint.setTextSize(ts * 0.8f); float w2 = plcPaint.measureText(s2); float tw = Math.max(w1, w2);
             if (!lblFree(a[0] - tw / 2 - 3 * d, a[1] - ts * 1.9f, tw + 6 * d, ts * 2.1f)) continue;
             int col = rk <= 1 ? 0xFFFFF59D : rk == 2 ? 0xFFFFFFFF : 0xFFE0E0E0;

@@ -281,13 +281,16 @@ public final class Tsdf {
     public static int holesFilled;
     public static Mesh fillHoles(Mesh m, int maxEdges) {
         holesFilled = 0;
-        HashMap<Long, Integer> dir = new HashMap<Long, Integer>();
-        for (int t = 0; t + 2 < m.ni; t += 3) for (int e = 0; e < 3; e++) { int a = m.idx[t + e], b = m.idx[t + (e + 1) % 3]; dir.put(((long) a << 32) | (b & 0xFFFFFFFFL), 1); }
+        // seřazené pole orientovaných hran místo HashMap<Long> (klíč a<<32|b má u sousedních vrcholů skoro stejný hash → kolize)
+        int nt = m.ni / 3 * 3; long[] dir = new long[nt]; int nd = 0;
+        for (int t = 0; t + 2 < m.ni; t += 3) for (int e = 0; e < 3; e++) { int a = m.idx[t + e], b = m.idx[t + (e + 1) % 3]; dir[nd++] = ((long) a << 32) | (b & 0xFFFFFFFFL); }
+        java.util.Arrays.sort(dir, 0, nd);
         // okrajová hrana a→b = opačná b→a v síti není; z každého vrcholu nejvýš jedna (jinak je okraj nejednoznačný)
         int[] next = new int[m.nv]; java.util.Arrays.fill(next, -1); boolean[] bad = new boolean[m.nv];
-        for (Long k : dir.keySet()) {
-            int a = (int) (k >> 32), b = (int) (long) k;
-            if (dir.containsKey(((long) b << 32) | (a & 0xFFFFFFFFL))) continue;
+        for (int i = 0; i < nd; i++) {
+            long k = dir[i]; if (i > 0 && dir[i - 1] == k) continue;
+            int a = (int) (k >> 32), b = (int) k;
+            if (java.util.Arrays.binarySearch(dir, 0, nd, ((long) b << 32) | (a & 0xFFFFFFFFL)) >= 0) continue;
             if (next[a] >= 0) bad[a] = true; else next[a] = b;
         }
         FL pos = new FL(), nrm = new FL(); BL col = new BL(); IL idx = new IL();

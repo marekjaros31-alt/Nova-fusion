@@ -176,7 +176,8 @@ public final class Props {
         for (File d : ds) {
             if (!d.isDirectory()) continue;
             try {
-                Prop p = fromJson(new JSONObject(new String(PropModel.readAll(new FileInputStream(new File(d, "meta.json")), 1 << 20), "UTF-8")));
+                byte[] mjb; FileInputStream mi = new FileInputStream(new File(d, "meta.json")); try { mjb = PropModel.readAll(mi, 1 << 20); } finally { mi.close(); }
+                Prop p = fromJson(new JSONObject(new String(mjb, "UTF-8")));
                 p.dir = d;
                 File mb = new File(d, "model.bin");
                 if (mb.exists()) {

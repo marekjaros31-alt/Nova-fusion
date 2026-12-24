@@ -47,6 +47,9 @@ public class Places {
     private volatile boolean alive = true;
     private volatile long backoffUntil;
     public volatile String lastError = "";
+    private volatile int rev;
+    /** Zvýší se při každé nově načtené dlaždici – volající podle toho obnoví svou mezipaměť. */
+    public int rev() { return rev; }
 
     public Places(File filesDir, TileCache.Listener l) {
         dir = new File(filesDir, "places");
@@ -119,7 +122,7 @@ public class Places {
                 }
             }
             synchronized (mem) {
-                mem.put(k, l);
+                mem.put(k, l); rev++;
                 while (mem.size() > 80) { Iterator<Long> it = mem.keySet().iterator(); it.next(); it.remove(); }
             }
             if (listener != null) listener.onTile();

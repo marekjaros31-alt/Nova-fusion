@@ -21,14 +21,14 @@ public final class Geofence {
         double[] e, n;
     }
     public final List<Zone> zones = new ArrayList<Zone>();
-    public boolean enabled = true;
+    public volatile boolean enabled = true;
     public double margin = 0.5, slowBand = 1.5, escape = 0.3, noPos = 0.3;
     double lat0 = Double.NaN, lon0, kx;
     // stav (pro HUD / API)
     public double clear = Double.NaN, need, scale = 1; public String state = "vypnuto", zone = "";
     private double trendC = Double.NaN; private long trendT, blockUntil; private int lastSg, outSg;
 
-    public boolean active() { return enabled && !zones.isEmpty(); }
+    public synchronized boolean active() { return enabled && !zones.isEmpty(); }
 
     public synchronized void set(JSONObject o) throws JSONException {
         zones.clear(); lat0 = Double.NaN;

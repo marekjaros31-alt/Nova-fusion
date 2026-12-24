@@ -111,8 +111,11 @@ public final class RoadNet {
 
     // ------------------------------------------------------------------------------------------------ stavba
 
-    static long nkey(double e, double n) { return ((long) Math.round(e * 20) << 32) ^ (Math.round(n * 20) & 0xFFFFFFFFL) ^ 0x4000000000000001L; }
-    static long ckey(int i, int j) { return ((long) i << 32) ^ (j & 0xFFFFFFFFL); }
+    /** Bijektivní promíchání (splitmix64): Long.hashCode = horní XOR dolní polovina, takže mřížka (i, j) dávala stejné
+     *  hashe po celých úhlopříčkách a HashMap se zvrhla na stromy (½ času stavby sítě). Klíče se jen porovnávají, nedekódují. */
+    static long mix(long z) { z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L; z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL; return z ^ (z >>> 31); }
+    static long nkey(double e, double n) { return mix(((long) Math.round(e * 20) << 32) ^ (Math.round(n * 20) & 0xFFFFFFFFL) ^ 0x4000000000000001L); }
+    public static long ckey(int i, int j) { return mix(((long) i << 32) ^ (j & 0xFFFFFFFFL)); }
     static int ci(double v) { return (int) Math.floor(v / CELL); }
     static void addCell(HashMap<Long, int[]> g, int i, int j, int v) {
         long k = ckey(i, j); int[] a = g.get(k);
@@ -489,7 +492,7 @@ public final class RoadNet {
         for (int[] cell : sg.values()) for (int a = 1; a <= cell[0]; a++) for (int b = a + 1; b <= cell[0]; b++) {
             int ra = cell[a] >>> 15, ia = cell[a] & 32767, rb = cell[b] >>> 15, ib = cell[b] & 32767;
             if (ra == rb) continue;
-            long pk = ((long) Math.min(cell[a], cell[b]) << 32) | (Math.max(cell[a], cell[b]) & 0xFFFFFFFFL);
+            long pk = mix(((long) Math.min(cell[a], cell[b]) << 32) | (Math.max(cell[a], cell[b]) & 0xFFFFFFFFL));
             if (!done.add(pk)) continue;
             R A = roads.get(ra), B = roads.get(rb);
             double ax = A.e[ia], ay = A.n[ia], adx = A.e[ia + 1] - ax, ady = A.n[ia + 1] - ay, bx = B.e[ib], by = B.n[ib], bdx = B.e[ib + 1] - bx, bdy = B.n[ib + 1] - by;

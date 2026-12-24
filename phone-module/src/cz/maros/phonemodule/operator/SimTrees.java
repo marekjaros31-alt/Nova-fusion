@@ -55,7 +55,7 @@ public final class SimTrees {
         return t;
     }
     int addFile(File f) throws Exception {
-        byte[] b = PointCloud.readAll(new FileInputStream(f));
+        byte[] b; FileInputStream fi = new FileInputStream(f); try { b = PointCloud.readAll(fi); } finally { fi.close(); }
         JSONObject o = new JSONObject(new String(b, "UTF-8"));
         int k0 = n;
         JSONArray tr = o.optJSONArray("trees");
