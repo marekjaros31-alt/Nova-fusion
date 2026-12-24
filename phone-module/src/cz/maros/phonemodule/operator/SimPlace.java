@@ -58,12 +58,17 @@ abstract class SimPlace extends SimFlight {
 
     // ---- geometrie laseru z polohy figury: {laserE, laserN, laserU, olovniceE, olovniceN, podlaha, středE, středN, směr°}
     final double[] lg = new double[9];
-    double feetU() { return mode == WALK ? u : ground(e, n); }
+    /** Kdo drží laser: operátor (figura), když je ve scéně – i když řídíš robota / dron; jinak prostředek. */
+    boolean laserByFig() { return fig && mode != FREE && !camMode(mode); }
+    double holdE() { return laserByFig() ? figE : e; }
+    double holdN() { return laserByFig() ? figN : n; }
+    double holdYaw() { return laserByFig() ? figYaw : yaw; }
+    double feetU() { return laserByFig() ? figU : mode == WALK ? u : ground(e, n); }
     /** Výška podlahy v bodě: uvnitř modelu domu podlaha patra figury, jinak terén. */
     double floorAt(double pe, double pn) { return propNear(pe, pn, 0.2) != null ? feetU() : ground(pe, pn); }
     void laserGeom() {
-        double h = (yaw + laserRot) % 360, hr = h * D2R, fe = Math.sin(hr), fn = Math.cos(hr), re = Math.cos(hr), rn = -Math.sin(hr);
-        double de = e + Math.sin(yaw * D2R) * 0.35, dn = n + Math.cos(yaw * D2R) * 0.35, fl = feetU();
+        double hy = holdYaw(), h = (hy + laserRot) % 360, hr = h * D2R, fe = Math.sin(hr), fn = Math.cos(hr), re = Math.cos(hr), rn = -Math.sin(hr);
+        double de = holdE() + Math.sin(hy * D2R) * 0.35, dn = holdN() + Math.cos(hy * D2R) * 0.35, fl = feetU();
         lg[0] = de; lg[1] = dn; lg[2] = fl + laserH; lg[3] = de; lg[4] = dn; lg[5] = fl;
         lg[6] = de + fe * rectL / 2 + re * laserSide * rectW / 2; lg[7] = dn + fn * rectL / 2 + rn * laserSide * rectW / 2; lg[8] = (h + 360) % 360;
     }

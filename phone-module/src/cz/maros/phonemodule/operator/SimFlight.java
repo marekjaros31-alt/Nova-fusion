@@ -453,7 +453,11 @@ abstract class SimFlight extends SimBase {
     public double posLat() { return mode == FREE ? lat(cy) : camMode(mode) ? lat(spotN) : lat(n); }
     public double posLon() { return mode == FREE ? lon(cx) : camMode(mode) ? lon(spotE) : lon(e); }
     /** Kam uložit bod zájmu: ve volné kameře bod, kam se díváš (ne kde visí kamera), jinak poloha prostředku. */
-    public double[] poiHere() { if (mode == FREE) { double[] q = lookPoint(); return new double[] { lat(q[1]), lon(q[0]) }; } return new double[] { posLat(), posLon() }; }
+    public double[] poiHere() {
+        if (mode == FREE) { double[] q = lookPoint(); return new double[] { lat(q[1]), lon(q[0]) }; }
+        if (fig && figCtl && !camMode(mode)) return new double[] { lat(figN), lon(figE) };     // řídíš operátora: bod u něj, ne u robota
+        return new double[] { posLat(), posLon() };
+    }
     public double posHdg() { return mode == FREE ? cyaw : yaw; }
 
     /** Přesun na zeměpisné místo (start z bodu zájmu, z mapy, z adresy) v aktuálním režimu; hdg NaN = zachovat směr. */
