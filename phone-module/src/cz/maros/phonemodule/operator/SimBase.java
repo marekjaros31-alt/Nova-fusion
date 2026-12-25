@@ -1759,6 +1759,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         try { frame(c); lastError = null; }
         catch (Throwable t) {                                      // chyba v jednom snimku nesmi shodit aplikaci
             lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            if (t instanceof OutOfMemoryError && brno != null) { brno.lowMemory(); System.gc(); lastError += " – uvolněn 3D model Brna, rozpočet paměti snížen"; }
             c.drawColor(0xFF101418);
             txt.setTextSize(13 * d);
             c.drawText("Chyba simulace: " + lastError, 10 * d, H / 2f, txt);

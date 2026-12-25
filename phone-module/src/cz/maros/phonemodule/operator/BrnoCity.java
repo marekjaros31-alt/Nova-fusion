@@ -22,7 +22,8 @@ public final class BrnoCity {
 
     public static final class Mesh {
         public String name; public GlTerrain.Static st; public double ae, an; public double e0, n0, e1, n1;   // obdélník v místních [m]
-        public int tris; boolean demMiss, orthoMiss, fine; long builtAt; int tries; double dz;
+        public int tris; boolean demMiss, orthoMiss, fine, noFine; long builtAt; int tries; double dz;
+        long bytes() { return (long) tris * 3 * 24 + (occ != null ? occ.length : 0); }
         byte[] occ; int ow, oh;                                                   // půdorys budov po 2 m (kde model magistrátu budovu má)
         boolean occ(double e, double n) { int x = (int) ((e - e0) / OCC), y = (int) ((n - n0) / OCC); return x >= 0 && y >= 0 && x < ow && y < oh && occ[y * ow + x] != 0; }
     }
@@ -41,7 +42,7 @@ public final class BrnoCity {
     public volatile String lastError = "";
     private volatile int downloading;
     private long lastQueryFail;
-    static final double RADIUS = 1300, DROP = 2600, FINE = 600;   // do FINE m od kamery jemné střechy z ortofota
+    static final double RADIUS = 1300, DROP = 2600, FINE = 450;   // do FINE m od kamery jemné střechy z ortofota
     static final int MAX_CELLS = 12;
     static final double OCC = 2.0;
 
@@ -93,6 +94,10 @@ public final class BrnoCity {
         }
     }
 
+    private volatile int lowMem;
+    /** Došla paměť: uvolnit vše a dál hospodařit s polovičním rozpočtem (nejvýš 2× za běh). */
+    public void lowMemory() { if (lowMem < 2) lowMem++; clear(); synchronized (this) { notifyAll(); } }
+
     /** Uvolní sítě (vypnutí vrstvy). */
     public void clear() {
         synchronized (meshes) { for (Mesh m : meshes.values()) if (m.st != null) m.st.release(); meshes.clear(); }
@@ -114,7 +119,7 @@ public final class BrnoCity {
                         Mesh m = meshes.get(c.name);
                         if (m == null && !failed.contains(c.name)) { next = c; break; }
                         if (m != null && (m.demMiss || m.orthoMiss && m.fine) && m.tries < 8 && System.currentTimeMillis() - m.builtAt > 20000) { next = c; break; }   // terén / ortofoto dorazily
-                        if (m != null && m.fine != (cellDist(c, la, lo) < FINE)) { next = c; break; }   // přiblížení: fotostřechy, oddálení: úsporně
+                        if (m != null && !m.noFine && m.fine != (cellDist(c, la, lo) < FINE)) { next = c; break; }   // přiblížení: fotostřechy, oddálení: úsporně
                     }
                 }
                 if (next != null) { work(next); continue; }
@@ -187,13 +192,46 @@ public final class BrnoCity {
             }
             Mesh old; synchronized (meshes) { old = meshes.get(c.name); }
             double la = camLat, lo = camLon;
-            boolean fine = old != null && (Double.isNaN(la) || cellDist(c, la, lo) < FINE);   // poprvé rychlá verze (hned místo OSM), jemné střechy potom
-            Mesh mm = build(c.name, m, old, fine);
+            boolean fine = old != null && !old.noFine && (Double.isNaN(la) || cellDist(c, la, lo) < FINE);   // poprvé rychlá verze (hned místo OSM), jemné střechy potom
+            long est = (long) (m.nt + (fine ? FINE_TRIS : 0)) * 3 * 24 + m.nv * 12L * 3;
+            if (!makeRoom(est, c.name, la, lo)) { if (!fine) throw new Exception("málo paměti pro další čtverec"); fine = false; }
+            Mesh mm;
+            try { mm = build(c.name, m, old, fine); }
+            catch (OutOfMemoryError oom) {                                            // pojistka: úsporně, bez jemných střech
+                m = null; System.gc();
+                if (!fine) throw new Exception("málo paměti");
+                mm = build(c.name, BrnoData.load(bin), old, false); mm.noFine = true;
+            }
             synchronized (meshes) { Mesh prev = meshes.put(c.name, mm); if (prev != null && prev.st != null && prev != mm) prev.st.release(); }
             version++;
         } catch (Throwable e) {
             lastError = c.name + ": " + e.getMessage();
             synchronized (meshes) { failed.add(c.name); }
+        }
+    }
+
+    static final int FINE_TRIS = 70000;
+    /** Rozpočet paměti pro sítě Brna: ¼ paměti aplikace, nejvýš 80 MB. Uvolní nejvzdálenější čtverce; false = ani tak se nevejde. */
+    private boolean makeRoom(long need, String self, double la, double lo) {
+        Runtime rt = Runtime.getRuntime();
+        long budget = Math.min(80L << 20, rt.maxMemory() / 4) >> lowMem;
+        while (true) {
+            long used = 0; Mesh far = null; double fd = -1; String fk = null;
+            synchronized (meshes) {
+                for (Map.Entry<String, Mesh> en : meshes.entrySet()) {
+                    Mesh m = en.getValue(); if (en.getKey().equals(self)) continue;
+                    used += m.bytes();
+                    BrnoData.Cell c; synchronized (known) { c = known.get(en.getKey()); }
+                    double d = c == null || Double.isNaN(la) ? 1e9 : cellDist(c, la, lo);
+                    if (d > fd) { fd = d; far = m; fk = en.getKey(); }
+                }
+            }
+            long freeHeap = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory());
+            if (used + need <= budget && freeHeap > need * 2 + (24L << 20)) return true;
+            if (far == null || fd < 350) return false;                                  // blízké čtverce se nevyhazují
+            synchronized (meshes) { meshes.remove(fk); }
+            if (far.st != null) far.st.release();
+            version++;
         }
     }
 
@@ -223,11 +261,11 @@ public final class BrnoCity {
         else r.demMiss = m.nter > 0;
         r.dz = dz;
         // vrcholy v místních souřadnicích
-        int nv = m.nv; double[] E = new double[nv], Nn = new double[nv]; double[] U = new double[nv];
+        int nv = m.nv; float[] E = new float[nv], Nn = new float[nv], U = new float[nv];   // místní [m] – float stačí (mm) a šetří paměť
         double e0 = Double.POSITIVE_INFINITY, n0 = Double.POSITIVE_INFINITY, e1 = Double.NEGATIVE_INFINITY, n1 = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < nv; i++) {
             double de = de0 + m.v[3 * i], ds = ds0 + m.v[3 * i + 1];
-            E[i] = p0[0] + aee * de + aes * ds; Nn[i] = p0[1] + ane * de + ans * ds; U[i] = m.h0 + m.v[3 * i + 2] + dz;
+            E[i] = (float) (p0[0] + aee * de + aes * ds); Nn[i] = (float) (p0[1] + ane * de + ans * ds); U[i] = (float) (m.h0 + m.v[3 * i + 2] + dz);
             e0 = Math.min(e0, E[i]); e1 = Math.max(e1, E[i]); n0 = Math.min(n0, Nn[i]); n1 = Math.max(n1, Nn[i]);
         }
         r.ae = (e0 + e1) / 2; r.an = (n0 + n1) / 2; r.e0 = e0; r.e1 = e1; r.n0 = n0; r.n1 = n1;
@@ -258,9 +296,9 @@ public final class BrnoCity {
         }
         RoadNet.Ortho ph = ortho;
         // střechy jemně rozdělit (fotka z ortofota v každém bodě): hrana do L metrů, celkem nejvýš ~220 tis. trojúhelníků střech
-        double L = ph == null || !fine ? 1e9 : Math.max(2.5, Math.sqrt(roofArea / (0.43 * 160000)));
+        double L = ph == null || !fine ? 1e9 : Math.max(2.8, Math.sqrt(roofArea / (0.43 * FINE_TRIS)));
         double sa = Math.toRadians(135), lx = Math.sin(sa) * 0.6, ly = Math.cos(sa) * 0.6, lz = 0.8;
-        out = new Out(m.nt * 3 + 1024);
+        out = new Out(m.nt * 3 + (fine ? FINE_TRIS * 3 : 0) + 1024);
         phTry = phHit = 0;
         // pořadí po čtvercích 100 m (dlaždice ortofota z18) – vzorkovač drží jen pár dlaždic v paměti
         long[] ord = new long[m.nt];
@@ -312,7 +350,7 @@ public final class BrnoCity {
         float[] xyz, uv; int[] col; int n;
         Out(int cap) { xyz = new float[3 * cap]; uv = new float[2 * cap]; col = new int[cap]; }
         void add(float x, float y, float z, int c, float u, float v) {
-            if (n == col.length) { int k = col.length * 2; xyz = java.util.Arrays.copyOf(xyz, 3 * k); uv = java.util.Arrays.copyOf(uv, 2 * k); col = java.util.Arrays.copyOf(col, k); }
+            if (n == col.length) { int k = col.length + col.length / 2 + 1024; xyz = java.util.Arrays.copyOf(xyz, 3 * k); uv = java.util.Arrays.copyOf(uv, 2 * k); col = java.util.Arrays.copyOf(col, k); }
             xyz[3 * n] = x; xyz[3 * n + 1] = y; xyz[3 * n + 2] = z; uv[2 * n] = u; uv[2 * n + 1] = v; col[n++] = c;
         }
     }
