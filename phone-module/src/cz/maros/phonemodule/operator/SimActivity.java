@@ -2468,16 +2468,24 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                     if (w == 2) sim.groundStart = true; sim.reset(w == 1); } }).show();
     }
 
+    private String brnoInfo() {
+        if (sim.brno == null) return "";
+        long[] st = sim.brno.stored();
+        return " · " + (sim.brno.status.length() > 0 ? sim.brno.status + " · " : "") + "uloženo " + st[0] + " čtverců, " + (st[1] >> 20) + " MB";
+    }
+
     private void layers() {
         SimTrees tr = sim.trees;
         final String[] names = { "Letecká mapa (místo OSM)", "Silnice, chodníky, parkoviště, voda a koleje" + (sim.rnInfo.length() > 0 ? " (" + sim.rnInfo + ")" : "") + (SharedMaps.osm().upgradePending() > 0 ? " · doplňuje se voda/koleje u " + SharedMaps.osm().upgradePending() + " dlaždic" : ""), "Předpočítávat a ukládat mapu ve volné kapacitě (MAROS/cache)" + (sim.prefetchInfo.length() > 0 ? " · " + sim.prefetchInfo : ""), "3D budovy (i srážky)", "Výškový terén", "Skutečný letecký provoz (ADS-B)",
-                "Stromy – přídavná vrstva (" + (tr == null ? "načítá se" : tr.n == 0 ? "žádný soubor" : tr.n + " stromů") + ")", "Názvy měst a obcí na horizontu" };
-        final boolean[] on = { sim.aerial, sim.roadsOn, sim.prefetchOn, sim.bldOn, sim.terrainOn, sim.airOn, sim.treesOn, sim.placeNamesOn };
+                "Stromy – přídavná vrstva (" + (tr == null ? "načítá se" : tr.n == 0 ? "žádný soubor" : tr.n + " stromů") + ")", "Názvy měst a obcí na horizontu",
+                "Alternativní mapa: 3D model Brna z magistrátu (místo OSM budov, stahuje se po čtvercích 1×1 km kolem tebe)" + brnoInfo() };
+        final boolean[] on = { sim.aerial, sim.roadsOn, sim.prefetchOn, sim.bldOn, sim.terrainOn, sim.airOn, sim.treesOn, sim.placeNamesOn, sim.brnoOn };
         new AlertDialog.Builder(this).setTitle("Vrstvy simulace").setMultiChoiceItems(names, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("OK", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dl, int w) {
-                sim.aerial = on[0]; sim.roadsOn = on[1]; sim.prefetchOn = on[2]; sim.bldOn = on[3]; sim.terrainOn = on[4]; sim.airOn = on[5]; sim.treesOn = on[6]; sim.placeNamesOn = on[7];
+                sim.aerial = on[0]; sim.roadsOn = on[1]; sim.prefetchOn = on[2]; sim.bldOn = on[3]; sim.terrainOn = on[4]; sim.airOn = on[5]; sim.treesOn = on[6]; sim.placeNamesOn = on[7]; sim.brnoOn = on[8];
+                if (sim.brnoOn && sim.brno != null) sim.brno.retryFailed();
                 mp.edit().putBoolean("sim.prefetch", sim.prefetchOn).putBoolean("sim.placeNames", sim.placeNamesOn).commit();
                 sim.savePrefs(); sim.invalidate();
             }

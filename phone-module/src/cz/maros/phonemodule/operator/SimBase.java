@@ -1,5 +1,6 @@
 package cz.maros.phonemodule.operator;
 
+import cz.maros.phonemodule.MapStorage;
 import cz.maros.phonemodule.ChassisSize;
 import cz.maros.phonemodule.FlowFusion;
 import cz.maros.phonemodule.Geofence;
@@ -52,7 +53,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         k20 = 1 / (156543.03392 * Math.cos(lat * D2R) / (1 << 20));
         grid = SharedMaps.grid();
         aerial = prefs.getBoolean("sim.aerial", true); roadsOn = prefs.getBoolean("sim.roads", true); bldOn = prefs.getBoolean("sim.bld", true);
-        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true); autoTrees = prefs.getBoolean("sim.autoTrees", true); invPitch = prefs.getBoolean("sim.invPitch", false); prefetchOn = prefs.getBoolean("sim.prefetch", true); placeNamesOn = prefs.getBoolean("sim.placeNames", true);
+        terrainOn = prefs.getBoolean("sim.terrain", true); airOn = prefs.getBoolean("sim.air", true); treesOn = prefs.getBoolean("sim.trees", true); autoTrees = prefs.getBoolean("sim.autoTrees", true); invPitch = prefs.getBoolean("sim.invPitch", false); prefetchOn = prefs.getBoolean("sim.prefetch", true); placeNamesOn = prefs.getBoolean("sim.placeNames", true); brnoOn = prefs.getBoolean("sim.brno3d", false);
         loadTrees(); loadCloudPlaces();
         mode = prefs.getInt("sim.mode", DRONE); view = prefs.getInt("sim.view", 0); target = prefs.getInt("sim.target", 0);
         if (mode < 0 || mode >= MODE_NAME.length) mode = DRONE;
@@ -250,7 +251,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     public void savePrefs() {
         prefs.edit().putLong("sync.setT", System.currentTimeMillis()).commit();          // pro synchronizaci telefonů: novější nastavení vyhrává
         prefs.edit().putBoolean("sim.aerial", aerial).putBoolean("sim.roads", roadsOn).putBoolean("sim.bld", bldOn).putBoolean("sim.terrain", terrainOn)
-                .putBoolean("sim.air", airOn).putBoolean("sim.trees", treesOn).putInt("sim.mode", rcModel() ? (mode == PLANE ? RCPLANE : RCHELI) : mode == DRONE && fpv ? FPV : mode).putInt("sim.view", view).putBoolean("sim.heli3d", heli3D).putInt("sim.target", target).commit();
+                .putBoolean("sim.air", airOn).putBoolean("sim.trees", treesOn).putBoolean("sim.brno3d", brnoOn).putInt("sim.mode", rcModel() ? (mode == PLANE ? RCPLANE : RCHELI) : mode == DRONE && fpv ? FPV : mode).putInt("sim.view", view).putBoolean("sim.heli3d", heli3D).putInt("sim.target", target).commit();
         air.setEnabled(airOn);
     }
 
@@ -2912,7 +2913,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         return m;
     }
 
-    static final class BldMesh { GlTerrain.Static st; double ae, an; int nb, propVer, nan, tries, roofVer; boolean ter; long at; }
+    static final class BldMesh { GlTerrain.Static st; double ae, an; int nb, propVer, nan, tries, roofVer, brnoVer; boolean ter; long at; }
     // ---------------------------------------------------------------- barvy střech z ortofota (vzorky uvnitř půdorysu)
     final java.util.concurrent.LinkedBlockingQueue<OsmLayer.Tile> roofQ = new java.util.concurrent.LinkedBlockingQueue<OsmLayer.Tile>();
     Thread roofThread; public boolean roofOrtho = true;
@@ -3019,6 +3020,29 @@ abstract class SimBase extends View implements TileCache.Listener {
     static final int[] FACADE = { 0xFFE9DEC6, 0xFFE4D0A6, 0xFFEDE1B4, 0xFFD9D8D3, 0xFFE4C6B4, 0xFFD2DABF, 0xFFCBD3DA, 0xFFEEECE6, 0xFFE8D8C0, 0xFFDCCBB4 };
     static final int[] ROOFS = { 0xFFA4523F, 0xFF8A4A3A, 0xFF545860, 0xFFB0624A, 0xFF6E5A50 };
     /** Budovy všech viditelných dlaždic do GPU: síť dlaždice se staví jen při změně (donačtení, terén, nemovitosti), nejvýš 1 za snímek. */
+    // ---------------------------------------------------------------- alternativní mapa: 3D model Brna z magistrátu
+    public boolean brnoOn; public BrnoCity brno;
+    private int brnoSeen = -1;
+    void glBrno() {
+        if (brno == null && brnoOn && gs != null) {
+            final DemCache.Sampler ds = new DemCache.Sampler(dem);
+            brno = new BrnoCity(MapStorage.root(getContext()), new BrnoCity.Proj() {
+                public double[] en(double la, double lo) { return SimBase.this.en(la, lo); }
+                public double ground(double e, double n) { return terrainOn ? ds.heightWorld(wx(e) / 32, wy(n) / 32) : Double.NaN; }
+            });
+            brno.setOrtho(orthoSampler(ox, oy, k20, 18));
+        }
+        if (brno == null) return;
+        boolean want = brnoOn && gs != null && bldOn;
+        if (brno.enabled && !want) { brno.enabled = false; brno.clear(); }
+        brno.enabled = want;
+        if (!want) return;
+        brno.camera(lat0 + cy / 111320.0, lon0 + cx / (111320.0 * Math.cos(Math.toRadians(lat0))));
+        for (BrnoCity.Mesh m : brno.ready()) if (m.st != null) gs.addStatic(m.st, m.ae, m.an, 0);
+    }
+    /** Verze čtverců Brna pro OSM budovy (v místě čtverce se nekreslí). */
+    int brnoVer() { return brno != null && brno.enabled ? brno.version : -1; }
+
     void glBuildings() {
         if (!bldOn || gs == null) return;
         long now = lastT; boolean built = false;
@@ -3028,7 +3052,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             if (t.b.isEmpty()) continue;
             BldMesh m = bldMeshes.get(t);
             queueRoofs(t);
-            boolean stale = m == null || m.nb != t.b.size() || m.propVer != pv || m.ter != terrainOn || m.roofVer != t.roofVer || m.nan > 0 && now - m.at > (m.tries < 12 ? 3000 : 15000);   // výšky terénu se donačítají (zpočátku po 3 s, pak po 15 s, dokud nejsou všechny)
+            boolean stale = m == null || m.nb != t.b.size() || m.propVer != pv || m.ter != terrainOn || m.roofVer != t.roofVer || m.brnoVer != brnoVer() || m.nan > 0 && now - m.at > (m.tries < 12 ? 3000 : 15000);   // výšky terénu se donačítají (zpočátku po 3 s, pak po 15 s, dokud nejsou všechny)
             if (stale && !built) { BldMesh nm = buildBldMesh(t, pv); nm.tries = m != null && m.nb == nm.nb && m.propVer == pv ? m.tries + 1 : 0; if (m != null && m.st != null) m.st.release(); bldMeshes.put(t, nm); m = nm; built = true; }
             if (m != null && m.st != null) gs.addStatic(m.st, m.ae, m.an, 0);
         }
@@ -3036,7 +3060,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         while (it.hasNext()) { java.util.Map.Entry<OsmLayer.Tile, BldMesh> en = it.next(); if (!live.contains(en.getKey())) { if (en.getValue().st != null) en.getValue().st.release(); it.remove(); } }
     }
     BldMesh buildBldMesh(OsmLayer.Tile t, int pv) {
-        BldMesh m = new BldMesh(); m.nb = t.b.size(); m.propVer = pv; m.ter = terrainOn; m.at = lastT; m.roofVer = t.roofVer;
+        BldMesh m = new BldMesh(); m.nb = t.b.size(); m.propVer = pv; m.ter = terrainOn; m.at = lastT; m.roofVer = t.roofVer; m.brnoVer = brnoVer(); BrnoCity bc = m.brnoVer >= 0 ? brno : null;
         OsmLayer.Bld b0 = t.b.get(0); m.ae = be(b0.cx); m.an = bn(b0.cy);
         boolean anyProp = !propList().isEmpty();
         double sa = LIGHT_AZ * D2R, lx = Math.sin(sa), ly = Math.cos(sa);
@@ -3044,6 +3068,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         for (int bi = 0; bi < m.nb; bi++) {
             OsmLayer.Bld b = t.b.get(bi);
             if (anyProp && inProp(be(b.cx), bn(b.cy), 0) != null) continue;      // místo ní model nemovitosti
+            if (bc != null && bc.covers(be(b.cx), bn(b.cy))) continue;          // tady je 3D model Brna
             double base = terrainOn ? OsmLayer.base(b, dem) : Double.NaN;
             if (Double.isNaN(base)) { base = Double.isNaN(h0) ? 0 : h0; if (terrainOn) m.nan++; }
             int n2 = b.x.length;
@@ -3204,6 +3229,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (gs != null) glBuildings();                                       // GPU: budovy z VBO po dlaždicích, ne po jedné
         if (gs != null) glTrees();                                           // přídavná vrstva stromů
         if (gs != null) glParked();                                          // zaparkovaná auta z ortofota
+        glBrno();                                                            // alternativní mapa: 3D model Brna (magistrát)
         glClouds();                                                          // vložená mračna bodů (bez OpenGL vzorek níž)
         if (gs == null && !cloudPlaces.isEmpty()) canvasClouds(c);
         if (bldOn && gs == null) for (OsmLayer.Tile t : osmTiles) queueRoofs(t);
@@ -3724,6 +3750,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         int[] pr = tiles.progress();
         l.add("Mapa " + (aerial ? "letecká" : "OSM") + (pr[1] > 0 ? " · stahuji " + pr[0] + "/" + pr[1] : "") + (terrainOn ? " · terén" + (dem.pendingCount() > 0 ? " načítám" : "") : "")
                 + ((roadsOn || bldOn) ? " · OSM " + osmTiles.size() + (osm.pendingCount() > 0 ? " (stahuji " + osm.pendingCount() + ")" : "") : "")
+                + (brno != null && brno.enabled ? " · Brno 3D " + brno.status : "")
                 + (airOn ? " · ADS-B: " + air.status : ""));
         return l;
     }
