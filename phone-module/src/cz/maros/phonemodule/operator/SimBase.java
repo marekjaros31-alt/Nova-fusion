@@ -3041,6 +3041,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         for (BrnoCity.Mesh m : brno.ready()) if (m.st != null) gs.addStatic(m.st, m.ae, m.an, 0);
     }
     /** Verze čtverců Brna pro OSM budovy (v místě čtverce se nekreslí). */
+    double[] ovE = new double[16], ovN = new double[16];
     int brnoVer() { return brno != null && brno.enabled ? brno.version : -1; }
 
     void glBuildings() {
@@ -3068,7 +3069,11 @@ abstract class SimBase extends View implements TileCache.Listener {
         for (int bi = 0; bi < m.nb; bi++) {
             OsmLayer.Bld b = t.b.get(bi);
             if (anyProp && inProp(be(b.cx), bn(b.cy), 0) != null) continue;      // místo ní model nemovitosti
-            if (bc != null && bc.covers(be(b.cx), bn(b.cy))) continue;          // tady je 3D model Brna
+            if (bc != null) {                                                    // 3D model Brna: OSM dům schovat jen tam, kde ho model opravdu má
+                int kk = b.x.length; if (ovE.length < kk) { ovE = new double[kk]; ovN = new double[kk]; }
+                for (int i = 0; i < kk; i++) { ovE[i] = be(b.x[i]); ovN[i] = bn(b.y[i]); }
+                if (bc.overlap(be(b.cx), bn(b.cy), ovE, ovN, kk) >= 0.5) continue;
+            }
             double base = terrainOn ? OsmLayer.base(b, dem) : Double.NaN;
             if (Double.isNaN(base)) { base = Double.isNaN(h0) ? 0 : h0; if (terrainOn) m.nan++; }
             int n2 = b.x.length;

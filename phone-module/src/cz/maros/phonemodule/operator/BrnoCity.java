@@ -23,6 +23,8 @@ public final class BrnoCity {
     public static final class Mesh {
         public String name; public GlTerrain.Static st; public double ae, an; public double e0, n0, e1, n1;   // obdélník v místních [m]
         public int tris; boolean demMiss, orthoMiss, fine; long builtAt; int tries; double dz;
+        byte[] occ; int ow, oh;                                                   // půdorys budov po 2 m (kde model magistrátu budovu má)
+        boolean occ(double e, double n) { int x = (int) ((e - e0) / OCC), y = (int) ((n - n0) / OCC); return x >= 0 && y >= 0 && x < ow && y < oh && occ[y * ow + x] != 0; }
     }
 
     private final File dir;
@@ -41,6 +43,7 @@ public final class BrnoCity {
     private long lastQueryFail;
     static final double RADIUS = 1300, DROP = 2600, FINE = 600;   // do FINE m od kamery jemné střechy z ortofota
     static final int MAX_CELLS = 12;
+    static final double OCC = 2.0;
 
     public BrnoCity(File root, Proj p) {
         dir = new File(root, "brno3d"); dir.mkdirs();
@@ -64,11 +67,30 @@ public final class BrnoCity {
     /** Načtené čtverce k vykreslení (kopie seznamu). */
     public List<Mesh> ready() { synchronized (meshes) { return new ArrayList<Mesh>(meshes.values()); } }
 
-    /** Leží místo (e, n) v načteném čtverci Brna? Tam se OSM budovy nekreslí. */
+    /** Leží místo (e, n) v načteném čtverci Brna? */
     public boolean covers(double e, double n) {
         if (!enabled) return false;
         synchronized (meshes) { for (Mesh m : meshes.values()) if (m.st != null && e >= m.e0 && e <= m.e1 && n >= m.n0 && n <= m.n1) return true; }
         return false;
+    }
+
+    /** Má model magistrátu budovu na tomto půdorysu? Podíl bodů (těžiště + rohy) uvnitř budov modelu; −1 = mimo načtené čtverce.
+     *  OSM budova se schová jen při překryvu – novostavby a budovy, které v modelu chybí, zůstanou z OSM. */
+    public double overlap(double ce, double cn, double[] es, double[] ns, int k) {
+        if (!enabled) return -1;
+        synchronized (meshes) {
+            Mesh in = null;
+            for (Mesh m : meshes.values()) if (m.st != null && m.occ != null && ce >= m.e0 && ce <= m.e1 && cn >= m.n0 && cn <= m.n1) { in = m; break; }
+            if (in == null) return -1;
+            int hit = 0, all = 0;
+            for (int i = -1; i < k; i++) {
+                double e = i < 0 ? ce : ce + (es[i] - ce) * 0.8, n = i < 0 ? cn : cn + (ns[i] - cn) * 0.8;   // rohy kousek dovnitř (ne sousední dům)
+                boolean h = false;
+                for (Mesh m : meshes.values()) if (m.occ != null && m.occ(e, n)) { h = true; break; }
+                all++; if (h) hit++;
+            }
+            return all == 0 ? 0 : hit / (double) all;
+        }
     }
 
     /** Uvolní sítě (vypnutí vrstvy). */
@@ -165,7 +187,8 @@ public final class BrnoCity {
             }
             Mesh old; synchronized (meshes) { old = meshes.get(c.name); }
             double la = camLat, lo = camLon;
-            Mesh mm = build(c.name, m, old, Double.isNaN(la) || cellDist(c, la, lo) < FINE);
+            boolean fine = old != null && (Double.isNaN(la) || cellDist(c, la, lo) < FINE);   // poprvé rychlá verze (hned místo OSM), jemné střechy potom
+            Mesh mm = build(c.name, m, old, fine);
             synchronized (meshes) { Mesh prev = meshes.put(c.name, mm); if (prev != null && prev.st != null && prev != mm) prev.st.release(); }
             version++;
         } catch (Throwable e) {
@@ -208,6 +231,19 @@ public final class BrnoCity {
             e0 = Math.min(e0, E[i]); e1 = Math.max(e1, E[i]); n0 = Math.min(n0, Nn[i]); n1 = Math.max(n1, Nn[i]);
         }
         r.ae = (e0 + e1) / 2; r.an = (n0 + n1) / 2; r.e0 = e0; r.e1 = e1; r.n0 = n0; r.n1 = n1;
+        r.ow = Math.max(1, (int) Math.ceil((e1 - e0) / OCC)); r.oh = Math.max(1, (int) Math.ceil((n1 - n0) / OCC));
+        if ((long) r.ow * r.oh > 4000000) { r.ow = 1; r.oh = 1; }
+        r.occ = new byte[r.ow * r.oh];
+        for (int t = 0; t < m.nt; t++) {                                           // půdorys: průmět všech ploch (střechy i stěny) do mřížky
+            int a = m.tri[3 * t], b = m.tri[3 * t + 1], c = m.tri[3 * t + 2];
+            double x0 = Math.min(E[a], Math.min(E[b], E[c])), x1 = Math.max(E[a], Math.max(E[b], E[c])), y0 = Math.min(Nn[a], Math.min(Nn[b], Nn[c])), y1 = Math.max(Nn[a], Math.max(Nn[b], Nn[c]));
+            int ix0 = Math.max(0, (int) ((x0 - e0) / OCC)), ix1 = Math.min(r.ow - 1, (int) ((x1 - e0) / OCC)), iy0 = Math.max(0, (int) ((y0 - n0) / OCC)), iy1 = Math.min(r.oh - 1, (int) ((y1 - n0) / OCC));
+            if ((ix1 - ix0 + 1) * (iy1 - iy0 + 1) > 2500) continue;                   // obří trojúhelník (chyba dat) přeskočit
+            for (int iy = iy0; iy <= iy1; iy++) for (int ix = ix0; ix <= ix1; ix++) {
+                double px = e0 + (ix + 0.5) * OCC, py = n0 + (iy + 0.5) * OCC;
+                if (ix1 - ix0 <= 1 && iy1 - iy0 <= 1 || BrnoData.inTri(px, py, E[a], Nn[a], E[b], Nn[b], E[c], Nn[c])) r.occ[iy * r.ow + ix] = 1;
+            }
+        }
         // výška přízemí a střechy každé budovy (skupiny) – patra fasády od země
         int ng = 0; for (int t = 0; t < m.nt; t++) ng = Math.max(ng, m.grp[t] + 1);
         double[] gLo = new double[ng], gHi = new double[ng];

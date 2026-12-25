@@ -133,7 +133,7 @@ public final class BrnoData {
         int base = terrain ? -1 : m.nv;                                           // terén: vrcholy jen jako vzorky
         int fileV = 0, next = gid, curG = next++;
         float[] tv = terrain ? new float[3 * 4096] : null; int tn = 0;
-        int[] face = new int[64];
+        int[] face = new int[64]; int[][] tmpT = { new int[192] };
         int i = 0, n = b.length;
         double de = t[0] - m.e0, dh = t[1] - m.h0, ds = t[2] - m.s0;
         while (i < n) {
@@ -156,7 +156,8 @@ public final class BrnoData {
                 curG = next++;                                                 // nová budova / objekt
             } else if (c0 == 'f' && c1 == ' ' && !terrain) {
                 int k = 0, p = ls + 2;
-                while (p < le && k < face.length) {
+                while (p < le) {
+                    if (k == face.length) face = java.util.Arrays.copyOf(face, face.length * 2);   // dřív se plocha nad 64 vrcholů ořízla
                     while (p < le && (b[p] == ' ' || b[p] == '\t' || b[p] == '\r')) p++;
                     if (p >= le) break;
                     boolean neg = b[p] == '-'; if (neg) p++;
@@ -167,12 +168,13 @@ public final class BrnoData {
                     int idx = neg ? fileV - v : v - 1;
                     face[k++] = idx;
                 }
-                for (int q = 1; q + 1 < k; q++) {
-                    int a0 = face[0], a1 = face[q], a2 = face[q + 1];
-                    if (a0 < 0 || a1 < 0 || a2 < 0 || a0 >= fileV || a1 >= fileV || a2 >= fileV) continue;
-                    if (m.nt == m.tri.length / 3) { m.tri = java.util.Arrays.copyOf(m.tri, m.tri.length * 2); m.grp = java.util.Arrays.copyOf(m.grp, m.grp.length * 2); }
-                    m.tri[3 * m.nt] = base + a0; m.tri[3 * m.nt + 1] = base + a1; m.tri[3 * m.nt + 2] = base + a2; m.grp[m.nt] = curG; m.nt++;
-                }
+                boolean okF = k >= 3;
+                for (int q = 0; q < k && okF; q++) if (face[q] < 0 || face[q] >= fileV) okF = false;
+                if (!okF) continue;
+                int nt0 = k == 3 ? 0 : earClip(face, k, m.v, base, tmpT);
+                if (k == 3 || nt0 <= 0) {                                       // trojúhelník nebo nejde ořezat: vějíř
+                    for (int q = 1; q + 1 < k; q++) addTri(m, base + face[0], base + face[q], base + face[q + 1], curG);
+                } else for (int q = 0; q < nt0; q++) addTri(m, base + tmpT[0][3 * q], base + tmpT[0][3 * q + 1], base + tmpT[0][3 * q + 2], curG);
             }
         }
         if (terrain && tn > 0) {                                                  // řídký vzorek terénu (max 512 bodů)
@@ -180,6 +182,54 @@ public final class BrnoData {
             for (int k = 0; k < tn && m.nter < 512; k += step) { m.ter[3 * m.nter] = tv[3 * k]; m.ter[3 * m.nter + 1] = tv[3 * k + 1]; m.ter[3 * m.nter + 2] = tv[3 * k + 2]; m.nter++; }
         }
         return next;
+    }
+
+    static void addTri(Model m, int a, int b, int c, int g) {
+        if (m.nt == m.tri.length / 3) { m.tri = java.util.Arrays.copyOf(m.tri, m.tri.length * 2); m.grp = java.util.Arrays.copyOf(m.grp, m.grp.length * 2); }
+        m.tri[3 * m.nt] = a; m.tri[3 * m.nt + 1] = b; m.tri[3 * m.nt + 2] = c; m.grp[m.nt] = g; m.nt++;
+    }
+
+    /** Ořezávání uší (nekonvexní střechy a půdorysy): průmět do roviny podle Newellovy normály. Vrací počet trojúhelníků (indexy plochy do out[0]) nebo −1. */
+    static int earClip(int[] f, int k, float[] v, int base, int[][] out) {
+        double nx = 0, ny = 0, nz = 0;
+        for (int i = 0; i < k; i++) {
+            int a = 3 * (base + f[i]), b = 3 * (base + f[(i + 1) % k]);
+            nx += (v[a + 1] - v[b + 1]) * (v[a + 2] + v[b + 2]); ny += (v[a + 2] - v[b + 2]) * (v[a] + v[b]); nz += (v[a] - v[b]) * (v[a + 1] + v[b + 1]);
+        }
+        double ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+        if (ax + ay + az < 1e-9) return -1;
+        int i0 = ax >= ay && ax >= az ? 1 : ay >= az ? 2 : 0, i1 = ax >= ay && ax >= az ? 2 : ay >= az ? 0 : 1;   // osy průmětu
+        double sgn = (ax >= ay && ax >= az ? nx : ay >= az ? ny : nz) > 0 ? 1 : -1;
+        double[] px = new double[k], py = new double[k];
+        for (int i = 0; i < k; i++) { int a = 3 * (base + f[i]); px[i] = v[a + i0]; py[i] = v[a + i1] * sgn; }
+        int[] ring = new int[k]; for (int i = 0; i < k; i++) ring[i] = i;
+        int n = k, nt = 0, guard = 0;
+        if (out[0].length < 3 * (k - 2)) out[0] = new int[3 * (k - 2)];
+        int i = 0;
+        while (n > 3 && guard < 4 * k * k) {
+            guard++;
+            int ia = ring[(i + n - 1) % n], ib = ring[i % n], ic = ring[(i + 1) % n];
+            double cr = (px[ib] - px[ia]) * (py[ic] - py[ia]) - (py[ib] - py[ia]) * (px[ic] - px[ia]);
+            boolean ear = cr > 1e-12;
+            for (int q = 0; ear && q < n; q++) {
+                int p = ring[q]; if (p == ia || p == ib || p == ic) continue;
+                if (inTri(px[p], py[p], px[ia], py[ia], px[ib], py[ib], px[ic], py[ic])) ear = false;
+            }
+            if (ear) {
+                out[0][3 * nt] = f[ia]; out[0][3 * nt + 1] = f[ib]; out[0][3 * nt + 2] = f[ic]; nt++;
+                for (int q = i % n; q < n - 1; q++) ring[q] = ring[q + 1];
+                n--; i = Math.max(0, (i % (n + 1)) - 1);
+            } else i = (i + 1) % n;
+        }
+        if (n != 3) return -1;
+        out[0][3 * nt] = f[ring[0]]; out[0][3 * nt + 1] = f[ring[1]]; out[0][3 * nt + 2] = f[ring[2]]; nt++;
+        return nt;
+    }
+
+    static boolean inTri(double x, double y, double ax, double ay, double bx, double by, double cx, double cy) {
+        double d1 = (x - bx) * (ay - by) - (ax - bx) * (y - by), d2 = (x - cx) * (by - cy) - (bx - cx) * (y - cy), d3 = (x - ax) * (cy - ay) - (cx - ax) * (y - ay);
+        boolean neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+        return !(neg && pos);
     }
 
     private static double num(byte[] b, int[] pos, int end) {
