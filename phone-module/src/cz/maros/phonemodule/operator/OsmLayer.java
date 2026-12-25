@@ -576,6 +576,8 @@ public class OsmLayer {
                         : bt.equals("church") || bt.equals("cathedral") ? 20 : bt.equals("apartments") || bt.equals("residential") ? 15 : 9;
                 b.h = num(tg.optString("height", null), lv > 0 ? lv * 3 + 1.5f : def);
                 b.minH = num(tg.optString("min_height", null), 0);
+                if (!(b.h > 0.5f) || b.h > 260) b.h = def;                       // chybná značka (stopy, překlep): nejvyšší budova v ČR má ~135 m
+                if (!(b.minH >= 0) || b.minH >= b.h) b.minH = 0;
                 b.color = bt.equals("church") || bt.equals("cathedral") ? 0xFFD9CBB0 : bt.equals("industrial") || bt.equals("warehouse") ? 0xFFB8BCC2
                         : bt.equals("garage") || bt.equals("garages") || bt.equals("shed") ? 0xFFB0A898 : 0xFFE3D6C2;
                 int oc = colour(tg.optString("building:colour", ""));

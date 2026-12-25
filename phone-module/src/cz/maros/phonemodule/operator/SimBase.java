@@ -1775,6 +1775,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         fps = fps * 0.9f + (float) (1 / Math.max(0.005, dt)) * 0.1f;
         if (Double.isNaN(h0)) {                                   // vyska startu: az prijdou vyskova data (prvnich 10 s se vozidlo posadi znovu)
             double h = dem.heightWorld(ox / 32, oy / 32);
+            if (Double.isNaN(h)) h = dem.heightWorld(wx(e) / 32, wy(n) / 32);          // start ještě ne: výška pod strojem (náhradní výška chybějícího terénu ≠ 0 m n. m.)
+            if (Double.isNaN(h)) h = dem.heightWorld(wx(cx) / 32, wy(cy) / 32);        // nebo pod kamerou
             if (!Double.isNaN(h)) { h0 = h; if (now - startedAt() < 10000 && Math.hypot(e, n) < 5) { u = Math.max(u, ground(e, n)); if (mode == FREE) cz = Math.max(cz, h + 60); } }
         }
         int sub = (int) Math.ceil(dt / 0.02);
@@ -3026,7 +3028,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             if (t.b.isEmpty()) continue;
             BldMesh m = bldMeshes.get(t);
             queueRoofs(t);
-            boolean stale = m == null || m.nb != t.b.size() || m.propVer != pv || m.ter != terrainOn || m.roofVer != t.roofVer || m.nan > 0 && m.tries < 12 && now - m.at > 3000;   // výšky terénu se donačítají (nejvýš 12×)
+            boolean stale = m == null || m.nb != t.b.size() || m.propVer != pv || m.ter != terrainOn || m.roofVer != t.roofVer || m.nan > 0 && now - m.at > (m.tries < 12 ? 3000 : 15000);   // výšky terénu se donačítají (zpočátku po 3 s, pak po 15 s, dokud nejsou všechny)
             if (stale && !built) { BldMesh nm = buildBldMesh(t, pv); nm.tries = m != null && m.nb == nm.nb && m.propVer == pv ? m.tries + 1 : 0; if (m != null && m.st != null) m.st.release(); bldMeshes.put(t, nm); m = nm; built = true; }
             if (m != null && m.st != null) gs.addStatic(m.st, m.ae, m.an, 0);
         }
@@ -3047,7 +3049,16 @@ abstract class SimBase extends View implements TileCache.Listener {
             int n2 = b.x.length;
             if (re.length < n2) { re = new double[n2]; rn = new double[n2]; rh = new double[n2]; }
             double gmin = base;
-            for (int i = 0; i < n2; i++) { re[i] = be(b.x[i]); rn[i] = bn(b.y[i]); if (terrainOn) { double g = ground(re[i], rn[i]); if (!Double.isNaN(g)) gmin = Math.min(gmin, g); } }
+            boolean cornerMiss = false;
+            for (int i = 0; i < n2; i++) {
+                re[i] = be(b.x[i]); rn[i] = bn(b.y[i]);
+                if (terrainOn) {                                                // jen skutečná výška terénu – náhradní 0 / výška startu dřív protáhla stěnu o stovky metrů dolů
+                    double g = dem.heightWorld(b.x[i] / 32, b.y[i] / 32);
+                    if (Double.isNaN(g)) cornerMiss = true; else gmin = Math.min(gmin, g);
+                }
+            }
+            if (cornerMiss && terrainOn) m.nan++;                               // až terén dorazí, budova se přestaví
+            gmin = Math.max(gmin, base - 12);                                  // svah pod budovou nejvýš 12 m (pojistka proti chybným výškám)
             double top = base + b.h, bot = b.minH > 0.5 ? base + b.minH : Math.min(gmin, base) - 0.4;   // spodek až pod terén u nejnižšího rohu (nelétá nad svahem)
             int hs = (int) (((long) Math.floor(b.cx) * 73856093L) ^ ((long) Math.floor(b.cy) * 19349663L)) & 0x7FFFFFFF;
             int wc = b.color == 0xFFE3D6C2 ? FACADE[hs % FACADE.length] : b.color;
