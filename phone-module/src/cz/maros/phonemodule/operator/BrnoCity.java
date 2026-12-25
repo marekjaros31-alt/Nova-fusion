@@ -22,7 +22,7 @@ public final class BrnoCity {
 
     public static final class Mesh {
         public String name; public GlTerrain.Static st; public double ae, an; public double e0, n0, e1, n1;   // obdélník v místních [m]
-        public int tris; boolean demMiss, orthoMiss; long builtAt; int tries; double dz;
+        public int tris; boolean demMiss, orthoMiss, fine; long builtAt; int tries; double dz;
     }
 
     private final File dir;
@@ -39,7 +39,7 @@ public final class BrnoCity {
     public volatile String lastError = "";
     private volatile int downloading;
     private long lastQueryFail;
-    static final double RADIUS = 1300, DROP = 2600;
+    static final double RADIUS = 1300, DROP = 2600, FINE = 600;   // do FINE m od kamery jemné střechy z ortofota
     static final int MAX_CELLS = 12;
 
     public BrnoCity(File root, Proj p) {
@@ -91,7 +91,8 @@ public final class BrnoCity {
                     for (BrnoData.Cell c : want) {
                         Mesh m = meshes.get(c.name);
                         if (m == null && !failed.contains(c.name)) { next = c; break; }
-                        if (m != null && (m.demMiss || m.orthoMiss) && m.tries < 8 && System.currentTimeMillis() - m.builtAt > 20000) { next = c; break; }   // terén / ortofoto dorazily
+                        if (m != null && (m.demMiss || m.orthoMiss && m.fine) && m.tries < 8 && System.currentTimeMillis() - m.builtAt > 20000) { next = c; break; }   // terén / ortofoto dorazily
+                        if (m != null && m.fine != (cellDist(c, la, lo) < FINE)) { next = c; break; }   // přiblížení: fotostřechy, oddálení: úsporně
                     }
                 }
                 if (next != null) { work(next); continue; }
@@ -163,7 +164,8 @@ public final class BrnoCity {
                 } finally { downloading--; }
             }
             Mesh old; synchronized (meshes) { old = meshes.get(c.name); }
-            Mesh mm = build(c.name, m, old);
+            double la = camLat, lo = camLon;
+            Mesh mm = build(c.name, m, old, Double.isNaN(la) || cellDist(c, la, lo) < FINE);
             synchronized (meshes) { Mesh prev = meshes.put(c.name, mm); if (prev != null && prev.st != null && prev != mm) prev.st.release(); }
             version++;
         } catch (Throwable e) {
@@ -178,13 +180,13 @@ public final class BrnoCity {
     static final int[] FACADE = { 0xFFE9DEC6, 0xFFE4D0A6, 0xFFEDE1B4, 0xFFD9D8D3, 0xFFE4C6B4, 0xFFD2DABF, 0xFFCBD3DA, 0xFFEEECE6, 0xFFE8D8C0, 0xFFDCCBB4 };
     static final int[] ROOFS = { 0xFFA4523F, 0xFF8A4A3A, 0xFF545860, 0xFFB0624A, 0xFF6E5A50, 0xFF7A7F86 };
 
-    Mesh build(String name, BrnoData.Model m, Mesh old) {
+    Mesh build(String name, BrnoData.Model m, Mesh old, boolean fine) {
         // afinní převod S-JTSK (východ, jih) → místní (e, n): Křovák je konformní, na 1 km je chyba lineárního přiblížení pod 1 cm
         double cE = m.e0 + 500, cS = m.s0 - 500;
         double[] p0 = enOf(cE, cS), pe = enOf(cE + 100, cS), ps = enOf(cE, cS + 100);
         double aee = (pe[0] - p0[0]) / 100, ane = (pe[1] - p0[1]) / 100, aes = (ps[0] - p0[0]) / 100, ans = (ps[1] - p0[1]) / 100;
         double de0 = m.e0 - cE, ds0 = m.s0 - cS;
-        Mesh r = new Mesh(); r.name = name; r.tries = old != null ? old.tries + 1 : 0; r.builtAt = System.currentTimeMillis();
+        Mesh r = new Mesh(); r.name = name; r.fine = fine; r.tries = old != null && old.fine == fine ? old.tries + 1 : 0; r.builtAt = System.currentTimeMillis();
         // výška modelu vs terén simulace (medián rozdílů ve vzorcích brněnského terénu)
         double[] diff = new double[Math.max(1, m.nter)]; int nd = 0;
         for (int i = 0; i < m.nter; i++) {
@@ -206,37 +208,99 @@ public final class BrnoCity {
             e0 = Math.min(e0, E[i]); e1 = Math.max(e1, E[i]); n0 = Math.min(n0, Nn[i]); n1 = Math.max(n1, Nn[i]);
         }
         r.ae = (e0 + e1) / 2; r.an = (n0 + n1) / 2; r.e0 = e0; r.e1 = e1; r.n0 = n0; r.n1 = n1;
-        // trojúhelníky: barva podle druhu plochy (střecha / stěna), skupiny (budovy) a ortofota; stínování podle normály
-        RoadNet.Ortho ph = ortho;
-        double sa = Math.toRadians(135), lx = Math.sin(sa) * 0.6, ly = Math.cos(sa) * 0.6, lz = 0.8;
-        float[] xyz = new float[9 * m.nt]; int[] col = new int[3 * m.nt]; int k = 0, phHit = 0, phTry = 0;
+        // výška přízemí a střechy každé budovy (skupiny) – patra fasády od země
+        int ng = 0; for (int t = 0; t < m.nt; t++) ng = Math.max(ng, m.grp[t] + 1);
+        double[] gLo = new double[ng], gHi = new double[ng];
+        java.util.Arrays.fill(gLo, Double.POSITIVE_INFINITY); java.util.Arrays.fill(gHi, Double.NEGATIVE_INFINITY);
+        double roofArea = 0;
         for (int t = 0; t < m.nt; t++) {
+            int g = m.grp[t];
+            for (int q = 0; q < 3; q++) { double u = U[m.tri[3 * t + q]]; if (u < gLo[g]) gLo[g] = u; if (u > gHi[g]) gHi[g] = u; }
+            int a = m.tri[3 * t], b = m.tri[3 * t + 1], c = m.tri[3 * t + 2];
+            double ux = E[b] - E[a], uy = Nn[b] - Nn[a], vx = E[c] - E[a], vy = Nn[c] - Nn[a];
+            roofArea += Math.abs(ux * vy - uy * vx) * 0.5;                         // průmět do půdorysu ≈ plocha střech
+        }
+        RoadNet.Ortho ph = ortho;
+        // střechy jemně rozdělit (fotka z ortofota v každém bodě): hrana do L metrů, celkem nejvýš ~220 tis. trojúhelníků střech
+        double L = ph == null || !fine ? 1e9 : Math.max(2.5, Math.sqrt(roofArea / (0.43 * 160000)));
+        double sa = Math.toRadians(135), lx = Math.sin(sa) * 0.6, ly = Math.cos(sa) * 0.6, lz = 0.8;
+        out = new Out(m.nt * 3 + 1024);
+        phTry = phHit = 0;
+        // pořadí po čtvercích 100 m (dlaždice ortofota z18) – vzorkovač drží jen pár dlaždic v paměti
+        long[] ord = new long[m.nt];
+        for (int t = 0; t < m.nt; t++) {
+            int a = m.tri[3 * t];
+            long kx = (long) Math.floor((E[a] - e0) / 100), ky = (long) Math.floor((Nn[a] - n0) / 100);
+            ord[t] = ((ky * 64 + (ky % 2 == 0 ? kx : 63 - kx)) << 32) | t;        // hadovitě po řádcích
+        }
+        java.util.Arrays.sort(ord);
+        for (int oi = 0; oi < m.nt; oi++) {
+            int t = (int) (ord[oi] & 0xFFFFFFFFL);
             int a = m.tri[3 * t], b = m.tri[3 * t + 1], c = m.tri[3 * t + 2];
             double ux = E[b] - E[a], uy = Nn[b] - Nn[a], uz = U[b] - U[a], vx = E[c] - E[a], vy = Nn[c] - Nn[a], vz = U[c] - U[a];
             double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.sqrt(nx * nx + ny * ny + nz * nz);
             if (len < 1e-6) continue;
             nx /= len; ny /= len; nz /= len;
             int g = m.grp[t], h = (g * 0x9E3779B1) >>> 7;
-            boolean roof = Math.abs(nz) > 0.35;
             double lam = Math.abs(nx * lx + ny * ly + nz * lz);                 // oboustranně (orientace ploch v datech se liší)
-            double sh = roof ? 0.78 + 0.22 * lam : 0.58 + 0.42 * lam;
-            int base = roof ? ROOFS[h % ROOFS.length] : FACADE[h % FACADE.length];
-            int[] vi = { a, b, c };
-            for (int q = 0; q < 3; q++) {
-                int v = vi[q], cc = base;
-                if (roof && ph != null) {
-                    phTry++;
-                    int p = ph.rgb(E[v], Nn[v]);
-                    if (p != 0) { phHit++; cc = mix(p, base, 0.8); }
+            if (Math.abs(nz) > 0.35) {                                             // střecha
+                int base = ROOFS[h % ROOFS.length];
+                double sh = 0.80 + 0.25 * lam;
+                roof(E[a], Nn[a], U[a], E[b], Nn[b], U[b], E[c], Nn[c], U[c], base, sh, ph, L, r.ae, r.an, 0);
+            } else {                                                               // stěna: okna a římsy po patrech
+                double lo = gLo[g], hi = gHi[g], hgt = hi - lo;
+                boolean fac = hgt >= 4 && Math.abs(nz) < 0.2;
+                int wc = FACADE[h % FACADE.length];
+                double sh = 0.56 + 0.50 * lam;
+                double dx = -ny, dy = nx, dl = Math.hypot(dx, dy); if (dl > 1e-6) { dx /= dl; dy /= dl; }
+                double fh = 3.0;
+                int[] vi = { a, b, c };
+                for (int q = 0; q < 3; q++) {
+                    int v = vi[q];
+                    double up = U[v] - lo, ao = 0.82 + 0.18 * Math.min(1, up / 5);          // u země trochu tmavší (zasazení do terénu)
+                    int cc = (shade(wc, sh * ao) & 0x00FFFFFF) | (fac ? 0xFE000000 : 0xFF000000);   // alfa 254 = fasáda s okny (shader)
+                    float fu = fac ? (float) ((E[v] * dx + Nn[v] * dy) / 2.7) : -1, fv = fac ? (float) (up / fh) : -1;
+                    out.add((float) (E[v] - r.ae), (float) (Nn[v] - r.an), (float) U[v], cc, fu, fv);
                 }
-                xyz[3 * k] = (float) (E[v] - r.ae); xyz[3 * k + 1] = (float) (Nn[v] - r.an); xyz[3 * k + 2] = (float) U[v];
-                col[k++] = shade(cc, sh);
             }
         }
         r.orthoMiss = ph != null && phTry > 0 && phHit < phTry * 0.6;
-        r.tris = k / 3;
-        r.st = new GlTerrain.Static(xyz, col, k);
+        r.tris = out.n / 3;
+        r.st = new GlTerrain.Static(out.xyz, out.col, out.uv, out.n);
+        out = null;
         return r;
+    }
+
+    // ------------------------------------------------------------------ výstup sítě (rostoucí pole) a dělení střech
+    static final class Out {
+        float[] xyz, uv; int[] col; int n;
+        Out(int cap) { xyz = new float[3 * cap]; uv = new float[2 * cap]; col = new int[cap]; }
+        void add(float x, float y, float z, int c, float u, float v) {
+            if (n == col.length) { int k = col.length * 2; xyz = java.util.Arrays.copyOf(xyz, 3 * k); uv = java.util.Arrays.copyOf(uv, 2 * k); col = java.util.Arrays.copyOf(col, k); }
+            xyz[3 * n] = x; xyz[3 * n + 1] = y; xyz[3 * n + 2] = z; uv[2 * n] = u; uv[2 * n + 1] = v; col[n++] = c;
+        }
+    }
+    private Out out; private int phTry, phHit;
+
+    /** Trojúhelník střechy: dělí nejdelší hranu, dokud je delší než L; barva každého vrcholu z ortofota. */
+    private void roof(double e1, double n1, double u1, double e2, double n2, double u2, double e3, double n3, double u3, int base, double sh, RoadNet.Ortho ph, double L, double ae, double an, int depth) {
+        double l12 = Math.hypot(e2 - e1, n2 - n1), l23 = Math.hypot(e3 - e2, n3 - n2), l31 = Math.hypot(e1 - e3, n1 - n3);
+        double mx = Math.max(l12, Math.max(l23, l31));
+        if (mx > L && depth < 14) {
+            if (mx == l12) { double me = (e1 + e2) / 2, mn = (n1 + n2) / 2, mu = (u1 + u2) / 2; roof(e1, n1, u1, me, mn, mu, e3, n3, u3, base, sh, ph, L, ae, an, depth + 1); roof(me, mn, mu, e2, n2, u2, e3, n3, u3, base, sh, ph, L, ae, an, depth + 1); }
+            else if (mx == l23) { double me = (e2 + e3) / 2, mn = (n2 + n3) / 2, mu = (u2 + u3) / 2; roof(e1, n1, u1, e2, n2, u2, me, mn, mu, base, sh, ph, L, ae, an, depth + 1); roof(e1, n1, u1, me, mn, mu, e3, n3, u3, base, sh, ph, L, ae, an, depth + 1); }
+            else { double me = (e3 + e1) / 2, mn = (n3 + n1) / 2, mu = (u3 + u1) / 2; roof(e1, n1, u1, e2, n2, u2, me, mn, mu, base, sh, ph, L, ae, an, depth + 1); roof(me, mn, mu, e2, n2, u2, e3, n3, u3, base, sh, ph, L, ae, an, depth + 1); }
+            return;
+        }
+        out.add((float) (e1 - ae), (float) (n1 - an), (float) u1, roofCol(e1, n1, base, sh, ph), -1, -1);
+        out.add((float) (e2 - ae), (float) (n2 - an), (float) u2, roofCol(e2, n2, base, sh, ph), -1, -1);
+        out.add((float) (e3 - ae), (float) (n3 - an), (float) u3, roofCol(e3, n3, base, sh, ph), -1, -1);
+    }
+
+    private int roofCol(double e, double n, int base, double sh, RoadNet.Ortho ph) {
+        int c = base;
+        if (ph != null) { phTry++; int p = ph.rgb(e, n); if (p != 0) { phHit++; c = mix(p, base, 0.92); } }
+        return shade(c, sh);
     }
 
     private double[] enOf(double east, double south) {
