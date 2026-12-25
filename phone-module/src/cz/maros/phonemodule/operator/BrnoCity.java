@@ -23,7 +23,7 @@ public final class BrnoCity {
     public static final class Mesh {
         public String name; public GlTerrain.Static st; public double ae, an; public double e0, n0, e1, n1;   // obdélník v místních [m]
         public int tris; boolean demMiss, orthoMiss, fine, noFine; long builtAt; int tries; double dz;
-        long bytes() { return (long) tris * 3 * 24 + (occ != null ? occ.length : 0); }
+        long bytes() { return (long) tris * 3 * 24 + (occ != null ? occ.length : 0); }   // grafická paměť (RAM drží jen do nahrání)
         byte[] occ; int ow, oh;                                                   // půdorys budov po 2 m (kde model magistrátu budovu má)
         boolean occ(double e, double n) { int x = (int) ((e - e0) / OCC), y = (int) ((n - n0) / OCC); return x >= 0 && y >= 0 && x < ow && y < oh && occ[y * ow + x] != 0; }
     }
@@ -118,6 +118,7 @@ public final class BrnoCity {
                     for (BrnoData.Cell c : want) {
                         Mesh m = meshes.get(c.name);
                         if (m == null && !failed.contains(c.name)) { next = c; break; }
+                        if (m != null && m.st != null && m.st.lost) { next = c; break; }   // grafika síť ztratila (přepnutí aplikace) → znovu z disku
                         if (m != null && (m.demMiss || m.orthoMiss && m.fine) && m.tries < 8 && System.currentTimeMillis() - m.builtAt > 20000) { next = c; break; }   // terén / ortofoto dorazily
                         if (m != null && !m.noFine && m.fine != (cellDist(c, la, lo) < FINE)) { next = c; break; }   // přiblížení: fotostřechy, oddálení: úsporně
                     }
@@ -341,6 +342,7 @@ public final class BrnoCity {
         r.orthoMiss = ph != null && phTry > 0 && phHit < phTry * 0.6;
         r.tris = out.n / 3;
         r.st = new GlTerrain.Static(out.xyz, out.col, out.uv, out.n);
+        r.st.dropData = true;                                                      // v RAM jen do nahrání do grafiky (pak z disku)
         out = null;
         return r;
     }

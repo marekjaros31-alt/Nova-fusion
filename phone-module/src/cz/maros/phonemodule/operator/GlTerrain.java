@@ -31,7 +31,9 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
      * do grafické paměti se nahraje jednou (VBO); každý snímek se jen posune o kotva − kamera.
      */
     public static final class Static {
-        final ByteBuffer data; final int n, stride; int vbo, gen = -1; long used; volatile boolean dead;
+        ByteBuffer data; final int n, stride; int vbo, gen = -1; long used; volatile boolean dead;
+        /** Po nahrání do grafiky uvolnit kopii v paměti aplikace (síť jde znovu postavit z disku); lost = grafika ji ztratila. */
+        public volatile boolean dropData, lost;
         /** > 0: kreslit jako body (mračno), velikost bodu ve světě [m] – na obrazovce podle vzdálenosti. */
         public float pointM;
         /** Posun hloubky (silnice nad terénem): 0 žádný, 1 plochy, 2 vozovky a chodníky, 3 značení. */
@@ -475,6 +477,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
                 Static s = f.st[i];
                 if (s.dead) continue;
                 if (s.gen != glGen || s.vbo == 0) {
+                    if (s.data == null) { s.lost = true; continue; }                  // kopie uvolněná, grafika ji ztratila → majitel postaví znovu
                     if (upBytes > UP_FRAME) continue;                                  // nahrát jindy (bez záseku), teď nekreslit
                     upload(s);
                 }
@@ -501,6 +504,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             Static s = f.up[i];
             if (s.dead || s.gen == glGen && s.vbo != 0) { if (!s.dead) s.used = frameNo; continue; }
             if (upBytes > UP_FRAME) break;
+            if (s.data == null) { s.lost = true; continue; }
             upload(s); s.used = frameNo;
         }
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
@@ -521,6 +525,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, s.vbo);
         s.data.position(0);
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, s.n * s.stride, s.data, GLES20.GL_STATIC_DRAW);
+        if (s.dropData) s.data = null;                                              // v paměti aplikace už nepotřebná
         if (!statics.contains(s)) statics.add(s);
         upBytes += s.n * s.stride;
     }
