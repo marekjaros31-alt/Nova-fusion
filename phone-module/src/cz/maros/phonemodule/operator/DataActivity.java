@@ -499,8 +499,8 @@ public class DataActivity extends Activity implements TileCache.Listener {
         // ostatni vrstvy
         StringBuilder sb = new StringBuilder();
         long bytes = mBytes;
-        if (o.optBoolean("map", true) && main != TileCache.OSM) { long[] r = tiles.areaStats(TileCache.OSM, a0, b0, a1, b1); sb.append("Mapa ").append(pct(r[1], r[0])).append(" · "); bytes += r[2]; }
-        sb.append(aer ? "Letecké " : "Mapa ").append(pct(mHave, mAll)).append(" · ");
+        if (o.optBoolean("map", true) && main != TileCache.OSM) { long[] r = tiles.areaStats(TileCache.OSM, a0, b0, a1, b1); sb.append("Mapa ").append(osmPct(r[1], r[0])).append(" · "); bytes += r[2]; }
+        sb.append(aer ? "Letecké " : "Mapa ").append(aer ? pct(mHave, mAll) : osmPct(mHave, mAll)).append(" · ");
         if (o.optBoolean("ter", true) && dem != null) { long[] r = dem.areaStats(a0, b0, a1, b1); sb.append("Terén ").append(pct(r[1], r[0])).append(" · "); bytes += r[2]; }
         if (o.optBoolean("osm", true) && osm != null) { long[] r = osm.areaStats(a0, b0, a1, b1); sb.append("Budovy ").append(pct(r[1], r[0])).append(" · "); bytes += r[2]; }
         final String txt = "staženo " + o.optString("date") + "\n" + sb + mb(bytes) + " v telefonu";
@@ -514,6 +514,9 @@ public class DataActivity extends Activity implements TileCache.Listener {
             pv.set(fi, aspect, cov, fgx, fgy); st.setText(txt);
         } });
     }
+
+    /** Mapa OSM: podrobná úroveň jen ve vnitřním kruhu (OSM_CAP), procenta proti tomu, co se opravdu stahuje. */
+    private static String osmPct(long have, long all) { return all > OSM_CAP ? pct(Math.min(have, OSM_CAP), OSM_CAP) + " (podrobně ~2 km)" : pct(have, all); }
 
     private static String pct(long have, long all) {
         if (all <= 0) return "–";
@@ -639,8 +642,9 @@ public class DataActivity extends Activity implements TileCache.Listener {
                 double[] b = box(ctr[0], ctr[1], r), ba = box(ctr[0], ctr[1], ra);
                 StringBuilder sb = new StringBuilder();
                 long bytes = 0, free = MapStorageFree();
-                if (m) { int[] c = tiles.areaCount(TileCache.OSM, b[0], b[1], b[2], b[3]); long need = c[0] - Math.max(0, c[1]); bytes += need * 18000L;
-                    sb.append(String.format(Locale.US, "Mapa: %d dlaždic, chybí %d (~%s)%s\n", c[0], need, mb(need * 18000L), c[0] > CAP ? " – přes limit " + CAP + ", stáhne se vnitřní kruh" : "")); }
+                if (m) { int[] c = tiles.areaCount(TileCache.OSM, b[0], b[1], b[2], b[3]); long need = c[0] - Math.max(0, c[1]);
+                    if (c[0] > OSM_CAP) need = Math.max(0, Math.min(need, OSM_CAP)); bytes += need * 18000L;
+                    sb.append(String.format(Locale.US, "Mapa: %d dlaždic, chybí %d (~%s)%s\n", c[0], need, mb(need * 18000L), c[0] > OSM_CAP ? " – server OSM nedovolí hromadné stahování: podrobně jen vnitřní kruh ~2 km, dál hrubší mapa" : "")); }
                 if (ae) { TileCache.Source s = TileCache.aerialFor(ctr[0], ctr[1]); int[] c = tiles.areaCount(s, ba[0], ba[1], ba[2], ba[3]); long need = c[0] < 0 ? 0 : c[0] - Math.max(0, c[1]); if (c[1] < 0) need = c[0]; bytes += need * 22000L;
                     sb.append(String.format(Locale.US, "Letecké (%s): %d dlaždic, chybí %d (~%s)%s\n", s.id, c[0], need, mb(need * 22000L), c[0] > CAP ? " – přes limit " + CAP + ", stáhne se vnitřní kruh" : "")); }
                 sb.append("Celkem ~").append(mb(bytes)).append(free > 0 ? " · volno " + mb(free) : "").append(free > 0 && bytes > free * 0.9 ? "  ⚠ málo místa" : "");
@@ -701,6 +705,9 @@ public class DataActivity extends Activity implements TileCache.Listener {
 
     /** Nejvic dlazdic jedne vrstvy v jednom stazeni (~5 GB) – stahuje se od stredu ven. */
     static final int CAP = 250000;
+    /** Mapa OSM (tile.openstreetmap.org): pravidla serveru zakazují hromadné stahování a při něm server spojení dusí.
+     *  Podrobně (z19) jen vnitřní kruh ~6000 dlaždic (~±1,9 km), dál hrubé úrovně z13–16, které mapa zvětší. */
+    static final int OSM_CAP = 6000;
 
     private long MapStorageFree() { return cz.maros.phonemodule.MapStorage.free(mroot); }
 
@@ -718,10 +725,11 @@ public class DataActivity extends Activity implements TileCache.Listener {
         new Thread("data-area") { public void run() {
             int n = 0;
             double[] ab = aerBox(o);
-            if (o.optBoolean("map", true)) n += tiles.prefetchArea(TileCache.OSM, a0, b0, a1, b1, CAP);
-            if (o.optBoolean("aer", true)) n += tiles.prefetchArea(TileCache.aerialFor((a0 + a1) / 2, (b0 + b1) / 2), ab[0], ab[1], ab[2], ab[3], CAP);
+            // nejdřív hrubé úrovně (celá oblast je hned použitelná, mapa je zvětší), pak podrobné od středu ven
             n += tiles.prefetchCoarse(TileCache.OSM, a0, b0, a1, b1);                         // oddaleni a dohled 3D bez internetu
             if (o.optBoolean("aer", true)) n += tiles.prefetchCoarse(TileCache.aerialFor((a0 + a1) / 2, (b0 + b1) / 2), a0, b0, a1, b1);
+            if (o.optBoolean("map", true)) n += tiles.prefetchArea(TileCache.OSM, a0, b0, a1, b1, OSM_CAP);
+            if (o.optBoolean("aer", true)) n += tiles.prefetchArea(TileCache.aerialFor((a0 + a1) / 2, (b0 + b1) / 2), ab[0], ab[1], ab[2], ab[3], CAP);
             if (o.optBoolean("ter", true) && dem != null) n += dem.prefetchArea(a0, b0, a1, b1);
             if (o.optBoolean("osm", true) && osm != null) n += osm.prefetchArea(a0, b0, a1, b1);
             final int nn = n;

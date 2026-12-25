@@ -242,12 +242,13 @@ public class OsmLayer {
     public int prefetchArea(double lat0, double lon0, double lat1, double lon1) {
         double[] a = OperatorMapView.world(Math.max(lat0, lat1), Math.min(lon0, lon1), Z), b = OperatorMapView.world(Math.min(lat0, lat1), Math.max(lon0, lon1), Z);
         int n = 0;
+        double cxT = (a[0] + b[0]) / 512.0, cyT = (a[1] + b[1]) / 512.0;
         synchronized (mem) {
             for (int y = (int) (a[1] / 256); y <= (int) (b[1] / 256); y++) for (int x = (int) (a[0] / 256); x <= (int) (b[0] / 256); x++) {
                 long k = key(x, y);
                 if (mem.containsKey(k) || pending.containsKey(k) || new File(dir, Z + "_" + x + "_" + y + ".bin").exists()) continue;
                 failed.remove(k);
-                pending.put(k, 1e9 + n); n++;
+                pending.put(k, 1e9 + Math.hypot(x + 0.5 - cxT, y + 0.5 - cyT)); n++;           // od středu ven (dřív po řádcích)
             }
             mem.notifyAll();
         }

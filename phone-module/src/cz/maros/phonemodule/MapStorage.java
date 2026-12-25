@@ -41,6 +41,12 @@ public final class MapStorage {
             File f = new File(p);
             if ((f.isDirectory() || f.mkdirs()) && f.canWrite()) return f;
         }
+        // po přeinstalaci je volba zapomenutá: když už ve viditelné MAROS/mapy (telefon) data jsou a přístup je povolen, vezmi je
+        if (p == null && allFiles()) {
+            File m = new File(Environment.getExternalStorageDirectory(), "MAROS/mapy");
+            String[] in = m.list();
+            if (in != null && in.length > 0 && m.canWrite()) { setRoot(c, m); return m; }
+        }
         return c.getApplicationContext().getFilesDir();
     }
 
