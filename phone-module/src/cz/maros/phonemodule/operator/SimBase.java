@@ -3021,6 +3021,58 @@ abstract class SimBase extends View implements TileCache.Listener {
     static final int[] FACADE = { 0xFFE9DEC6, 0xFFE4D0A6, 0xFFEDE1B4, 0xFFD9D8D3, 0xFFE4C6B4, 0xFFD2DABF, 0xFFCBD3DA, 0xFFEEECE6, 0xFFE8D8C0, 0xFFDCCBB4 };
     static final int[] ROOFS = { 0xFFA4523F, 0xFF8A4A3A, 0xFF545860, 0xFFB0624A, 0xFF6E5A50 };
     /** Budovy všech viditelných dlaždic do GPU: síť dlaždice se staví jen při změně (donačtení, terén, nemovitosti), nejvýš 1 za snímek. */
+    // ---------------------------------------------------------------- multiplayer (stejná Wi-Fi / hotspot)
+    public SimMulti multi;
+    private final android.graphics.RectF tagR = new android.graphics.RectF();
+    /** Odešle vlastní stav (15× za s) a nakreslí ostatní hráče s jmenovkou a vzdáleností. */
+    void drawPlayers(Canvas c) {
+        SimMulti m = multi;
+        if (m == null || !m.on) return;
+        long now = System.currentTimeMillis();
+        if (mode != FREE && !camMode(mode)) {
+            double[] ll = SimMulti.latLonOfW20(ox + e * k20, oy - n * k20);
+            int sub = rcModel() ? rcType : mode == DRONE && fpv ? 1 : 0;
+            m.send(now, mode, sub, ll[0], ll[1], u, yaw, pitch, roll, spd);
+        }
+        double[] l = sunVec();
+        for (SimMulti.Player q : m.players(now)) {
+            double[] w = en(q.lat, q.lon);
+            Model3D.Mesh mm = playerModel(q.type, q.sub);
+            boolean rc = q.sub != 0 && (q.type == PLANE || q.type == HELI);
+            double sc = rc ? 0.1 : 1;
+            if (mm != null) Model3D.draw(c, p, pth, projector, cx, cy, cz, mm, w[0], w[1], q.alt, q.yaw, q.pitch, q.roll, sc, l[0], l[1], l[2]);
+            if (q.type == HELI && mm != null)
+                Model3D.draw(c, p, pth, projector, cx, cy, cz, rc ? Model3D.rcRotor(q.sub, rotorPh) : Model3D.heliRotor(rotorPh), w[0], w[1], q.alt, q.yaw, q.pitch, q.roll, sc, l[0], l[1], l[2]);
+            double dist = Math.sqrt((w[0] - cx) * (w[0] - cx) + (w[1] - cy) * (w[1] - cy) + (q.alt - cz) * (q.alt - cz));
+            if (proj(w[0], w[1], q.alt + (rc ? 1.2 : 3.5), pt)) {
+                String tag = q.name + "  " + (dist >= 1000 ? Math.round(dist / 100) / 10.0 + " km" : Math.round(dist) + " m");
+                txt.setTextSize(12 * d);
+                float tw = txt.measureText(tag);
+                p.setStyle(Paint.Style.FILL); p.setColor(0xAA0B1A2A);
+                tagR.set(pt[0] - tw / 2 - 5 * d, pt[1] - 14 * d, pt[0] + tw / 2 + 5 * d, pt[1] + 4 * d); c.drawRoundRect(tagR, 4 * d, 4 * d, p);
+                int tc = txt.getColor(); txt.setColor(0xFF81D4FA);
+                c.drawText(tag, pt[0] - tw / 2, pt[1], txt);
+                txt.setColor(tc);
+            }
+        }
+    }
+    /** 3D model stroje jiného hráče (druh = režim simulace, sub = typ RC modelu / FPV). */
+    static Model3D.Mesh playerModel(int type, int sub) {
+        switch (type) {
+            case DRONE: return sub == 1 ? Model3D.M_FPV5 : Model3D.M_DRONE;
+            case ROBOT: return Model3D.M_ROBOT;
+            case RC: return Model3D.M_RC;
+            case CAR: return Model3D.M_CAR;
+            case PLANE: return sub == RC_BIXLER ? Model3D.M_BIXLER : sub == RC_TORO ? Model3D.M_TORO : sub == RC_CORSAIR ? Model3D.M_CORSAIR : Model3D.M_PLANE;
+            case WALK: return Model3D.walker(0, 0);
+            case BIKE: return Model3D.bike(0);
+            case MOTO: return Model3D.M_MOTO;
+            case JET: return Model3D.M_JET;
+            case HELI: return sub == RC_TREX250 ? Model3D.M_TREX250 : sub == RC_TREX450 ? Model3D.M_TREX450 : Model3D.M_HELI;
+            default: return null;
+        }
+    }
+
     // ---------------------------------------------------------------- alternativní mapa: 3D model Brna z magistrátu
     public boolean brnoOn; public BrnoCity brno;
     private int brnoSeen = -1;
@@ -3274,6 +3326,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         drawShots(c);
         drawMarkers(c);
         drawPlaceNames(c);
+        drawPlayers(c);                                                          // multiplayer: ostatní hráči na stejné Wi-Fi
         if (modValid && mode != MODCAM) {                              // skutecny robot (modul) podle jeho GPS a kurzu
             double[] w = en(modLat, modLon), l = sunVec();
             Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_ROBOT, w[0], w[1], ground(w[0], w[1]), modYaw, 0, 0, 1.5, l[0], l[1], l[2]);

@@ -443,6 +443,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         top.addView(bCam);
         top.addView(btn("Reset", new Runnable() { public void run() { resetDialog(); } }));
         top.addView(btn("Vrstvy", new Runnable() { public void run() { layers(); } }));
+        bPlayers = btn("Hráči", new Runnable() { public void run() { playersDialog(); } });
+        top.addView(bPlayers);
         bSound = btn(audio.enabled ? "Zvuk ✓" : "Zvuk ✗", new Runnable() { public void run() {
             audio.enabled = !audio.enabled; mp.edit().putBoolean("sim.sound", audio.enabled).commit();
             bSound.setText(audio.enabled ? "Zvuk ✓" : "Zvuk ✗");
@@ -2291,6 +2293,74 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
 
+    // ---------------------------------------------------------------- multiplayer
+    private Button bPlayers;
+    private SimMulti multi;
+    private android.net.wifi.WifiManager.MulticastLock mpLock;
+
+    private SimMulti multi() {
+        if (multi == null) {
+            long id = mp.getLong("mp.id", 0);
+            if (id == 0) { id = new java.util.Random().nextLong(); mp.edit().putLong("mp.id", id).apply(); }
+            multi = new SimMulti(id);
+        }
+        return multi;
+    }
+
+    private void multiStart(String name, String room) {
+        try { android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(android.content.Context.WIFI_SERVICE);
+              if (mpLock == null) { mpLock = wm.createMulticastLock("maros-multiplayer"); mpLock.setReferenceCounted(false); }
+              mpLock.acquire(); } catch (Throwable e) { }                         // bez zámku Android broadcasty často zahodí
+        multi().start(name, room);
+        if (sim != null) sim.multi = multi;
+        if (bPlayers != null) bPlayers.setText("Hráči ✓");
+    }
+
+    private void multiStop() {
+        if (multi != null) multi.stop();
+        if (sim != null) sim.multi = null;
+        try { if (mpLock != null && mpLock.isHeld()) mpLock.release(); } catch (Throwable e) { }
+        if (bPlayers != null) bPlayers.setText("Hráči");
+    }
+
+    /** Multiplayer: jméno, kód místnosti, zapnout/vypnout, seznam hráčů. */
+    private void playersDialog() {
+        final SimMulti m = multi();
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density); box.setPadding(pad, pad / 2, pad, 0);
+        android.widget.TextView info = new android.widget.TextView(this);
+        info.setText("Hra na stejné Wi-Fi nebo hotspotu jednoho z telefonů, až 5 hráčů. Všichni zadají stejný kód místnosti; každý vidí ostatní ve svém stroji s jmenovkou a vzdáleností.");
+        box.addView(info);
+        final EditText nm = new EditText(this); nm.setHint("Tvoje jméno"); nm.setSingleLine(true);
+        nm.setText(mp.getString("mp.name", android.os.Build.MODEL)); box.addView(nm);
+        final EditText rm = new EditText(this); rm.setHint("Kód místnosti (4 číslice)"); rm.setSingleLine(true);
+        rm.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        rm.setText(mp.getString("mp.room", "1234")); box.addView(rm);
+        StringBuilder sb = new StringBuilder();
+        if (m.on) {
+            sb.append("\nStav: ").append(m.status);
+            java.util.List<SimMulti.Player> pl = m.players(System.currentTimeMillis());
+            for (SimMulti.Player q : pl) {
+                double dist = sim != null ? Math.hypot(sim.en(q.lat, q.lon)[0] - sim.cx, sim.en(q.lat, q.lon)[1] - sim.cy) : 0;
+                sb.append("\n• ").append(q.name).append(" – ").append(SimBase.MODE_NAME.length > q.type ? SimBase.MODE_NAME[q.type] : "?").append(", ").append(Math.round(dist)).append(" m (").append(q.ip).append(")");
+            }
+            if (pl.isEmpty()) sb.append("\nZatím nikdo. Zkontroluj, že jste na stejné síti a máte stejný kód.");
+            sb.append("\nOdesláno ").append(m.txCount).append(" · přijato ").append(m.rxCount).append(m.foreign > 0 ? " · cizích " + m.foreign : "");
+        }
+        android.widget.TextView st = new android.widget.TextView(this); st.setText(sb.toString()); box.addView(st);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Multiplayer").setView(box);
+        b.setPositiveButton(m.on ? "Uložit" : "Připojit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            String n = nm.getText().toString().trim(), r = rm.getText().toString().trim();
+            if (r.isEmpty()) r = "0000";
+            mp.edit().putString("mp.name", n).putString("mp.room", r).apply();
+            if (m.on && !r.equals(m.room)) multiStop();
+            multiStart(n, r);
+        } });
+        if (m.on) b.setNeutralButton("Odpojit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { multiStop(); } });
+        b.setNegativeButton("Zavřít", null);
+        b.show();
+    }
+
     private Button btn(String s, final Runnable r) {
         Button b = new Button(this);
         b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(13); b.setBackgroundColor(0x99101820);
@@ -2654,6 +2724,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (pip != null) pip.stop();
         api.shutdown();
         if (sim != null) { sim.savePrefs(); sim.shutdown(); }
+        multiStop();
         super.onDestroy();
     }
 }
