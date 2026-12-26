@@ -37,7 +37,7 @@ public final class SimMulti {
     private DatagramSocket sock;
     private Thread rx;
     private int seq;
-    private long lastSend, lastBc;
+    private long lastBc;
     private List<InetAddress> bcast = new ArrayList<InetAddress>();
     public volatile int rxCount, txCount, foreign;
 
@@ -126,8 +126,10 @@ public final class SimMulti {
             DatagramSocket s = new DatagramSocket(null);
             s.setReuseAddress(true); s.setBroadcast(true); s.bind(new InetSocketAddress(PORT)); s.setSoTimeout(1000);
             sock = s; on = true; status = "čekám na hráče (místnost " + this.room + ")";
-            rx = new Thread("multiplayer") { public void run() { rxLoop(); } };
+            rx = new Thread("multiplayer-rx") { public void run() { rxLoop(); } };
             rx.setDaemon(true); rx.start();
+            tx = new Thread("multiplayer-tx") { public void run() { txLoop(); } };
+            tx.setDaemon(true); tx.start();
         } catch (Exception e) { status = "nelze otevřít port " + PORT + ": " + e.getMessage(); on = false; }
     }
 
@@ -152,22 +154,45 @@ public final class SimMulti {
                 rxCount++;
                 accept(p, System.currentTimeMillis());
             } catch (java.net.SocketTimeoutException e) { /* dál */ }
-            catch (Exception e) { if (on) status = "příjem: " + e.getMessage(); }
+            catch (Exception e) { if (on) lastError = "příjem: " + e.getClass().getSimpleName() + " " + e.getMessage(); }
         }
     }
 
-    /** Volá simulace každý snímek; odešle nejvýš HZ× za s. */
+    /** Volá simulace každý snímek: jen uloží stav. Odesílá vlastní vlákno (Android zakazuje síť v hlavním vlákně). */
     public void send(long now, int type, int sub, double lat, double lon, double alt, double yaw, double pitch, double roll, double spd) {
-        DatagramSocket s = sock;
-        if (!on || s == null || now - lastSend < 1000 / HZ) return;
-        lastSend = now;
-        if (now - lastBc > 5000) { bcast = broadcasts(); lastBc = now; }
-        byte[] d = pack(id, room, ++seq, name, type, sub, lat, lon, alt, (float) yaw, (float) pitch, (float) roll, (float) spd);
-        for (InetAddress a : bcast) {
-            try { s.send(new DatagramPacket(d, d.length, a, PORT)); txCount++; } catch (Exception e) { status = "odeslání: " + e.getMessage(); }
+        if (!on) return;
+        synchronized (outLock) {
+            oType = type; oSub = sub; oLat = lat; oLon = lon; oAlt = alt; oYaw = yaw; oPitch = pitch; oRoll = roll; oSpd = spd; oHave = true; oAt = now;
         }
-        int n; synchronized (peers) { n = peers.size(); }
-        status = n == 0 ? "čekám na hráče (místnost " + room + ")" : (n + 1) + " hráči v místnosti " + room;
+    }
+
+    private final Object outLock = new Object();
+    private int oType, oSub; private double oLat, oLon, oAlt, oYaw, oPitch, oRoll, oSpd; private boolean oHave; private long oAt;
+    private Thread tx;
+    public volatile String lastError = "";
+
+    private void txLoop() {
+        DatagramSocket s = sock;
+        while (on && s != null && !s.isClosed()) {
+            long now = System.currentTimeMillis();
+            byte[] d = null;
+            synchronized (outLock) {
+                if (oHave && now - oAt < 2000)                                        // stav z posledních 2 s (simulace běží)
+                    d = pack(id, room, ++seq, name, oType, oSub, oLat, oLon, oAlt, (float) oYaw, (float) oPitch, (float) oRoll, (float) oSpd);
+            }
+            if (d != null) {
+                if (now - lastBc > 5000) { bcast = broadcasts(); lastBc = now; }
+                boolean ok = false;
+                for (InetAddress a : bcast) {
+                    try { s.send(new DatagramPacket(d, d.length, a, PORT)); txCount++; ok = true; }
+                    catch (Exception e) { lastError = "odeslání na " + a.getHostAddress() + ": " + e.getClass().getSimpleName() + " " + e.getMessage(); }
+                }
+                if (ok) lastError = "";
+            }
+            int n; synchronized (peers) { n = peers.size(); }
+            status = d == null ? "vlastní stroj se neposílá (volná kamera)" : n == 0 ? "čekám na hráče (místnost " + room + ")" : (n + 1) + " hráči v místnosti " + room;
+            try { Thread.sleep(1000 / HZ); } catch (InterruptedException e) { return; }
+        }
     }
 
     /** Adresy pro broadcast: obecná + broadcast každé sítě (Wi-Fi, hotspot). */

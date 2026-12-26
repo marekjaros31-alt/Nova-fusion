@@ -2346,6 +2346,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             }
             if (pl.isEmpty()) sb.append("\nZatím nikdo. Zkontroluj, že jste na stejné síti a máte stejný kód.");
             sb.append("\nOdesláno ").append(m.txCount).append(" · přijato ").append(m.rxCount).append(m.foreign > 0 ? " · cizích " + m.foreign : "");
+            if (m.lastError.length() > 0) sb.append("\nChyba: ").append(m.lastError);
         }
         android.widget.TextView st = new android.widget.TextView(this); st.setText(sb.toString()); box.addView(st);
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Multiplayer").setView(box);
