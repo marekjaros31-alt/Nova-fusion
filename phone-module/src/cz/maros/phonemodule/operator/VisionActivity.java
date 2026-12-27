@@ -146,6 +146,7 @@ public class VisionActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         addBtn(bar, "Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } });
         addBtn(bar, "⛶ Max", 0xFF00897B, new Runnable() { public void run() { setMax(true); } });
+        addBtn(bar, "Náhledy", 0xFF263340, new Runnable() { public void run() { if (!maxMode) setMax(true); showGrid(true); } });
         addBtn(bar, "STOP", 0xFFB71C1C, new Runnable() { public void run() { stopAll("STOP"); } });
         addBtn(bar, "Vrstvy…", 0xFF263340, new Runnable() { public void run() { layersDialog(); } });
         addBtn(bar, "Sledovat…", 0xFFE65100, new Runnable() { public void run() { followDialog(); } });
@@ -167,12 +168,12 @@ public class VisionActivity extends Activity {
         jl.setMargins(0, 0, (int) (16 * d), (int) (20 * d));
         vFrame.addView(joy, jl);
         ovl = new LinearLayout(this); ovl.setOrientation(LinearLayout.VERTICAL); ovl.setPadding((int) (4 * d), (int) (4 * d), 0, 0);
-        addBtn(ovl, "STOP", 0xE0B71C1C, new Runnable() { public void run() { stopAll("STOP"); } });
-        addBtn(ovl, "Zmenšit", 0xC0263340, new Runnable() { public void run() { setMax(false); } });
-        addBtn(ovl, "Náhledy", 0xC0263340, new Runnable() { public void run() { showGrid(true); } });
-        addBtn(ovl, "Vrstvy", 0xC0263340, new Runnable() { public void run() { layersDialog(); } });
-        addBtn(ovl, "Klepnutí", 0xC0263340, new Runnable() { public void run() { tapDialog(); } });
-        addBtn(ovl, "Sledovat", 0xC0E65100, new Runnable() { public void run() { followDialog(); } });
+        addOvlBtn("STOP", 0xE0B71C1C, new Runnable() { public void run() { stopAll("STOP"); } });
+        addOvlBtn("Zmenšit", 0xC0263340, new Runnable() { public void run() { setMax(false); } });
+        addOvlBtn("Náhledy", 0xC0263340, new Runnable() { public void run() { showGrid(true); } });
+        addOvlBtn("Vrstvy", 0xC0263340, new Runnable() { public void run() { layersDialog(); } });
+        addOvlBtn("Klepnutí", 0xC0263340, new Runnable() { public void run() { tapDialog(); } });
+        addOvlBtn("Sledovat", 0xC0E65100, new Runnable() { public void run() { followDialog(); } });
         vFrame.addView(ovl, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT));
         joy.setVisibility(View.GONE); ovl.setVisibility(View.GONE);
         body.addView(vFrame, new LinearLayout.LayoutParams(0, -1, 1.6f));
@@ -461,6 +462,16 @@ public class VisionActivity extends Activity {
         if (urls.length > 0) { navStop(); api.drive(0, 0); h.postDelayed(new Runnable() { public void run() { api.drive(0, 0); } }, 250); }
         goWas = false;
         toast("Zastaveno");
+    }
+
+    /** Tlačítko svislého sloupce v Max: pevná šířka (addBtn má šířku 0 s váhou pro vodorovnou lištu – ve sloupci bylo neviditelné). */
+    private void addOvlBtn(String t, int col, final Runnable r) {
+        Button b = new Button(this);
+        b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (96 * d), (int) (40 * d));
+        lp.bottomMargin = (int) (4 * d);
+        ovl.addView(b, lp);
     }
 
     private void addBtn(LinearLayout bar, String t, int col, final Runnable r) {
