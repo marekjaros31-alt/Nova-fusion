@@ -169,6 +169,7 @@ public class VisionActivity extends Activity {
         ovl = new LinearLayout(this); ovl.setOrientation(LinearLayout.VERTICAL); ovl.setPadding((int) (4 * d), (int) (4 * d), 0, 0);
         addBtn(ovl, "STOP", 0xE0B71C1C, new Runnable() { public void run() { stopAll("STOP"); } });
         addBtn(ovl, "Zmenšit", 0xC0263340, new Runnable() { public void run() { setMax(false); } });
+        addBtn(ovl, "Náhledy", 0xC0263340, new Runnable() { public void run() { showGrid(true); } });
         addBtn(ovl, "Vrstvy", 0xC0263340, new Runnable() { public void run() { layersDialog(); } });
         addBtn(ovl, "Klepnutí", 0xC0263340, new Runnable() { public void run() { tapDialog(); } });
         addBtn(ovl, "Sledovat", 0xC0E65100, new Runnable() { public void run() { followDialog(); } });
@@ -188,6 +189,7 @@ public class VisionActivity extends Activity {
 
     /** Obraz na celou obrazovku s rizenim robota (joystick, STOP, klepnuti = jet sem). */
     private void setMax(boolean on) {
+        if (!on) showGrid(false);
         maxMode = on;
         bar.setVisibility(on ? View.GONE : View.VISIBLE);
         map.setVisibility(on ? View.GONE : View.VISIBLE);
@@ -200,7 +202,108 @@ public class VisionActivity extends Activity {
     }
 
     @Override
-    public void onBackPressed() { if (maxMode) setMax(false); else super.onBackPressed(); }
+    public void onBackPressed() { if (gridOn) showGrid(false); else if (maxMode) setMax(false); else super.onBackPressed(); }
+
+    // ------------------------------------------------------------ náhledy: 4 okna se všemi připojenými kamerami
+    private FrameLayout grid; private boolean gridOn;
+    private final List<MjpegView> gridViews = new ArrayList<MjpegView>();
+    private final List<View> activeTiles = new ArrayList<View>();
+    private final Runnable gridTick = new Runnable() { public void run() {
+        if (!gridOn) return;
+        for (View v : activeTiles) v.invalidate();                          // aktivní zdroj: snímky, které panel už přijímá
+        h.postDelayed(this, 120);
+    } };
+
+    /** Zdroje pro náhledy: {klíč do prefs "src", adresa náhledu (null = aktivní zdroj), popis}. Nejvýš 4. */
+    private List<String[]> gridSources() {
+        List<String[]> l = new ArrayList<String[]>();
+        String cur = prefs.getString("src", ""), curUrl = sourceUrl();
+        for (int i = 0; i < urls.length; i++) {
+            String key = "@module:" + i, full = urls[i] + "/stream?fps=15";
+            boolean act = full.equals(curUrl);
+            l.add(new String[] { key, act ? null : urls[i] + "/stream?fps=5", "Modul " + (i < names.length ? names[i] : urls[i]) });
+        }
+        List<String> esp = EspCams.known(this);
+        for (int i = 0; i < esp.size(); i++) {
+            String u = EspCams.streamUrl(esp.get(i));
+            l.add(new String[] { u, u.equals(curUrl) ? null : u, EspCams.label(i, esp.get(i)) });
+        }
+        boolean curListed = false; for (String[] x : l) if (x[1] == null) curListed = true;
+        if (!curListed && curUrl.length() > 0)                                    // aktivní zdroj mimo seznam (telefon, vlastní adresa)
+            l.add(0, new String[] { cur, null, cur.startsWith("@local:") ? "Kamera tohoto telefonu" : "Vlastní zdroj" });
+        // aktivní zdroj vždy mezi 4 okny
+        while (l.size() > 4) { int k = l.size() - 1; if (l.get(k)[1] == null) k--; l.remove(k); }
+        return l;
+    }
+
+    private void showGrid(boolean on) {
+        if (on == gridOn) return;
+        gridOn = on;
+        if (!on) {
+            for (MjpegView m : gridViews) m.stop();
+            gridViews.clear(); activeTiles.clear();
+            if (grid != null) { vFrame.removeView(grid); grid = null; }
+            h.removeCallbacks(gridTick);
+            return;
+        }
+        List<String[]> src = gridSources();
+        if (src.isEmpty()) { gridOn = false; toast("Žádná kamera – připoj modul nebo najdi ESP32-CAM v Zdroj…"); return; }
+        grid = new FrameLayout(this); grid.setBackgroundColor(0xFF000000);
+        LinearLayout rows = new LinearLayout(this); rows.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout[] row = { new LinearLayout(this), new LinearLayout(this) };
+        for (LinearLayout r : row) rows.addView(r, new LinearLayout.LayoutParams(-1, 0, 1));
+        for (int i = 0; i < 4; i++) {
+            FrameLayout tile = new FrameLayout(this);
+            tile.setPadding((int) (1.5f * d), (int) (1.5f * d), (int) (1.5f * d), (int) (1.5f * d));
+            if (i < src.size()) {
+                final String[] sx = src.get(i);
+                boolean act = sx[1] == null;
+                tile.setBackgroundColor(act ? 0xFF00897B : 0xFF263340);           // aktivní zdroj zeleně orámovaný
+                View v;
+                if (act) { v = new ActiveTile(this); activeTiles.add(v); }
+                else { MjpegView m = new MjpegView(this); m.start(sx[1]); gridViews.add(m); v = m; }
+                tile.addView(v, new FrameLayout.LayoutParams(-1, -1));
+                TextView lab = new TextView(this);
+                lab.setText((act ? "● " : "") + sx[2]); lab.setTextColor(Color.WHITE); lab.setTextSize(12);
+                lab.setBackgroundColor(0x99000000); lab.setPadding((int) (6 * d), (int) (2 * d), (int) (6 * d), (int) (2 * d));
+                tile.addView(lab, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT));
+                View hit = new View(this);                                         // klepnutí = přepnout na tento zdroj a zpět do Max
+                hit.setOnClickListener(new View.OnClickListener() { public void onClick(View vv) {
+                    showGrid(false);
+                    if (sx[1] != null) { prefs.edit().putString("src", sx[0]).commit(); restart(); toast("Zdroj: " + sx[2]); }
+                } });
+                tile.addView(hit, new FrameLayout.LayoutParams(-1, -1));
+            } else {
+                tile.setBackgroundColor(0xFF11161C);
+                TextView e = new TextView(this); e.setText("—"); e.setTextColor(0xFF455A64); e.setGravity(Gravity.CENTER);
+                tile.addView(e, new FrameLayout.LayoutParams(-1, -1));
+            }
+            row[i / 2].addView(tile, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+        grid.addView(rows, new FrameLayout.LayoutParams(-1, -1));
+        Button back = new Button(this);
+        back.setText("Zpět"); back.setTextColor(Color.WHITE); back.setTextSize(12); back.setBackgroundColor(0xC0263340);
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showGrid(false); } });
+        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams((int) (90 * d), (int) (40 * d), Gravity.TOP | Gravity.RIGHT);
+        bl.setMargins(0, (int) (6 * d), (int) (6 * d), 0);
+        grid.addView(back, bl);
+        vFrame.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+        h.post(gridTick);
+    }
+
+    /** Dlaždice aktivního zdroje: kreslí poslední snímek panelu (ESP32-CAM obvykle nedovolí druhé spojení). */
+    private final class ActiveTile extends View {
+        private final Paint pp = new Paint(Paint.FILTER_BITMAP_FLAG); private final RectF r = new RectF();
+        ActiveTile(Context c) { super(c); setBackgroundColor(0xFF000000); }
+        @Override protected void onDraw(Canvas c) {
+            Bitmap b = shown;
+            if (b == null || b.isRecycled()) return;
+            float sc = Math.min(getWidth() / (float) b.getWidth(), getHeight() / (float) b.getHeight());
+            float w = b.getWidth() * sc, hh = b.getHeight() * sc;
+            r.set((getWidth() - w) / 2, (getHeight() - hh) / 2, (getWidth() + w) / 2, (getHeight() + hh) / 2);
+            c.drawBitmap(b, null, r, pp);
+        }
+    }
 
     // ------------------------------------------------------------ rizeni robota
 
@@ -743,7 +846,7 @@ public class VisionActivity extends Activity {
     protected void onPause() {
         h.removeCallbacks(poll); h.removeCallbacks(driveTick); h.removeCallbacks(lidarPoll);
         if (go.active || modNavGoing || manualWas) stopAll("panel opuštěn");
-        stop(); super.onPause();
+        showGrid(false); stop(); super.onPause();
     }
 
     private void restart() { stop(); start(); }
