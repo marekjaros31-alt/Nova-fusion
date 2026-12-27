@@ -112,6 +112,11 @@ public class VisionActivity extends Activity {
     private LinearLayout bar, ovl; private FrameLayout vFrame; private JoystickView joy;
     // vrstvy v obraze: body lidaru, GPS body
     private boolean showLidar, showGps;
+    // IR body (maják): z kamery (UDP 4280, firmware ir_spots) a hledané v telefonu v obraze kterékoli kamery
+    private boolean showIrCam, showIrPhone;
+    private volatile cz.maros.phonemodule.vision.IrSpots.Spot[] irPhone;
+    private final java.util.Map<String, Object[]> irCam = new java.util.HashMap<String, Object[]>();   // IP → {Spot[], čas}
+    private volatile java.net.DatagramSocket irSock;
     private double lidarH = 0.20, camFwd = 0.0;          // vyska lidaru nad zemi, kamera pred stredem lidaru [m]
     private volatile int[] lidarMm; private volatile long lidarAt; private boolean lidarBusy, gpsBusy, nodesBusy, routeBusy;
     private long gpsT, nodesT, routeT;
@@ -496,7 +501,7 @@ public class VisionActivity extends Activity {
         vision.vs.imuFuse = prefs.getBoolean("imu", true); phoneImuOn = prefs.getBoolean("phoneImu", false); faces = prefs.getBoolean("faces", false);
         vision.markerSizeM = prefs.getFloat("markerSize", 0.15f);
         vision.procWidth = prefs.getInt("procW", 320);
-        showLidar = prefs.getBoolean("lyLidar", true); showGps = prefs.getBoolean("lyGps", true);
+        showLidar = prefs.getBoolean("lyLidar", true); showGps = prefs.getBoolean("lyGps", true); showIrCam = prefs.getBoolean("lyIrCam", false); showIrPhone = prefs.getBoolean("lyIrPh", false);
         lidarH = prefs.getFloat("lidarH", 0.20f); camFwd = prefs.getFloat("camFwd", 0f);
         tapMode = prefs.getInt("tap", 2);                   // vychozi: klepnuti = jet sem
         fuseSend = prefs.getBoolean("fuseSend", true); model3d = prefs.getBoolean("model3d", false); meshView = prefs.getBoolean("meshView", true); m3.url = prefs.getString("m3url", ""); m3.on = prefs.getBoolean("m3on", false) && m3.url.length() > 0;
@@ -511,7 +516,7 @@ public class VisionActivity extends Activity {
                 .putBoolean("odo", vision.odo).putBoolean("slam", vision.slam).putBoolean("scan3d", vision.scan3d).putBoolean("markers", vision.markers)
                 .putBoolean("motion", vision.motion).putBoolean("feat", vision.showFeatures).putBoolean("imu", vision.vs.imuFuse).putBoolean("phoneImu", phoneImuOn).putBoolean("faces", faces)
                 .putFloat("markerSize", (float) vision.markerSizeM).putInt("procW", vision.procWidth)
-                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).putBoolean("fuseSend", fuseSend).putBoolean("model3d", model3d).putBoolean("m3on", m3.on).putString("m3url", m3.url).commit();
+                .putBoolean("lyLidar", showLidar).putBoolean("lyGps", showGps).putBoolean("lyIrCam", showIrCam).putBoolean("lyIrPh", showIrPhone).putFloat("lidarH", (float) lidarH).putFloat("camFwd", (float) camFwd).putInt("tap", tapMode).putBoolean("fuseSend", fuseSend).putBoolean("model3d", model3d).putBoolean("m3on", m3.on).putString("m3url", m3.url).commit();
     }
 
     private String sourceUrl() {
@@ -819,13 +824,16 @@ public class VisionActivity extends Activity {
     }
 
     private void layersDialog() {
-        final String[] it = { "Body lidaru v obraze (barva = vzdálenost)", "GPS body v obraze (trasa, uzly GNSS, moje body)", "Body obrazu a jejich pohyb", "Smazat moje GPS body" };
-        final boolean[] on = { showLidar, showGps, vision.showFeatures, false };
+        final String[] it = { "Body lidaru v obraze (barva = vzdálenost)", "GPS body v obraze (trasa, uzly GNSS, moje body)", "Body obrazu a jejich pohyb", "Smazat moje GPS body",
+                "IR body z kamery (ESP32-CAM hledá maják sama, záměrný kříž)", "Jasné body – hledá telefon (v obraze kterékoli kamery)" };
+        final boolean[] on = { showLidar, showGps, vision.showFeatures, false, showIrCam, showIrPhone };
         new AlertDialog.Builder(this).setTitle("Vrstvy v obraze").setMultiChoiceItems(it, on, new DialogInterface.OnMultiChoiceClickListener() {
             public void onClick(DialogInterface dl, int w, boolean v) { on[w] = v; }
         }).setPositiveButton("Použít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             showLidar = on[0]; showGps = on[1]; synchronized (vision) { vision.showFeatures = on[2]; }
             if (on[3]) { myPts = new ArrayList<GeoAr.Pt>(); saveMyPts(); }
+            showIrCam = on[4]; showIrPhone = on[5]; if (!showIrPhone) irPhone = null;
+            irListen(showIrCam);
             saveSettings(); view.invalidate();
         } }).setNegativeButton("Zrušit", null).show();
     }
@@ -851,16 +859,47 @@ public class VisionActivity extends Activity {
     // ------------------------------------------------------------ zivot a vlakna
 
     @Override
-    protected void onResume() { super.onResume(); start(); h.post(poll); h.post(driveTick); h.post(lidarPoll); }
+    protected void onResume() { super.onResume(); start(); h.post(poll); h.post(driveTick); h.post(lidarPoll); irListen(showIrCam); }
 
     @Override
     protected void onPause() {
         h.removeCallbacks(poll); h.removeCallbacks(driveTick); h.removeCallbacks(lidarPoll);
         if (go.active || modNavGoing || manualWas) stopAll("panel opuštěn");
-        showGrid(false); stop(); super.onPause();
+        showGrid(false); irListen(false); stop(); super.onPause();
     }
 
     private void restart() { stop(); start(); }
+
+    /** Příjem IR bodů z kamer (UDP 4280, broadcast z firmwaru ir_spots). */
+    private void irListen(boolean on) {
+        if (!on) { java.net.DatagramSocket s = irSock; irSock = null; if (s != null) s.close(); synchronized (irCam) { irCam.clear(); } return; }
+        if (irSock != null) return;
+        new Thread(new Runnable() { public void run() {
+            java.net.DatagramSocket s = null;
+            try {
+                s = new java.net.DatagramSocket(null); s.setReuseAddress(true); s.setBroadcast(true); s.bind(new java.net.InetSocketAddress(4280));
+                irSock = s; byte[] b = new byte[2048];
+                while (irSock == s) {
+                    java.net.DatagramPacket dp = new java.net.DatagramPacket(b, b.length);
+                    s.receive(dp);
+                    cz.maros.phonemodule.vision.IrSpots.Spot[] sp = cz.maros.phonemodule.vision.IrSpots.parse(new String(dp.getData(), 0, dp.getLength(), "UTF-8"));
+                    if (sp == null) continue;
+                    synchronized (irCam) { irCam.put(dp.getAddress().getHostAddress(), new Object[] { sp, SystemClock.uptimeMillis() }); }
+                    h.post(redraw);
+                }
+            } catch (Exception e) { if (irSock == s) srcErr = "IR body: port 4280 – " + e.getClass().getSimpleName(); }
+            finally { if (s != null) s.close(); if (irSock == s) irSock = null; }
+        } }, "ir-udp").start();
+    }
+
+    /** IR body z kamery, která je právě zdrojem (podle IP v adrese zdroje); null = nejsou / staré (> 1 s). */
+    private cz.maros.phonemodule.vision.IrSpots.Spot[] irOfSource() {
+        String u = sourceUrl(), host;
+        try { host = new URL(u).getHost(); } catch (Exception e) { return null; }
+        Object[] o; synchronized (irCam) { o = irCam.get(host); }
+        if (o == null || SystemClock.uptimeMillis() - (Long) o[1] > 1000) return null;
+        return (cz.maros.phonemodule.vision.IrSpots.Spot[]) o[0];
+    }
 
     private void start() {
         final String url = sourceUrl();
@@ -957,6 +996,7 @@ public class VisionActivity extends Activity {
                 int[] px = pxBuf;
                 bm.getPixels(px, 0, bw, 0, 0, bw, bh);
                 Img im = Img.fromArgb(px, bw, bh, vision.procWidth);
+                if (showIrPhone) irPhone = cz.maros.phonemodule.vision.IrSpots.detect(im.gray, im.w, im.h, 200, 40, 0.02, 8);
                 List<Detect.Obj> extra = null;
                 if (faces && (n++ % 3) == 0) extra = faces(bm, im.w / (float) bw);
                 double lh = liveHeight;
@@ -1285,6 +1325,20 @@ public class VisionActivity extends Activity {
         VView(Context c) { super(c); }
 
         PointF toImg(float x, float y) { return new PointF((x - ox) / sc, (y - oy) / sc); }
+        /** Záměrné kříže IR / jasných bodů (x, y 0..1 v obraze). */
+        void crosses(Canvas c, cz.maros.phonemodule.vision.IrSpots.Spot[] sp, int iw, int ih, int col, String tag) {
+            if (sp == null) return;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(col);
+            for (int i = 0; i < sp.length; i++) {
+                float x = ox + sp[i].x * iw * sc, y = oy + sp[i].y * ih * sc, r = 11 * d;
+                c.drawLine(x - r * 1.6f, y, x - r * 0.45f, y, p); c.drawLine(x + r * 0.45f, y, x + r * 1.6f, y, p);
+                c.drawLine(x, y - r * 1.6f, x, y - r * 0.45f, p); c.drawLine(x, y + r * 0.45f, x, y + r * 1.6f, p);
+                c.drawCircle(x, y, r, p);
+                p.setStyle(Paint.Style.FILL); p.setTextSize(11 * d);
+                c.drawText(tag + (i + 1) + String.format(Locale.US, " %.1f %.1f %%", sp[i].x * 100, sp[i].y * 100), x + r * 1.2f, y - r * 1.2f, p);
+                p.setStyle(Paint.Style.STROKE);
+            }
+        }
 
         void line(Canvas c, double[] a, double[] b) { c.drawLine(ox + (float) a[0] * sc, oy + (float) a[1] * sc, ox + (float) b[0] * sc, oy + (float) b[1] * sc, p); }
 
@@ -1385,6 +1439,8 @@ public class VisionActivity extends Activity {
             for (int i = 0; i < modRoute.size(); i++) marker(c, cam, modRoute.get(i)[0], modRoute.get(i)[1], ap, 0xFF42A5F5, String.valueOf(i + 1));
             if (showLidar) drawLidar(c, cam);
             if (showGps) drawGps(c, cam);
+            if (showIrCam) crosses(c, irOfSource(), iw, ih, 0xFF00E5FF, "IR");          // z kamery (azurově)
+            if (showIrPhone) crosses(c, irPhone, iw, ih, 0xFFFF40FF, "T");               // hledá telefon (fialově)
             // cil vlastni jizdy na bod
             if (go.active) { marker(c, cam, go.te, go.tn, me, 0xFFFF4081, String.format(Locale.US, "cíl %.1f m", go.dist)); }
             // body obrazu a jejich pohyb
