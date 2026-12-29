@@ -395,8 +395,9 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         menuScroll.addView(top);
         menuScroll.setVisibility(View.GONE);
         topBox.addView(btn("☰ Menu", new Runnable() { public void run() { menuScroll.setVisibility(menuScroll.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); menuLayout(); } }));
-        bRealSw = btn("Robot: VIRTUÁLNÍ", new Runnable() { public void run() { toggleReal(); } });   // hlavní přepínač virtuální / reálný robot
-        topBox.addView(bRealSw);
+        bModeTop = btn("Režim", new Runnable() { public void run() { menuScroll.setVisibility(View.GONE); menuLayout(); modeDialog(); } });   // režim na obrazovce, s náhledy strojů
+        topBox.addView(bModeTop);
+        bRealSw = btn("Robot: VIRTUÁLNÍ", new Runnable() { public void run() { toggleReal(); } });   // přepínač virtuální / reálný robot (v menu)
         int menuMaxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.6);   // menu scrolluje, ať nepřeteče přes ovládání
         topBox.addView(menuScroll, new LinearLayout.LayoutParams(-1, menuMaxH));
         menuBox = menuScroll;
@@ -405,8 +406,8 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             sim.hudFull = !sim.hudFull; mp.edit().putBoolean("sim.hudFull", sim.hudFull).commit();
             bData.setText(sim.hudFull ? "Data ✓" : "Data ✗");
         } });
+        top.addView(bRealSw);
         top.addView(bData);
-        top.addView(btn("Režim", new Runnable() { public void run() { modeDialog(); } }));
         top.addView(btn("Místo", new Runnable() { public void run() { placeDialog(false, moveHere); } }));
         top.addView(btn("Mise", new Runnable() { public void run() { missionWizard(); } }));
         bDrone = btn("Dron BARO", new Runnable() { public void run() {
@@ -2455,6 +2456,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     private void help() {
         sensors();
+        modeLabel();
         boolean free = sim.mode == SimView.FREE, plane = sim.mode == SimView.PLANE || sim.mode == SimView.JET, cam = SimView.camMode(sim.mode);
         boolean mOpen = menuBox != null && menuBox.getVisibility() == View.VISIBLE;
         if (weapons != null) weapons.setVisibility(!mOpen && (sim.mode == SimView.JET || sim.mode == SimView.HELI) && sim.rcK >= 0.99 ? View.VISIBLE : View.GONE);
@@ -2521,16 +2523,63 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         }).show();
     }
 
+    private Button bModeTop;
+    /** Položka nabídky Režim odpovídající běžícímu režimu (RC letadlo / vrtulník a FPV mají vlastní položku). */
+    private int curMenuMode() {
+        int m = sim.mode;
+        if (m == SimView.DRONE && sim.fpv) return SimView.FPV;
+        if (m == SimView.PLANE && sim.rcType != SimView.RC_NONE) return SimView.RCPLANE;
+        if (m == SimView.HELI && sim.rcType != SimView.RC_NONE) return SimView.RCHELI;
+        return m;
+    }
+    private static String shortName(int menuMode) {
+        String s = SimView.MODE_NAME[menuMode]; int k = s.indexOf(" (");
+        return k > 0 ? s.substring(0, k) : s;
+    }
+    private void modeLabel() {
+        if (bModeTop != null && sim != null) bModeTop.setText("Režim: " + shortName(curMenuMode()));
+    }
+    /** Nabídka režimů s náhledy strojů (stejné 3D modely jako v simulaci; RC letadlo / vrtulník podle vybraného typu). */
     private void modeDialog() {
-        String[] it = new String[SimView.MENU.length];
-        for (int i = 0; i < it.length; i++) it[i] = SimView.MODE_NAME[SimView.MENU[i]];
-        new AlertDialog.Builder(this).setTitle("Režim simulace").setItems(it, new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface dl, int w) {
+        final int n = SimView.MENU.length, cur = curMenuMode(), px = (int) (64 * d);
+        final int rcP = sim.prefs.getInt("sim.rcPlane", SimView.RC_BIXLER), rcH = sim.prefs.getInt("sim.rcHeli", SimView.RC_TREX450);
+        android.widget.BaseAdapter ad = new android.widget.BaseAdapter() {
+            public int getCount() { return n; }
+            public Object getItem(int i) { return SimView.MENU[i]; }
+            public long getItemId(int i) { return i; }
+            public View getView(int i, View cv, android.view.ViewGroup parent) {
+                LinearLayout row = cv instanceof LinearLayout ? (LinearLayout) cv : null;
+                android.widget.ImageView iv; android.widget.TextView tv;
+                if (row == null) {
+                    row = new LinearLayout(SimActivity.this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding((int) (10 * d), (int) (5 * d), (int) (10 * d), (int) (5 * d)); row.setBackgroundColor(0xFF101820);   // tmavě v každém motivu dialogu
+                    iv = new android.widget.ImageView(SimActivity.this); row.addView(iv, new LinearLayout.LayoutParams(px, px));
+                    tv = new android.widget.TextView(SimActivity.this); tv.setTextSize(15); tv.setPadding((int) (12 * d), 0, 0, 0);
+                    row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+                } else { iv = (android.widget.ImageView) row.getChildAt(0); tv = (android.widget.TextView) row.getChildAt(1); }
+                int mm = SimView.MENU[i];
+                iv.setImageBitmap(SimThumbs.get(mm, rcP, rcH, px));
+                String t = SimView.MODE_NAME[mm];
+                if (mm == SimView.RCPLANE || mm == SimView.RCHELI) {
+                    int ty = mm == SimView.RCPLANE ? rcP : rcH;
+                    String tn = ty == SimView.RC_BIXLER ? "Bixler" : ty == SimView.RC_TORO ? "Toro" : ty == SimView.RC_CORSAIR ? "Corsair" : ty == SimView.RC_TREX450 ? "T-Rex 450" : ty == SimView.RC_TREX250 ? "T-Rex 250" : "";
+                    if (tn.length() > 0) t += " – " + tn;
+                }
+                tv.setText(mm == cur ? "● " + t : t);
+                tv.setTextColor(mm == cur ? 0xFF4FC3F7 : 0xFFFFFFFF);
+                row.setBackgroundColor(mm == cur ? 0xFF1B2B3A : 0xFF101820);
+                return row;
+            }
+        };
+        final AlertDialog[] dl = new AlertDialog[1];
+        dl[0] = new AlertDialog.Builder(this).setTitle("Režim simulace").setAdapter(ad, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface di, int w) {
                 sim.setRcType(0); sim.followReal = false; realManual = false; realEnd(); sim.runway = null; sim.vr = null;
                 sim.setMode(SimView.MENU[w]); sim.savePrefs(); help();
                 placeDialog(true, moveHere);                                          // pokračovat ve stejné pozici, nebo nový bod
             }
-        }).show();
+        }).create();
+        dl[0].show();
     }
 
     private void resetDialog() {
