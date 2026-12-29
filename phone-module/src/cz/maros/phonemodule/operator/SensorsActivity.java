@@ -264,6 +264,12 @@ public class SensorsActivity extends Activity {
                 c.rows.add(new String[] { "pakety / CRC chyby", li.optLong("pkts") + " / " + li.optLong("crc") });
                 c.rows.add(new String[] { "montáž", String.format(Locale.US, "natočení %.0f°%s · filtr %s – %s", li.optDouble("yaw"), li.optBoolean("mirror") ? " · vzhůru nohama" : "", mm(li.optInt("min")), mm(li.optInt("max"))) });
                 c.rows.add(new String[] { "skeny do telefonu", li.optBoolean("tx") ? "ano (SLAM, UDP 4213)" : "ne" });
+                JSONArray mot = li.optJSONArray("mot");
+                if (mot != null && mot.length() >= 3) {
+                    double tg = mot.optDouble(0); int du = mot.optInt(1), fl = mot.optInt(2);
+                    String ms = (fl & 2) == 0 ? "vypnutý" : tg <= 0 ? "automaticky (vnitřní regulace lidaru, 10 Hz)" : (fl & 1) == 0 ? String.format(Locale.US, "cíl %.1f Hz – PWM není zapojené (lidar_pwm_pin)", tg) : String.format(Locale.US, "cíl %.1f Hz · PWM %d %%", tg, du);
+                    c.rows.add(new String[] { "motor", ms });
+                }
                 c.rows.add(new String[] { "ochrana – překážka", mm(s.optInt("obstWarn")) });
                 c.ringWarn = s.optInt("obstWarn");
             } else {
@@ -290,6 +296,16 @@ public class SensorsActivity extends Activity {
                 c.btns.add(new Btn(mir ? "Normálně" : "Vzhůru nohama", 0xFF37474F, new Runnable() { public void run() { cfg(node, dev, via, "lidar_mirror", mir ? 0 : 1); } }));
                 c.btns.add(new Btn("Filtr…", 0xFF37474F, new Runnable() { public void run() { filter(node, dev, via); } }));
                 c.btns.add(new Btn(tx ? "Skeny vyp." : "Skeny zap.", 0xFF37474F, new Runnable() { public void run() { cfg(node, dev, via, "lidar_tx", tx ? 0 : 1); } }));
+                final JSONArray mot2 = li.optJSONArray("mot");
+                if (mot2 != null && mot2.length() >= 3) {
+                    final int fl = mot2.optInt(2);
+                    c.btns.add(new Btn("Otáčky…", 0xFF37474F, new Runnable() { public void run() { speedDialog(node, dev, via, (fl & 1) != 0); } }));
+                    final boolean pwrOn = (fl & 2) != 0;
+                    c.btns.add(new Btn(pwrOn ? "Motor vyp." : "Motor zap.", pwrOn ? 0xFF8E2E2E : 0xFF2E7D32, new Runnable() { public void run() {
+                        if ((fl & 4) == 0 && pwrOn) { toast("Lidar nemá spínač napájení (lidar_pwr_pin = -1): motor jde vypnout jen odpojením 5 V. Zapoj spínač a nastav pin v YAML."); return; }
+                        cfg(node, dev, via, "lidar_pwr", pwrOn ? 0 : 1);
+                    } }));
+                }
                 c.btns.add(new Btn("Ochrana…", 0xFF37474F, new Runnable() { public void run() { ask(node, dev, via, "obst_warn", "Ochrana před překážkou při řízení z telefonu [mm] (200–5000)", 800); } }));
             }
         }
@@ -416,6 +432,14 @@ public class SensorsActivity extends Activity {
                     if (w == 0) ask(node, dev, via, "lidar_min", "Nejbližší platný bod [mm] (0–2000)", 120);
                     else ask(node, dev, via, "lidar_max", "Nejvzdálenější platný bod [mm] (500–40000)", 25000);
                 } }).show();
+    }
+
+    private void speedDialog(final String node, final String dev, final String via, boolean pwm) {
+        final String[] it = { "Automaticky (lidar sám, 10 Hz)", "6 Hz (nejhustší body)", "7 Hz", "8 Hz", "9 Hz", "10 Hz", "11 Hz", "12 Hz", "13 Hz (nejrychlejší)" };
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Otáčky lidaru D800")
+                .setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { cfg(node, dev, via, "lidar_hz", w == 0 ? 0 : 5 + w); } });
+        if (!pwm) toast("PWM pin lidaru není zapojený do hubu – volba se uloží, ale lidar pojede dál sám 10 Hz. Zapoj PWM (pin 2 konektoru) na lidar_pwm_pin.");
+        b.show();
     }
 
     private void source(String url, String src) {

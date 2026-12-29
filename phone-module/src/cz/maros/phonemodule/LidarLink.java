@@ -54,6 +54,7 @@ public class LidarLink implements Runnable {
     private final long[] srcAt = new long[SRC_N], srcFrames = new long[SRC_N];
     private final int[] srcRpm = new int[SRC_N];
     private final String[] srcFrom = { "", "" };
+    private final int[][] srcMm = new int[SRC_N][BINS];     // posledni sken kazdeho zdroje (i toho, ktery SLAM zrovna nebere)
 
     /** -1 automaticky, 0 LiDAR Bridge, 1 Sensor Hub Drone. */
     public void setPreferred(int src) { prefer = src < -1 || src >= SRC_N ? -1 : src; }
@@ -144,6 +145,7 @@ public class LidarLink implements Runnable {
                         }
                         synchronized (lock) {
                             srcAt[src] = now; srcFrames[src]++; srcRpm[src] = meta[1];
+                            System.arraycopy(tmp, 0, srcMm[src], 0, BINS);
                             srcFrom[src] = p.getAddress() != null ? p.getAddress().getHostAddress() : "";
                             if (!accept(src, now)) continue;
                             System.arraycopy(tmp, 0, mm, 0, BINS);
@@ -235,11 +237,23 @@ public class LidarLink implements Runnable {
     }
 
     /** Stav + 360 vzdalenosti v mm (pro GUI). */
-    public JSONObject scan() throws JSONException {
+    public JSONObject scan() throws JSONException { return scan(false); }
+
+    /** all = navic posledni sken kazdeho zdroje v "sources"[i].r (panel Lidary -> Surova data: oba lidary najednou). */
+    public JSONObject scan(boolean all) throws JSONException {
         JSONObject o = info();
         if (o == null) return null;
         JSONArray a = new JSONArray();
-        synchronized (lock) { for (int i = 0; i < BINS; i++) a.put(mm[i]); }
+        synchronized (lock) {
+            for (int i = 0; i < BINS; i++) a.put(mm[i]);
+            JSONArray ss = o.optJSONArray("sources");
+            for (int k = 0; all && ss != null && k < ss.length(); k++) {
+                JSONObject q = ss.optJSONObject(k); if (q == null) continue;
+                int src = q.optInt("src", -1); if (src < 0 || src >= SRC_N) continue;
+                JSONArray r = new JSONArray(); for (int i = 0; i < BINS; i++) r.put(srcMm[src][i]);
+                q.put("r", r);
+            }
+        }
         o.put("r", a);
         return o;
     }

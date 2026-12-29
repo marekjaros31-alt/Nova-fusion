@@ -203,7 +203,7 @@ public class ApiRouter implements HttpServer.Handler {
                 return;
             }
             if (p.equals("/api/lidar")) {
-                JSONObject l = svc.lidar.scan();
+                JSONObject l = svc.lidar.scan("1".equals(req.q("all", "")));
                 if (l == null) res.sendError(404, "zadny sken z LiDAR Bridge (lidar_wifi_enabled v lidarbridge.yaml, stejna Wi-Fi)");
                 else res.sendJson(l.toString());
                 return;

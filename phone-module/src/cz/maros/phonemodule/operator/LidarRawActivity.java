@@ -158,7 +158,9 @@ public class LidarRawActivity extends Activity {
             String ip = from.contains("#") ? from.substring(0, from.indexOf('#')) : from;
             boolean hasD800 = false;
             for (LidarRaw.Src q : raw.list()) if (q.kind == LidarRaw.KIND_D800 && q.from.equals(ip)) hasD800 = true;
-            applyPrefs(s, !(kind == LidarRaw.KIND_BINS && hasD800));
+            boolean direct = false;      // stejny lidar uz chodi primo z ESP -> kopie pres modul skryta
+            if (kind == LidarRaw.KIND_MODULE) for (LidarRaw.Src q : raw.list()) if (q.kind != LidarRaw.KIND_MODULE && name.contains(q.from.contains("#") ? q.from.substring(0, q.from.indexOf('#')) : q.from)) direct = true;
+            applyPrefs(s, !(kind == LidarRaw.KIND_BINS && hasD800) && !direct);
             if (kind == LidarRaw.KIND_D800)
                 for (LidarRaw.Src q : raw.list())
                     if (q.kind == LidarRaw.KIND_BINS && q.from.startsWith(ip + "#") && !prefs.contains("s." + q.key)) q.show = false;
@@ -250,15 +252,31 @@ public class LidarRawActivity extends Activity {
     private void pollModule(final String url, final String name) {
         if (busy.contains(url)) return;
         busy.add(url);
-        api.getFrom(url, "/api/lidar", 1500, new RemoteApi.Result() { public void done(JSONObject o, String err) {
+        api.getFrom(url, "/api/lidar?all=1", 1500, new RemoteApi.Result() { public void done(JSONObject o, String err) {
             busy.remove(url);
             if (o == null || frozen) return;
+            long now = SystemClock.uptimeMillis();
+            // Kazdy lidar, ktery modul prijima (LiDAR Bridge i dron), zvlast - i ten, ktery SLAM zrovna nepouziva.
+            JSONArray ss = o.optJSONArray("sources");
+            boolean any = false;
+            for (int k = 0; ss != null && k < ss.length(); k++) {
+                JSONObject q = ss.optJSONObject(k);
+                JSONArray r = q == null ? null : q.optJSONArray("r");
+                if (r == null || r.length() < 360 || q.optLong("ageMs", 99999) > 2000) continue;
+                int[] mm = new int[360]; for (int i = 0; i < 360; i++) mm[i] = r.optInt(i, 0);
+                String ip = q.optString("from", "");
+                LidarRaw.Src s = source(url + "#" + q.optInt("src"), LidarRaw.KIND_MODULE, q.optString("name", "lidar") + (ip.length() > 0 ? " · " + ip : "") + " (přes modul " + name + ")");
+                raw.putBins(s, mm, q.optInt("rpm"), now);
+                any = true;
+            }
+            if (any) return;
+            // starsi modul bez ?all=1: jen sken, ktery bere SLAM
             JSONArray r = o.optJSONArray("r");
             if (r == null || r.length() < 360 || o.optLong("ageMs", 99999) > 2000) return;
             int[] mm = new int[360];
             for (int i = 0; i < 360; i++) mm[i] = r.optInt(i, 0);
             LidarRaw.Src s = source(url, LidarRaw.KIND_MODULE, "SLAM modulu " + name + " (" + o.optString("srcName", "lidar") + ")");
-            raw.putBins(s, mm, o.optInt("rpm"), SystemClock.uptimeMillis());
+            raw.putBins(s, mm, o.optInt("rpm"), now);
         } });
     }
 
