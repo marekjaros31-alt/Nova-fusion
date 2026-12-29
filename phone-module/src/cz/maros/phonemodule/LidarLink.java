@@ -73,7 +73,7 @@ public class LidarLink implements Runnable {
     }
 
     /** Rozbor paketu (staticky kvuli testu na PC). Vraci false u cizich / poskozenych dat. */
-    static boolean decode(byte[] d, int n, int[] out, int[] meta) {
+    public static boolean decode(byte[] d, int n, int[] out, int[] meta) {
         if ((n != PKT_LEN && n != PKT_IMU_LEN && n != PKT_TS_LEN && n != PKT_AT_LEN) || d[0] != 'M' || d[1] != 'L' || d[2] != 'D' || d[3] != '1') return false;
         if (((d[8] & 0xff) | ((d[9] & 0xff) << 8)) != BINS) return false;
         meta[0] = d[4] & 0xff;            // seq

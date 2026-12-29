@@ -105,6 +105,14 @@ public class SensorsActivity extends Activity {
         help.setText("Nápověda"); help.setTextColor(Color.WHITE); help.setTextSize(13); help.setBackgroundColor(0xFF263340);
         help.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { help(); } });
         bar.addView(help, new LinearLayout.LayoutParams((int) (110 * d), (int) (46 * d)));
+        Button raw = new Button(this);
+        raw.setText("Surová data"); raw.setTextColor(Color.WHITE); raw.setTextSize(13); raw.setBackgroundColor(0xFF2E7D32);
+        raw.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            Intent ri = new Intent(SensorsActivity.this, LidarRawActivity.class); ri.putExtra("urls", urls); ri.putExtra("names", names); startActivity(ri);
+        } });
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams((int) (130 * d), (int) (46 * d));
+        rl.rightMargin = (int) (4 * d);
+        bar.addView(raw, rl);
         Button back = new Button(this);
         back.setText("Zpět"); back.setTextColor(Color.WHITE); back.setTextSize(13); back.setBackgroundColor(0xFF1565C0);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
@@ -432,7 +440,8 @@ public class SensorsActivity extends Activity {
                         + "• Strop (VL53L1X): práh ochrany – při řízení z telefonu (panel INAV) se pod ním nedá stoupat.\n"
                         + "• Překážky: sektory lidaru po 45°; pod prahem ochrany telefon nepustí páku směrem k překážce.\n"
                         + "• MTF-01P je zapojený v letovém řadiči (INAV: Ports → MSP, rangefinder_hardware = MSP, opflow_hardware = MSP); tlačítko Nastavit INAV to připraví.\n"
-                        + "• LiDAR Bridge: motor LDS a korekce dosahu vpředu.\n\n"
+                        + "• LiDAR Bridge: motor LDS a korekce dosahu vpředu.\n"
+                        + "• Surová data: poslední otáčka všech lidarů najednou na čtvercové síti, každý svou barvou; v Lidary… zapneš / skryješ lidar a nastavíš jeho montáž (posun, natočení), aby se lidary jednoho robota složily.\n\n"
                         + "Nastavení se ukládá v zařízení (flash) a platí i po restartu.")
                 .setPositiveButton("OK", null).show();
     }

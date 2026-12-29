@@ -215,6 +215,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
+            android:name=".operator.LidarRawActivity"
+            android:label="MAROS lidary – surová data"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
+        <activity
             android:name=".operator.Lidar3DActivity"
             android:label="MAROS 3D lidar"
             android:screenOrientation="sensorLandscape"
