@@ -452,18 +452,20 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         top.addView(bSound);
         raidPrefs();
         bRaid = btn("Nálet", new Runnable() { public void run() {
-            String[] it = { sim.raid && !sim.train ? "Ukončit útok" : "Spustit útok", "Nastavení útoku…", sim.train ? "Ukončit cvičný režim" : "Cvičný režim – tutoriál (cíle krouží, neútočí)" };
+            String rh = sim.raid ? null : sim.remoteGame(SimMulti.G_RAID);
+            String[] it = { sim.raidGuest ? "Odpojit se od náletu" : sim.raid && !sim.train ? "Ukončit útok" : rh != null ? "Připojit se k náletu hráče " + rh : "Spustit útok", "Nastavení útoku…", sim.train ? "Ukončit cvičný režim" : "Cvičný režim – tutoriál (cíle krouží, neútočí)" };
             new AlertDialog.Builder(SimActivity.this).setTitle("Cvičný útok").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 if (w == 1) { raidSettings(); return; }
                 if (w == 2) { sim.setTrain(!sim.train); bRaid.setBackgroundColor(sim.train ? 0xCC0277BD : 0x99101820); return; }
                 sim.setRaid(!(sim.raid && !sim.train));
-                bRaid.setBackgroundColor(sim.raid ? 0xCCC62828 : 0x99101820);
+                bRaid.setBackgroundColor(sim.raid || sim.raidGuest ? 0xCCC62828 : 0x99101820);
             } }).show();
         } });
         top.addView(bRaid);
         sim.chaseCars = mp.getInt("chase.cars", 3); sim.chaseHeli = mp.getBoolean("chase.heli", true);
         bChase = btn("Honička", new Runnable() { public void run() {
-            String[] it = { sim.chase ? "Ukončit honičku" : "Spustit honičku", "Počet policejních aut: " + sim.chaseCars + "…", "Vrtulník s reflektorem: " + (sim.chaseHeli ? "ano" : "ne") };
+            String ch = sim.chase ? null : sim.remoteGame(SimMulti.G_CHASE);
+            String[] it = { sim.chaseGuest ? "Odpojit se od honičky" : sim.chase ? "Ukončit honičku" : ch != null ? "Připojit se k honičce hráče " + ch : "Spustit honičku", "Počet policejních aut: " + sim.chaseCars + "…", "Vrtulník s reflektorem: " + (sim.chaseHeli ? "ano" : "ne") };
             new AlertDialog.Builder(SimActivity.this).setTitle("Honička s policií").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 if (w == 1) {
                     final String[] n = { "1", "2", "3", "4", "5", "6" };

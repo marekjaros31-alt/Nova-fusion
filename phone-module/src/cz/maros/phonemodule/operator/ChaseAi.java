@@ -33,9 +33,33 @@ final class ChaseAi {
         double e, n, yaw, v, steer, stuck, reverse, wheel, we, wn, replan, ae, an, idle, flash, turnE, turnN, roll, pitch, searchT, bumped;
         boolean turn, hasWp, sees;
         int role;
+        Tgt tg;                                                             // koho právě honí (multiplayer: nejbližší známý cíl)
         double hdg() { return 90 - Math.toDegrees(yaw); }                    // kurz pro Model3D (0 = sever)
         void sync() { e = d.x; n = d.y; yaw = d.psi; v = d.vx; roll += (-d.ay * 0.55 - roll) * 0.2; pitch += (d.ax * 0.35 - pitch) * 0.2; }
     }
+    /**
+     * Cíl honičky. {@link #me} = hráč na tomto telefonu (jeho stav drží i staré pole ke, kn, seen, unseen…),
+     * {@link #others} = další hráči v multiplayeru (nastaví volající před každým krokem; stav honičky si nesou sami).
+     */
+    static final class Tgt {
+        long id; String name = "";
+        double e, n, u, ve, vn, vu, size = 4.6;
+        VehicleDyn car;                                                    // auto cíle → fyzická srážka s policií (jinak jen odstup)
+        double ke, kn, kve, kvn, unseen, stopT, t, best, pause;
+        boolean seen = true, heliSees;
+        boolean[] sees;                                                    // vidí ho auto i
+        int out, outSeq, caught, escaped;                                  // out: 1 = zadržen, 2 = unikl (poslední výsledek, outSeq ho čísluje)
+        void know() { ke = e; kn = n; kve = kvn = 0; unseen = 0; seen = true; stopT = 0; }
+    }
+    final Tgt me = new Tgt();
+    final java.util.ArrayList<Tgt> others = new java.util.ArrayList<Tgt>();
+    private final java.util.ArrayList<Tgt> all = new java.util.ArrayList<Tgt>();
+    private Tgt heliT;
+    private void load(Tgt T) { ke = T.ke; kn = T.kn; kve = T.kve; kvn = T.kvn; seen = T.seen; unseen = T.unseen; heliSees = T.heliSees; stopT = T.stopT; }
+    private void store(Tgt T) { T.ke = ke; T.kn = kn; T.kve = kve; T.kvn = kvn; T.seen = seen; T.unseen = unseen; T.heliSees = heliSees; T.stopT = stopT; }
+    /** Živé cíle posledního kroku (bez těch, co právě stojí po zadržení / útěku). */
+    java.util.List<Tgt> active() { return all; }
+
     final Car[] cars;
     boolean heliOn;
     /** Silniční síť (OSM): auta jezdí po silnicích (vpravo), mimo ně jen zkracují k blízkému cíli. */
@@ -90,23 +114,52 @@ final class ChaseAi {
      * Vrací 1 = zadržen, 2 = unikl, 0 = nic.
      */
     int step(double dt, double pe, double pn, double pu, double ve, double vn, double vu, double size, World w) {
-        if (caughtT > 0) { caughtT -= dt; return 0; }
-        t += dt;
-        occAge += dt; if (occAge > 8) { occAge = 0; occ.clear(); }               // budovy se mohly donačíst
-        // --- kdo cíl vidí (výhled počítán 5× za s)
-        losT -= dt;
-        if (losT <= 0) {
-            losT = 0.2;
-            double g = w.ground(pe, pn);
-            for (Car c : cars) { double d = Math.hypot(c.e - pe, c.n - pn); c.sees = d < 18 || d < SEE_CAR && w.los(c.e, c.n, w.ground(c.e, c.n) + 1.4, pe, pn, Math.max(pu, g) + 0.5); }
+        me.e = pe; me.n = pn; me.u = pu; me.ve = ve; me.vn = vn; me.vu = vu; me.size = size; me.car = player;
+        store(me);                                                               // staré pole = stav hráče tohoto telefonu
+        boolean mePause = caughtT > 0;
+        if (mePause) { caughtT -= dt; if (others.isEmpty()) return 0; }
+        else t += dt;
+        all.clear();
+        if (!mePause) all.add(me);
+        for (Tgt o : others) {
+            if (o.pause > 0) { o.pause -= dt; if (o.pause <= 0) { o.know(); o.t = 0; } continue; }
+            o.t += dt; all.add(o);
         }
-        if (heliOn) stepHeli(dt, pe, pn, pu, w);
-        boolean any = heliSees; for (Car c : cars) any |= c.sees;
-        seen = any;
-        if (any) { ke = pe; kn = pn; kve += (ve - kve) * Math.min(1, dt * 3); kvn += (vn - kvn) * Math.min(1, dt * 3); unseen = 0; }
-        else unseen += dt;
-        // --- auta: řízení a fyzika po krocích 8 ms, srážky
-        for (Car c : cars) drive(c, dt, pe, pn, ve, vn, size, w);
+        if (all.isEmpty()) { load(me); return 0; }
+        occAge += dt; if (occAge > 8) { occAge = 0; occ.clear(); }               // budovy se mohly donačíst
+        // --- kdo koho vidí (výhled počítán 5× za s)
+        losT -= dt;
+        boolean doLos = losT <= 0; if (doLos) losT = 0.2;
+        for (Tgt T : all) {
+            if (T.sees == null || T.sees.length != cars.length) { T.sees = new boolean[cars.length]; doLos = true; }
+            if (!doLos) continue;
+            double g = w.ground(T.e, T.n);
+            for (int i = 0; i < cars.length; i++) { Car c = cars[i]; double d = Math.hypot(c.e - T.e, c.n - T.n);
+                T.sees[i] = d < 18 || d < SEE_CAR && w.los(c.e, c.n, w.ground(c.e, c.n) + 1.4, T.e, T.n, Math.max(T.u, g) + 0.5); }
+        }
+        // --- vrtulník: jeden cíl (ten, který drží v reflektoru, jinak nejbližší / naposledy viděný)
+        if (heliOn) {
+            Tgt F = heliT != null && heliT.heliSees && all.contains(heliT) ? heliT : null;
+            if (F == null) { double bs = Double.MAX_VALUE; for (Tgt T : all) { double sc = Math.hypot(T.ke - he, T.kn - hn) + (T.seen ? 0 : 200 + T.unseen * 20); if (sc < bs) { bs = sc; F = T; } } }
+            for (Tgt T : all) if (T != F) T.heliSees = false;
+            if (F != heliT && heliT != null) heliT.heliSees = false;
+            heliT = F;
+            load(F); stepHeli(dt, F.e, F.n, F.u, w); store(F);
+        }
+        for (Tgt T : all) {
+            boolean any = T.heliSees; for (boolean b : T.sees) any |= b;
+            T.seen = any;
+            if (any) { T.ke = T.e; T.kn = T.n; T.kve += (T.ve - T.kve) * Math.min(1, dt * 3); T.kvn += (T.vn - T.kvn) * Math.min(1, dt * 3); T.unseen = 0; }
+            else T.unseen += dt;
+        }
+        // --- auta: každé honí nejbližší známý cíl (držet se svého, dokud není jiný o 30 m blíž); řízení a fyzika po 8 ms, srážky
+        for (int i = 0; i < cars.length; i++) {
+            Car c = cars[i]; Tgt best0 = null; double bs = Double.MAX_VALUE, cur = Double.MAX_VALUE;
+            for (Tgt T : all) { double sc = Math.hypot(T.ke - c.e, T.kn - c.n) + (T.seen ? 0 : 150); if (sc < bs) { bs = sc; best0 = T; } if (T == c.tg) cur = sc; }
+            if (c.tg == null || cur == Double.MAX_VALUE || cur > bs + 30) c.tg = best0;
+            Tgt T = c.tg; load(T); c.sees = T.sees[i];
+            drive(c, dt, T.e, T.n, T.ve, T.vn, T.size, w);
+        }
         int sub = Math.max(1, (int) Math.ceil(dt / 0.008)); double h = dt / sub;
         VehicleDyn.Ground gr = slope(w);
         VehicleDyn.Solid sol = solid(w);
@@ -114,18 +167,35 @@ final class ChaseAi {
             for (Car c : cars) c.d.step(h, gr);
             for (Car c : cars) c.d.collideStatic(sol);
             for (int i = 0; i < cars.length; i++) for (int j = i + 1; j < cars.length; j++) VehicleDyn.collide(cars[i].d, cars[j].d);
-            if (player != null) for (Car c : cars) VehicleDyn.collide(c.d, player);
-            else for (Car c : cars) pushOut(c, pe, pn, size);
+            for (Tgt T : all) {
+                if (T.car != null) { for (Car c : cars) VehicleDyn.collide(c.d, T.car); }
+                else for (Car c : cars) pushOut(c, T.e, T.n, T.size);
+            }
         }
         nearestBlock = 1e9;
         for (Car c : cars) { c.sync(); c.wheel += c.v * dt / 0.33; c.flash += dt; nearestBlock = Math.min(nearestBlock, Math.hypot(c.e - pe, c.n - pn)); }
-        // --- zadržení: cíl stojí a policie je u něj
-        double alt = pu - w.ground(pe, pn), spd = Math.sqrt(ve * ve + vn * vn + vu * vu);
-        boolean blocked = false; for (Car c : cars) if (Math.hypot(c.e - pe, c.n - pn) < size * 0.5 + 3.4) blocked = true;
-        if (alt < 1.0 && spd < STOP_V && blocked) stopT += dt; else stopT = Math.max(0, stopT - dt * 2);
-        if (stopT >= ARREST_T) { caught++; caughtBy = "zablokován policií"; caughtT = 3; if (t > best) best = t; return 1; }
-        if (unseen >= ESCAPE_T) { escaped++; caughtBy = "UNIKL JSI – policie tě ztratila"; escapedNow = true; caughtT = 3; if (t > best) best = t; return 2; }
-        return 0;
+        // --- zadržení: cíl stojí a policie je u něj; útěk: 30 s ho nikdo nevidí
+        int res = 0;
+        for (Tgt T : all) {
+            double alt = T.u - w.ground(T.e, T.n), spd = Math.sqrt(T.ve * T.ve + T.vn * T.vn + T.vu * T.vu);
+            boolean blocked = false; for (Car c : cars) if (Math.hypot(c.e - T.e, c.n - T.n) < T.size * 0.5 + 3.4) blocked = true;
+            if (alt < 1.0 && spd < STOP_V && blocked) T.stopT += dt; else T.stopT = Math.max(0, T.stopT - dt * 2);
+            int r = T.stopT >= ARREST_T ? 1 : T.unseen >= ESCAPE_T ? 2 : 0;
+            if (r == 0) continue;
+            if (T == me) {
+                load(me);
+                if (r == 1) { caught++; caughtBy = "zablokován policií"; }
+                else { escaped++; caughtBy = "UNIKL JSI – policie tě ztratila"; escapedNow = true; }
+                caughtT = 3; if (t > best) best = t; res = r;
+                store(me);
+            } else {
+                T.out = r; T.outSeq++; T.pause = 3; T.stopT = 0;
+                if (r == 1) T.caught++; else T.escaped++;
+                if (T.t > T.best) T.best = T.t;
+            }
+        }
+        load(me);
+        return res;
     }
     /** Cíl, který není auto (robot, chodec, RC): policejní auto do něj nevjede, zastaví u něj. */
     void pushOut(Car c, double pe, double pn, double size) {

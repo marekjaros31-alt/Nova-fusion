@@ -1171,6 +1171,10 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     public void speedTarget(double dv) { apSpd = mode == JET ? clamp(apSpd + dv * 4, 90, 330) : clamp(apSpd + dv, 30, 70); }
 
+    /** Multiplayer: vlastní rychlost (v, s, nahoru m/s) a příznaky hry pro ostatní hráče; doplňuje SimCoop. */
+    double[] mpVel() { return new double[] { 0, 0, 0 }; }
+    int mpFlags() { return 0; }
+
     void msg(String s) { msg = s; msgUntil = SystemClock.uptimeMillis() + 3000; }
 
     // ------------------------------------------------------------ fyzika
@@ -3032,7 +3036,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (mode != FREE && !camMode(mode)) {
             double[] ll = SimMulti.latLonOfW20(ox + e * k20, oy - n * k20);
             int sub = rcModel() ? rcType : mode == DRONE && fpv ? 1 : 0;
-            m.send(now, mode, sub, ll[0], ll[1], u, yaw, pitch, roll, spd);
+            double[] mv = mpVel();
+            m.send(now, mode, sub, ll[0], ll[1], u, yaw, pitch, roll, spd, mv[0], mv[1], mv[2], size(), mpFlags());
         }
         double[] l = sunVec();
         for (SimMulti.Player q : m.players(now)) {
@@ -4259,7 +4264,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         int tn;
     }
 
-    static final class Boom { double e, n, u, t, size; }
+    static final class Boom { double e, n, u, t, size, hitR; int id; }   // hitR: poloměr zásahu hráčů (multiplayer), id: číslo pro rozeslání
 
     final List<Shot> shots = new ArrayList<Shot>();
     final List<Boom> booms = new ArrayList<Boom>();
@@ -4287,6 +4292,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         boolean hunt; double life, wpE, wpN, wpAlt, lostT; // FPV: lov hrace, vydrz baterie, bod hledani
         boolean jam, spotted;                              // šáhid zmaten rušičkou; spotted = našel pozorovací dron
         boolean patrol; double pcE, pcN, orbR, orbA, orbDir = 1, pT, bank;   // cvičný režim: krouží kolem bodu, hledá, neútočí
+        int id; long tgt; boolean tgtSet, remote;          // multiplayer: číslo cíle, na kterého hráče letí (0 = já), cíl z hostitele
+        double rve, rvn, rvu; long rAt;                     // multiplayer (u hráče): rychlost a čas posledního stavu od hostitele
 
         String name() { return kind == K_CRUISE ? "střela" : kind == K_FPV ? "FPV" : kind == K_JETE ? "stíhačka" : kind == K_HELIE ? "vrtulník" : "šáhid"; }
         String name4() { return kind == K_CRUISE ? "střelu" : kind == K_FPV ? "FPV dron" : kind == K_JETE ? "stíhačku" : kind == K_HELIE ? "vrtulník" : "šáhid"; }

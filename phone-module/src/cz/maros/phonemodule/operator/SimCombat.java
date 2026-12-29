@@ -464,7 +464,7 @@ abstract class SimCombat extends SimRobot {
     void spawnOne(int kind, double brg, double back, double side) {
         Threat t = new Threat();
         t.kind = kind; t.cruise = kind == K_CRUISE;
-        double[] c = raidCenter();
+        double[] c = raidCenterFor(t);
         if (brg == 0) brg = (50 + rnd.nextDouble() * 80) * D2R;
         double dist = (t.cruise ? 16000 + rnd.nextDouble() * 6000 : 7000 + rnd.nextDouble() * 4000) + back;
         t.e = c[0] + dist * Math.sin(brg) + side * Math.cos(brg); t.n = c[1] + dist * Math.cos(brg) - side * Math.sin(brg);
@@ -483,7 +483,7 @@ abstract class SimCombat extends SimRobot {
     void spawnFpv() {
         Threat t = new Threat();
         t.kind = K_FPV;
-        double[] c = raidCenter();
+        double[] c = raidCenterFor(t);
         double brg = rnd.nextDouble() * 2 * Math.PI, dist = 2000 + rnd.nextDouble() * 1000;
         t.e = c[0] + dist * Math.sin(brg); t.n = c[1] + dist * Math.cos(brg);
         t.alt = 25 + rnd.nextDouble() * 35; t.u = ground(t.e, t.n) + t.alt;
@@ -495,13 +495,18 @@ abstract class SimCombat extends SimRobot {
     }
 
     void fpvWaypoint(Threat t) {
-        double[] c = raidCenter();
+        double[] c = raidCenterFor(t);
         double r = 200 + rnd.nextDouble() * 1300, a = rnd.nextDouble() * 2 * Math.PI;
         t.wpE = c[0] + r * Math.sin(a); t.wpN = c[1] + r * Math.cos(a); t.wpAlt = 20 + rnd.nextDouble() * 40;
     }
 
     /** Je hrac kořist (sedi ve vozidle / letadle / jde pesky)? Ve volne kamere ne. */
     boolean preyOn() { return !(mode == FREE || camMode(mode)) && (preyIsFig() || !crashed); }
+    /** Multiplayer (přepíše SimCoop): kolem koho se cíl objeví, na koho letí, jeho rychlost, je ve hře. Sám = já. */
+    double[] raidCenterFor(Threat t) { return raidCenter(); }
+    double[] preyFor(Threat t) { return prey(); }
+    double[] preyVelFor(Threat t) { return new double[] { pvE, pvN, pvU }; }
+    boolean preyOnFor(Threat t) { return preyOn(); }
 
     /** FPV: hledani (bloudi po bodech, rozhlizi se 700 m), pak lov (prima honicka s predstihem), konec baterie = pad. */
     boolean stepFpv(Threat t, double dt) {
@@ -513,17 +518,17 @@ abstract class SimCombat extends SimRobot {
             t.e += Math.sin(t.hdg * D2R) * hv * dt; t.n += Math.cos(t.hdg * D2R) * hv * dt; t.u -= t.v * 0.86 * dt;
             return t.u <= g;
         }
-        double[] pq = prey();
+        double[] pq = preyFor(t), pv = preyVelFor(t);
         double px = pq[0] - t.e, py = pq[1] - t.n, pz = pq[2] + Math.max(0.5, pq[3] * 0.3) - t.u, pd = Math.sqrt(px * px + py * py + pz * pz);
-        if (preyOn()) {
-            if (!t.hunt && pd < 700) { t.hunt = true; t.lostT = 0; msg(String.format(Locale.US, "FPV dron tě zahlédl – %.0f m!", pd)); if (audio != null) audio.bang++; }
+        if (preyOnFor(t)) {
+            if (!t.hunt && pd < 700) { t.hunt = true; t.lostT = 0; if (t.tgt == 0) msg(String.format(Locale.US, "FPV dron tě zahlédl – %.0f m!", pd)); if (audio != null) audio.bang++; }
             if (t.hunt && pd > 1300) { t.lostT += dt; if (t.lostT > 4) { t.hunt = false; fpvWaypoint(t); } } else t.lostT = 0;
         } else t.hunt = false;
         double ax, ay, az, vt;
         if (t.hunt) {
             vt = 42;
             double tgo = pd / vt;
-            ax = px + pvE * tgo; ay = py + pvN * tgo; az = pz + pvU * tgo;
+            ax = px + pv[0] * tgo; ay = py + pv[1] * tgo; az = pz + pv[2] * tgo;
         } else {
             vt = 20;
             ax = t.wpE - t.e; ay = t.wpN - t.n; az = g + t.wpAlt - t.u;
@@ -564,7 +569,7 @@ abstract class SimCombat extends SimRobot {
             Threat t = threats.get(i);
             if (t.kind == K_FPV) {
                 if (stepFpv(t, dt)) {
-                    Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = Math.max(t.u, ground(t.e, t.n)); b.size = 5;
+                    Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = Math.max(t.u, ground(t.e, t.n)); b.size = 5; b.hitR = t.life > 0 ? 5 : 0;
                     booms.add(b); threats.remove(i);
                     double dme = Math.sqrt((t.e - qe) * (t.e - qe) + (t.n - qn) * (t.n - qn) + (t.u - qu) * (t.u - qu));
                     if (t.life > 0 && preyOn() && dme < Math.max(2, qs * 0.5) + 4) { raidHit++; preyHit("Zasažen FPV dronem"); }   // vybuch tesne vedle
@@ -575,13 +580,13 @@ abstract class SimCombat extends SimRobot {
                 }
                 if (preyOn() && Math.sqrt((t.e - qe) * (t.e - qe) + (t.n - qn) * (t.n - qn) + (t.u - qu - qs * 0.3) * (t.u - qu - qs * 0.3)) < Math.max(2, qs * 0.5) + 1) {
                     threats.remove(i);
-                    Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = 6; booms.add(b);
+                    Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = 6; b.hitR = 3; booms.add(b);
                     raidHit++;
                     preyHit("Zasažen FPV dronem");
                 }
                 continue;
             }
-            if (!t.dive && preyOn()) { t.tE = qe + t.oE; t.tN = qn + t.oN; }       // navádění na řízený prostředek (do střemhlavého sestupu)
+            if (!t.dive && preyOnFor(t)) { double[] tq = preyFor(t); t.tE = tq[0] + t.oE; t.tN = tq[1] + t.oN; }       // navádění na řízený prostředek (do střemhlavého sestupu; multiplayer: na hráče t.tgt)
             double de = t.tE - t.e, dn = t.tN - t.n, hd = Math.hypot(de, dn);
             double want = Math.atan2(de, dn) / D2R, dh = ((want - t.hdg + 540) % 360) - 180, rate = t.cruise ? 6 : 12;
             t.hdg += clamp(dh, -rate * dt, rate * dt);
@@ -594,7 +599,7 @@ abstract class SimCombat extends SimRobot {
             t.e += Math.sin(t.hdg * D2R) * hv * dt; t.n += Math.cos(t.hdg * D2R) * hv * dt; t.u += vz * dt;
             boolean hitB = hitsBuilding(t.e, t.n, t.u - 1, t.u + 1, 1);
             if (t.u <= ground(t.e, t.n) || hitB) {
-                Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = Math.max(t.u, ground(t.e, t.n)); b.size = t.cruise ? 30 : 16;
+                Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = Math.max(t.u, ground(t.e, t.n)); b.size = t.cruise ? 30 : 16; b.hitR = t.cruise ? 30 : 15;
                 booms.add(b); threats.remove(i); raidHit++;
                 if (audio != null) audio.bang++;
                 if (preyOn() && Math.hypot(t.e - qe, t.n - qn) < (t.cruise ? 30 : 15) && Math.abs(Math.max(t.u, ground(t.e, t.n)) - qu) < 20) { preyHit("Zasažen výbuchem – " + t.name()); continue; }
@@ -603,7 +608,7 @@ abstract class SimCombat extends SimRobot {
             }
             if (!(mode == FREE || camMode(mode)) && Math.sqrt((t.e - qe) * (t.e - qe) + (t.n - qn) * (t.n - qn) + (t.u - qu) * (t.u - qu)) < Math.max(3, qs * 0.5) + 2) {
                 threats.remove(i);
-                Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = 14; booms.add(b);
+                Boom b = new Boom(); b.e = t.e; b.n = t.n; b.u = t.u; b.size = 14; b.hitR = 4; booms.add(b);
                 preyHit("Srážka s " + t.name7());
             }
         }
