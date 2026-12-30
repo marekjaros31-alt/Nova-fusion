@@ -15,7 +15,7 @@ import java.util.Random;
 final class GameWorld {
     final boolean arena;
     /** Rovna louka misto ostrova (cvicne mapy FPV park a hala). */
-    boolean flat;
+    boolean flat; static final double FLAT_H = 2;
     GameWorld(boolean arena) { this.arena = arena; }
 
     // ---------------------------------------------------------------- místa ostrova
@@ -181,7 +181,7 @@ final class GameWorld {
     }
     boolean cacheReady() { return flat || hc != null; }
     double arenaH(double e, double n) {
-        if (flat) return DemoWorld.FLAT_H;
+        if (flat) return FLAT_H;
         float[] a = hc;
         double x = (e + HC_R) / HC_S, y = (n + HC_R) / HC_S;
         if (a == null || x < 0 || y < 0 || x >= HC_N - 1 || y >= HC_N - 1) return arenaBase(e, n);

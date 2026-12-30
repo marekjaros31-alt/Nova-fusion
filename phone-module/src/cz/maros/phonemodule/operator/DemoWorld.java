@@ -9,7 +9,7 @@ import java.util.List;
  */
 public final class DemoWorld {
     public static final int REAL = 0, ISLAND = 1, PARK = 2, HALL = 3;
-    public static final double LAT = 55.2, LON = 4.1, FLAT_H = 2;
+    public static final double LAT = 55.2, LON = 4.1, FLAT_H = GameWorld.FLAT_H;
     public static final String[] NAME = { "Skutečná mapa", "Cvičný ostrov", "FPV park", "Závodní hala" };
     static double lat(double n) { return LAT + n / FlightPlan.K; }
     static double lon(double e) { return LON + e / FlightPlan.kLon(LAT); }

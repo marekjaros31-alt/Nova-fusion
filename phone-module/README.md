@@ -408,6 +408,20 @@ odhad při zpoždění 0,25 s kmital, po kalibraci rychlosti (dělá se za jízd
 - **Slunce a Měsíc:** azimut, výška nad obzorem, východ a západ, fáze Měsíce; ukazatel oblohy (kruh = obzor, střed = zenit,
   natočený s mapou) a ve 3D Slunce i Měsíc (s fází) na obloze ve skutečném směru.
 
+**Hra** (Operátor › tlačítko **Hra 🎮** pod Simulací) – barevná hra nad enginem simulace (stejná fyzika aut, letadel, dronů):
+- **Svět:** *Herní ostrov* (~1,3 km: náměstí se startem, městečko s domy a chodci, stadion, park skoků, Kopec, okružní silnice s provozem, pláž, moře)
+  nebo *Moje okolí* (skutečná mapa, hra přidá rampy, bedny a stromy kolem startu). Volba v lobby.
+- **Ničitelné prostředí:** auto porazí strom, lampu, plot, rozbije bedny a lavičky (z beden padají mince a nitro), sudy vybuchují.
+  **Raketomet** dělá krátery a boří domy, **plamenomet** zapaluje (oheň se šíří na stromy a domy), **voda** hasí, **kuličky** se kutálejí z kopce,
+  **bagr** kope a sype terén lžící (jámy, valy) a bourá stavby, **stavění** ramp, beden, bariér, stromů, domů a kruhů (na ostrově se ukládá; v pauze „Obnovit svět“).
+- **Scénáře (hvězdy 1–3, rekordy):** Pískoviště · Útěk před policií · Policajt · Demolice · Obrana základny · Závody (kruhy, 2 kola) · Kurýr ·
+  Kaskadér (skoky, otočky, combo) · Autofotbal · Na honěnou · Hasič · Záchranář (vrtulník) · Kuličky z kopce.
+- **Stroje:** auto, policejní auto, hasičské auto (vodní dělo), bagr, motorka, kolo, chodec, dron, FPV, vrtulník, stíhačka, letadlo, RC auto, robot – výběr s obrázky.
+- **Ovládání:** páčka vlevo (auto: plyn/brzda + volant), létající stroje dvě páčky; vpravo velká tlačítka AKCE (nástroj), NITRO, 🔧 nástroj, 🧱 co stavět, 🎥 kamera, ↺ obnovit; ⏸ pauza.
+- **S kamarády** (👥, stejná Wi-Fi, stejný kód místnosti a svět): kdo spustí scénář první, je hostitel. Společně: demolice, autofotbal (míč počítá hostitel),
+  na honěnou, závody, útěk před policií a obrana základny (jako v simulaci). Bez kamarádů hrají počítačoví soupeři.
+- Omezení: ostatní hráči nevidí ničení prostředí, oheň ani stavby (každý telefon má svůj svět); sdílí se stroje, srážky, míč, honěná, policie a nálet.
+
 **Simulace 3D** (samostatný panel: Operátor › tlačítko **Simulace** nebo Menu, i z úvodní obrazovky aplikace):
 - Svět: letecká nebo OSM mapa na výškovém terénu, 3D budovy a silnice z OSM, Slunce a Měsíc podle skutečného času
   (stínování terénu, budov i vozidel a stín vozidla podle Slunce), skutečná letadla v okolí. Start = střed mapy operátora.
@@ -1461,6 +1475,7 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
   - **Uložit**: `MAROS/vision/<čas>/` – `sken.ply` (mračno bodů), `trajektorie.csv`, `objekty.csv`, `souhrn.json`.
 - Testy na PC: `hosttests/run.sh` (syntetická scéna: odometrie 2 % na 12,7 m, chyba po 2 kolech 3 cm, smyčky, 3D body na stěnách, značky do 3 % vzdálenosti, dron s kamerou dolů).
 
+
 ## 1.213.0 – Plánovač misí
 Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí…“).
 - **Mapa**: klepnutí přidá bod (na čáře ho vloží mezi body), tažením se bod posouvá. Vpravo detail bodu: výška, rychlost, čekání, brána, přesná poloha. Dole výškový profil s terénem a budovami, tažením bodu se mění výška. Zpět / vpřed 80 kroků.
@@ -1478,7 +1493,7 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
   - **Mise pro INAV**: body, přímé nebo hladké úseky, nahrání do řadiče (TBS Discovery a letadla s INAV).
   - **Vlastní křivky** (experimentální): Bézier s vektory, B-spline, všechny létající stroje. Zatím simulace.
   - **FPV trať**: nový bod je brána, první efekt je FPV trať. Zatím simulace.
-  - **Letadla a heli**: Bixler 2, Toro 300, Corsair, T-Rex 450 a 250. Připraveno pro Fly Unit, zatím simulace.
+  - **Letadla a heli**: Bixler 2, Toro 300, Corsair, T-Rex 450 a 250. Trajektorii letí řadič Fly Unit (od 1.217.0).
   - **RC auto**: trasa po zemi, uloží se pro podvozek do `MAROS/routes`.
   - **Otevřít soubor**: režim se vybere podle obsahu.
 - Soubor › „Zkopírovat trasu do jiného režimu…“; křivky, které nový režim neumí, se rozloží na body.
@@ -1490,6 +1505,11 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Vzlet je možný jen při zapnutém přepínači autority na vysílači. Potřebuje firmware Sensor Hub Drone z balíčku 2.9.430.
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
+
+## 1.217.0 – trajektorie do Fly Unit
+- **Letadla a heli** a **Vlastní křivky** s letadlem nebo vrtulníkem: *Nahrát…* → *Letět po trajektorii (Fly Unit)*. Panel jednotku sám najde, nahraje trajektorii s ověřením a ukazuje stav, výšku a odchylku. Start, pauza, *Kroužit na místě* / *Přistát teď*.
+- Vzlétneš vždy ručně; převzetí hlídá přepínač AUTO na vysílači. Výšky se přepočítají na místo, kde byl model zapnutý.
+- Kontrola proti mezím nastaveným ve Fly Unit a proti typu modelu.
 
 ## 1.216.0 – demo a lekce plánovače, hotové tratě, Závodní 3D
 - **Demo a lekce** u každého režimu v lobby: 4 kapitoly (Tvorba, Ovládání, Simulace, Extrém), dohromady 24. „Ukázka“ rovnou letí v simulaci s titulky, „Lekce“ vede po krocích a pozná splněný úkol. Úpravy kapitoly se pamatují, „Vrátit původní trať“ je zruší.
