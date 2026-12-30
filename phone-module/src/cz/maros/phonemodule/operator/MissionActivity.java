@@ -141,14 +141,15 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     private static final int[] M_COL = { 0xFF1565C0, 0xFF6A1B9A, 0xFFE65100, 0xFF2E7D32, 0xFF00838F, 0xFF455A64 };
     private static final String[] M_TXT = {
             "Běžné mise po bodech: focení, okruhy, spirály. Letí je samotný INAV, nahraješ je přímo do řadiče.",
-            "Experimentální. Bézier s vektory a B-spline pro náš letový algoritmus. Zatím létá v simulaci.",
-            "Závodní trať s branami, každý nový bod je brána. Zatím autonomně v simulaci.",
+            "Experimentální. Bézier s vektory a B-spline. Dron letí přesně po křivce přes Sensor Hub Drone.",
+            "Závodní trať s branami, každý nový bod je brána. Dron ji proletí sám přes Sensor Hub Drone.",
             "Trasy pro Bixler 2, Toro 300, Corsair a T-Rex. Připraveno pro řadič Fly Unit, zatím simulace.",
             "Trasa po zemi pro RC Car Chassis. Uloží se do MAROS/routes, odkud ji načte navigace." };
     private void keep() { if (!inLobby) prefs.edit().putString("plan." + f.mode, f.toJson().toString()).putInt("mode", f.mode).commit(); }
     /** Rozdelany plan rezimu, jinak prazdny s vychozim nastavenim. */
     private FlightPlan draft(int m) { try { FlightPlan q = FlightPlan.fromJson(new JSONObject(prefs.getString("plan." + m, ""))); if (q.mode == m) return q; } catch (Exception ignored) { } return FlightPlan.fresh(m); }
     private void showLobby() {
+        if (hub != null && !closeHub()) return;
         keep(); inLobby = true; pickHome = pickPoi = false; labels(); lobby.removeAllViews(); lobby.setBackgroundColor(0xFF0B1015); lobby.setClickable(true);
         LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (10 * d));
         LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
@@ -204,7 +205,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         }
         int lighter(int k) { return 0xFF000000 | Math.min(255, (k >> 16 & 255) + 70) << 16 | Math.min(255, (k >> 8 & 255) + 70) << 8 | Math.min(255, (k & 255) + 70); }
     }
-    @Override protected void onDestroy() { dead = true; h.removeCallbacksAndMessages(null); if (link != null) link.stop(); tiles.shutdown(); dem.shutdown(); osm.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { dead = true; h.removeCallbacksAndMessages(null); if (link != null) link.stop(); if (hub != null) hub.close(); tiles.shutdown(); dem.shutdown(); osm.shutdown(); super.onDestroy(); }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
     private Button btn(String label, int col, final Runnable r) {
@@ -309,6 +310,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
 
     private void panel() {
         side.removeAllViews();
+        if (hub != null) { hubPanel(); return; }
         if (sel >= 0 && sel < f.pts.size()) pointPanel(f.pts.get(sel)); else planPanel();
     }
     private void pointPanel(final FlightPlan.P p) {
@@ -361,7 +363,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         val("Počet kol", "", f.loops, 1, 1, 99, new Num() { public void set(double v) { f.loops = (int) Math.round(v); } });
         add(btn(Double.isNaN(f.homeLat) ? "Start: první bod" : "Start: zadaný v mapě", 0xFF1C2830, new Runnable() { public void run() {
             new AlertDialog.Builder(MissionActivity.this).setTitle("Místo startu (nula výšek)").setItems(new String[] { "Klepnout do mapy", "Poloha dronu z INAV", "První bod trasy" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
-                if (w == 0) { pickHome = true; pickPoi = false; labels(); } else if (w == 1) { if (link != null && link.up && link.st.fix >= 2) { f.homeLat = link.st.lat; f.homeLon = link.st.lon; changed(); } else toast("Dron není připojený nebo nemá GPS – připojíš ho přes Nahrát…"); } else { f.homeLat = f.homeLon = Double.NaN; changed(); } } }).show(); } }));
+                if (w == 0) { pickHome = true; pickPoi = false; labels(); } else if (w == 1) { if (hub != null && hub.up() && hub.st.pos) { f.homeLat = hub.st.lat; f.homeLon = hub.st.lon; changed(); } else if (link != null && link.up && link.st.fix >= 2) { f.homeLat = link.st.lat; f.homeLon = link.st.lon; changed(); } else toast("Dron není připojený nebo nemá GPS – připojíš ho přes Nahrát…"); } else { f.homeLat = f.homeLon = Double.NaN; changed(); } } }).show(); } }));
         head("Limity stroje");
         val("Zrychlení v zatáčce", "m/s²", f.aLat, 0.5, 0.3, 40, new Num() { public void set(double v) { f.aLat = v; } });
         val("Rozjezd a brzdění", "m/s²", f.aLong, 0.5, 0.3, 40, new Num() { public void set(double v) { f.aLong = v; } });
@@ -390,13 +392,16 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     private void fxParams(final int k) {
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
         final EditText[] e = new EditText[6]; double big = f.plane() ? (f.veh == FlightPlan.V_CORSAIR ? 6 : 4) : f.ground() ? 0.3 : 1; final String[] nm = FlightPlan.FX_P[k];
-        for (int i = 0; i < 4; i++) if (nm[i].length() > 0 && !(f.ground() && i == 2)) e[i] = field(l, nm[i], FlightPlan.FX_D[k][i] * (i < 2 ? big : 1));
-        if (!f.ground()) e[4] = field(l, "Výška [m]", k == 13 ? 2 : f.plane() ? 40 : 10); e[5] = field(l, "Natočení [°]", 0);
+        for (int i = 0; i < 4; i++) if (nm[i].length() > 0 && !(f.ground() && i == 2)) e[i] = field(l, nm[i], i == 2 && low() ? Math.min(7, FlightPlan.FX_D[k][2]) : FlightPlan.FX_D[k][i] * (i < 2 ? big : 1));
+        if (!f.ground()) e[4] = field(l, "Výška [m]", k == 13 ? 2 : k == 2 || k == 3 || k == 11 ? Math.min(2, defAlt()) + (low() ? 0 : defAlt() - 2) : defAlt()); e[5] = field(l, "Natočení [°]", 0);
         ScrollView sv = new ScrollView(this); sv.addView(l); final boolean has = !f.pts.isEmpty();
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(FlightPlan.FX[k] + " kolem středu mapy").setView(sv).setPositiveButton(has ? "Nahradit trasu" : "Vložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { fxApply(k, e, false); } }).setNegativeButton("Zrušit", null);
         if (has) b.setNeutralButton("Přidat na konec", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { fxApply(k, e, true); } });
         b.show();
     }
+    /** Dron pres Sensor Hub Drone meri vysku dalkomerem jen asi do 8 m, proto nizsi vychozi vysky. */
+    private boolean low() { return (f.mode == FlightPlan.M_CURVE || f.mode == FlightPlan.M_FPV) && f.veh == FlightPlan.V_DISCOVERY; }
+    private double defAlt() { return f.ground() ? 0 : f.plane() ? 40 : low() ? 4 : 10; }
     private EditText field(LinearLayout l, String t, double v) { TextView q = new TextView(this); q.setText(t); l.addView(q); EditText e = num(v); l.addView(e); return e; }
     private void fxApply(int k, EditText[] e, boolean app) {
         try {
@@ -497,12 +502,63 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         if (f.ground()) { save(6); return; }
         if (f.mode == FlightPlan.M_INAV) { inavDialog(); return; }
         final boolean air = f.mode == FlightPlan.M_AIR;
-        AlertDialog.Builder q = new AlertDialog.Builder(this).setTitle(FlightPlan.MODE[f.mode]).setNegativeButton("Zavřít", null).setMessage((air ? "Fly Unit zatím trajektorii přijmout neumí, připravuje se. Vyzkoušej ji v simulaci a ulož plán." : "Sensor Hub Drone zatím celou křivku letět neumí, připravuje se. Vyzkoušej ji v simulaci a ulož plán.")
-                + (f.plane() || !air ? "\n\nHned může letět jako mise po bodech přes INAV: zkopíruje se do režimu Mise pro INAV." : "") + (air ? "" : "\n\nKokpit: mise po bodech pro letový počítač hubu, nejvýš 24 bodů a výška do limitu hubu (výchozí 8 m). Ulož ji, v programu MAROS otevři záložku Mise, pošli do kokpitu a nahraj přes MISSION CTRL."));
-        if (f.plane() || !air) q.setPositiveButton("Do režimu INAV", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { toInavMode(); } });
-        if (!air) q.setNeutralButton("Uložit pro kokpit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { save(2); } });
-        else q.setNeutralButton("Uložit plán", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { save(0); } });
+        if (!air && f.veh == FlightPlan.V_DISCOVERY) { new AlertDialog.Builder(this).setTitle(FlightPlan.MODE[f.mode]).setItems(new String[] { "Letět po křivce (Sensor Hub Drone)", "Zkopírovat do režimu Mise pro INAV", "Uložit misi pro kokpit (nejvýš 24 bodů)" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { if (w == 0) openHub(); else if (w == 1) toInavMode(); else save(2); } }).show(); return; }
+        AlertDialog.Builder q = new AlertDialog.Builder(this).setTitle(FlightPlan.MODE[f.mode]).setNegativeButton("Zavřít", null).setMessage((air ? "Fly Unit zatím trajektorii přijmout neumí, připravuje se. " : "Po křivce se Sensor Hub Drone létá jen dron (TBS Discovery). ") + "Vyzkoušej ji v simulaci a ulož plán." + (f.plane() ? "\n\nLetadlo s INAV může trasu letět po bodech: zkopíruje se do režimu Mise pro INAV." : ""));
+        if (f.plane()) q.setPositiveButton("Do režimu INAV", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { toInavMode(); } });
+        q.setNeutralButton("Uložit plán", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { save(0); } });
         q.show();
+    }
+    // ------------------------------------------------------------ let po krivce: Sensor Hub Drone (HubTraj, firmware flight_traj.h)
+    private HubTraj hub; private TextView hTop, hTxt; private Button hUp, hGo, hPause; private String hubPlan = "", hubSent = ""; private int hubLast = -1;
+    private void openHub() {
+        if (link != null) { link.stop(); link = null; whenUp = null; up = null; upMsg = ""; }            // spojeni s INAV by hubu branilo ve vzletu
+        String host = getSharedPreferences("inav", MODE_PRIVATE).getString("host", ""); hubPlan = hubSent = ""; hubLast = -1;
+        hub = new HubTraj(host, prefs.getInt("hubKey", 0x4D41), new HubTraj.Listener() { public void onHub() { h.post(new Runnable() { public void run() { if (!dead) hubText(); } }); } }); hub.open(); panel(); hubTick.run();
+    }
+    private final Runnable hubTick = new Runnable() { public void run() { h.removeCallbacks(this); if (hub == null || dead) return; hubText(); h.postDelayed(this, 1000); } };
+    /** false = dron leti, panel zustava otevreny (povely Pristat a Vypnout motory musi byt po ruce). */
+    private boolean closeHub() { if (hub.up() && hub.st.flying()) { toast("Dron letí. Nejdřív s ním přistaň, nebo ho převezmi vysílačem."); return false; } hub.close(); hub = null; panel(); map.invalidate(); return true; }
+    private void hubPanel() {
+        head("Let po křivce"); hTop = new TextView(this); hTop.setTextSize(13); hTop.setTypeface(Typeface.DEFAULT_BOLD); side.addView(hTop); hTxt = new TextView(this); hTxt.setTextColor(0xFFCFD8DC); hTxt.setTextSize(12); hTxt.setPadding(0, (int) (2 * d), 0, (int) (5 * d)); side.addView(hTxt);
+        hUp = btn("Nahrát do dronu", C_ON, new Runnable() { public void run() { hubUpload(); } }); add(hUp);
+        hGo = btn("▶ Vzlétnout a letět", 0xFF2E7D32, new Runnable() { public void run() { hubStart(); } }); add(hGo);
+        hPause = btn("Pauza", C_BTN, new Runnable() { public void run() { if (hub.st == null) return; if (hub.st.st == HubTraj.PAUSED) hub.resume(); else hub.pause(); } }); add(hPause);
+        add(btn("Přistát teď", 0xFFE65100, new Runnable() { public void run() { hub.land(); } }));
+        add(btn("VYPNOUT MOTORY…", 0xFFB71C1C, new Runnable() { public void run() { new AlertDialog.Builder(MissionActivity.this).setTitle("Vypnout motory?").setMessage("Dron ve vzduchu okamžitě spadne.").setPositiveButton("Vypnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { if (hub != null) hub.kill(); } }).setNegativeButton("Zrušit", null).show(); } }));
+        add(btn("Spojení…", C_BTN, new Runnable() { public void run() { hubSettings(); } }));
+        add(btn("Zavřít panel", C_BTN, new Runnable() { public void run() { closeHub(); } })); hubText();
+    }
+    private void hubText() {
+        if (hub == null || hTop == null) return; HubTraj.Status s = hub.st; boolean on = hub.up(); String cur = last;
+        if (hub.readyId >= 0 && hubPlan.length() == 0) { hubPlan = hubSent; }
+        boolean ready = on && hub.readyId >= 0 && hub.readyId == s.id && cur.equals(hubPlan), fly = on && s.flying();
+        if (!on) { hTop.setTextColor(0xFFFFB74D); hTop.setText(hub.upText.startsWith("síť") ? "Telefon není v síti" : s == null ? "Hledám Sensor Hub Drone…" : "Spojení s hubem přerušeno"); hTxt.setText(s == null ? "Telefon a dron musí být na stejné Wi‑Fi." : "Dron pokračuje v letu sám. Převezmeš ho přepínačem autority na vysílači."); }
+        else {
+            boolean bad = s.st == HubTraj.FAIL || s.st == HubTraj.ABORT; String w = HubTraj.cz(s.why) + (s.note.length() > 0 ? HubTraj.cz(s.note) : "");
+            hTop.setTextColor(bad ? 0xFFEF5350 : fly ? 0xFF4FC3F7 : 0xFF81C784); hTop.setText(HubTraj.ST[s.st].substring(0, 1).toUpperCase() + HubTraj.ST[s.st].substring(1) + (w.length() > 0 ? ": " + w : "") + (bad && !"OK".equals(s.fault) ? " (" + HubTraj.cz(s.fault) + ")" : ""));
+            StringBuilder b = new StringBuilder(); if (fly) b.append(String.format(Locale.US, "%.0f / %.0f m%s · odchylka %.1f m\n", s.s, s.len, s.loops > 1 ? " · kolo " + s.loop + "/" + s.loops : "", s.err)); else if (s.pre.length() > 0) b.append("Start: ").append(HubTraj.cz(s.pre)).append('\n'); else b.append("Dron je připravený ke startu\n");
+            b.append(String.format(Locale.US, "Výška %.1f m · %.1f m/s\n%s · %.1f V", s.h, s.v, s.q == 4 ? "RTK FIX" : s.q == 5 ? "RTK FLOAT" : "bez RTK", s.bat)); if (s.obst < 20) b.append(String.format(Locale.US, "\nPřekážka %.1f m%s", s.obst, s.avoid ? " – brzdím" : ""));
+            if (hub.upText.length() > 0 && !fly) b.append('\n').append(ready ? hub.upText : hub.readyId >= 0 ? "Plán se změnil, nahraj ho znovu" : hub.upText); hTxt.setText(b.toString());
+        }
+        hUp.setEnabled(on && !fly); hGo.setEnabled(ready && !fly && s.pre.length() == 0); hPause.setEnabled(fly); hPause.setText(on && s.st == HubTraj.PAUSED ? "Pokračovat" : "Pauza"); hUp.getBackground().setAlpha(hUp.isEnabled() ? 255 : 90); hGo.getBackground().setAlpha(hGo.isEnabled() ? 255 : 90); hPause.getBackground().setAlpha(fly ? 255 : 90); map.invalidate();
+    }
+    private void hubUpload() {
+        Traj t = best(); if (f.pts.size() < 2) { toast("Přidej aspoň dva body"); return; } if (t == null) { toast("Ještě počítám terén a budovy, zkus to za chvíli"); return; } if (!hub.up()) return;
+        final HubTraj.Data o; try { o = HubTraj.build(t); } catch (IllegalArgumentException e) { new AlertDialog.Builder(this).setTitle("Nejde nahrát").setMessage(e.getMessage()).setPositiveButton("OK", null).show(); return; }
+        String bad = HubTraj.check(o, hub.st); if (bad != null) { new AlertDialog.Builder(this).setTitle("Mimo limity dronu").setMessage(bad).setPositiveButton("OK", null).show(); return; }
+        int e = 0; for (Traj.Issue i : t.check(Math.min(maxAlt(), 500), maxDist())) if (i.bad) e++; if (e > 0) { toast("Kontrola našla " + e + " chyb, nejdřív je oprav"); checkDialog(); return; }
+        double g = 99; for (FlightPlan.P p : f.pts) if (p.gate) g = Math.min(g, p.gateW); if (g < 2 * hub.st.dStop + 0.5) toast(String.format(Locale.US, "Skutečnou bránu %.1f m dron neproletí: před překážkou blíž než %.1f m zastaví.", g, hub.st.dStop));
+        hubPlan = ""; hubSent = last; hub.upload(o); hubText();
+    }
+    private void hubStart() {
+        if (hub.st == null) return; new AlertDialog.Builder(this).setTitle("Vzlétnout a letět?").setMessage(String.format(Locale.US, "Dron sám nastartuje motory, vzlétne a poletí %.0f m po trajektorii, nejvýš %.1f m/s.\n\nNikdo nesmí být blízko. Měj vysílač v ruce: vypnutím přepínače autority řízení hned převezmeš.", hub.st.len * f.loops, Math.min(f.vCap(), hub.st.maxV)))
+                .setPositiveButton("Letět", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { if (hub != null && hub.up() && hub.readyId >= 0) hub.start(); } }).setNegativeButton("Zrušit", null).show();
+    }
+    private void hubSettings() {
+        if (hub.up() && hub.st.flying()) { toast("Za letu nejde spojení měnit"); return; }
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0); final SharedPreferences ip = getSharedPreferences("inav", MODE_PRIVATE);
+        TextView a = new TextView(this); a.setText("IP hubu (prázdné = najít v síti)" + (hub.addr.length() > 0 ? "\nteď: " + hub.addr : "")); l.addView(a); final EditText e = new EditText(this); e.setText(ip.getString("host", "")); l.addView(e); TextView b = new TextView(this); b.setText("Klíč dronu (drone_key v YAML)"); l.addView(b); final EditText k = new EditText(this); k.setText(String.format("0x%04X", prefs.getInt("hubKey", 0x4D41))); l.addView(k);
+        new AlertDialog.Builder(this).setTitle("Spojení s hubem").setView(l).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { try { int v = Integer.decode(k.getText().toString().trim()); if (v < 0 || v > 65535) throw new NumberFormatException(); ip.edit().putString("host", e.getText().toString().trim()).commit(); prefs.edit().putInt("hubKey", v).commit(); if (hub != null) hub.close(); openHub(); } catch (NumberFormatException x) { toast("Klíč zadej jako 0x4D41"); } } }).setNegativeButton("Zrušit", null).show();
     }
     private void toInavMode() {
         if (f.pts.isEmpty()) { toast("Plán je prázdný"); return; }
@@ -511,7 +567,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     }
     private void inavDialog() {
         final boolean on = link != null && link.up;
-        new AlertDialog.Builder(this).setTitle(on ? "INAV připojen" + (link.st.armed ? " – ARMOVÁNO" : "") : "Nahrát do dronu").setItems(new String[] { "Nahrát do INAV (do vypnutí)", "Nahrát do INAV a uložit natrvalo", "Načíst misi z INAV", "IP Sensor Hubu Drone…" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle(on ? "INAV připojen" + (link.st.armed ? " – ARMOVÁNO" : "") : "Nahrát do dronu").setItems(new String[] { "Nahrát do INAV (do vypnutí)", "Nahrát do INAV a uložit natrvalo", "Načíst misi z INAV", "IP Sensor Hub Drone…" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0 || w == 1) { saveFc = w == 1; prepUpload(); }
             else if (w == 2) connect(new Runnable() { public void run() { rdI = 0; up = null; link.send(InavProto.MSP_WP_GETINFO, null, "rinfo"); } });
             else hostDialog(null);
@@ -539,7 +595,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     }
     private void hostDialog(final Runnable r) {
         final SharedPreferences ip = getSharedPreferences("inav", MODE_PRIVATE); final EditText e = new EditText(this); e.setText(ip.getString("host", "sensor-hub-drone.local"));
-        new AlertDialog.Builder(this).setTitle("IP Sensor Hubu Drone").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { ip.edit().putString("host", e.getText().toString().trim()).commit(); if (link != null) link.stop(); link = null; if (r != null) connect(r); } }).setNegativeButton("Zrušit", null).show();
+        new AlertDialog.Builder(this).setTitle("IP Sensor Hub Drone").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { ip.edit().putString("host", e.getText().toString().trim()).commit(); if (link != null) link.stop(); link = null; if (r != null) connect(r); } }).setNegativeButton("Zrušit", null).show();
     }
     public void onLink(final boolean on, final String m) { h.post(new Runnable() { public void run() { if (dead) return; if (on && whenUp != null) h.postDelayed(new Runnable() { public void run() { Runnable r = whenUp; whenUp = null; msg(""); if (r != null && link != null && link.up) r.run(); } }, 1200); if (!on && up != null) { boolean wr = upI >= 0; up = null; msg(wr ? "spojení s řadičem přerušeno – mise není ověřená, nahraj ji znovu" : "spojení s řadičem přerušeno při čtení"); } } }); }
     public void onState() { }
@@ -610,6 +666,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
             }
             float[] v = vecEnd(); if (v != null) { FlightPlan.P w = f.pts.get(sel); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3 * d); p.setColor(0xFFE040FB); float x = X(w.lon), y = Y(w.lat); c.drawLine(2 * x - v[0], 2 * y - v[1], v[0], v[1], p); p.setStyle(Paint.Style.FILL); c.drawCircle(v[0], v[1], 9 * d, p); }
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xCCFFFFFF); c.drawLine(W / 2f - 8 * d, H / 2f, W / 2f + 8 * d, H / 2f, p); c.drawLine(W / 2f, H / 2f - 8 * d, W / 2f, H / 2f + 8 * d, p);
+            if (hub != null && hub.st != null && hub.st.pos) { mark(c, X(hub.st.lon), Y(hub.st.lat), "DRON", !hub.up() ? 0xFF757575 : hub.st.armed ? 0xFFEF5350 : 0xFF29B6F6); double a = Math.toRadians(hub.st.yaw); float x = X(hub.st.lon), y = Y(hub.st.lat); p.setStrokeWidth(3 * d); p.setColor(Color.WHITE); c.drawLine(x, y, x + (float) Math.sin(a) * 18 * d, y - (float) Math.cos(a) * 18 * d, p); }
             if (link != null && link.up && link.st.fix >= 2) mark(c, X(link.st.lon), Y(link.st.lat), "DRON", link.st.armed ? 0xFFEF5350 : 0xFF29B6F6);
             t.setTypeface(Typeface.DEFAULT); t.setColor(Color.WHITE); t.setTextSize(10 * d); c.drawText(src.attribution + (r != null && !r.noTerrain ? "" : " · výšky terénu se načítají"), 6 * d, H - 6 * d, t);
         }
@@ -638,7 +695,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
                 if (q >= 0) { sel = q; show(); return true; }
                 if (!add) { sel = -1; show(); return true; }
                 if (f.pts.size() >= 1000) return true;
-                int on = onLine(x, y); FlightPlan.P w = f.pts.isEmpty() ? new FlightPlan.P(0, 0, f.ground() ? 0 : f.plane() ? 40 : 10) : f.pts.get(on >= 0 ? on : f.pts.size() - 1).copy(); w.lat = latOf(y); w.lon = lonOf(x); w.hold = 0; w.gate = f.mode == FlightPlan.M_FPV; w.hSet = false;
+                int on = onLine(x, y); FlightPlan.P w = f.pts.isEmpty() ? new FlightPlan.P(0, 0, defAlt()) : f.pts.get(on >= 0 ? on : f.pts.size() - 1).copy(); w.lat = latOf(y); w.lon = lonOf(x); w.hold = 0; w.gate = f.mode == FlightPlan.M_FPV; w.hSet = false;
                 if (on >= 0) { FlightPlan.P m = f.pts.get(on + 1); w.alt = (w.alt + m.alt) / 2; f.pts.add(on + 1, w); sel = on + 1; } else { f.pts.add(w); sel = f.pts.size() - 1; }
                 changed();
             }

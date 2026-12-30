@@ -1483,3 +1483,10 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
   - **Otevřít soubor**: režim se vybere podle obsahu.
 - Soubor › „Zkopírovat trasu do jiného režimu…“; křivky, které nový režim neumí, se rozloží na body.
 - Tlačítko Zpět v editoru vrací do lobby. Plán rozdělaný v 1.213.0 se převezme.
+
+## 1.215.0 – let po křivce se Sensor Hub Drone
+- Plánovač › Vlastní křivky nebo FPV trať › **Do stroje… › Letět po křivce**: panel najde hub v síti, nahraje celou křivku a ověří ji, ukazuje stav a důvod, proč ještě nejde startovat (česky), polohu dronu v mapě, a má tlačítka Vzlétnout a letět, Pauza / Pokračovat, Přistát teď, VYPNOUT MOTORY.
+- Limity (výška, geofence, rychlost) hlásí hub, telefon je před nahráním zkontroluje. Trasu nad budovou nebo bez výškových dat nenahraje.
+- Vzlet je možný jen při zapnutém přepínači autority na vysílači. Potřebuje firmware Sensor Hub Drone z balíčku 2.9.430.
+- Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
+- Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
