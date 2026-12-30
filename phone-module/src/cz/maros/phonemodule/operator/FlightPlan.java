@@ -47,6 +47,28 @@ public final class FlightPlan {
     /** Vymena stroje: nastavi rychlost a limity podle nej. */
     public void setVeh(int v) { veh = v; double[] p = VEH_P[v]; speed = p[0]; aLat = p[3]; aLong = p[4]; vUp = p[5]; vDown = p[6]; if (plane()) { if (curve == C_LINE) curve = C_SMOOTH; if (end == E_LAND) end = E_HOLD; } }
 
+    // ------------------------------------------------------------ rezimy planovace (vyber v lobby)
+    public static final int M_INAV = 0, M_CURVE = 1, M_FPV = 2, M_AIR = 3, M_CAR = 4;
+    public static final String[] MODE = { "Mise pro INAV", "Vlastní křivky", "FPV trať", "Letadla a heli", "RC auto" };
+    public static final int[][] MODE_VEH = { { V_DISCOVERY, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY, V_TREX450, V_TREX250, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY }, { V_BIXLER, V_TORO, V_CORSAIR, V_TREX450, V_TREX250 }, { V_CAR } };
+    public int mode = M_INAV;
+    /** Bezier a B-spline jen tam, kde poleti (pojede) nas algoritmus. */
+    public static boolean curves(int m) { return m == M_CURVE || m == M_FPV || m == M_CAR; }
+    /** Prazdny plan s vychozim nastavenim rezimu. */
+    public static FlightPlan fresh(int m) { FlightPlan f = new FlightPlan(); f.setMode(m); f.curve = m == M_INAV ? C_LINE : m == M_CURVE ? C_BEZIER : C_SMOOTH; return f; }
+    /** Prepne rezim: vybere povoleny stroj; ze zeme do vzduchu doplni vysku. Krivky, ktere rezim neumi, predtim rozlozi Traj.flatten. */
+    public void setMode(int m) {
+        mode = m; boolean g = ground(); if (!vehIn(m)) setVeh(MODE_VEH[m][0]);
+        if (g && !ground()) for (P p : pts) if (p.alt < 1) p.alt = plane() ? 40 : 10;
+        if (curve > C_SMOOTH && !curves(m)) curve = C_SMOOTH;
+    }
+    boolean vehIn(int m) { for (int v : MODE_VEH[m]) if (v == veh) return true; return false; }
+    /** Rezim pro soubor, ktery ho nema ulozeny nebo mu neodpovida (stroj a krivka se nikdy nemeni). */
+    int guessMode() {
+        if (ground()) return M_CAR; for (P p : pts) if (p.gate && veh == V_DISCOVERY) return M_FPV;
+        return curve > C_SMOOTH ? M_CURVE : vehIn(M_INAV) ? M_INAV : M_AIR;
+    }
+
     public String name = "mise";
     public final List<P> pts = new ArrayList<P>();
     public int curve = C_LINE, altRef = REL, yawMode = Y_PATH, end = E_HOLD, loops = 1;
@@ -66,7 +88,7 @@ public final class FlightPlan {
     public JSONObject toJson() {
         JSONObject o = new JSONObject();
         try {
-            o.put("format", "maros-flightplan"); o.put("version", 1); o.put("name", name); o.put("veh", veh); o.put("curve", curve); o.put("altRef", altRef == AGL ? "agl" : "rel");
+            o.put("format", "maros-flightplan"); o.put("version", 1); o.put("name", name); o.put("veh", veh); o.put("mode", mode); o.put("curve", curve); o.put("altRef", altRef == AGL ? "agl" : "rel");
             o.put("yaw", yawMode); o.put("yawFix", yawFix); o.put("end", end); o.put("loops", loops); o.put("speed", speed);
             o.put("aLat", aLat); o.put("aLong", aLong); o.put("vUp", vUp); o.put("vDown", vDown); o.put("clear", clear);
             if (!Double.isNaN(homeLat)) o.put("home", new JSONArray().put(r8(homeLat)).put(r8(homeLon)));
@@ -113,6 +135,7 @@ public final class FlightPlan {
             double g = j.optDouble("gate"); if (!Double.isNaN(g) && g > 0) { p.gate = true; p.gateW = num(g, 0.3, 50, 2); }
             f.pts.add(p);
         }
+        int m = (int) num(o.optDouble("mode", -1), -1, MODE.length - 1, -1); f.mode = m < 0 || !f.vehIn(m) || f.curve > C_SMOOTH && !curves(m) ? f.guessMode() : m;
         return f;
     }
     public FlightPlan copy() { return fromJson(toJson()); }

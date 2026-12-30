@@ -44,7 +44,7 @@ import java.util.Locale;
 
 /**
  * Planovac misi: mapa s tazenim bodu, detail bodu, vyskovy profil s terenem a budovami, efekty, soubory, kontrola, nahrani do INAV
- * a let po trajektorii ve 3D simulaci (SimActivity, extra "fplan"). Rezim Krivky (experimentalni) pridava Bezier s vektory a B-spline.
+ * a let po trajektorii ve 3D simulaci (SimActivity, extra "fplan"). Na zacatku lobby s vyberem rezimu (FlightPlan.MODE); kazdy rezim ma svuj rozdelany plan.
  * Telefon mise jen pripravuje a nahrava do odarmovaneho radice; NEARMUJE a nespousti (to dela pilot / panel INAV).
  */
 public class MissionActivity extends Activity implements InavLink.Listener {
@@ -56,7 +56,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     private volatile Traj traj;                              // posledni vypocet i s terenem
     private Traj quick;                                      // okamzity vypocet pro kresleni
     private int sel = -1;
-    private boolean add = true, pickHome, pickPoi, curves;
+    private boolean add = true, pickHome, pickPoi, inLobby;
     private final List<String> undo = new ArrayList<String>(), redo = new ArrayList<String>();
     private String last = "";
     private PlanView map;
@@ -64,7 +64,8 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     private TextView info;
     private LinearLayout side, bar;
     private ScrollView sideBox;
-    private Button bAdd, bMode, bCheck;
+    private Button bAdd, bMode, bCheck, bUp;
+    private FrameLayout lobby; private LinearLayout editor;
     private TileCache tiles;
     private DemCache dem;
     private OsmLayer osm;
@@ -77,12 +78,14 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         d = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences("planner", MODE_PRIVATE);
-        curves = prefs.getBoolean("curves", false);
         TileCache.Listener tl = new TileCache.Listener() { public void onTile() { if (map != null) map.postInvalidate(); h.removeCallbacks(late); h.postDelayed(late, 900); } };
         tiles = new TileCache(getFilesDir(), getCacheDir(), tl);
         dem = new DemCache(getFilesDir(), tl);
         osm = new OsmLayer(getFilesDir(), tl);
-        try { f = FlightPlan.fromJson(new JSONObject(b != null && b.containsKey("plan") ? b.getString("plan") : prefs.getString("plan", ""))); } catch (Exception e) { f = new FlightPlan(); }
+        String old = prefs.getString("plan", null);              // 1.213.0 mela jediny rozdelany plan
+        if (old != null) { try { FlightPlan q = FlightPlan.fromJson(new JSONObject(old).put("mode", -1)); if (!q.pts.isEmpty() && !prefs.contains("plan." + q.mode)) prefs.edit().putString("plan." + q.mode, old).commit(); } catch (Exception ignored) { } prefs.edit().remove("plan").remove("curves").commit(); }
+        inLobby = b == null || b.getBoolean("lobby", true);
+        try { f = b != null && b.containsKey("plan") ? FlightPlan.fromJson(new JSONObject(b.getString("plan"))) : draft(prefs.getInt("mode", 0)); } catch (Exception e) { f = FlightPlan.fresh(0); }
         last = f.toJson().toString();
 
         LinearLayout root = new LinearLayout(this);
@@ -91,9 +94,8 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         bar = new LinearLayout(this);
         bar.setBackgroundColor(0xFF1B242C);
         bar.setPadding((int) (3 * d), (int) (2 * d), (int) (3 * d), (int) (2 * d));
-        barBtn("Zpět", 60, new Runnable() { public void run() { finish(); } });
-        bMode = barBtn("", 118, new Runnable() { public void run() { curves = !curves; prefs.edit().putBoolean("curves", curves).commit(); if (!curves && f.curve > FlightPlan.C_SMOOTH) { f.curve = FlightPlan.C_SMOOTH; changed(); } labels(); panel();
-            if (curves) toast("Křivky (experimentální): vyber bod a táhni fialový vektor. V řadiči se křivka nahradí body mise."); } });
+        barBtn("‹ Režimy", 78, new Runnable() { public void run() { showLobby(); } });
+        bMode = barBtn("", 118, new Runnable() { public void run() { showLobby(); } });
         bAdd = barBtn("", 96, new Runnable() { public void run() { add = !add; pickHome = pickPoi = false; labels(); toast(add ? "Klepnutí do mapy přidá bod, na čáru ho vloží mezi body" : "Klepnutí jen vybírá, body posouváš tažením"); } });
         barBtn("↶", 40, new Runnable() { public void run() { step(undo, redo); } });
         barBtn("↷", 40, new Runnable() { public void run() { step(redo, undo); } });
@@ -104,8 +106,8 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         Button s = barBtn("▶ Simulace 3D", 112, new Runnable() { public void run() { simulate(); } });
         s.setBackgroundDrawable(Ui.round(0xFF2E7D32, 0x33FFFFFF, 8 * d, 1));
         barBtn("Soubor", 70, new Runnable() { public void run() { fileDialog(); } });
-        Button u = barBtn("Nahrát…", 78, new Runnable() { public void run() { uploadDialog(); } });
-        u.setBackgroundDrawable(Ui.round(0xFFE65100, 0x33FFFFFF, 8 * d, 1));
+        bUp = barBtn("Nahrát…", 108, new Runnable() { public void run() { uploadDialog(); } });
+        bUp.setBackgroundDrawable(Ui.round(0xFFE65100, 0x33FFFFFF, 8 * d, 1));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false); hs.addView(bar); hs.setBackgroundColor(0xFF1B242C);
         root.addView(hs, new LinearLayout.LayoutParams(-1, -2));
@@ -125,13 +127,83 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         root.addView(mid, new LinearLayout.LayoutParams(-1, 0, 1));
         prof = new ProfileView(this);
         root.addView(prof, new LinearLayout.LayoutParams(-1, (int) (84 * d)));
-        setContentView(root);
+        editor = root; lobby = new FrameLayout(this);
+        FrameLayout all = new FrameLayout(this); all.addView(root); all.addView(lobby); setContentView(all);
         labels(); rebuild(); panel();
-        if (f.pts.isEmpty()) toast("Klepni do mapy a přidej body, nebo zvol Efekty");
+        if (inLobby) showLobby(); else lobby.setVisibility(View.GONE);
     }
 
-    @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); o.putString("plan", f.toJson().toString()); }
-    @Override protected void onPause() { super.onPause(); prefs.edit().putString("plan", f.toJson().toString()).commit(); map.saveView(); }
+    @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); o.putString("plan", f.toJson().toString()); o.putBoolean("lobby", inLobby); }
+    @Override protected void onPause() { super.onPause(); keep(); map.saveView(); }
+    @Override public void onBackPressed() { if (inLobby) super.onBackPressed(); else showLobby(); }
+
+    // ------------------------------------------------------------ lobby: vyber rezimu
+    private static final int[] M_COL = { 0xFF1565C0, 0xFF6A1B9A, 0xFFE65100, 0xFF2E7D32, 0xFF00838F, 0xFF455A64 };
+    private static final String[] M_TXT = {
+            "Běžné mise po bodech: focení, okruhy, spirály. Letí je samotný INAV, nahraješ je přímo do řadiče.",
+            "Experimentální. Bézier s vektory a B-spline pro náš letový algoritmus. Zatím létá v simulaci.",
+            "Závodní trať s branami, každý nový bod je brána. Zatím autonomně v simulaci.",
+            "Trasy pro Bixler 2, Toro 300, Corsair a T-Rex. Připraveno pro řadič Fly Unit, zatím simulace.",
+            "Trasa po zemi pro RC Car Chassis. Uloží se do MAROS/routes, odkud ji načte navigace." };
+    private void keep() { if (!inLobby) prefs.edit().putString("plan." + f.mode, f.toJson().toString()).putInt("mode", f.mode).commit(); }
+    /** Rozdelany plan rezimu, jinak prazdny s vychozim nastavenim. */
+    private FlightPlan draft(int m) { try { FlightPlan q = FlightPlan.fromJson(new JSONObject(prefs.getString("plan." + m, ""))); if (q.mode == m) return q; } catch (Exception ignored) { } return FlightPlan.fresh(m); }
+    private void showLobby() {
+        keep(); inLobby = true; pickHome = pickPoi = false; labels(); lobby.removeAllViews(); lobby.setBackgroundColor(0xFF0B1015); lobby.setClickable(true);
+        LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (10 * d));
+        LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(btn("Zpět", C_BTN, new Runnable() { public void run() { finish(); } }), new LinearLayout.LayoutParams((int) (66 * d), (int) (40 * d)));
+        TextView t = new TextView(this); t.setText("Plánovač misí – co chceš naplánovat?"); t.setTextColor(Color.WHITE); t.setTextSize(18); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding((int) (12 * d), 0, 0, 0); top.addView(t); v.addView(top);
+        int mode = prefs.getInt("mode", -1);
+        for (int r = 0; r < 2; r++) {
+            LinearLayout l = new LinearLayout(this); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, (int) (142 * d)); lp.topMargin = (int) (8 * d);
+            for (int c = 0; c < 3; c++) { final int m = r * 3 + c; LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -1, 1); if (c > 0) cp.leftMargin = (int) (8 * d); l.addView(card(m, m == mode), cp); }
+            v.addView(l, lp);
+        }
+        ScrollView sv = new ScrollView(this); sv.addView(v); lobby.addView(sv); lobby.setVisibility(View.VISIBLE);
+    }
+    private View card(final int m, boolean lastUsed) {
+        boolean file = m >= FlightPlan.MODE.length; FlightPlan q = file ? null : draft(m);
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d)); l.setBackgroundDrawable(Ui.round(0xFF17212A, M_COL[m], 12 * d, lastUsed ? 3 : 1));
+        LinearLayout h = new LinearLayout(this); h.setGravity(Gravity.CENTER_VERTICAL); h.addView(new Glyph(this, m), new LinearLayout.LayoutParams((int) (56 * d), (int) (38 * d)));
+        TextView t = new TextView(this); t.setText(file ? "Otevřít soubor" : FlightPlan.MODE[m]); t.setTextColor(Color.WHITE); t.setTextSize(16); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding((int) (8 * d), 0, 0, 0); h.addView(t); l.addView(h);
+        TextView x = new TextView(this); x.setText(file ? "Uložený plán, mise z INAV Configuratoru, GPX, KML nebo trasa podvozku. Režim se vybere sám." : M_TXT[m]); x.setTextColor(0xFFB0BEC5); x.setTextSize(12); l.addView(x, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView s = new TextView(this); s.setText(file ? "MAROS/missions a Stažené" : q.pts.isEmpty() ? "Nový plán ›" : "Pokračovat: " + ("mise".equals(q.name) ? "" : q.name + ", ") + body(q.pts.size()) + " ›"); s.setTextColor(file || q.pts.isEmpty() ? 0xFF90A4AE : 0xFFFFC107); s.setTextSize(12); s.setTypeface(Typeface.DEFAULT_BOLD); s.setSingleLine(true); l.addView(s);
+        l.setClickable(true); l.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (m >= FlightPlan.MODE.length) openDialog(); else enter(draft(m)); } });
+        return l;
+    }
+    static String body(int n) { return n + (n == 1 ? " bod" : n < 5 && n > 0 ? " body" : " bodů"); }
+    /** Otevre editor s planem; rezim urcuje plan. Zpet se pocita znovu od tohoto planu. */
+    private void enter(FlightPlan q) {
+        inLobby = false; f = q; sel = -1; add = true; undo.clear(); redo.clear(); last = f.toJson().toString(); lobby.setVisibility(View.GONE); keep(); labels(); rebuild(); panel();
+        map.post(new Runnable() { public void run() { map.fit(); } });
+        if (f.pts.isEmpty()) toast(f.mode == FlightPlan.M_FPV ? "Klepni do mapy a stav brány, nebo zvol Efekty › FPV trať" : "Klepni do mapy a přidej body, nebo zvol Efekty");
+    }
+    /** Plan do jineho rezimu; krivky, ktere novy rezim neumi, se rozlozi na body. */
+    private FlightPlan convert(FlightPlan p, int m) { FlightPlan q = p.copy(); if (!FlightPlan.curves(m)) Traj.flatten(q, m == FlightPlan.M_INAV ? 100 : 300, 0.3); q.setMode(m); return q; }
+    private void moveDialog() {
+        if (f.pts.isEmpty()) { toast("Plán je prázdný"); return; }
+        new AlertDialog.Builder(this).setTitle("Zkopírovat trasu do režimu").setItems(FlightPlan.MODE, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, final int m) {
+            if (m == f.mode) { toast("V tomhle režimu už jsi"); return; }
+            final Runnable go = new Runnable() { public void run() { keep(); enter(convert(f, m)); } }; int n = draft(m).pts.size();
+            if (n == 0) go.run(); else new AlertDialog.Builder(MissionActivity.this).setMessage("V režimu " + FlightPlan.MODE[m] + " už máš rozdělaný plán (" + body(n) + "). Nahradit ho?").setPositiveButton("Nahradit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w) { go.run(); } }).setNegativeButton("Zrušit", null).show();
+        } }).show();
+    }
+    /** Maly obrazek rezimu, vektorove. */
+    final class Glyph extends View {
+        final int m; final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Glyph(Context c, int m) { super(c); this.m = m; }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3 * d); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND); p.setColor(M_COL[m] == 0xFF455A64 ? 0xFF90A4AE : lighter(M_COL[m])); Path q = new Path();
+            if (m == 0) { float[] a = { .1f, .8f, .35f, .25f, .62f, .7f, .9f, .2f }; for (int i = 0; i < 8; i += 2) if (i == 0) q.moveTo(a[0] * w, a[1] * h); else q.lineTo(a[i] * w, a[i + 1] * h); c.drawPath(q, p); p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFC107); for (int i = 0; i < 8; i += 2) c.drawCircle(a[i] * w, a[i + 1] * h, 4 * d, p); }
+            else if (m == 1) { q.moveTo(.08f * w, .75f * h); q.cubicTo(.35f * w, -.35f * h, .6f * w, 1.4f * h, .92f * w, .25f * h); c.drawPath(q, p); p.setStrokeWidth(1.5f * d); p.setColor(0xFFFFFFFF); c.drawLine(.3f * w, .1f * h, .72f * w, .92f * h, p); p.setStyle(Paint.Style.FILL); c.drawCircle(.3f * w, .1f * h, 3 * d, p); c.drawCircle(.72f * w, .92f * h, 3 * d, p); }
+            else if (m == 2) { c.drawRect(.08f * w, .2f * h, .42f * w, .85f * h, p); c.drawRect(.58f * w, .12f * h, .92f * w, .72f * h, p); p.setColor(0xFFFFFFFF); p.setStrokeWidth(2 * d); q.moveTo(0, .7f * h); q.quadTo(.45f * w, .4f * h, w, .4f * h); c.drawPath(q, p); }
+            else if (m == 3) { c.drawLine(.5f * w, .1f * h, .5f * w, .9f * h, p); c.drawLine(.1f * w, .42f * h, .9f * w, .42f * h, p); c.drawLine(.34f * w, .85f * h, .66f * w, .85f * h, p); }
+            else if (m == 4) { q.moveTo(.08f * w, .65f * h); q.lineTo(.08f * w, .45f * h); q.lineTo(.3f * w, .42f * h); q.lineTo(.42f * w, .18f * h); q.lineTo(.68f * w, .18f * h); q.lineTo(.8f * w, .42f * h); q.lineTo(.92f * w, .46f * h); q.lineTo(.92f * w, .65f * h); q.close(); c.drawPath(q, p); p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFFFFF); c.drawCircle(.28f * w, .72f * h, 5 * d, p); c.drawCircle(.73f * w, .72f * h, 5 * d, p); }
+            else { q.moveTo(.12f * w, .85f * h); q.lineTo(.12f * w, .18f * h); q.lineTo(.4f * w, .18f * h); q.lineTo(.5f * w, .34f * h); q.lineTo(.88f * w, .34f * h); q.lineTo(.88f * w, .85f * h); q.close(); c.drawPath(q, p); }
+        }
+        int lighter(int k) { return 0xFF000000 | Math.min(255, (k >> 16 & 255) + 70) << 16 | Math.min(255, (k >> 8 & 255) + 70) << 8 | Math.min(255, (k & 255) + 70); }
+    }
     @Override protected void onDestroy() { dead = true; h.removeCallbacksAndMessages(null); if (link != null) link.stop(); tiles.shutdown(); dem.shutdown(); osm.shutdown(); super.onDestroy(); }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
@@ -144,7 +216,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     }
     private Button barBtn(String t, int w, Runnable r) { Button b = btn(t, C_BTN, r); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (w * d), (int) (42 * d)); lp.rightMargin = (int) (3 * d); bar.addView(b, lp); return b; }
     private void labels() {
-        bMode.setText(curves ? "Křivky (exper.)" : "Režim: mise"); bMode.setBackgroundDrawable(Ui.round(curves ? 0xFF6A1B9A : C_BTN, 0x33FFFFFF, 8 * d, 1));
+        bMode.setText(FlightPlan.MODE[f.mode]); bMode.setBackgroundDrawable(Ui.round(M_COL[f.mode], 0x33FFFFFF, 8 * d, 1)); bUp.setText(f.mode == FlightPlan.M_INAV ? "Nahrát…" : f.ground() ? "Pro podvozek" : "Do stroje…");
         bAdd.setText(pickHome ? "Klepni: domov" : pickPoi ? "Klepni: cíl" : add ? "Přidávám body" : "Jen upravuji"); bAdd.setBackgroundDrawable(Ui.round(pickHome || pickPoi ? 0xFFE65100 : add ? C_ON : C_BTN, 0x33FFFFFF, 8 * d, 1));
     }
 
@@ -245,7 +317,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         if (!f.ground()) val(f.altRef == FlightPlan.AGL ? "Výška nad terénem" : "Výška nad startem", "m", p.alt, 1, -200, 1000, new Num() { public void set(double v) { p.alt = v; } });
         val(p.speed > 0 ? "Rychlost" : "Rychlost (podle plánu)", "m/s", p.speed > 0 ? p.speed : f.speed, 0.5, 0, f.vCap(), new Num() { public void set(double v) { p.speed = v < 0.3 ? 0 : v; } });
         if (!f.plane()) val("Čekat v bodě", "s", p.hold, 1, 0, 3600, new Num() { public void set(double v) { p.hold = (int) Math.round(v); } });
-        if (curves && f.curve == FlightPlan.C_BEZIER && quick != null && quick.f.pts.size() == f.pts.size()) {
+        if (f.curve == FlightPlan.C_BEZIER && quick != null && quick.f.pts.size() == f.pts.size()) {
             final double[] v = quick.handle(sel); final double l = Math.hypot(v[0], v[1]), dir = Traj.hdg(v[0], v[1]);
             head("Vektor křivky" + (p.hSet ? "" : " (automatický)"));
             val("Délka", "m", l, 1, 0, 500, new Num() { public void set(double x) { vec(p, x, dir, v[2]); } });
@@ -279,7 +351,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         head("Plán");
         add(btn("Stroj: " + FlightPlan.VEH[f.veh], 0xFF1C2830, new Runnable() { public void run() { vehDialog(); } }));
         val("Rychlost", "m/s", f.speed, 0.5, Math.max(0.3, f.vMin()), f.vCap(), new Num() { public void set(double v) { f.speed = v; } });
-        add(btn("Křivka: " + FlightPlan.CURVE[f.curve], 0xFF1C2830, new Runnable() { public void run() { choose("Trajektorie mezi body", curves ? FlightPlan.CURVE : new String[] { FlightPlan.CURVE[0], FlightPlan.CURVE[1] }, f.curve, new Num() { public void set(double v) { f.curve = (int) v; } }); } }));
+        add(btn("Křivka: " + FlightPlan.CURVE[f.curve], 0xFF1C2830, new Runnable() { public void run() { choose("Trajektorie mezi body", FlightPlan.curves(f.mode) ? FlightPlan.CURVE : new String[] { FlightPlan.CURVE[0], FlightPlan.CURVE[1] }, f.curve, new Num() { public void set(double v) { f.curve = (int) v; } }); } }));
         if (!f.ground()) {
             add(btn("Výšky: " + (f.altRef == FlightPlan.AGL ? "nad terénem" : "nad startem"), 0xFF1C2830, new Runnable() { public void run() { choose("Výšky bodů", new String[] { "Nad místem startu (jako INAV)", "Nad terénem (kopíruje svah)" }, f.altRef, new Num() { public void set(double v) { f.altRef = (int) v; } }); } }));
             add(btn("Kurz: " + FlightPlan.YAW[f.yawMode], 0xFF1C2830, new Runnable() { public void run() { choose("Natočení stroje", FlightPlan.YAW, f.yawMode, new Num() { public void set(double v) { f.yawMode = (int) v; if (v == FlightPlan.Y_POI) { pickPoi = true; pickHome = false; labels(); toast("Klepni do mapy na cíl, na který se má dron dívat"); } } }); } }));
@@ -303,10 +375,17 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     }
 
     // ------------------------------------------------------------ dialogy
-    private void vehDialog() { choose("Stroj (rychlosti a limity jako v simulaci)", FlightPlan.VEH, f.veh, new Num() { public void set(double v) { f.setVeh((int) v); } }); }
+    private void vehDialog() {
+        final int[] v = FlightPlan.MODE_VEH[f.mode]; if (v.length == 1) { toast("V tomhle režimu: " + FlightPlan.VEH[v[0]]); return; }
+        String[] it = new String[v.length]; int cur = 0; for (int i = 0; i < v.length; i++) { it[i] = FlightPlan.VEH[v[i]]; if (v[i] == f.veh) cur = i; }
+        choose("Stroj (rychlosti a limity jako v simulaci)", it, cur, new Num() { public void set(double x) { f.setVeh(v[(int) x]); } });
+    }
 
+    private static final int[] FX_FLAT = { 0, 1, 4, 5, 6, 7, 8, 10, 12 };                 // tvary, ktere davaji smysl po zemi
     private void fxDialog() {
-        new AlertDialog.Builder(this).setTitle("Efekt").setItems(FlightPlan.FX, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int k) { fxParams(k); } }).show();
+        final int[] k = f.ground() ? FX_FLAT : new int[FlightPlan.FX.length]; if (!f.ground()) for (int i = 0; i < k.length; i++) k[i] = f.mode == FlightPlan.M_FPV ? (i + 13) % k.length : i;   // FPV: trat s branami prvni
+        String[] it = new String[k.length]; for (int i = 0; i < k.length; i++) it[i] = FlightPlan.FX[k[i]];
+        new AlertDialog.Builder(this).setTitle("Efekt").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { fxParams(k[w]); } }).show();
     }
     private void fxParams(final int k) {
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
@@ -373,9 +452,9 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     // ------------------------------------------------------------ soubory
     private static File dir(boolean routes) { File x = new File(Environment.getExternalStorageDirectory(), routes ? "MAROS/routes" : "MAROS/missions"); x.mkdirs(); return x; }
     private void fileDialog() {
-        new AlertDialog.Builder(this).setTitle("Soubor (MAROS/missions)").setItems(new String[] { "Uložit plán", "Otevřít…", "Export pro INAV, PC, Google Earth…", "Přejmenovat…", "Nový prázdný plán" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Soubor (MAROS/missions)").setItems(new String[] { "Uložit plán", "Otevřít…", "Export pro INAV, PC, Google Earth…", "Přejmenovat…", "Zkopírovat trasu do jiného režimu…", "Nový prázdný plán" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) save(0); else if (w == 1) openDialog(); else if (w == 2) new AlertDialog.Builder(MissionActivity.this).setTitle("Export").setItems(PlanIo.FMT, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) { save(k); } }).show();
-            else if (w == 3) rename(null); else { f = new FlightPlan(); sel = -1; changed(); }
+            else if (w == 3) rename(null); else if (w == 4) moveDialog(); else { f = FlightPlan.fresh(f.mode); sel = -1; changed(); }
         } }).show();
     }
     private void rename(final Runnable then) {
@@ -403,7 +482,11 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         new AlertDialog.Builder(this).setTitle("Otevřít").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             try {
                 File x = l.get(w); byte[] b = new byte[(int) x.length()]; FileInputStream s = new FileInputStream(x); try { int o = 0, r; while (o < b.length && (r = s.read(b, o, b.length - o)) > 0) o += r; } finally { s.close(); }
-                int v = f.veh; FlightPlan q = PlanIo.read(x.getName(), b); if (!new String(b, 0, Math.min(200, b.length), "UTF-8").contains("maros-flightplan")) q.veh = v; f = q; sel = -1; if (f.curve > FlightPlan.C_SMOOTH) curves = true; labels(); changed(); map.fit(); toast("Načteno " + f.pts.size() + " bodů");
+                FlightPlan q = PlanIo.read(x.getName(), b); boolean own = new String(b, 0, Math.min(200, b.length), "UTF-8").contains("maros-flightplan");
+                if (!own) q = convert(q, x.getName().endsWith(".json") && x.getPath().contains("MAROS/routes") ? FlightPlan.M_CAR : inLobby || x.getName().endsWith(".mission") ? FlightPlan.M_INAV : f.mode);
+                final FlightPlan z = q; final Runnable go = new Runnable() { public void run() { if (!inLobby && z.mode == f.mode) { f = z; sel = -1; labels(); changed(); map.fit(); } else { keep(); enter(z); } toast(FlightPlan.MODE[z.mode] + ": načteno " + body(z.pts.size())); } };
+                int n = !inLobby && z.mode == f.mode ? 0 : draft(z.mode).pts.size();
+                if (n == 0) go.run(); else new AlertDialog.Builder(MissionActivity.this).setMessage("V režimu " + FlightPlan.MODE[z.mode] + " máš rozdělaný plán (" + body(n) + "). Nahradit ho souborem?").setPositiveButton("Nahradit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { go.run(); } }).setNegativeButton("Zrušit", null).show();
             } catch (Exception e) { toast("Nejde načíst: " + (e.getMessage() == null ? "poškozený soubor" : e.getMessage())); }
         } }).show();
     }
@@ -411,12 +494,27 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     // ------------------------------------------------------------ nahrani do INAV
     private InavLink link; private String upMsg = ""; private List<InavProto.Wp> up; private int upI, rdI; private Runnable whenUp; private boolean saveFc;
     private void uploadDialog() {
+        if (f.ground()) { save(6); return; }
+        if (f.mode == FlightPlan.M_INAV) { inavDialog(); return; }
+        final boolean air = f.mode == FlightPlan.M_AIR;
+        AlertDialog.Builder q = new AlertDialog.Builder(this).setTitle(FlightPlan.MODE[f.mode]).setNegativeButton("Zavřít", null).setMessage((air ? "Fly Unit zatím trajektorii přijmout neumí, připravuje se. Vyzkoušej ji v simulaci a ulož plán." : "Sensor Hub Drone zatím celou křivku letět neumí, připravuje se. Vyzkoušej ji v simulaci a ulož plán.")
+                + (f.plane() || !air ? "\n\nHned může letět jako mise po bodech přes INAV: zkopíruje se do režimu Mise pro INAV." : "") + (air ? "" : "\n\nKokpit: mise po bodech pro letový počítač hubu, nejvýš 24 bodů a výška do limitu hubu (výchozí 8 m). Ulož ji, v programu MAROS otevři záložku Mise, pošli do kokpitu a nahraj přes MISSION CTRL."));
+        if (f.plane() || !air) q.setPositiveButton("Do režimu INAV", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { toInavMode(); } });
+        if (!air) q.setNeutralButton("Uložit pro kokpit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { save(2); } });
+        else q.setNeutralButton("Uložit plán", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { save(0); } });
+        q.show();
+    }
+    private void toInavMode() {
+        if (f.pts.isEmpty()) { toast("Plán je prázdný"); return; }
+        final Runnable go = new Runnable() { public void run() { keep(); FlightPlan q = convert(f, FlightPlan.M_INAV); boolean heli = f.veh != q.veh; enter(q); toast(heli ? "Zkopírováno. Stroj přepnutý na " + FlightPlan.VEH[q.veh] : "Zkopírováno. Zkontroluj a dej Nahrát…"); } }; int n = draft(FlightPlan.M_INAV).pts.size();
+        if (n == 0) go.run(); else new AlertDialog.Builder(this).setMessage("V režimu Mise pro INAV máš rozdělaný plán (" + body(n) + "). Nahradit ho?").setPositiveButton("Nahradit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { go.run(); } }).setNegativeButton("Zrušit", null).show();
+    }
+    private void inavDialog() {
         final boolean on = link != null && link.up;
-        new AlertDialog.Builder(this).setTitle(on ? "INAV připojen" + (link.st.armed ? " – ARMOVÁNO" : "") : "Nahrát do dronu").setItems(new String[] { "Nahrát do INAV (do vypnutí)", "Nahrát do INAV a uložit natrvalo", "Načíst misi z INAV", "IP Sensor Hubu Drone…", "Letový počítač hubu: přes kokpit…" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle(on ? "INAV připojen" + (link.st.armed ? " – ARMOVÁNO" : "") : "Nahrát do dronu").setItems(new String[] { "Nahrát do INAV (do vypnutí)", "Nahrát do INAV a uložit natrvalo", "Načíst misi z INAV", "IP Sensor Hubu Drone…" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0 || w == 1) { saveFc = w == 1; prepUpload(); }
             else if (w == 2) connect(new Runnable() { public void run() { rdI = 0; up = null; link.send(InavProto.MSP_WP_GETINFO, null, "rinfo"); } });
-            else if (w == 3) hostDialog(null);
-            else { new AlertDialog.Builder(MissionActivity.this).setTitle("Letový počítač Sensor Hubu Drone").setMessage("Uložím misi pro PC. V programu MAROS ji otevři v záložce Mise, pošli do kokpitu a nahraj přes MISSION CTRL. Nejvýš 24 bodů a výška do limitu hubu (výchozí 8 m).").setPositiveButton("Uložit misi pro PC", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { save(2); } }).setNegativeButton("Zrušit", null).show(); }
+            else hostDialog(null);
         } }).show();
     }
     private void prepUpload() {
@@ -462,7 +560,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         else if (tag.equals("rd")) {
             InavProto.Wp a = ok && m != null ? InavProto.parseWp(m.p) : null; if (a == null || up == null) { up = null; toast("Čtení mise selhalo"); return; }
             up.add(a); if (up.size() < link.st.wpCount) { msg("čtu " + up.size() + "/" + link.st.wpCount); link.send(InavProto.MSP_WP, new byte[] { (byte) (up.size() + 1) }, "rd"); return; }
-            List<InavProto.Wp> l = up; up = null; msg(""); try { FlightPlan q = PlanIo.fromInav(l); if (link.st.fix >= 2) { q.homeLat = link.st.lat; q.homeLon = link.st.lon; } f = q; sel = -1; changed(); map.fit(); toast("Načteno z řadiče: " + l.size() + " bodů"); } catch (Exception e) { toast(e.getMessage()); }
+            List<InavProto.Wp> l = up; up = null; msg(""); try { FlightPlan q = PlanIo.fromInav(l); int v = f.veh; q.setMode(FlightPlan.M_INAV); if (f.mode == FlightPlan.M_INAV && v != q.veh) { double sp = q.speed; q.setVeh(v); q.speed = Math.max(q.vMin(), Math.min(q.vCap(), sp)); } if (link.st.fix >= 2) { q.homeLat = link.st.lat; q.homeLon = link.st.lon; } f = q; sel = -1; changed(); map.fit(); toast("Načteno z řadiče: " + l.size() + " bodů"); } catch (Exception e) { toast(e.getMessage()); }
         }
     }
     private void done(String s) { int n = up.size(); up = null; msg("INAV: mise nahrána a ověřena (" + n + " bodů)" + s); toast("Mise je v řadiči" + s + ". Spouští ji pilot přepínačem NAV WP nebo panel INAV."); }
@@ -517,7 +615,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         }
         void mark(Canvas c, float x, float y, String s, int col) { p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawRect(x - 7 * d, y - 7 * d, x + 7 * d, y + 7 * d, p); t.setColor(Color.WHITE); c.drawText(s, x + 10 * d, y + 4 * d, t); }
         /** Konec vektoru vybraneho bodu na obrazovce (3x zvetseny Bezier kvuli prstu). */
-        float[] vecEnd() { if (!curves || f.curve != FlightPlan.C_BEZIER || sel < 0 || sel >= f.pts.size() || quick == null || quick.f.pts.size() != f.pts.size()) return null; double[] v = quick.handle(sel); FlightPlan.P w = f.pts.get(sel); return new float[] { X(w.lon + v[0] / FlightPlan.kLon(w.lat)), Y(w.lat + v[1] / FlightPlan.K) }; }
+        float[] vecEnd() { if (f.curve != FlightPlan.C_BEZIER || sel < 0 || sel >= f.pts.size() || quick == null || quick.f.pts.size() != f.pts.size()) return null; double[] v = quick.handle(sel); FlightPlan.P w = f.pts.get(sel); return new float[] { X(w.lon + v[0] / FlightPlan.kLon(w.lat)), Y(w.lat + v[1] / FlightPlan.K) }; }
         int hit(float x, float y) { int b = -1; double bd = 24 * d; for (int i = 0; i < f.pts.size(); i++) { double q = Math.hypot(X(f.pts.get(i).lon) - x, Y(f.pts.get(i).lat) - y) - (i == sel ? 4 * d : 0); if (q < bd) { bd = q; b = i; } } return b; }
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getAction() & MotionEvent.ACTION_MASK; float x = e.getX(), y = e.getY();
@@ -540,7 +638,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
                 if (q >= 0) { sel = q; show(); return true; }
                 if (!add) { sel = -1; show(); return true; }
                 if (f.pts.size() >= 1000) return true;
-                int on = onLine(x, y); FlightPlan.P w = f.pts.isEmpty() ? new FlightPlan.P(0, 0, f.ground() ? 0 : f.plane() ? 40 : 10) : f.pts.get(on >= 0 ? on : f.pts.size() - 1).copy(); w.lat = latOf(y); w.lon = lonOf(x); w.hold = 0; w.gate = false; w.hSet = false;
+                int on = onLine(x, y); FlightPlan.P w = f.pts.isEmpty() ? new FlightPlan.P(0, 0, f.ground() ? 0 : f.plane() ? 40 : 10) : f.pts.get(on >= 0 ? on : f.pts.size() - 1).copy(); w.lat = latOf(y); w.lon = lonOf(x); w.hold = 0; w.gate = f.mode == FlightPlan.M_FPV; w.hSet = false;
                 if (on >= 0) { FlightPlan.P m = f.pts.get(on + 1); w.alt = (w.alt + m.alt) / 2; f.pts.add(on + 1, w); sel = on + 1; } else { f.pts.add(w); sel = f.pts.size() - 1; }
                 changed();
             }

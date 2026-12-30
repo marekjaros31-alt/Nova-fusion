@@ -203,6 +203,17 @@ public final class Traj {
             if (k.size() <= max || e > 1e5) { int[] r = new int[Math.min(max, k.size())]; int i = 0; for (Integer x : k) if (i < r.length) r[i++] = x; if (r.length > 0) r[r.length - 1] = n - 1; return r; }
         }
     }
+    /** Bezier a B-spline -> obycejne body (rezimy, ktere vektory neumi). Cekani, brany a rychlosti bodu zustanou. */
+    public static void flatten(FlightPlan p, int max, double tol) {
+        if (p.curve <= FlightPlan.C_SMOOTH) return; Traj t = new Traj(p); if (t.n < 2) { p.curve = FlightPlan.C_SMOOTH; return; }
+        int[] k = t.simplify(max, tol); List<FlightPlan.P> o = new ArrayList<FlightPlan.P>(); double[] la = new double[k.length], lo = new double[k.length]; for (int i = 0; i < k.length; i++) { la[i] = p.lat(t.N[k[i]]); lo[i] = p.lon(t.E[k[i]]); }
+        for (int i = 0; i < k.length; i++) {
+            FlightPlan.P q = new FlightPlan.P(la[i], lo[i], t.A[k[i]]); q.speed = p.pts.get(Math.min(p.pts.size() - 1, t.seg[k[i]])).speed;
+            for (int j = 0; j < p.pts.size(); j++) if (t.idx(t.ptS[j]) == k[i]) { FlightPlan.P w = p.pts.get(j); q.hold = w.hold; q.act = w.act; q.gate = w.gate; q.gateW = w.gateW; q.speed = w.speed; }
+            o.add(q);
+        }
+        p.pts.clear(); p.pts.addAll(o); p.curve = p.plane() ? FlightPlan.C_SMOOTH : FlightPlan.C_LINE;
+    }
     private void dp(int a0, int b0, double e, java.util.Set<Integer> k) {
         java.util.ArrayDeque<int[]> st = new java.util.ArrayDeque<int[]>(); st.push(new int[] { a0, b0 });
         while (!st.isEmpty()) {

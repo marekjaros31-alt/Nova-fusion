@@ -1472,3 +1472,14 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - **Soubory** (`MAROS/missions`): plán MAROS, INAV `.mission`, mise pro PC, GPX, KML, CSV; trasa pro podvozek do `MAROS/routes`.
 - **Nahrání do INAV**: jen odarmovaný řadič, po nahrání se celá mise přečte zpět a porovná. Telefon nearmuje ani misi nespouští.
 - Test na PC: `FlightPlanTest` v `hosttests/run.sh`. V telefonu a na skutečném stroji zatím nevyzkoušeno.
+
+## 1.214.0 – lobby plánovače misí
+- Plánovač začíná výběrem režimu. Režim sám nastaví stroje, křivku, nabídku efektů a co dělá tlačítko pro nahrání. Každý režim si pamatuje svůj rozdělaný plán.
+  - **Mise pro INAV**: body, přímé nebo hladké úseky, nahrání do řadiče (TBS Discovery a letadla s INAV).
+  - **Vlastní křivky** (experimentální): Bézier s vektory, B-spline, všechny létající stroje. Zatím simulace.
+  - **FPV trať**: nový bod je brána, první efekt je FPV trať. Zatím simulace.
+  - **Letadla a heli**: Bixler 2, Toro 300, Corsair, T-Rex 450 a 250. Připraveno pro Fly Unit, zatím simulace.
+  - **RC auto**: trasa po zemi, uloží se pro podvozek do `MAROS/routes`.
+  - **Otevřít soubor**: režim se vybere podle obsahu.
+- Soubor › „Zkopírovat trasu do jiného režimu…“; křivky, které nový režim neumí, se rozloží na body.
+- Tlačítko Zpět v editoru vrací do lobby. Plán rozdělaný v 1.213.0 se převezme.
