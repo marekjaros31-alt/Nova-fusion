@@ -1461,3 +1461,14 @@ Operátor › tlačítko **INAV** (nebo Menu › „INAV dron…“). Telefon se
   - **Uložit**: `MAROS/vision/<čas>/` – `sken.ply` (mračno bodů), `trajektorie.csv`, `objekty.csv`, `souhrn.json`.
 - Testy na PC: `hosttests/run.sh` (syntetická scéna: odometrie 2 % na 12,7 m, chyba po 2 kolech 3 cm, smyčky, 3D body na stěnách, značky do 3 % vzdálenosti, dron s kamerou dolů).
 
+## 1.213.0 – Plánovač misí
+Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí…“).
+- **Mapa**: klepnutí přidá bod (na čáře ho vloží mezi body), tažením se bod posouvá. Vpravo detail bodu: výška, rychlost, čekání, brána, přesná poloha. Dole výškový profil s terénem a budovami, tažením bodu se mění výška. Zpět / vpřed 80 kroků.
+- **Stroj**: TBS Discovery, Bixler 2, Toro 300, F4U Corsair, T-Rex 450 a 250, RC auto. Podle něj se počítá rychlost v zatáčkách a kontroluje poloměr a stoupání. Limity jsou odhad podle simulace a dají se změnit.
+- **Efekty**: 14 tvarů (spirála, osmička, kruh, fasáda, FPV trať s branami…), vloží se kolem středu mapy.
+- **Křivky (experimentální)**: Bézier s vektorem v každém bodě a B-spline. INAV křivky neumí, při nahrání se nahradí hustšími body.
+- **Kontrola**: terén (výškopis), budovy (OpenStreetMap), nejvyšší výška, vzdálenost, limity stroje. Stromy a dráty nevidí.
+- **Simulace 3D**: let po trajektorii se zvoleným strojem, úprava bodů přímo ve 3D, „Hotovo“ vrátí změny do plánovače. Pohyb páčkou řízení převezme, po 3 s bez páčky trajektorie pokračuje.
+- **Soubory** (`MAROS/missions`): plán MAROS, INAV `.mission`, mise pro PC, GPX, KML, CSV; trasa pro podvozek do `MAROS/routes`.
+- **Nahrání do INAV**: jen odarmovaný řadič, po nahrání se celá mise přečte zpět a porovná. Telefon nearmuje ani misi nespouští.
+- Test na PC: `FlightPlanTest` v `hosttests/run.sh`. V telefonu a na skutečném stroji zatím nevyzkoušeno.

@@ -128,7 +128,8 @@ abstract class SimFlight extends SimBase {
         if (onGround) { homeE = e; homeN = n; homeU = u; }                     // domov = místo vzletu
         boolean sticks = Math.abs(rx) + Math.abs(ry) + Math.abs(lx) > 0.25;
         if (droneMode == D_RTH && sticks && !onGround) { droneMode = D_GPS; holdE = Double.NaN; msg("RTH zrušen páčkou – GPS HOLD"); }
-        int m = droneMode;
+        final double[] tv = trajV;                                              // let po trajektorii (planovac misi): rychlost misto pacek
+        int m = tv != null ? D_GPS : droneMode;
         if (m == D_ACRO) {                                                      // rychlosti otáčení, plyn přímo, bez vyrovnání (přemety)
             eulerToAxes();
             bodyRates(rx * 400, -ry * 400, lx * 250, dt);
@@ -144,7 +145,8 @@ abstract class SimFlight extends SimBase {
         if (m == D_LEVEL || m == D_BARO) { double mx = m == D_LEVEL ? 35 : 25; pT = -ry * mx; rT = rx * mx; if (m == D_BARO) vuT = ly * 5; }
         else {                                                                  // GPS HOLD / RTH: chtěná rychlost -> náklon
             double vE, vN;
-            if (m == D_RTH) {
+            if (tv != null) { vE = tv[0]; vN = tv[1]; vuT = tv[2]; yaw = (yaw + clamp(((tv[3] - yaw + 540) % 360) - 180, -120 * dt, 120 * dt) + 360) % 360; holdE = Double.NaN; }
+            else if (m == D_RTH) {
                 double dx = homeE - e, dy = homeN - n, dist = Math.hypot(dx, dy), safe = Math.max(homeU + 20, ground(e, n) + 5);
                 if (dist > 2 && u < safe - 0.8) { vE = 0; vN = 0; vuT = 3; msg(String.format(Locale.US, "RTH: stoupám na %.0f m", safe - homeU)); }
                 else if (dist > 1.2) { double v = Math.min(8, dist * 0.6); vE = dx / dist * v; vN = dy / dist * v; vuT = clamp((safe - u) * 0.8, -2, 2); yaw = (yaw + clamp((((Math.atan2(dx, dy) / D2R) - yaw + 540) % 360) - 180, -90 * dt, 90 * dt) + 360) % 360; msg(String.format(Locale.US, "RTH: domů %.0f m", dist)); }
@@ -170,7 +172,7 @@ abstract class SimFlight extends SimBase {
             double T = onGround && ly < 0.05 ? 0 : G * (1 + ly * 0.9);
             vu_ += (T * Math.cos(pitch * D2R) * Math.cos(roll * D2R) - G - 0.4 * vu_) * dt;
         } else {                                                                // BARO / GPS / RTH: drží výšku, páčka = stoupání
-            if (Math.abs(vuT) < 0.15 && !onGround) { if (Double.isNaN(holdU)) holdU = u; vuT = clamp((holdU - u) * 1.2, -2, 2); } else holdU = Double.NaN;
+            if (tv == null && Math.abs(vuT) < 0.15 && !onGround) { if (Double.isNaN(holdU)) holdU = u; vuT = clamp((holdU - u) * 1.2, -2, 2); } else holdU = Double.NaN;
             vu_ += (vuT - vu_) * (1 - Math.exp(-dt / 0.3));
         }
         moveAir(dt, 0.2);

@@ -198,6 +198,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         col.addView(btn("Komunikační centrum", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, MeshActivity.class)); } }));
         col.addView(btn("Mesh BLE", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, cz.maros.phonemodule.compat.MeshtasticActivity.class)); } }));
         col.addView(btn("Meteobalóny", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SondeActivity.class)); } }));
+        col.addView(btn("Plánovač misí", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, MissionActivity.class)); } }));
         col.addView(btn("INAV", new Runnable() { public void run() { inavPanel(); } }));
         col.addView(btn("Lidary", new Runnable() { public void run() { sensorsPanel(); } }));
         col.addView(btn("3D lidar", new Runnable() { public void run() { String[][] dn = deviceLists(); Intent li = new Intent(OperatorActivity.this, Lidar3DActivity.class); li.putExtra("urls", dn[0]); li.putExtra("names", dn[1]); startActivity(li); } }));
@@ -847,7 +848,8 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 "Lidary a ToF – nastavení a diagnostika (dron, LiDAR Bridge, podvozek, hlava)",
                 "Vize – objekty, optická odometrie, vizuální SLAM, 3D sken, mapa, trasy v obraze",
                 "3D památky – gaussian splaty (Koloseum, město z dronu, vlastní skeny), let dronem",
-                "Moje 3D modely – náhledy, vložit do mapy jako dům nebo do simulace volnou kamerou"
+                "Moje 3D modely – náhledy, vložit do mapy jako dům nebo do simulace volnou kamerou",
+                "Plánovač misí – body, křivky, efekty, let ve 3D simulaci, nahrání do INAV"
         };
         new AlertDialog.Builder(this).setTitle("MAROS Operátor").setItems(items, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
@@ -901,6 +903,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                     case 33: visionPanel(); break;
                     case 34: openSplats(); break;
                     case 35: startActivity(new Intent(OperatorActivity.this, ModelsActivity.class)); break;
+                    case 36: startActivity(new Intent(OperatorActivity.this, MissionActivity.class)); break;
                     case 16: {
                         final String[] modes = { "auto", "always", "system" };
                         new AlertDialog.Builder(OperatorActivity.this).setTitle("Displej modulu")

@@ -1306,6 +1306,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (camMode(mode)) return;
         if (mode != FREE && followStep(dt)) { stepShots(dt); return; }      // synchronizace s reálným prostředkem: poloha z robota / dronu
         if (vrStep(dt)) { stepShots(dt); return; }                                             // virtuální robot: skutečný SLAM + navigace modulu
+        if (trajT != null && mode != FREE) trajTick(dt); else trajV = null;
         if (route != null && routeAp && rf != null && mode != FREE && gpsSim == null) routeAutopilot();
         if (gpsSim != null && mode != FREE) gpsSimTick(dt);
         if (fenceTry && mode != FREE) fenceTick();
@@ -1704,6 +1705,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         else if (a == MotionEvent.ACTION_MOVE && Math.hypot(ev.getX() - tapX0, ev.getY() - tapY0) > 12 * d) tapMoved = true;
         else if (a == MotionEvent.ACTION_POINTER_DOWN) tapMoved = true;
         else if (a == MotionEvent.ACTION_UP && !tapMoved && SystemClock.uptimeMillis() - tapT0 < 450 && ts != null) {
+            if (planTap != null && planTap.px(ev.getX(), ev.getY())) return true;
             double[] g = pickGround(ev.getX(), ev.getY());
             if (g != null) ts.tap(g[0], g[1], lat(g[1]), lon(g[0]));
         }
@@ -1812,6 +1814,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         try {
             if (roadsOn) drawRoads(c);
             drawRoute(c);
+            drawTraj(c);
             drawFence(c);
             drawReplay(c);
             shadow(c);
@@ -3859,6 +3862,105 @@ abstract class SimBase extends View implements TileCache.Listener {
         }
     }
 
+    // ============================================================ trajektorie z planovace misi (FlightPlan / Traj): zobrazeni, let, uprava ve 3D
+    /** Klepnuti na bod planu na obrazovce; true = zpracovano. */
+    public interface PxTap { boolean px(float x, float y); }
+    public volatile PxTap planTap;
+    public volatile Traj trajT; public Traj.Guide trajG; public boolean trajAp; public int planSel = -1;
+    /** Pozadovana rychlost {E, N, U, kurz} pro dron (stepDrone), jinak null. */
+    double[] trajV; private long trajResAt; private double[] tE, tN;
+
+    /** Nastavi plan; teren a budovy bere ze simulace. Vola se z hlavniho vlakna. */
+    public void setPlan(FlightPlan f) {
+        Traj t = new Traj(f); tE = new double[t.n]; tN = new double[t.n];
+        double[] o = en(f.oLat(), f.oLon());
+        for (int i = 0; i < t.n; i++) { double[] q = en(f.lat(t.N[i]), f.lon(t.E[i])); tE[i] = q[0] - o[0]; tN[i] = q[1] - o[1]; }
+        resolveTraj(t); trajG = new Traj.Guide(t); trajT = t; trajAp = false; postInvalidate();
+    }
+    private void resolveTraj(final Traj t) {
+        t.resolve(new Traj.Env() { public double ground(double la, double lo) { double[] q = en(la, lo); return SimBase.this.ground(q[0], q[1]); } public double top(double la, double lo) { return Double.NaN; } });
+        trajResAt = SystemClock.uptimeMillis();
+    }
+    /** Postavi stroj na zacatek: dron a vrtulnik na zem u startu, auto na zacatek trasy, letadlo za letu na zacatek. */
+    public void planToStart() {
+        Traj t = trajT; if (t == null || t.n < 2) return;
+        resolveTraj(t); trajG = new Traj.Guide(t); FlightPlan f = t.f; boolean air = f.plane(); double[] o = en(f.oLat(), f.oLon()), s = en(f.lat(t.N[0]), f.lon(t.E[0])), q = air || f.ground() ? s : o;
+        e = q[0]; n = q[1]; yaw = t.Y[0]; place(air); e = q[0]; n = q[1]; roadPending = false; yaw = t.Y[0]; u = ground(e, n);
+        if (air) { u = t.U[0]; onGround = false; spd = f.speed; thr = lever = 0.6f; apHdg = yaw; apAlt = u; apSpd = f.speed; trajG.st = Traj.Guide.FOLLOW; aimPending = false; }
+        manualAt = 0;
+    }
+    /** Rizeni po trajektorii: z pozadovane rychlosti (vektorove pole) vypocita packy stroje. Pilot ho packou prerusi, po 3 s pokracuje. */
+    void trajTick(double dt) {
+        Traj t = trajT; Traj.Guide g = trajG; trajV = null;
+        if (!trajAp || g == null || t.n < 2) return;
+        long now = SystemClock.uptimeMillis();
+        if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.08) manualAt = now;
+        if (now - manualAt < 3000) return;
+        if (now - trajResAt > 3000) resolveTraj(t);                                 // teren se nacita postupne
+        double[] o = en(t.f.oLat(), t.f.oLon()); double k = 1;                       // plan pocita v rovine od sveho pocatku; na stovky metru stejne jako mapa
+        g.step((e - o[0]) * k, (n - o[1]) * k, u, dt);
+        double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R), hv = Math.hypot(g.vE, g.vN), cr = hv > 0.2 ? (Math.atan2(g.vE, g.vN) / D2R + 360) % 360 : yaw, he = ((cr - yaw + 540) % 360) - 180, hy = ((g.yaw - yaw + 540) % 360) - 180;
+        lx = ly = rx = ry = 0;
+        if (mode == DRONE) { trajV = new double[] { g.vE, g.vN, g.vU, g.yaw }; return; }
+        if (mode == HELI) {
+            double aE = clamp((g.vE - ve_) * 1.4 + 0.3 * g.vE, -4, 4), aN = clamp((g.vN - vn_) * 1.4 + 0.3 * g.vN, -4, 4), af = aE * s + aN * c, ar = aE * c - aN * s;
+            ry = (float) clamp(Math.atan(af / G) / D2R / 35, -1, 1); rx = (float) clamp(Math.atan(ar / G) / D2R / 40, -1, 1); lx = (float) clamp(hy / 60, -1, 1); ly = (float) clamp(g.vU / 9, -1, 1);
+            if (g.st == Traj.Guide.CLIMB) ly = (float) Math.max(ly, 0.2);
+        } else if (mode == RC || mode == CAR) {
+            double vT = g.st == Traj.Guide.DONE || g.st == Traj.Guide.WAIT ? 0 : hv * Math.max(0.35, Math.cos(clamp(he, -80, 80) * D2R)), v = Math.abs(spd), ld = Math.max(1.0, v * 0.6), wb = mode == RC ? 0.27 : 2.93, mx = mode == RC ? 30 : 34;
+            double st = Math.atan2(2 * wb * Math.sin(clamp(he, -90, 90) * D2R), ld) / D2R; rx = (float) clamp(st / (mx / (1 + v * v / 400)), -1, 1);
+            ly = (float) clamp((vT - spd) * 0.5 + (vT > 0.3 ? 0.2 : 0), -1, 1);
+        } else if (airplane()) {
+            apOn = atOn = true; apSpd = g.st == Traj.Guide.DONE ? t.f.speed : t.V[t.idx(g.s)];
+            if (g.st == Traj.Guide.DONE) apHdg = (yaw + 30) % 360; else { apHdg = cr; apAlt = u + clamp(g.vU, -t.f.vDown, t.f.vUp) / 0.12; }
+        } else trajAp = false;
+    }
+    String trajInfo() {
+        Traj t = trajT; Traj.Guide g = trajG;
+        if (t.n < 2) return "Plán: klepni na zem a přidej body";
+        if (!trajAp) return "Plán: " + t.f.summary(t);
+        return SystemClock.uptimeMillis() - manualAt < 3000 ? "Řídíš ručně – trajektorie pokračuje za 3 s bez páčky" : g == null ? "" : g.text();
+    }
+    /** Bod planu nejbliz k mistu na obrazovce (do 28 dp), -1 = zadny. */
+    public int planAt(float x, float y) {
+        Traj t = trajT; if (t == null) return -1; float[] a = new float[3]; int b = -1; double bd = 28 * d;
+        for (int i = 0; i < t.f.pts.size(); i++) { double[] q = planPos(i); if (proj(q[0], q[1], q[2], a)) { double z = Math.hypot(a[0] - x, a[1] - y); if (z < bd) { bd = z; b = i; } } }
+        return b;
+    }
+    private double[] planPos(int i) {
+        Traj t = trajT; FlightPlan.P p = t.f.pts.get(i); double[] q = en(p.lat, p.lon); double g = ground(q[0], q[1]);
+        return new double[] { q[0], q[1], t.f.ground() ? g + 0.2 : t.f.altRef == FlightPlan.AGL ? g + p.alt : t.homeG + p.alt, g };
+    }
+    static int speedCol(double k) { k = Math.max(0, Math.min(1, k)); int r = (int) (255 * Math.min(1, 2 * (1 - k))), g = (int) (230 * Math.min(1, 2 * k)); return 0xFF000040 | r << 16 | g << 8; }
+    /** Krivka (barva = rychlost), sloupky bodu, vektory Bezier, brany. */
+    void drawTraj(Canvas c) {
+        Traj t = trajT; double[] te = tE, tn = tN; if (t == null) return;
+        double[] o = en(t.f.oLat(), t.f.oLon()); float[] a = new float[3], b = new float[3];
+        p.setStrokeCap(Paint.Cap.ROUND); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4 * d);
+        if (t.n > 1 && t.U != null && te.length == t.n) {
+            int st = Math.max(1, t.n / 500); boolean ok = false; double off = t.f.ground() ? 0.15 : 0;
+            for (int i = 0; ; i = Math.min(t.n - 1, i + st)) {
+                boolean v = Math.hypot(o[0] + te[i] - cx, o[1] + tn[i] - cy) < 2500 && projVis(o[0] + te[i], o[1] + tn[i], t.U[i] + off, b);
+                if (v && ok) { p.setColor(trajAp && trajG != null && t.S[i] < trajG.s ? 0xFF9E9E9E : speedCol(t.V[i] / Math.max(0.5, t.vMax))); c.drawLine(a[0], a[1], b[0], b[1], p); }
+                ok = v; a[0] = b[0]; a[1] = b[1]; if (i == t.n - 1) break;
+            }
+        }
+        txt.setTextSize(11 * d);
+        for (int i = 0; i < t.f.pts.size(); i++) {
+            FlightPlan.P q = t.f.pts.get(i); double[] w = planPos(i); if (Math.hypot(w[0] - cx, w[1] - cy) > 3000) continue;
+            if (q.gate && i < t.ptS.length && t.n > 1) {                                  // brana: ctverec kolmo na smer letu
+                int k = t.idx(t.ptS[i]), k1 = Math.min(t.n - 1, k + 1), k0 = Math.max(0, k - 1); double h = Math.atan2(t.E[k1] - t.E[k0], t.N[k1] - t.N[k0]), pe = Math.cos(h) * q.gateW / 2, pn = -Math.sin(h) * q.gateW / 2, z = q.gateW / 2; float[][] s = new float[4][3];
+                if (projVis(w[0] - pe, w[1] - pn, w[2] - z, s[0]) && projVis(w[0] + pe, w[1] + pn, w[2] - z, s[1]) && projVis(w[0] + pe, w[1] + pn, w[2] + z, s[2]) && projVis(w[0] - pe, w[1] - pn, w[2] + z, s[3])) { p.setStyle(Paint.Style.STROKE); p.setColor(0xFFFF6D00); p.setStrokeWidth(5 * d); for (int j = 0; j < 4; j++) c.drawLine(s[j][0], s[j][1], s[(j + 1) % 4][0], s[(j + 1) % 4][1], p); }
+            }
+            if (!projVis(w[0], w[1], w[2], b)) continue; float bx = b[0], by = b[1]; boolean sel = i == planSel;
+            if (projVis(w[0], w[1], w[3], a)) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0x9900E5FF); c.drawLine(a[0], a[1], bx, by, p); }
+            if (sel && t.f.curve == FlightPlan.C_BEZIER) { double[] h = t.handle(i); if (projVis(w[0] + h[0], w[1] + h[1], w[2] + h[2], a)) { p.setStrokeWidth(3 * d); p.setColor(0xFFE040FB); c.drawLine(bx, by, a[0], a[1], p); p.setStyle(Paint.Style.FILL); c.drawCircle(a[0], a[1], 6 * d, p); } }
+            p.setStyle(Paint.Style.FILL); p.setColor(sel ? 0xFFE040FB : q.hold > 0 ? 0xFF42A5F5 : i == 0 ? 0xFF43A047 : 0xFF00838F); c.drawCircle(bx, by, (sel ? 12 : 9) * d, p);
+            String s = String.valueOf(i + 1); c.drawText(s, bx - txt.measureText(s) / 2, by + 4 * d, txt);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT); txt.setTextSize(12 * d);
+    }
+
     // ============================================================ trasa z mapy: zobrazeni a autopilot
     // Stejny RouteFollower jako navigace na mape; vystupem jsou "packy" (rychlost, zataceni, vyska) –
     // stejne rozhrani pujde pozdeji poslat podvozku robota nebo letovemu kontroleru.
@@ -4243,6 +4345,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     /** Radek HUD o trase. */
     String routeLine() {
         if (replay != null) return rpInfo;
+        if (trajT != null) return trajInfo();
         if (fenceTry && fenceInfo.length() > 0 && gpsSim == null && route == null) return fenceInfo;
         if (fenceTry && fenceInfo.length() > 0 && gpsSim != null) return gsInfo + " · " + fenceInfo;
         if (gpsSim != null) return gsInfo;

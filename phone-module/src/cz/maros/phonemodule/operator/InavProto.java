@@ -330,7 +330,8 @@ public final class InavProto {
     };
 
     // ------------------------------------------------------------ mise
-    public static final int WPA_WAYPOINT = 1, WPA_HOLD_TIME = 2, WPA_RTH = 3, WPA_SET_POI = 4, WPA_JUMP = 5, WPA_SET_HEAD = 6, WPA_LAND = 7, WP_LAST = 0xA5;
+    /** navWaypointActions_e z INAV 9.1 (navigation.h). Do verze 1.212 tu byla chybna cisla 2-7: LAND se bral jako SET_HEAD a RTH jako HOLD. */
+    public static final int WPA_WAYPOINT = 1, WPA_HOLD_TIME = 3, WPA_RTH = 4, WPA_SET_POI = 5, WPA_JUMP = 6, WPA_SET_HEAD = 7, WPA_LAND = 8, WP_LAST = 0xA5;
     public static final int MAX_WP = 30;
 
     public static final class Wp {
