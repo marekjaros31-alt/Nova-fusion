@@ -1286,6 +1286,15 @@ abstract class SimBase extends View implements TileCache.Listener {
     }
 
     float lx, ly, rx, ry;
+    /** Fyzicky ovladac MAROS RC Remote (bezi, dokud je simulace na obrazovce); dotyk na packe ma prednost. */
+    public final RcInput rcIn = new RcInput(); private boolean rcOn;
+    private void rcSticks() {
+        boolean on = rcIn.active(), touch = joyL != null && joyL.isActive() || joyR != null && joyR.isActive();
+        if (on != rcOn) { rcOn = on; msg(on ? "Řídí ovladač " + rcIn.name : "Ovladač RC se odpojil"); if (!on && joyL != null && joyL.holdY) joyL.setY(-1); }
+        if (!on || touch || camMode(mode)) return;
+        boolean gr = mode == ROBOT || mode == RC || mode == CAR || mode == BIKE || mode == MOTO || mode == WALK || mode == FREE;
+        float[] s = rcIn.sticks(gr, airplane(), mode == DRONE && fpv); lx = s[0]; ly = s[1]; rx = s[2]; ry = s[3]; if (s[4] >= 0) leverMoved(s[4]);
+    }
     float slip;
 
     void step(double dt) {
@@ -1293,6 +1302,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (joyL != null) { boolean h = mode == DRONE && fpv; if (h != joyL.holdY) { joyL.holdY = h; joyL.setY(h ? -1 : 0); } }   // FPV: plyn zůstane, start na nule
         lx = joyL != null ? joyL.getX1() : 0; ly = joyL != null ? joyL.getY1() : 0;
         rx = joyR != null ? joyR.getX1() : 0; ry = joyR != null ? joyR.getY1() : 0;
+        rcSticks();
         if (mode == WALK) { fig = true; figCtl = false; figE = e; figN = n; figU = u; figYaw = yaw; }   // chodec = figurka se zbraněmi
         else if (fig && !camMode(mode) && mode != FREE) {                    // operátor: řízený páčkami, prostředek mezitím drží povely nula
             if (figCtl) { stepFig(dt, lx, ly, rx); lx = ly = rx = ry = 0; } else stepFig(dt, 0, 0, 0);

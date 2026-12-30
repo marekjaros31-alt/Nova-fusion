@@ -440,7 +440,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         FrameLayout.LayoutParams l1 = new FrameLayout.LayoutParams(js, js, Gravity.BOTTOM | Gravity.LEFT); l1.setMargins((int) (12 * d), 0, 0, (int) (12 * d));
         FrameLayout.LayoutParams l2 = new FrameLayout.LayoutParams(js, js, Gravity.BOTTOM | Gravity.RIGHT); l2.setMargins(0, 0, (int) (12 * d), (int) (12 * d));
         root.addView(joyL, l1); root.addView(joyR, l2);
-        sim.joyL = joyL; sim.joyR = joyR;
+        sim.joyL = joyL; sim.joyR = joyR; if (resumed) sim.rcIn.open();
 
         // menu vpravo nahore: sbalene do jednoho tlacitka, at neprekryva pravou packu; po volbe se zase sbali
         final LinearLayout topBox = new LinearLayout(this);
@@ -2757,7 +2757,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     @Override
     protected void onResume() {
         super.onResume();
-        resumed = true;
+        resumed = true; if (sim != null) sim.rcIn.open();
         if (sim != null && started) sim.reloadCloudPlacesIfChanged();           // v panelu modelů / mračen mohlo být něco vyjmuto z mapy
         if (glv != null) glv.onResume();
         if (audio != null && started) audio.start();
@@ -2778,7 +2778,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     @Override
     protected void onPause() {
-        resumed = false;
+        resumed = false; if (sim != null) sim.rcIn.close();
         if (glv != null) glv.onPause();
         if (audio != null) audio.stop();
         sensors();

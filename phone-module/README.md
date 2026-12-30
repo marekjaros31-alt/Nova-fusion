@@ -1506,6 +1506,10 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.218.0 – ovladač MAROS RC Remote v simulaci
+- Simulace se sama spojí s MAROS RC Remote, když má na webu vybráno *Simulace v telefonu*. Ukáže „Řídí ovladač“, dotyk na páčce na displeji má přednost.
+- Letadlo: plyn je přímo plynová páka. Dron a vrtulník: střed plynu drží výšku, ve FPV řídí tah. Auta, robot a motorky: jízda pravou pákou.
+
 ## 1.217.0 – trajektorie do Fly Unit
 - **Letadla a heli** a **Vlastní křivky** s letadlem nebo vrtulníkem: *Nahrát…* → *Letět po trajektorii (Fly Unit)*. Panel jednotku sám najde, nahraje trajektorii s ověřením a ukazuje stav, výšku a odchylku. Start, pauza, *Kroužit na místě* / *Přistát teď*.
 - Vzlétneš vždy ručně; převzetí hlídá přepínač AUTO na vysílači. Výšky se přepočítají na místo, kde byl model zapnutý.
