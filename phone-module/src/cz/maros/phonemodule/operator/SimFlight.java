@@ -123,7 +123,11 @@ abstract class SimFlight extends SimBase {
         spd = Math.hypot(ve_, vn_);
     }
 
+    @Override void racePose(RaceFly r) {
+        for (int i = 0; i < 3; i++) { aF[i] = r.F[i]; aU[i] = r.U[i]; } aR[0] = aF[1] * aU[2] - aF[2] * aU[1]; aR[1] = aF[2] * aU[0] - aF[0] * aU[2]; aR[2] = aF[0] * aU[1] - aF[1] * aU[0]; axesToEuler();
+    }
     void stepDrone(double dt) {
+        if (raceBusy) { raceBusy = false; return; }
         if (fpv) { stepFpv(dt); return; }
         if (onGround) { homeE = e; homeN = n; homeU = u; }                     // domov = místo vzletu
         boolean sticks = Math.abs(rx) + Math.abs(ry) + Math.abs(lx) > 0.25;

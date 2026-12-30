@@ -1204,6 +1204,7 @@ abstract class SimGamePlay extends SimGame {
 
     // ================================================================ HUD
     void drawHud(Canvas c) {
+        if (demo) return;
         float w = W, top = 8 * d;
         // horní panel: scénář · čas · skóre · mince
         String t1 = S_ICON[scen] + " " + S_NAME[scen];

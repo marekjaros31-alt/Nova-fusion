@@ -1490,3 +1490,11 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Vzlet je možný jen při zapnutém přepínači autority na vysílači. Potřebuje firmware Sensor Hub Drone z balíčku 2.9.430.
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
+
+## 1.216.0 – demo a lekce plánovače, hotové tratě, Závodní 3D
+- **Demo a lekce** u každého režimu v lobby: 4 kapitoly (Tvorba, Ovládání, Simulace, Extrém), dohromady 24. „Ukázka“ rovnou letí v simulaci s titulky, „Lekce“ vede po krocích a pozná splněný úkol. Úpravy kapitoly se pamatují, „Vrátit původní trať“ je zruší.
+- **Cvičné mapy**: herní ostrov, FPV park a nová **závodní hala** (7 čtvercových bran, dvojitá brána na Split-S; inspirace výzkumnou tratí v Curychu, vlastní rozvržení). Ve 2D i 3D, bez internetu.
+- **Umístit do reality…**: místo (naposledy plánované, telefon, dron), velikost, natočení a rychlost. Trasa z cvičné mapy nejde nahrát do stroje, dokud se neumístí.
+- **Hotové tratě** (lobby nebo Efekty): 16 tratí pro TBS Discovery, Bixler 2, Toro 300, Corsair, T-Rex 450 a 250, RC auto a závodní FPV dron.
+- **Závodní 3D**: dron řízený směrem tahu (přemet, Split-S, let vzhůru nohama), rychlost podle největšího tahu, čas kola a brány. Jen simulace; skutečný dron potřebuje přímé řízení tahu (Fly Unit) a v hale polohu bez GPS.
+- Test `DemoTest`: všechny kapitoly a tratě proletí zjednodušeným modelem stroje bez nárazu.

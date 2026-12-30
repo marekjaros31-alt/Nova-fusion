@@ -191,8 +191,16 @@ abstract class SimGame extends SimCoop {
 
     // ================================================================ start hry
     /** Připravit herní svět: arena = ostrov (jinak skutečné okolí startu). Volá se jednou po vytvoření pohledu. */
+    /** Cvicna mapa planovace misi (DemoWorld): ostrov, FPV park nebo hala bez skore, minci a ukolu; na ostrove jezdi provoz jen pro letajici stroje. */
+    public boolean demo; private int demoW; private boolean demoCar;
+    public void demoInit(int world, boolean car) {
+        demo = true; demoW = world; demoCar = car; gameInit(true); rShahed = rFpv = false; gRunning = false; view = 0;
+        if (world == DemoWorld.ISLAND) return;
+        CloudPlace c = new CloudPlace(); c.path = world == DemoWorld.HALL ? "builtin:park-hall" : "builtin:park"; c.name = DemoWorld.NAME[world]; c.park = world == DemoWorld.HALL ? FpvPark.hall() : FpvPark.build(); c.lat = DemoWorld.LAT; c.lon = DemoWorld.LON; c.yaw = 0; c.alt = 0.03; cloudPlaces.add(c);
+    }
+    @Override boolean noSave() { return game; }
     public void gameInit(boolean arena) {
-        game = true; gw = new GameWorld(arena);
+        game = true; gw = new GameWorld(arena); gw.flat = demo && demoW != DemoWorld.ISLAND;
         rShahed = true; rFpv = true; rCruise = false; rInf = false; rArmor = false; immortal = false;
         if (arena) {
             terrainOn = false; roadsOn = false; bldOn = false; airOn = false; treesOn = false; parkedOn = false; pedsOn = false; transitOn = false; placeNamesOn = false; prefetchOn = false; brnoOn = false;
@@ -200,12 +208,13 @@ abstract class SimGame extends SimCoop {
             h0 = 0;
             new Thread(new Runnable() { public void run() { gw.buildCache(); texReset = true; } }, "game-world").start();
             try { prefetchStop(); } catch (Throwable ignored) { }
-            gw.parkRamps();
+            if (!demo) gw.parkRamps();
         } else gw.localRamps(0, 0, yaw);
         buildWorld();
     }
     void buildWorld() {
         objs.clear(); ogrid.clear(); picks.clear(); bots.clear(); peds.clear(); parts.clear(); rockets.clear(); marbles.clear(); ball = null;
+        if (gw.flat) return;
         if (gw.arena) {
             for (double[] q : GameWorld.layout(42)) {
                 GObj o = new GObj(); o.kind = (int) q[0]; o.e = q[1]; o.n = q[2]; o.hdg = q[3]; o.sc = q[4]; o.col = (int) (long) q[5]; o.var = (int) Math.abs((q[1] * 7 + q[2] * 13)) % 5; oadd(o);
@@ -214,8 +223,7 @@ abstract class SimGame extends SimCoop {
             double se = GameWorld.STAD_E, sn = GameWorld.STAD_N, hl = GameWorld.STAD_HL, hw = GameWorld.STAD_HW;
             for (double x = -hl; x <= hl; x += 3) { if (Math.abs(x) < 9) continue; wall(se + x, sn + hw, 90); wall(se + x, sn - hw, 90); }
             for (double y = -hw + 1.5; y <= hw - 1.5; y += 3) { if (Math.abs(y) < 8.5) continue; wall(se - hl, sn + y, 0); wall(se + hl, sn + y, 0); }
-            spawnTraffic();
-            spawnPeds();
+            if (!demo || !demoCar) { spawnTraffic(); spawnPeds(); }
         } else {
             // skutečné okolí: pár beden, stromů a sudů kolem startu na hraní
             for (int i = 0; i < 26; i++) {
@@ -225,7 +233,7 @@ abstract class SimGame extends SimCoop {
                 oadd(o);
             }
         }
-        loadBuilt();
+        if (!demo) loadBuilt();
     }
     void wall(double pe, double pn, double hd) { GObj o = new GObj(); o.kind = GameWorld.O_WALL; o.e = pe; o.n = pn; o.hdg = hd; oadd(o); }
     boolean hitsBuildingBase(double pe, double pn) { double g = groundRaw(pe, pn); return super.hitsBuilding(pe, pn, g + 0.3, g + 2, 1); }
@@ -330,7 +338,7 @@ abstract class SimGame extends SimCoop {
         return det && dist < 500 ? 32 : 0;
     }
     @Override public void savePrefs() { if (!game) super.savePrefs(); }
-    @Override List<String> hudText() { if (game) return new ArrayList<String>(); return super.hudText(); }
+    @Override List<String> hudText() { if (game && !demo) return new ArrayList<String>(); return super.hudText(); }
     @Override public double waterDepth(double ee, double nn) { if (game && gw != null && gw.arena) return Math.max(0, -ground(ee, nn)); return super.waterDepth(ee, nn); }
     @Override double[] surfaceGrip(double ee, double nn) { if (game && gw != null && gw.arena) return gw.grip(ee, nn); return super.surfaceGrip(ee, nn); }
     @Override boolean hitsBuilding(double ee, double nn, double z0, double z1, double rr) {

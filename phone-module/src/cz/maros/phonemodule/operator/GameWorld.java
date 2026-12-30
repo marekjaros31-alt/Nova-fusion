@@ -14,6 +14,8 @@ import java.util.Random;
  */
 final class GameWorld {
     final boolean arena;
+    /** Rovna louka misto ostrova (cvicne mapy FPV park a hala). */
+    boolean flat;
     GameWorld(boolean arena) { this.arena = arena; }
 
     // ---------------------------------------------------------------- místa ostrova
@@ -172,12 +174,14 @@ final class GameWorld {
     static final double HC_R = 720, HC_S = 2; static final int HC_N = (int) (2 * HC_R / HC_S) + 1;
     private volatile float[] hc;
     void buildCache() {
+        if (flat) return;
         float[] a = new float[HC_N * HC_N];
         for (int j = 0; j < HC_N; j++) for (int i = 0; i < HC_N; i++) a[j * HC_N + i] = (float) arenaBase(-HC_R + i * HC_S, -HC_R + j * HC_S);
         hc = a;
     }
-    boolean cacheReady() { return hc != null; }
+    boolean cacheReady() { return flat || hc != null; }
     double arenaH(double e, double n) {
+        if (flat) return DemoWorld.FLAT_H;
         float[] a = hc;
         double x = (e + HC_R) / HC_S, y = (n + HC_R) / HC_S;
         if (a == null || x < 0 || y < 0 || x >= HC_N - 1 || y >= HC_N - 1) return arenaBase(e, n);
@@ -205,7 +209,7 @@ final class GameWorld {
     static final int SEA = 0, SAND = 1, GRASS = 2, ROAD = 3, PLAZA = 4, PITCH = 5, DIRT = 6, ROCK = 7, TOWN = 8;
     final double[] tmp = new double[3];
     int surface(double e, double n) {
-        if (!arena) return GRASS;
+        if (!arena || flat) return GRASS;
         double h = arenaH(e, n);
         if (h < 0.05) return SEA;
         double r = Math.hypot(e, n), c = coast(Math.atan2(n, e));
@@ -238,6 +242,7 @@ final class GameWorld {
     static int shade(int c, double k) { return mix(c, k > 0 ? 0xFFFFFFFF : 0xFF000000, Math.abs(k)); }
     /** Barva textury ostrova v bodě (sytá, „hračková“). */
     int color(double e, double n) {
+        if (flat) return shade(mix(0xFF7CCB5B, 0xFF4E9F3D, 0.5 + 0.5 * noise(e / 6.3, n / 6.3)), 0.06 * noise(e / 1.7 + 40, n / 1.7));
         double h = arenaH(e, n);
         double nz = noise(e / 6.3, n / 6.3), nz2 = noise(e / 1.7 + 40, n / 1.7);
         double dg = digH(e, n);

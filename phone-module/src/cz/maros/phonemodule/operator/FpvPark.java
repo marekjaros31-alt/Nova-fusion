@@ -96,6 +96,25 @@ public final class FpvPark {
         solid(x, y, 0.9f, 0.9f, hh * 0.45f, hh, 0);
     }
 
+    /** Brany halove trati: vychod, sever, vyska stredu, smer pruletu [st. kompasu]. Sedm ctvercovych bran; 4 a 5 jsou nad sebou (Split-S). */
+    static final float[][] HALL_G = { { -3, -9, 2.2f, 90 }, { 8, -8.5f, 3.4f, 65 }, { 11, 2, 1.6f, 350 }, { 2, 9.5f, 4.7f, 270 }, { 2, 9.5f, 1.5f, 90 }, { 0, 0.5f, 2.2f, 262 }, { -11.5f, -1, 3.0f, 190 } };
+    /** Halova zavodni trat (inspirace vyzkumnou trati v Curychu: 7 ctvercovych bran v prostoru asi 30 x 30 x 8 m, vlastni rozvrzeni). */
+    public static FpvPark hall() {
+        FpvPark m = new FpvPark(); int[] gc = { 0xFFE53935, 0xFF1E88E5, 0xFFFFB300, 0xFF43A047, 0xFF43A047, 0xFF8E24AA, 0xFF00ACC1 };
+        for (int i = -9; i < 9; i++) for (int j = -9; j < 9; j++) m.flat(i * 2, j * 2, i * 2 + 2, j * 2 + 2, 0.01f, ((i + j) & 1) == 0 ? 0xFF3A4148 : 0xFF343A41);
+        for (int s = -1; s <= 1; s += 2) {                                                                  // steny s okny a barevnym pruhem, horni vazniky
+            m.box(-18.3f, s > 0 ? 18 : -18.3f, 0, 18.3f, s > 0 ? 18.3f : -18, 8, 0xFF90A4AE); m.box(s > 0 ? 18 : -18.3f, -18, 0, s > 0 ? 18.3f : -18, 18, 8, 0xFF9FB0BA);
+            for (int k = -4; k <= 4; k++) { m.boxR(k * 4, s * 17.97f, 1.4f, 0.02f, 5, 7, 0, 0xFFE1F5FE, false); m.boxR(s * 17.97f, k * 4, 0.02f, 1.4f, 5, 7, 0, 0xFFE1F5FE, false); }
+            m.boxR(0, s * 17.96f, 18, 0.02f, 2.2f, 2.8f, 0, 0xFFFF6D00, false); m.boxR(s * 17.96f, 0, 0.02f, 18, 2.2f, 2.8f, 0, 0xFFFF6D00, false);
+        }
+        for (int k = -2; k <= 2; k++) { m.boxR(k * 8, 0, 0.12f, 18, 8, 8.3f, 0, 0xFFCFD8DC, true); for (int q = -1; q <= 1; q++) m.boxR(k * 8, q * 10, 0.6f, 0.25f, 7.8f, 8, 0, 0xFFFFFDE7, false); }
+        for (int g = 0; g < HALL_G.length; g++) { float[] q = HALL_G[g]; m.gate(q[0], q[1], q[2], (float) Math.toRadians(90 - q[3]), 0.75f, 0.75f, gc[g], g != 4 && g != 3); }
+        for (int s = -1; s <= 1; s += 2) m.box(2 - 0.12f, 9.5f + s * 1.0f - 0.08f, 0, 2 + 0.12f, 9.5f + s * 1.0f + 0.08f, 5.7f, 0xFFECEFF1);     // stojiny dvojite brany
+        for (int k = 0; k < 3; k++) { m.box(-11.6f - k * 1.4f, -9.6f, 0, -10.6f - k * 1.4f, -8.4f, 0.35f, 0xFF455A64); }                       // startovni podia
+        for (int k = 0; k < 3; k++) m.box(-14 + 0.0f, 14.2f + k * 1.0f, 0, 14, 15.2f + k * 1.0f, 0.5f + k * 0.5f, k % 2 == 0 ? 0xFF1565C0 : 0xFF1976D2);     // tribuna
+        m.spawnX = -11.1f; m.spawnY = -9; m.spawnZ = 0.35f; m.spawnYaw = 90; return m;
+    }
+
     public static FpvPark build() {
         FpvPark m = new FpvPark(); Random r = new Random(7);
         // ---- zem: tráva v odstínech, cesty, parkoviště, rybník

@@ -28,6 +28,7 @@ public final class HubTraj implements Runnable {
     /** Prevod: rovnomerne vzorky v prostoru (vychod, sever, vyska NAD TERENEM - dalkomer dronu meri vysku nad zemi pod nim). Vyhodi duvod, proc to nejde. */
     public static Data build(Traj t) {
         FlightPlan f = t.f; if (t.n < 2) throw new IllegalArgumentException("Plán potřebuje aspoň dva body");
+        if (f.world != 0) throw new IllegalArgumentException("Trasa je na cvičné mapě, nejdřív ji umísti do reality");
         if (f.veh != FlightPlan.V_DISCOVERY) throw new IllegalArgumentException("Se Sensor Hub Drone létá jen dron (TBS Discovery)");
         if (t.U == null || t.noTerrain) throw new IllegalArgumentException("V telefonu chybí výšky terénu. Otevři místo s internetem.");
         if (t.noBld) throw new IllegalArgumentException("Budovy v okolí ještě nejsou stažené. Otevři místo s internetem.");

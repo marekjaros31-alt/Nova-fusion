@@ -11,6 +11,8 @@ import java.util.Locale;
 public final class Traj {
     /** Prostredi: teren a horni hrana prekazky [m n. m.], NaN = nevim / nic. */
     public interface Env { double ground(double lat, double lon); double top(double lat, double lon); }
+    /** Prostredi, ktere zna i vysku prekazky (cvicne mapy): vrsek prekazky v miste letu, bez tramu nad nim. */
+    public interface Env3 extends Env { double topAt(double lat, double lon, double u); }
 
     public static final int MAX = 6000;
     public final FlightPlan f;
@@ -107,6 +109,11 @@ public final class Traj {
 
     /** Rychlost: zadana, omezena zatackou (bocni zrychleni), stoupanim, rozjezdem a brzdenim; v bode s cekanim nula. */
     private void profile() {
+        if (f.veh == FlightPlan.V_RACE) {                                                    // zavodni 3D: rychlost urcuje celkovy tah (RaceFly)
+            double[][] D = new double[3][], K = new double[3][]; double[] cap = new double[n]; for (int i = 0; i < n; i++) { FlightPlan.P p = f.pts.get(Math.min(f.pts.size() - 1, seg[i] + 1)); cap[i] = p.speed > 0 ? p.speed : 99; }
+            boolean lp = f.loops > 1 && dist(X[0], X[X.length - 1]) < 0.5; RaceFly.geo(new double[][] { E, N, A }, ds, D, K, lp); double[][] v = RaceFly.profile(D, K, ds, lp ? 3 : 1, f, cap); V = v[lp ? 1 : 0];
+            T[0] = 0; vMax = V[0]; for (int i = 1; i < n; i++) { T[i] = T[i - 1] + ds / Math.max(0.15, (V[i] + V[i - 1]) / 2); vMax = Math.max(vMax, V[i]); } time = T[n - 1]; return;
+        }
         int w = (int) Math.max(1, Math.round(1.0 / ds));                                     // zakriveni na oblouku ~1 m (roh primek = maly polomer)
         for (int i = 0; i < n; i++) {
             FlightPlan.P p = f.pts.get(Math.min(f.pts.size() - 1, seg[i] + 1)); double v = Math.max(f.vMin(), Math.min(f.vCap(), p.speed > 0 ? p.speed : f.speed));
@@ -150,7 +157,7 @@ public final class Traj {
         homeG = env == null ? Double.NaN : env.ground(f.oLat(), f.oLon()); if (Double.isNaN(homeG)) { homeG = 0; noTerrain = true; }
         for (int i = 0; i < n; i++) {
             double la = f.lat(N[i]), lo = f.lon(E[i]), g = noTerrain ? Double.NaN : env.ground(la, lo); if (Double.isNaN(g)) { g = homeG; noTerrain = true; }
-            G[i] = g; U[i] = f.ground() ? g : (f.altRef == FlightPlan.AGL ? g : homeG) + A[i]; double t = env == null ? Double.NaN : env.top(la, lo); O[i] = Double.isNaN(t) ? g : Math.max(g, noTerrain && env != null ? g : t);
+            G[i] = g; U[i] = f.ground() ? g : (f.altRef == FlightPlan.AGL ? g : homeG) + A[i]; double t = env == null ? Double.NaN : env instanceof Env3 ? ((Env3) env).topAt(la, lo, U[i]) : env.top(la, lo); O[i] = Double.isNaN(t) ? g : Math.max(g, noTerrain && env != null ? g : t);
         }
     }
 

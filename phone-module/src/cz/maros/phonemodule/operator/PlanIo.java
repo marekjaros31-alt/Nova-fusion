@@ -38,6 +38,7 @@ public final class PlanIo {
     public static List<InavProto.Wp> toInav(Traj t, int max) {
         FlightPlan f = t.f; if (t.n < 2) throw new IllegalArgumentException("Plán potřebuje aspoň dva body");
         if (f.altRef == FlightPlan.AGL && (t.U == null || t.noTerrain)) throw new IllegalArgumentException("Výška nad terénem: v telefonu chybí výšková data. Otevři místo s internetem, nebo přepni výšky na „nad startem“.");
+        if (f.world != 0) throw new IllegalArgumentException("Trasa je na cvičné mapě, nejdřív ji umísti do reality");
         if (f.ground()) throw new IllegalArgumentException("RC auto nejezdí s INAV – ulož trasu pro podvozek (MAROS/routes)");
         max = Math.min(max, 250); List<InavProto.Wp> o = new ArrayList<InavProto.Wp>();
         if (f.yawMode == FlightPlan.Y_POI && !Double.isNaN(f.poiLat)) o.add(wp(InavProto.WPA_SET_POI, f.poiLat, f.poiLon, 0, 0));

@@ -80,7 +80,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (fplan != null) {                                    // z planovace misi: rovnou do simulace se strojem z planu
             if (fplan.plane()) mp.edit().putInt("sim.rcPlane", fplan.veh).commit(); else if (fplan.veh == FlightPlan.V_TREX450 || fplan.veh == FlightPlan.V_TREX250) mp.edit().putInt("sim.rcHeli", fplan.veh).commit();
             mp.edit().putInt("sim.start", 0).putBoolean("sim.heli3d", false).commit();
-            pick(fplan.plane() ? SimView.RCPLANE : fplan.ground() ? SimView.RC : fplan.veh >= FlightPlan.V_TREX450 ? SimView.RCHELI : SimView.DRONE); saveSettings(); startSim();
+            pick(fplan.plane() ? SimView.RCPLANE : fplan.ground() ? SimView.RC : fplan.veh == FlightPlan.V_RACE ? SimView.FPV : fplan.veh >= FlightPlan.V_TREX450 ? SimView.RCHELI : SimView.DRONE); saveSettings(); startSim();
         }
     }
     @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); if (fplan != null) o.putString("fplan", fplan.toJson().toString()); }
@@ -115,8 +115,19 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             if (fMove && sim.planSel >= 0 && sim.planSel < fplan.pts.size()) { FlightPlan.P p = fplan.pts.get(sim.planSel); p.lat = la; p.lon = lo; fMove = false; planApply(); }
             else if (fAdd && fplan.pts.size() < 1000) { int i = sim.planSel < 0 ? fplan.pts.size() - 1 : Math.min(sim.planSel, fplan.pts.size() - 1); FlightPlan.P p = fplan.pts.get(i).copy(); p.lat = la; p.lon = lo; p.hold = 0; p.gate = false; p.hSet = false; fplan.pts.add(i + 1, p); sim.planSel = i + 1; planApply(); }
         } };
-        sim.setPlan(fplan); sim.planToStart(); sim.trajAp = fplan.plane(); fLabels();
-        h.postDelayed(new Runnable() { public void run() { if (!started || sim == null) return; if (!fplan.plane() && !sim.trajAp) sim.planToStart(); toast(fplan.plane() ? "Letadlo letí po trajektorii. Páčkou ho převezmeš." : "▶ Letět spustí let po trajektorii. Páčkou řízení převezmeš."); } }, 2500);
+        sim.setPlan(fplan); sim.planToStart(); sim.trajAp = fplan.plane(); fLabels(); cueBar(root); final boolean auto = getIntent().getBooleanExtra("auto", false);
+        h.postDelayed(new Runnable() { public void run() { if (!started || sim == null) return; if (!fplan.plane() && !sim.trajAp) sim.planToStart(); if (auto) { sim.trajAp = true; fLabels(); toast("Ukázka letí sama. Páčkou řízení převezmeš, po 3 s pokračuje."); } else toast(fplan.plane() ? "Letadlo letí po trajektorii. Páčkou ho převezmeš." : "▶ Letět spustí let po trajektorii. Páčkou řízení převezmeš."); } }, 2500);
+    }
+    /** Titulky lekce: "cislo bodu|text" se ukaze, kdyz stroj bodem proleti. */
+    private void cueBar(FrameLayout root) {
+        final String[] cue = getIntent().getStringArrayExtra("cues"); if (cue == null || cue.length == 0) return;
+        final android.widget.TextView t = new android.widget.TextView(this); t.setTextColor(Color.WHITE); t.setTextSize(17); t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); t.setGravity(Gravity.CENTER); t.setBackgroundColor(0xAA0B2418); t.setPadding((int) (14 * d), (int) (5 * d), (int) (14 * d), (int) (5 * d)); t.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL); lp.setMargins((int) (90 * d), (int) (64 * d), (int) (90 * d), 0); root.addView(t, lp);
+        h.postDelayed(new Runnable() { public void run() {
+            if (!started || sim == null) return; Traj tr = sim.trajT; Traj.Guide g = sim.trajG; String s = null;
+            if (tr != null && g != null && sim.trajAp && tr.ptS != null) { double best = -1; for (String q : cue) { int i = q.indexOf('|'), p = Integer.parseInt(q.substring(0, i)); if (p < tr.ptS.length && tr.ptS[p] <= g.s + 0.5 && tr.ptS[p] >= best) { best = tr.ptS[p]; s = q.substring(i + 1); } } }
+            if (s == null) t.setVisibility(View.GONE); else { if (!s.equals(t.getText().toString())) t.setText(s); t.setVisibility(View.VISIBLE); } h.postDelayed(this, 250);
+        } }, 1500);
     }
     private void planBack() { if (fDirty) setResult(RESULT_OK, new android.content.Intent().putExtra("fplan", fplan.toJson().toString())); finish(); }
     @Override public void onBackPressed() { if (fplan != null && started) planBack(); else super.onBackPressed(); }
@@ -402,6 +413,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         boolean rAp = route != null && veh && cRoute != null && cRoute.isChecked();
         if (rAp) { lat = route.gLat[0]; lon = route.gLon[0]; }
 
+        final boolean demoMap = fplan != null && fplan.world != 0; if (demoMap) { lat = DemoWorld.LAT; lon = DemoWorld.LON; }
         FrameLayout root = new FrameLayout(this);
         sim = new SimView(this, lat, lon);
         if (cSafe != null && cSafe.isChecked()) { sim.safe = true; sim.cloudPlaces.clear(); sim.detail = 0; }
@@ -421,6 +433,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             catch (Throwable t) { glv = null; }
         }
         root.addView(sim, new FrameLayout.LayoutParams(-1, -1));
+        if (demoMap) sim.demoInit(fplan.world, fplan.ground());
 
         int js = (int) (150 * d);
         joyL = new JoystickView(this); joyR = new JoystickView(this);

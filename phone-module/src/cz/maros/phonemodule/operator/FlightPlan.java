@@ -36,9 +36,9 @@ public final class FlightPlan {
     }
 
     /** Stroje podle simulace: {vychozi, nejmensi, nejvyssi rychlost, bocni, podelne zrychleni, stoupani, klesani}. Letadla: nejmensi rychlost = nad padovou, zatacka naklonem ~25 st. */
-    public static final int V_DISCOVERY = 0, V_BIXLER = 1, V_TORO = 2, V_CORSAIR = 3, V_TREX450 = 4, V_TREX250 = 5, V_CAR = 6;
-    public static final String[] VEH = { "TBS Discovery (dron, INAV)", "Bixler 2", "Toro 300 (samokřídlo)", "F4U Corsair", "T-Rex 450", "T-Rex 250", "RC auto 1:10" };
-    public static final double[][] VEH_P = { { 4, 0, 12, 3, 2, 2.5, 1.5 }, { 13, 12, 18, 3, 2, 2, 2.5 }, { 14, 12, 26, 3, 3, 4, 3 }, { 18, 15.5, 28, 3, 3, 3, 3 }, { 6, 0, 15, 3, 2, 3, 2 }, { 5, 0, 12, 3, 2, 3, 2 }, { 3, 0, 12, 3, 2.5, 99, 99 } };
+    public static final int V_DISCOVERY = 0, V_BIXLER = 1, V_TORO = 2, V_CORSAIR = 3, V_TREX450 = 4, V_TREX250 = 5, V_CAR = 6, V_RACE = 7;
+    public static final String[] VEH = { "TBS Discovery (dron, INAV)", "Bixler 2", "Toro 300 (samokřídlo)", "F4U Corsair", "T-Rex 450", "T-Rex 250", "RC auto 1:10", "FPV závodní dron 5\"" };
+    public static final double[][] VEH_P = { { 4, 0, 12, 3, 2, 2.5, 1.5 }, { 13, 12, 18, 3, 2, 2, 2.5 }, { 14, 12, 26, 3, 3, 4, 3 }, { 18, 15.5, 28, 3, 3, 3, 3 }, { 6, 0, 15, 3, 2, 3, 2 }, { 5, 0, 12, 3, 2, 3, 2 }, { 3, 0, 12, 3, 2.5, 99, 99 }, { 16, 0, 32, 26, 13, 99, 99 } };       // zavodni dron: aLat = celkovy tah vcetne gravitace
     public int veh = V_DISCOVERY;
     public boolean plane() { return veh >= V_BIXLER && veh <= V_CORSAIR; }
     public boolean ground() { return veh == V_CAR; }
@@ -48,12 +48,12 @@ public final class FlightPlan {
     public void setVeh(int v) { veh = v; double[] p = VEH_P[v]; speed = p[0]; aLat = p[3]; aLong = p[4]; vUp = p[5]; vDown = p[6]; if (plane()) { if (curve == C_LINE) curve = C_SMOOTH; if (end == E_LAND) end = E_HOLD; } }
 
     // ------------------------------------------------------------ rezimy planovace (vyber v lobby)
-    public static final int M_INAV = 0, M_CURVE = 1, M_FPV = 2, M_AIR = 3, M_CAR = 4;
-    public static final String[] MODE = { "Mise pro INAV", "Vlastní křivky", "FPV trať", "Letadla a heli", "RC auto" };
-    public static final int[][] MODE_VEH = { { V_DISCOVERY, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY, V_TREX450, V_TREX250, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY }, { V_BIXLER, V_TORO, V_CORSAIR, V_TREX450, V_TREX250 }, { V_CAR } };
+    public static final int M_INAV = 0, M_CURVE = 1, M_FPV = 2, M_AIR = 3, M_CAR = 4, M_RACE = 5;
+    public static final String[] MODE = { "Mise pro INAV", "Vlastní křivky", "FPV trať", "Letadla a heli", "RC auto", "Závodní 3D" };
+    public static final int[][] MODE_VEH = { { V_DISCOVERY, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY, V_TREX450, V_TREX250, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY }, { V_BIXLER, V_TORO, V_CORSAIR, V_TREX450, V_TREX250 }, { V_CAR }, { V_RACE } };
     public int mode = M_INAV;
     /** Bezier a B-spline jen tam, kde poleti (pojede) nas algoritmus. */
-    public static boolean curves(int m) { return m == M_CURVE || m == M_FPV || m == M_CAR; }
+    public static boolean curves(int m) { return m == M_CURVE || m == M_FPV || m == M_CAR || m == M_RACE; }
     /** Prazdny plan s vychozim nastavenim rezimu. */
     public static FlightPlan fresh(int m) { FlightPlan f = new FlightPlan(); f.setMode(m); f.curve = m == M_INAV ? C_LINE : m == M_CURVE ? C_BEZIER : C_SMOOTH; return f; }
     /** Prepne rezim: vybere povoleny stroj; ze zeme do vzduchu doplni vysku. Krivky, ktere rezim neumi, predtim rozlozi Traj.flatten. */
@@ -65,11 +65,13 @@ public final class FlightPlan {
     boolean vehIn(int m) { for (int v : MODE_VEH[m]) if (v == veh) return true; return false; }
     /** Rezim pro soubor, ktery ho nema ulozeny nebo mu neodpovida (stroj a krivka se nikdy nemeni). */
     int guessMode() {
-        if (ground()) return M_CAR; for (P p : pts) if (p.gate && veh == V_DISCOVERY) return M_FPV;
+        if (ground()) return M_CAR; if (veh == V_RACE) return M_RACE; for (P p : pts) if (p.gate && veh == V_DISCOVERY) return M_FPV;
         return curve > C_SMOOTH ? M_CURVE : vehIn(M_INAV) ? M_INAV : M_AIR;
     }
 
     public String name = "mise";
+    /** Cvicna mapa (DemoWorld): 0 = skutecny svet. Plan z cvicne mapy nejde nahrat do stroje. chap = kapitola dema "rezim.cislo". */
+    public int world; public String chap = "";
     public final List<P> pts = new ArrayList<P>();
     public int curve = C_LINE, altRef = REL, yawMode = Y_PATH, end = E_HOLD, loops = 1;
     public double speed = 4, yawFix, poiLat = Double.NaN, poiLon = Double.NaN, homeLat = Double.NaN, homeLon = Double.NaN;
@@ -88,7 +90,7 @@ public final class FlightPlan {
     public JSONObject toJson() {
         JSONObject o = new JSONObject();
         try {
-            o.put("format", "maros-flightplan"); o.put("version", 1); o.put("name", name); o.put("veh", veh); o.put("mode", mode); o.put("curve", curve); o.put("altRef", altRef == AGL ? "agl" : "rel");
+            o.put("format", "maros-flightplan"); o.put("version", 1); o.put("name", name); o.put("veh", veh); o.put("mode", mode); if (world != 0) { o.put("world", world); o.put("chap", chap); } o.put("curve", curve); o.put("altRef", altRef == AGL ? "agl" : "rel");
             o.put("yaw", yawMode); o.put("yawFix", yawFix); o.put("end", end); o.put("loops", loops); o.put("speed", speed);
             o.put("aLat", aLat); o.put("aLong", aLong); o.put("vUp", vUp); o.put("vDown", vDown); o.put("clear", clear);
             if (!Double.isNaN(homeLat)) o.put("home", new JSONArray().put(r8(homeLat)).put(r8(homeLon)));
@@ -135,6 +137,7 @@ public final class FlightPlan {
             double g = j.optDouble("gate"); if (!Double.isNaN(g) && g > 0) { p.gate = true; p.gateW = num(g, 0.3, 50, 2); }
             f.pts.add(p);
         }
+        f.world = (int) num(o.optDouble("world", 0), 0, 3, 0); if (f.world != 0) f.chap = o.optString("chap", "");
         int m = (int) num(o.optDouble("mode", -1), -1, MODE.length - 1, -1); f.mode = m < 0 || !f.vehIn(m) || f.curve > C_SMOOTH && !curves(m) ? f.guessMode() : m;
         return f;
     }
@@ -151,6 +154,18 @@ public final class FlightPlan {
             p.lon = c[1] + (x * co + y * s + dE) / kl; p.lat = c[0] + (y * co - x * s + dN) / K; p.alt += dAlt;
             double hx = p.hE * scale, hy = p.hN * scale; p.hE = hx * co + hy * s; p.hN = hy * co - hx * s; p.hU *= scale;
         }
+    }
+    /**
+     * Prenese trasu (z cvicne mapy nebo z knihovny trati) na skutecne misto: stred trasy do bodu lat, lon, otoceni a meritko.
+     * full = nechat rychlosti a limity trati, jinak bezpecne vychozi hodnoty stroje. Start (nula vysek) je prvni bod trasy, dokud se nezada jiny.
+     */
+    public FlightPlan place(double lat, double lon, double rotDeg, double scale, boolean full) {
+        FlightPlan f = copy(); if (f.pts.isEmpty()) return f; double[] c = f.centroid(); double k0 = kLon(c[0]), k1 = kLon(lat), s = Math.sin(Math.toRadians(rotDeg)), co = Math.cos(Math.toRadians(rotDeg)); boolean poi = !Double.isNaN(f.poiLat);
+        double[][] q = new double[f.pts.size() + 1][]; for (int i = 0; i < q.length; i++) { double la = i < f.pts.size() ? f.pts.get(i).lat : f.poiLat, lo = i < f.pts.size() ? f.pts.get(i).lon : f.poiLon, x = (lo - c[1]) * k0 * scale, y = (la - c[0]) * K * scale; q[i] = new double[] { lat + (y * co - x * s) / K, lon + (x * co + y * s) / k1 }; }
+        int cv = f.curve, en = f.end; if (!full) { f.setVeh(f.veh); f.curve = cv; f.end = en; } double lo = 1e9; for (P p : f.pts) lo = Math.min(lo, p.alt); f.clear = f.plane() ? 3 : Math.max(0.8, Math.min(3, lo * 0.65));
+        for (int i = 0; i < f.pts.size(); i++) { P p = f.pts.get(i); p.lat = q[i][0]; p.lon = q[i][1]; if (!full) p.speed = Math.min(p.speed, f.speed); double x = p.hE * scale, y = p.hN * scale; p.hE = x * co + y * s; p.hN = y * co - x * s; p.hU *= scale; }
+        if (poi) { f.poiLat = q[q.length - 1][0]; f.poiLon = q[q.length - 1][1]; } if (f.yawMode == Y_FIXED) f.yawFix = (f.yawFix + rotDeg + 360) % 360;
+        f.homeLat = f.homeLon = Double.NaN; f.world = 0; f.chap = ""; return f;
     }
     public void reverse() { java.util.Collections.reverse(pts); for (P p : pts) { p.hE = -p.hE; p.hN = -p.hN; p.hU = -p.hU; } }
     public void mirror() { if (pts.isEmpty()) return; double c = centroid()[1]; for (P p : pts) { p.lon = 2 * c - p.lon; p.hE = -p.hE; } }

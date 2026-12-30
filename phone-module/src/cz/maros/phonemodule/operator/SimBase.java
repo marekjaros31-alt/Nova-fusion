@@ -706,7 +706,10 @@ abstract class SimBase extends View implements TileCache.Listener {
             }
         } catch (Exception e) { }
     }
+    /** Hra a cvicne mapy: ulozeny seznam vlozenych modelu se nesmi prepsat. */
+    boolean noSave() { return false; }
     public void saveCloudPlaces() {
+        if (noSave()) return;
         if (safe && cloudPlaces.isEmpty()) return;                            // bezpečný start: uložený seznam nepřepsat prázdným
         try {
             org.json.JSONArray a = new org.json.JSONArray();
@@ -727,6 +730,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     }
     /** Po návratu z panelů: vložená mračna a modely načíst znovu, když je někdo vyjmul. */
     public void reloadCloudPlacesIfChanged() {
+        if (noSave()) return;
         java.util.HashSet<String> keep = new java.util.HashSet<String>();
         try { org.json.JSONArray a = new org.json.JSONArray(prefs.getString("sim.clouds", "[]")); for (int i = 0; i < a.length(); i++) keep.add(a.getJSONObject(i).optString("path")); } catch (Exception e) { return; }
         java.util.HashSet<String> have = new java.util.HashSet<String>();
@@ -3875,7 +3879,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         Traj t = new Traj(f); tE = new double[t.n]; tN = new double[t.n];
         double[] o = en(f.oLat(), f.oLon());
         for (int i = 0; i < t.n; i++) { double[] q = en(f.lat(t.N[i]), f.lon(t.E[i])); tE[i] = q[0] - o[0]; tN[i] = q[1] - o[1]; }
-        resolveTraj(t); trajG = new Traj.Guide(t); trajT = t; trajAp = false; postInvalidate();
+        resolveTraj(t); trajG = new Traj.Guide(t); race = null; trajT = t; trajAp = false; postInvalidate();
     }
     private void resolveTraj(final Traj t) {
         t.resolve(new Traj.Env() { public double ground(double la, double lo) { double[] q = en(la, lo); return SimBase.this.ground(q[0], q[1]); } public double top(double la, double lo) { return Double.NaN; } });
@@ -3887,7 +3891,20 @@ abstract class SimBase extends View implements TileCache.Listener {
         resolveTraj(t); trajG = new Traj.Guide(t); FlightPlan f = t.f; boolean air = f.plane(); double[] o = en(f.oLat(), f.oLon()), s = en(f.lat(t.N[0]), f.lon(t.E[0])), q = air || f.ground() ? s : o;
         e = q[0]; n = q[1]; yaw = t.Y[0]; place(air); e = q[0]; n = q[1]; roadPending = false; yaw = t.Y[0]; u = ground(e, n);
         if (air) { u = t.U[0]; onGround = false; spd = f.speed; thr = lever = 0.6f; apHdg = yaw; apAlt = u; apSpd = f.speed; trajG.st = Traj.Guide.FOLLOW; aimPending = false; }
+        race = f.veh == FlightPlan.V_RACE && t.U != null ? new RaceFly(t) : null;
+        if (race != null) { e = s[0]; n = s[1]; u = race.p[2]; ve_ = vn_ = vu_ = 0; yaw = t.Y[0]; pitch = roll = 0; }
         manualAt = 0;
+    }
+    /** Zavodni 3D let (RaceFly) misto obycejneho vedeni; raceBusy = poloha uz je spocitana, fyzika dronu se v tomhle kroku preskoci. */
+    public volatile RaceFly race; boolean raceBusy;
+    void racePose(RaceFly r) { }
+    private void raceTick(double dt, Traj t, double[] o) {
+        RaceFly r = race; if (crashed) return;
+        r.p[0] = e - o[0]; r.p[1] = n - o[1]; r.p[2] = u; r.v[0] = ve_; r.v[1] = vn_; r.v[2] = vu_;
+        int k = Math.max(1, (int) Math.ceil(dt / 0.004)); for (int i = 0; i < k; i++) r.step(dt / k);
+        double ne = o[0] + r.p[0], nn = o[1] + r.p[1];
+        if (r.st == 1 && hitsBuilding(ne, nn, r.p[2] - 0.05, r.p[2] + 0.05, 0.12)) { trajAp = false; raceBusy = true; crash(String.format(Locale.US, "Náraz %.0f km/h – dej ↺ Na start", spd * 3.6)); return; }
+        e = ne; n = nn; u = r.p[2]; ve_ = r.v[0]; vn_ = r.v[1]; vu_ = r.v[2]; spd = Math.sqrt(ve_ * ve_ + vn_ * vn_ + vu_ * vu_); onGround = false; racePose(r); raceBusy = true; if (trajG != null) { trajG.s = r.s; trajG.st = r.st == 2 ? Traj.Guide.DONE : Traj.Guide.FOLLOW; }
     }
     /** Rizeni po trajektorii: z pozadovane rychlosti (vektorove pole) vypocita packy stroje. Pilot ho packou prerusi, po 3 s pokracuje. */
     void trajTick(double dt) {
@@ -3896,8 +3913,9 @@ abstract class SimBase extends View implements TileCache.Listener {
         long now = SystemClock.uptimeMillis();
         if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.08) manualAt = now;
         if (now - manualAt < 3000) return;
-        if (now - trajResAt > 3000) resolveTraj(t);                                 // teren se nacita postupne
+        if (race == null && now - trajResAt > 3000) resolveTraj(t);                                 // teren se nacita postupne
         double[] o = en(t.f.oLat(), t.f.oLon()); double k = 1;                       // plan pocita v rovine od sveho pocatku; na stovky metru stejne jako mapa
+        if (race != null && mode == DRONE) { raceTick(dt, t, o); return; }
         g.step((e - o[0]) * k, (n - o[1]) * k, u, dt);
         double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R), hv = Math.hypot(g.vE, g.vN), cr = hv > 0.2 ? (Math.atan2(g.vE, g.vN) / D2R + 360) % 360 : yaw, he = ((cr - yaw + 540) % 360) - 180, hy = ((g.yaw - yaw + 540) % 360) - 180;
         lx = ly = rx = ry = 0;
@@ -3919,7 +3937,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         Traj t = trajT; Traj.Guide g = trajG;
         if (t.n < 2) return "Plán: klepni na zem a přidej body";
         if (!trajAp) return "Plán: " + t.f.summary(t);
-        return SystemClock.uptimeMillis() - manualAt < 3000 ? "Řídíš ručně – trajektorie pokračuje za 3 s bez páčky" : g == null ? "" : g.text();
+        return SystemClock.uptimeMillis() - manualAt < 3000 ? "Řídíš ručně – trajektorie pokračuje za 3 s bez páčky" : race != null ? race.text() : g == null ? "" : g.text();
     }
     /** Bod planu nejbliz k mistu na obrazovce (do 28 dp), -1 = zadny. */
     public int planAt(float x, float y) {
