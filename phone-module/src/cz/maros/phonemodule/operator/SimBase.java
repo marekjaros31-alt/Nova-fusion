@@ -1295,6 +1295,16 @@ abstract class SimBase extends View implements TileCache.Listener {
         boolean gr = mode == ROBOT || mode == RC || mode == CAR || mode == BIKE || mode == MOTO || mode == WALK || mode == FREE;
         float[] s = rcIn.sticks(gr, airplane(), mode == DRONE && fpv); lx = s[0]; ly = s[1]; rx = s[2]; ry = s[3]; if (s[4] >= 0) leverMoved(s[4]);
     }
+    /** Sahá pilot na řízení? Plyn, který zůstává stát (FPV páčka, potenciometr ovladače RC), se počítá jen při pohybu – jeho klidová poloha není nula. */
+    private float thrRef = Float.NaN;
+    private boolean pilotMoves() {
+        boolean held = mode == DRONE && fpv || rcOn, t;
+        if (held) { t = joyL != null && joyL.isActive(); if (Float.isNaN(thrRef)) thrRef = ly; if (Math.abs(ly - thrRef) > 0.08) { thrRef = ly; t = true; } } else { thrRef = Float.NaN; t = Math.abs(ly) > 0.08; }
+        t |= Math.abs(lx) + Math.abs(rx) + Math.abs(ry) > 0.08;
+        // převzetí závodního dronu za letu: plyn na visení, jinak by s páčkou dole hned spadl
+        if (t && race != null && race.st > 0 && trajAp && !onGround && !rcOn && joyL != null && !joyL.isActive() && ly < -0.9f && SystemClock.uptimeMillis() - manualAt > 3000) { joyL.setY(-0.42f); thrRef = ly = -0.42f; }
+        return t;
+    }
     float slip;
 
     void step(double dt) {
@@ -1320,6 +1330,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (camMode(mode)) return;
         if (mode != FREE && followStep(dt)) { stepShots(dt); return; }      // synchronizace s reálným prostředkem: poloha z robota / dronu
         if (vrStep(dt)) { stepShots(dt); return; }                                             // virtuální robot: skutečný SLAM + navigace modulu
+        if (pilotMoves()) manualAt = SystemClock.uptimeMillis();
         if (trajT != null && mode != FREE) trajTick(dt); else trajV = null;
         if (route != null && routeAp && rf != null && mode != FREE && gpsSim == null) routeAutopilot();
         if (gpsSim != null && mode != FREE) gpsSimTick(dt);
@@ -3921,7 +3932,6 @@ abstract class SimBase extends View implements TileCache.Listener {
         Traj t = trajT; Traj.Guide g = trajG; trajV = null;
         if (!trajAp || g == null || t.n < 2) return;
         long now = SystemClock.uptimeMillis();
-        if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.08) manualAt = now;
         if (now - manualAt < 3000) return;
         if (race == null && now - trajResAt > 3000) resolveTraj(t);                                 // teren se nacita postupne
         double[] o = en(t.f.oLat(), t.f.oLon()); double k = 1;                       // plan pocita v rovine od sveho pocatku; na stovky metru stejne jako mapa
@@ -4083,7 +4093,6 @@ abstract class SimBase extends View implements TileCache.Listener {
     void routeAutopilot() {
         long now = SystemClock.uptimeMillis();
         yieldVeh = null;
-        if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.08) manualAt = now;
         if (now - manualAt < 3000) { apState = "ručně (autopilot za 3 s)"; return; }
         double v = Math.abs(spd), hv = Math.hypot(ve_, vn_);
         double look = mode == ROBOT || mode == WALK ? Math.max(1.5, v * 2.5) : mode == RC || mode == BIKE ? Math.max(3, v * 1.0) : mode == CAR || mode == MOTO ? Math.max(7, v * 1.3)

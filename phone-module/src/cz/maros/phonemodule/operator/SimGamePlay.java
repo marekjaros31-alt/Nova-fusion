@@ -536,7 +536,7 @@ abstract class SimGamePlay extends SimGame {
             } else if (mode != FREE && !camMode(mode) && !crashed && Math.hypot(a.d.x - e, a.d.y - n) < 2.4 && Math.abs(a.u - u) < 1.8) {
                 if (mode == WALK) { double ang = Math.atan2(e - a.d.x, n - a.d.y); e = a.d.x + Math.sin(ang) * 2.5; n = a.d.y + Math.cos(ang) * 2.5; if (Math.abs(a.d.vx) > 4) say("Pozor na auta! 🚗"); }
                 else if (mode == MOTO || mode == BIKE || mode == ROBOT || mode == RC) { if (Math.abs(a.d.vx) > 5) crash("Srážka s autem"); }
-                else if (mode == DRONE || mode == HELI) { if (u - ground(e, n) < 2) crash("Srážka s autem"); }
+                else if (mode == DRONE || mode == HELI) { if (!demo && u - ground(e, n) < 2) crash("Srážka s autem"); }
             }
         }
     }

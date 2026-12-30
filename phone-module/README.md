@@ -1506,6 +1506,12 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.218.1 – oprava dema Závodní 3D
+- **OPRAVA:** v režimu Závodní 3D dron neodstartoval a stále hlásil „Řídíš ručně – trajektorie pokračuje za 3 s bez páčky“. Páčka plynu ve FPV zůstává dole a aplikace to brala jako řízení pilotem. Plyn, který stojí, se teď za zásah nepočítá; platí to i pro potenciometr ovladače MAROS RC Remote.
+- Když závodní dron za letu převezmeš, plyn se nastaví na visení, aby hned nespadl.
+- Slalom mezi lampami: na cvičné mapě dron nesrazí projíždějící auto.
+- Všech 24 kapitol a 16 tratí proletělo na PC skutečným kódem simulace (ne na telefonu).
+
 ## 1.218.0 – ovladač MAROS RC Remote v simulaci
 - Simulace se sama spojí s MAROS RC Remote, když má na webu vybráno *Simulace v telefonu*. Ukáže „Řídí ovladač“, dotyk na páčce na displeji má přednost.
 - Letadlo: plyn je přímo plynová páka. Dron a vrtulník: střed plynu drží výšku, ve FPV řídí tah. Auta, robot a motorky: jízda pravou pákou.
