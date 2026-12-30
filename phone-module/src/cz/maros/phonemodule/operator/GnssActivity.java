@@ -1348,6 +1348,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
                     l2.add((rk.optBoolean("alive") ? "RTCM teče" : "RTCM NETEČE") + String.format(Locale.US, " · %d rámců/s · %d B/s · typů %d · chyb CRC %d · zahozeno %d",
                             rk.optInt("fps"), rk.optInt("bps"), Integer.bitCount(rk.optInt("types")), rk.optInt("crc"), rk.optInt("drops")));
                     l2.add("režim: " + (md >= 0 && md < 3 ? mn[md] : "?") + (rk.optBoolean("pos") ? String.format(Locale.US, " · poloha %.7f, %.7f, %.2f m", rk.optDouble("lat"), rk.optDouble("lon"), rk.optDouble("alt")) : " · poloha zatím neznámá"));
+                    if (rk.optString("autoMsg", "").length() > 0) l2.add("automatika: " + rk.optString("autoMsg") + (rk.optString("auto").equals("meri polohu") && rk.optDouble("svinAcc", 0) > 0 ? String.format(Locale.US, " (přesnost ±%.1f m)", rk.optDouble("svinAcc")) : ""));
                 } else l2.add((s.q < 0 ? "–" : GnssSky.qualityName(s.q)) + (Double.isNaN(s.age) ? "" : String.format(Locale.US, " · korekce %.1f s", s.age)) + (s.ref.length() > 0 ? " · základna " + s.ref : ""));
                 if (s.tlm.optString("txt", "").length() > 0) l2.add("odpověď: " + s.tlm.optString("txt"));
                 if (s.err.length() > 0) l2.add(s.err);
@@ -1433,7 +1434,143 @@ public class GnssActivity extends Activity implements android.location.LocationL
 
         // ---------------------------------------------------------------- drift (velke okno)
         int driftSel, driftMin = 5;
-        boolean driftLock;
+        boolean driftLock, driftSplit;
+        /** Zdroje v porovnání (jména); první je výchozí střed. Klepnutí přidá / odebere. */
+        final java.util.LinkedHashSet<String> driftKeys = new java.util.LinkedHashSet<String>();
+        final int[] DCOL = { 0xFF4FC3F7, 0xFFFFB74D, 0xFF81C784, 0xFFE57373, 0xFFBA68C8, 0xFFFFF176 };
+        boolean live(Src s, long now) { return s.err.length() == 0 && s.at > 0 && now - s.at < 6000; }
+        String ago(Src s, long now) { if (s.at <= 0) return "nikdy"; long a = (now - s.at) / 1000; return a < 60 ? a + " s" : a < 3600 ? a / 60 + " min" : a / 3600 + " h"; }
+
+        /** Statistika jednoho zdroje pro porovnání (body okna, průměr, CEP, σ, posun za minutu). */
+        final class DS { Src s; int col; List<double[]> h = new ArrayList<double[]>(); double la = Double.NaN, lo, al = Double.NaN, cep50 = Double.NaN, cep95 = Double.NaN, sE = Double.NaN, sN = Double.NaN, sU = Double.NaN, dr = Double.NaN, mx; int rtkPct = -1; }
+        DS dstat(Src s, int col, long now) {
+            DS o = new DS(); o.s = s; o.col = col;
+            synchronized (s.hist) { for (double[] q : s.hist) if (now - q[0] <= driftMin * 60000L) o.h.add(q); }
+            if (!s.local && s.q > 0) {                                       // jen aktuální typ fixu (RTK FIX se nemíchá s GPS)
+                List<double[]> f = new ArrayList<double[]>();
+                for (double[] q : o.h) if (q.length > 7 && (int) q[7] == s.q) f.add(q);
+                if (f.size() >= 10) o.h = f;
+            }
+            int n = o.h.size(); if (n == 0) return o;
+            double la = 0, lo = 0, al = 0; int na = 0, rtk = 0;
+            for (double[] q : o.h) { la += q[1]; lo += q[2]; if (q.length > 8 && !Double.isNaN(q[8])) { al += q[8]; na++; } if (q.length > 7 && (int) q[7] == 4) rtk++; }
+            o.la = la / n; o.lo = lo / n; o.al = na > 0 ? al / na : Double.NaN; o.rtkPct = s.local ? -1 : rtk * 100 / n;
+            double ml = 111320 * Math.cos(Math.toRadians(o.la)), se = 0, sn = 0, su = 0; int nu = 0;
+            double[] rad = new double[n];
+            for (int i = 0; i < n; i++) {
+                double[] q = o.h.get(i); double ee = (q[2] - o.lo) * ml, nn = (q[1] - o.la) * 111320;
+                rad[i] = Math.hypot(ee, nn); o.mx = Math.max(o.mx, rad[i]); se += ee * ee; sn += nn * nn;
+                if (q.length > 8 && !Double.isNaN(q[8]) && !Double.isNaN(o.al)) { su += (q[8] - o.al) * (q[8] - o.al); nu++; }
+            }
+            java.util.Arrays.sort(rad); o.cep50 = rad[n / 2]; o.cep95 = rad[Math.min(n - 1, (int) (n * 0.95))];
+            if (n > 1) { o.sE = Math.sqrt(se / n); o.sN = Math.sqrt(sn / n); } if (nu > 1) o.sU = Math.sqrt(su / nu);
+            List<double[]> last = new ArrayList<double[]>(); for (double[] q : o.h) if (now - q[0] < 60000) last.add(q);
+            if (last.size() >= 8) {
+                int k = last.size() / 4; double a1 = 0, b1 = 0, a2 = 0, b2 = 0;
+                for (int i = 0; i < k; i++) { a1 += last.get(i)[1]; b1 += last.get(i)[2]; a2 += last.get(last.size() - 1 - i)[1]; b2 += last.get(last.size() - 1 - i)[2]; }
+                double dt = (last.get(last.size() - 1)[0] - last.get(0)[0]) / 60000.0 * 0.75;
+                if (dt >= 0.375) o.dr = Math.hypot((b2 - b1) / k * ml, (a2 - a1) / k * 111320) / dt;
+            }
+            return o;
+        }
+        /** Rozptyl jednoho nebo více zdrojů v jednom grafu kolem středu (la0, lo0); každý zdroj svou barvou, CEP95 kolem jeho průměru. */
+        void scatterMulti(Canvas c, RectF r, List<DS> ds, double la0, double lo0, long now, String title) {
+            card(c, r);
+            RectF pr = new RectF(r.left + 8 * d, r.top + (title != null ? 24 * d : 8 * d), r.right - 8 * d, r.bottom - 8 * d);
+            if (pr.height() < pr.width()) { float cxm = pr.centerX(); pr.left = cxm - pr.height() / 2; pr.right = cxm + pr.height() / 2; }
+            if (title != null) text(c, title, r.left + 10 * d, r.top + 17 * d, 12, ds.size() == 1 ? ds.get(0).col : 0xFFCFD8DC, true);
+            float cx = pr.centerX(), cy = pr.centerY();
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0xFF263340);
+            c.drawLine(pr.left, cy, pr.right, cy, p); c.drawLine(cx, pr.top, cx, pr.bottom, p);
+            text(c, "S", cx + 4 * d, pr.top + 12 * d, 10, 0xFF78909C, true);
+            double ml = 111320 * Math.cos(Math.toRadians(la0)), mx = 0.05;
+            for (DS o : ds) for (double[] q : o.h) mx = Math.max(mx, Math.hypot((q[2] - lo0) * ml, (q[1] - la0) * 111320));
+            double[] rings = { 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000 };
+            double R = 1; for (double q : rings) { R = q; if (q >= mx * 1.1) break; }
+            float k = (float) (pr.width() / 2 / R), lastL = -1e9f;
+            p.setColor(0xFF2E3D4B);
+            for (double q : rings) if (q <= R && q * k > 10 * d) { c.drawCircle(cx, cy, (float) (q * k), p); if (q * k - lastL > 26 * d) { text(c, fm(q), cx + (float) (q * k * 0.71f) + 3 * d, cy - (float) (q * k * 0.71f), 10, 0xFF78909C, false); lastL = (float) (q * k); } }
+            for (DS o : ds) {
+                p.setStyle(Paint.Style.FILL);
+                for (double[] q : o.h) {
+                    double age = (now - q[0]) / (driftMin * 60000.0);
+                    p.setColor((((int) (230 * Math.max(0.25, 1 - age * 0.75))) << 24) | (o.col & 0xFFFFFF));
+                    c.drawCircle(cx + (float) ((q[2] - lo0) * ml * k), cy - (float) ((q[1] - la0) * 111320 * k), 2.4f * d, p);
+                }
+                if (Double.isNaN(o.la)) continue;
+                float mxp = cx + (float) ((o.lo - lo0) * ml * k), myp = cy - (float) ((o.la - la0) * 111320 * k);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(o.col);
+                c.drawLine(mxp - 7 * d, myp, mxp + 7 * d, myp, p); c.drawLine(mxp, myp - 7 * d, mxp, myp + 7 * d, p);       // průměr zdroje
+                p.setStrokeWidth(1.5f * d); p.setPathEffect(new DashPathEffect(new float[] { 6 * d, 4 * d }, 0));
+                c.drawCircle(mxp, myp, (float) Math.max(3 * d, o.cep95 * k), p); p.setPathEffect(null);
+            }
+            if (ds.size() == 1 && !ds.get(0).h.isEmpty()) text(c, "CEP95 " + fm(ds.get(0).cep95), pr.left + 2 * d, pr.bottom - 4 * d, 10, 0xFFFFCA28, false);
+        }
+        /** Porovnání více zdrojů: jeden společný graf nebo okno pro každý zdroj, časový průběh a tabulka. */
+        float driftMulti(Canvas c, float y, List<Src> sel, long now) {
+            final int W = getWidth(); float m = 10 * d, iw = W - 2 * m - 24 * d;
+            List<DS> ds = new ArrayList<DS>();
+            for (int i = 0; i < sel.size(); i++) ds.add(dstat(sel.get(i), DCOL[i % DCOL.length], now));
+            DS ref = ds.get(0);
+            for (DS o : ds) if (!Double.isNaN(o.la)) { if (Double.isNaN(ref.la)) ref = o; break; }
+            final double la0 = driftLock && !Double.isNaN(lockLat) ? lockLat : ref.la, lo0 = driftLock && !Double.isNaN(lockLat) ? lockLon : ref.lo;
+            if (Double.isNaN(la0)) { RectF r = new RectF(m, y, W - m, y + 60 * d); card(c, r); text(c, "Vybrané zdroje zatím nemají polohu v okně " + driftMin + " min", r.left + 12 * d, r.top + 34 * d, 13, 0xFF90A4AE, false); return r.bottom + m; }
+            final DS rf = ref;
+            lockAct = new Runnable() { public void run() { driftLock = !driftLock; if (driftLock) { lockLat = rf.la; lockLon = rf.lo; lockAlt = rf.al; } } };
+            if (!driftSplit) {
+                float side = Math.min(W - 2 * m, Math.max(260 * d, getHeight() * 0.55f));
+                RectF r = new RectF(m + (W - 2 * m - side) / 2, y, m + (W - 2 * m - side) / 2 + side, y + side);
+                scatterMulti(c, r, ds, la0, lo0, now, "Společný graf · střed: " + (driftLock ? "zamčený" : "průměr " + rf.s.name));
+                y = r.bottom + m;
+            } else {
+                int cols = W / d > 700 ? 3 : 2; float gap = 8 * d, cw = (W - 2 * m - gap * (cols - 1)) / cols;
+                for (int i = 0; i < ds.size(); i++) {
+                    int row = i / cols, col = i % cols; DS o = ds.get(i);
+                    RectF r = new RectF(m + col * (cw + gap), y + row * (cw + 20 * d + gap), m + col * (cw + gap) + cw, y + row * (cw + 20 * d + gap) + cw + 20 * d);
+                    List<DS> one = new ArrayList<DS>(); one.add(o);
+                    double cla = Double.isNaN(o.la) ? la0 : o.la, clo = Double.isNaN(o.la) ? lo0 : o.lo;
+                    scatterMulti(c, r, one, cla, clo, now, (live(o.s, now) ? "● " : "○ ") + (o.s.name.length() > 20 ? o.s.name.substring(0, 19) + "…" : o.s.name));
+                }
+                y += ((ds.size() + cols - 1) / cols) * (cw + 20 * d + gap) + m - gap;
+            }
+            // časový průběh: vodorovná odchylka od vlastního průměru
+            RectF r = new RectF(m, y, W - m, y + 150 * d); card(c, r);
+            text(c, "Odchylka v čase (od průměru každého zdroje)", r.left + 12 * d, r.top + 20 * d, 12, 0xFFCFD8DC, true);
+            RectF tr2 = new RectF(r.left + 12 * d, r.top + 30 * d, r.right - 12 * d, r.bottom - 20 * d);
+            double ym = 0.02; for (DS o : ds) ym = Math.max(ym, o.mx); ym *= 1.1;
+            long t0 = now - driftMin * 60000L;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0xFF263340); c.drawLine(tr2.left, tr2.bottom, tr2.right, tr2.bottom, p);
+            for (DS o : ds) {
+                if (o.h.size() < 2) continue;
+                double ml = 111320 * Math.cos(Math.toRadians(o.la)); Path ph = new Path(); boolean f = true;
+                for (double[] q : o.h) { float x = tr2.left + (float) ((q[0] - t0) / (driftMin * 60000.0)) * tr2.width(), yy = tr2.bottom - (float) (Math.hypot((q[2] - o.lo) * ml, (q[1] - o.la) * 111320) / ym) * tr2.height(); if (f) ph.moveTo(x, yy); else ph.lineTo(x, yy); f = false; }
+                p.setColor(o.col); p.setStrokeWidth(1.6f * d); c.drawPath(ph, p);
+            }
+            text(c, fm(ym), tr2.left + 2 * d, tr2.top + 10 * d, 10, 0xFF78909C, false);
+            text(c, "−" + driftMin + " min", tr2.left, r.bottom - 4 * d, 10, 0xFF78909C, false); text(c, "teď", tr2.right - 22 * d, r.bottom - 4 * d, 10, 0xFF78909C, false);
+            y = r.bottom + m;
+            // tabulka
+            List<String[]> rows = new ArrayList<String[]>();
+            double mlr = 111320 * Math.cos(Math.toRadians(la0));
+            for (DS o : ds) {
+                String off = Double.isNaN(o.la) ? "–" : fm(Math.hypot((o.lo - lo0) * mlr, (o.la - la0) * 111320));
+                rows.add(new String[] { (live(o.s, now) ? "● " : "○ ") + o.s.name + (live(o.s, now) ? "" : " (data před " + ago(o.s, now) + ")"),
+                        String.format(Locale.US, "bodů %d · CEP50 %s · CEP95 %s · σ v/s %s/%s · σ výška %s · posun %s · střed od reference %s%s",
+                                o.h.size(), fm(o.cep50), fm(o.cep95), fm(o.sE), fm(o.sN), fm(o.sU), Double.isNaN(o.dr) ? "–" : fm(o.dr) + "/min", off, o.rtkPct >= 0 ? " · RTK FIX " + o.rtkPct + " %" : "") });
+            }
+            float hh = 34 * d; for (String[] q : rows) hh += 18 * d + wrap(q[1], iw - 14 * d, 11).size() * 15 * d + 6 * d;
+            r = new RectF(m, y, W - m, y + hh); card(c, r);
+            text(c, "Porovnání zdrojů", r.left + 12 * d, r.top + 22 * d, 15, Color.WHITE, true);
+            float yy = r.top + 42 * d;
+            for (int i = 0; i < rows.size(); i++) {
+                p.setStyle(Paint.Style.FILL); p.setColor(ds.get(i).col); c.drawCircle(r.left + 18 * d, yy - 4 * d, 5 * d, p);
+                text(c, rows.get(i)[0], r.left + 30 * d, yy, 12.5f, ds.get(i).col, true); yy += 16 * d;
+                for (String q : wrap(rows.get(i)[1], iw - 14 * d, 11)) { text(c, q, r.left + 30 * d, yy, 11, 0xFFB0BEC5, false); yy += 15 * d; }
+                yy += 6 * d;
+            }
+            return r.bottom + m;
+        }
+        Runnable lockAct;
         double lockLat = Double.NaN, lockLon, lockAlt;
 
         int fixCol(double q, boolean phone) {
@@ -1454,31 +1591,51 @@ public class GnssActivity extends Activity implements android.location.LocationL
             final List<Src> ss = new ArrayList<Src>();
             for (Src q : srcs) ss.add(q);
             if (ss.isEmpty()) { text(c, "Žádný zdroj polohy", m, 40 * d, 14, Color.WHITE, true); return 60 * d; }
-            if (driftSel >= ss.size()) driftSel = 0;
-            final Src s = ss.get(driftSel);
+            final long now0 = System.currentTimeMillis();
+            java.util.Iterator<String> ki = driftKeys.iterator();
+            while (ki.hasNext()) { String kk = ki.next(); boolean ok = false; for (Src q : ss) if (q.name.equals(kk)) ok = true; if (!ok) ki.remove(); }
+            if (driftKeys.isEmpty()) driftKeys.add(ss.get(Math.min(driftSel, ss.size() - 1)).name);
+            final List<Src> sel = new ArrayList<Src>();
+            for (String kk : driftKeys) for (Src q : ss) if (q.name.equals(kk)) { sel.add(q); break; }
+            final Src s = sel.get(0);
+            driftSel = Math.max(0, ss.indexOf(s));
             // vyber zdroje a okna
             String[] sl = new String[ss.size()];
             int[] sc = new int[ss.size()];
             Runnable[] sa = new Runnable[ss.size()];
             for (int i = 0; i < ss.size(); i++) {
                 final int k = i;
-                sl[i] = ss.get(i).name.length() > 22 ? ss.get(i).name.substring(0, 21) + "…" : ss.get(i).name;
-                sc[i] = i == driftSel ? 0xCC1565C0 : 0xCC1B242C;
-                sa[i] = new Runnable() { public void run() { driftSel = k; driftLock = false; } };
+                final Src q = ss.get(i); final boolean on = driftKeys.contains(q.name), lv = live(q, now0);
+                int pos = 0; { int j = 0; for (String kk : driftKeys) { if (kk.equals(q.name)) pos = j; j++; } }
+                String nm = q.name.length() > 20 ? q.name.substring(0, 19) + "…" : q.name;
+                sl[i] = (on ? "✓ " : "") + (lv ? "● " : "○ ") + nm + (lv ? "" : " · " + ago(q, now0));
+                sc[i] = on ? (driftKeys.size() > 1 ? (0xCC000000 | (DCOL[pos % DCOL.length] & 0x00FFFFFF)) : 0xCC1565C0) : lv ? 0xCC1B242C : 0x88101418;
+                sa[i] = new Runnable() { public void run() {
+                    if (driftKeys.contains(q.name)) { if (driftKeys.size() > 1) driftKeys.remove(q.name); }
+                    else if (driftKeys.size() < DCOL.length) driftKeys.add(q.name);
+                    driftLock = false;
+                } };
             }
-            String[] wl = { "1 min", "5 min", "10 min", "30 min", driftLock ? "STŘED: ZAMČENÝ" : "STŘED: PRŮMĚR" };
+            String[] wl = { "1 min", "5 min", "10 min", "30 min", driftLock ? "STŘED: ZAMČENÝ" : "STŘED: PRŮMĚR", sel.size() > 1 ? (driftSplit ? "OKNA: ZVLÁŠŤ" : "OKNA: SPOLEČNĚ") : null };
             final int[] wm = { 1, 5, 10, 30 };
-            int[] wc = new int[5];
-            Runnable[] wa = new Runnable[5];
+            int[] wc = new int[6];
+            Runnable[] wa = new Runnable[6];
+            wc[5] = driftSplit ? 0xCC00695C : 0xCC1B242C; wa[5] = new Runnable() { public void run() { driftSplit = !driftSplit; } };
             for (int i = 0; i < 4; i++) { final int k = wm[i]; wc[i] = driftMin == k ? 0xCC1565C0 : 0xCC1B242C; wa[i] = new Runnable() { public void run() { driftMin = k; } }; }
             wc[4] = driftLock ? 0xCC6A1B9A : 0xCC1B242C;
-            float hh = 34 * d + buttonsH(iw, sl) + buttonsH(iw, wl) + 16 * d;
+            float hh = 52 * d + buttonsH(iw, sl) + buttonsH(iw, wl) + 16 * d;
             RectF r = new RectF(m, y, W - m, y + hh);
             card(c, r);
             text(c, "Drift polohy", r.left + 12 * d, r.top + 24 * d, 15, Color.WHITE, true);
-            float yy = r.top + 34 * d;
+            text(c, "Klepnutím přidáš / odebereš zdroj z porovnání (až 6) · ● data chodí · ○ odpojeno", r.left + 12 * d, r.top + 42 * d, 10.5f, 0xFF90A4AE, false);
+            float yy = r.top + 52 * d;
             buttons(c, r.left + 12 * d, yy, iw, sl, sc, sa);
             yy += buttonsH(iw, sl) + 6 * d;
+            if (sel.size() > 1) {                                                  // porovnání více zdrojů
+                wa[4] = new Runnable() { public void run() { if (lockAct != null) lockAct.run(); } };
+                buttons(c, r.left + 12 * d, yy, iw, wl, wc, wa);
+                return driftMulti(c, r.bottom + m, sel, now0);
+            }
             // data okna
             List<double[]> h2 = new ArrayList<double[]>();
             long now = System.currentTimeMillis();
