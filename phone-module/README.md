@@ -1506,6 +1506,13 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.219.0 – stíny z grafiky, zvuk bran, rychlejší simulace
+- **Zvuk průletu bránou** už není výbuch: krátké měkké pípnutí, za dokončené kolo stoupající znělka, nejlepší kolo má o tón víc. Motory závodního dronu zní podle skutečného tahu.
+- **Stíny v simulaci**: dům, budovy, stroje a předměty vrhají stín na zem, silnice i stěny. Stěna modelu domu odvrácená od slunce je tmavší. Slunce je pevné (jihovýchod, 50°).
+- **Dům kreslí celý grafický čip**, i zevnitř a v řezu patrem. Dřív ho v těchto pohledech skládal procesor znovu každý snímek.
+- Na slabém telefonu se stíny samy uberou, když pomůžou plynulosti.
+- Hledání překážek kolem aut na ostrově je výrazně rychlejší, výsledek srážek stejný.
+
 ## 1.218.1 – oprava dema Závodní 3D
 - **OPRAVA:** v režimu Závodní 3D dron neodstartoval a stále hlásil „Řídíš ručně – trajektorie pokračuje za 3 s bez páčky“. Páčka plynu ve FPV zůstává dole a aplikace to brala jako řízení pilotem. Plyn, který stojí, se teď za zásah nepočítá; platí to i pro potenciometr ovladače MAROS RC Remote.
 - Když závodní dron za letu převezmeš, plyn se nastaví na visení, aby hned nespadl.

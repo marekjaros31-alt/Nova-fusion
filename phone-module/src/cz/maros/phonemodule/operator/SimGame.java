@@ -79,12 +79,12 @@ abstract class SimGame extends SimCoop {
     static final double OCELL = 20;
     static long okey(double e, double n) { return GameWorld.ck((int) Math.floor(e / OCELL), (int) Math.floor(n / OCELL)); }
     void oadd(GObj o) {
-        dims(o); objs.add(o);
+        dims(o); objs.add(o); over++;
         long k = okey(o.e, o.n); ArrayList<GObj> l = ogrid.get(k); if (l == null) { l = new ArrayList<GObj>(); ogrid.put(k, l); } l.add(o);
     }
     void omove(GObj o, double ne, double nn) {
         long k0 = okey(o.e, o.n), k1 = okey(ne, nn);
-        o.e = ne; o.n = nn;
+        o.e = ne; o.n = nn; over++;
         if (k0 != k1) { ArrayList<GObj> l = ogrid.get(k0); if (l != null) l.remove(o); l = ogrid.get(k1); if (l == null) { l = new ArrayList<GObj>(); ogrid.put(k1, l); } l.add(o); }
     }
     final ArrayList<GObj> qtmp = new ArrayList<GObj>();
@@ -94,6 +94,15 @@ abstract class SimGame extends SimCoop {
         int i0 = (int) Math.floor((e - r) / OCELL), i1 = (int) Math.floor((e + r) / OCELL), j0 = (int) Math.floor((n - r) / OCELL), j1 = (int) Math.floor((n + r) / OCELL);
         for (int i = i0; i <= i1; i++) for (int j = j0; j <= j1; j++) { ArrayList<GObj> l = ogrid.get(GameWorld.ck(i, j)); if (l != null) for (GObj o : l) if (!o.gone) qtmp.add(o); }
         return qtmp;
+    }
+    /** Kandidáti srážek kolem místa (6 m): auta provozu se ptají desítkami bodů za krok téměř na totéž místo. Platí do změny objektů (over). */
+    private int over; private Near nearC = new Near();
+    private static final class Near { int ver = -1; double e, n, rr; GObj[] l = new GObj[0]; }
+    private GObj[] solids(double e, double n, double rr) {
+        Near c = nearC; double de = e - c.e, dn = n - c.n; if (c.ver == over && rr <= c.rr && de * de + dn * dn < 36) return c.l;
+        c = new Near(); c.ver = over; c.e = e; c.n = n; c.rr = Math.max(rr, 1); ArrayList<GObj> a = new ArrayList<GObj>();
+        for (GObj o : near(e, n, c.rr + 18)) if (Math.hypot(o.e - e, o.n - n) < 6.5 + c.rr * 1.5 + Math.abs(o.offX) + Math.hypot(o.hx, o.hy) + o.r + (o.kind == GameWorld.O_GOAL ? 7 : 0)) a.add(o);
+        c.l = a.toArray(new GObj[a.size()]); nearC = c; return c.l;
     }
     static void dims(GObj o) {
         double s = o.sc;
@@ -213,7 +222,7 @@ abstract class SimGame extends SimCoop {
         buildWorld();
     }
     void buildWorld() {
-        objs.clear(); ogrid.clear(); picks.clear(); bots.clear(); peds.clear(); parts.clear(); rockets.clear(); marbles.clear(); ball = null;
+        objs.clear(); ogrid.clear(); over++; picks.clear(); bots.clear(); peds.clear(); parts.clear(); rockets.clear(); marbles.clear(); ball = null;
         if (gw.flat) return;
         if (gw.arena) {
             for (double[] q : GameWorld.layout(42)) {
@@ -343,8 +352,8 @@ abstract class SimGame extends SimCoop {
     @Override double[] surfaceGrip(double ee, double nn) { if (game && gw != null && gw.arena) return gw.grip(ee, nn); return super.surfaceGrip(ee, nn); }
     @Override boolean hitsBuilding(double ee, double nn, double z0, double z1, double rr) {
         if (game) {
-            for (GObj o : near(ee, nn, rr + 12)) {
-                if (!solid(o)) continue;
+            for (GObj o : solids(ee, nn, rr)) {
+                if (o.gone || !solid(o)) continue;
                 double b = objBase(o);
                 double top = o.ruin ? b + Math.min(o.h, 2.2) : b + o.h;
                 if (z1 < b || z0 > top) continue;

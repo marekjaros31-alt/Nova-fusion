@@ -374,7 +374,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     final double[] ge3 = new double[3], gn3 = new double[3], gu3 = new double[3];
 
     /** Model nemovitosti jako statická síť GPU (pevné plochy, stínování jen podle Slunce); přestaví se při změně polohy / modelu / dveří. */
-    static final class PropStatic { GlTerrain.Static st; PropModel pm; double lat, lon, yaw, base; }
+    static final class PropStatic { GlTerrain.Static st; PropModel pm; double lat, lon, yaw, base; boolean raw; int[] glass; }
     final java.util.HashMap<PropModel, PropStatic> propStatics = new java.util.HashMap<PropModel, PropStatic>();   // podle modelu (plný / zjednodušený zvlášť)
     long propStaticSweep;
     /** Statické sítě modelů, které už nejsou v mapě (smazané, přesunuté jinam, jiné dveře), z grafické paměti pryč. */
@@ -387,20 +387,20 @@ abstract class SimBase extends View implements TileCache.Listener {
     }
     PropStatic buildPropStatic(Props.Prop q, PropModel pm, double base, double ca, double sa, double lx, double ly, double lz) {
         PropStatic ps = new PropStatic(); ps.pm = pm; ps.lat = q.lat; ps.lon = q.lon; ps.yaw = q.yaw; ps.base = base;
-        int nt = pm.tris(); smN = 0;
+        int nt = pm.tris(), ng = 0; smN = 0; ps.raw = GlTerrain.deriv; int[] gl = new int[16];      // raw: barvy beze stínu, světlo spočítá grafický čip
         for (int t = 0; t < nt; t++) {
-            if (pm.kind.length > t && pm.kind[t] == PropModel.K_GLASS) continue;
+            if (pm.kind.length > t && pm.kind[t] == PropModel.K_GLASS) { if (ng == gl.length) gl = java.util.Arrays.copyOf(gl, ng * 2); gl[ng++] = t; continue; }
             int o3 = t * 9;
             double ux = pm.v[o3 + 3] - pm.v[o3], uy = pm.v[o3 + 4] - pm.v[o3 + 1], uz = pm.v[o3 + 5] - pm.v[o3 + 2], wx = pm.v[o3 + 6] - pm.v[o3], wy = pm.v[o3 + 7] - pm.v[o3 + 1], wz = pm.v[o3 + 8] - pm.v[o3 + 2];
             double nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nzz = ux * wy - uy * wx, nl = Math.sqrt(nx * nx + ny * ny + nzz * nzz);
             double sh = nl < 1e-12 ? 0.8 : 0.62 + 0.38 * Math.abs((nx * lx + ny * ly + nzz * lz) / nl);
-            int cc = (Model3D.shade(pm.col[t], sh) & 0x00FFFFFF) | 0xFF000000;
+            int cc = ((ps.raw ? pm.col[t] : Model3D.shade(pm.col[t], sh)) & 0x00FFFFFF) | 0xFF000000;
             for (int k = 0; k < 3; k++) {
                 double x = pm.v[o3 + k * 3], y = pm.v[o3 + k * 3 + 1];
                 smV(x * ca + y * sa, -x * sa + y * ca, pm.v[o3 + k * 3 + 2], 0, 0, cc);
             }
         }
-        ps.st = new GlTerrain.Static(smXyz, smCol, smN);
+        ps.st = new GlTerrain.Static(smXyz, smCol, smN); ps.st.raw = ps.raw; ps.glass = java.util.Arrays.copyOf(gl, ng);
         return ps;
     }
 
@@ -442,19 +442,20 @@ abstract class SimBase extends View implements TileCache.Listener {
                 gs.near = interior;
                 double cutG = camIn2 ? Double.NaN : cut;
                 int nt = pm.tris();
-                boolean useStatic = !interior && Double.isNaN(cutG);               // zvenku: pevné plochy ze statické sítě v grafické paměti
+                boolean useStatic = GlTerrain.deriv || !interior && Double.isNaN(cutG);   // pevné plochy ze statické sítě v grafické paměti (uvnitř a v řezu jen když je umí stínovat čip)
+                int[] gls = null;
                 if (useStatic) {
                     PropStatic ps = propStatics.get(pm);
-                    if (ps == null || ps.lat != q.lat || ps.lon != q.lon || ps.yaw != q.yaw || Math.abs(ps.base - base) > 0.01) {
+                    if (ps == null || ps.raw != GlTerrain.deriv || ps.lat != q.lat || ps.lon != q.lon || ps.yaw != q.yaw || Math.abs(ps.base - base) > 0.01) {
                         if (ps != null && ps.st != null) ps.st.release();
                         ps = buildPropStatic(q, pm, base, ca, sa, lx, ly, l[2]); propStatics.put(pm, ps);
                     }
                     sweepPropStatics();
-                    gs.addStatic(ps.st, o[0], o[1], base);
+                    gls = ps.glass; if (interior || !Double.isNaN(cutG)) gs.addInside(ps.st, o[0], o[1], base, base + cutG); else gs.addStatic(ps.st, o[0], o[1], base);
                 }
                 for (int pass = useStatic ? 1 : 0; pass < 2; pass++)              // 0 = pevné plochy, 1 = sklo (průhledně, nakonec – je vidět ven)
-                for (int t = 0; t < nt; t++) {
-                    boolean glass = pm.kind.length > t && pm.kind[t] == PropModel.K_GLASS;
+                for (int ti = 0; ti < (gls != null ? gls.length : nt); ti++) {
+                    int t = gls != null ? gls[ti] : ti; boolean glass = pm.kind.length > t && pm.kind[t] == PropModel.K_GLASS;
                     if (glass != (pass == 1)) continue;
                     int o3 = t * 9;
                     if (!Double.isNaN(cutG) && Math.min(pm.v[o3 + 2], Math.min(pm.v[o3 + 5], pm.v[o3 + 8])) > cutG) continue;
@@ -937,6 +938,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     // ---------------------------------------------------------------- závod v FPV parku: brány popořadě, čas kola
     int raceNext = -1, raceLaps; long raceStart, lapStart, bestLap; double rpe = Double.NaN, rpn, rpu; CloudPlace racePark;
     void stepRace() {
+        planGates();
         CloudPlace pk = null; double bd = 1e9;
         for (CloudPlace c : cloudPlaces) if (c.isPark() && c.pgate != null) { double[] o = cloudAnchor(c); double d = Math.hypot(e - o[0], n - o[1]); if (d < bd) { bd = d; pk = c; } }
         if (pk == null || mode == FREE || camMode(mode) || bd > FpvPark.HALF * pk.scale * 1.6) { racePark = null; rpe = Double.NaN; return; }
@@ -954,21 +956,35 @@ abstract class SimBase extends View implements TileCache.Listener {
                 if (in) {
                     long now = SystemClock.uptimeMillis();
                     if (want == 0) {
-                        if (raceNext < 0) { raceStart = lapStart = now; raceLaps = 0; msg("START! Brána 1/" + ng + " – leť na další (značka na obrazovce)"); }
+                        if (raceNext < 0) { gateSnd(false, false); raceStart = lapStart = now; raceLaps = 0; msg("START! Brána 1/" + ng + " – leť na další (značka na obrazovce)"); }
                         else {
-                            long lap = now - lapStart; raceLaps++; lapStart = now; boolean best = bestLap == 0 || lap < bestLap; if (best) bestLap = lap;
+                            long lap = now - lapStart; raceLaps++; lapStart = now; boolean best = bestLap == 0 || lap < bestLap; if (best) bestLap = lap; gateSnd(true, best && raceLaps > 1);
                             msg(String.format(Locale.US, "KOLO %d: %s%s", raceLaps, lapTxt(lap), best ? " – NEJLEPŠÍ!" : " (nejlepší " + lapTxt(bestLap) + ")"));
                         }
                         raceNext = 1 % ng;
                     } else {
-                        msg(String.format(Locale.US, "Brána %d/%d · %s", want + 1, ng, lapTxt(now - lapStart)));
+                        gateSnd(false, false); msg(String.format(Locale.US, "Brána %d/%d · %s", want + 1, ng, lapTxt(now - lapStart)));
                         raceNext = (want + 1) % ng;
                     }
-                    if (audio != null) audio.bang++;
                 }
             }
         }
         rpe = e; rpn = n; rpu = u;
+    }
+    private long gateAt; private int planOk, planLap; private Object planOf; private boolean planSnd; private double planS;
+    /** Zvuk průletu nebo kola v parku; letí-li stroj podle plánu, hlásí brány plán (bývají na stejném místě). */
+    private void gateSnd(boolean lap, boolean best) { if (!planSnd) tone(lap, best); }
+    private void tone(boolean lap, boolean best) {
+        if (audio == null) return; long now = SystemClock.uptimeMillis();
+        if (lap) { audio.gateHi = best; audio.lapDone++; } else if (now - gateAt > 200) { audio.gate++; gateAt = now; }
+    }
+    /** Brány a kola trajektorie z plánovače (i mimo park). */
+    private void planGates() {
+        RaceFly r = race; Traj.Guide g = trajG; planSnd = trajAp && trajT != null && g != null; if (!planSnd) { planOf = null; return; }
+        Object o = r != null ? r : g; int k = r != null ? r.gatesOk : 0, l = r != null ? r.lap + (r.st == 2 ? 1 : 0) : g.loop;
+        if (o == planOf) { if (l > planLap) tone(true, r != null && l > 2 && r.lapTime <= r.bestLap); else if (k > planOk) tone(false, false); }
+        if (r == null && o == planOf && l == planLap && g.s > planS && trajT.ptS != null) for (int i = Math.min(trajT.ptS.length, trajT.f.pts.size()) - 1; i >= 0; i--) { FlightPlan.P q = trajT.f.pts.get(i); if (q.gate && trajT.ptS[i] > planS && trajT.ptS[i] <= g.s && g.err <= q.gateW / 2) { tone(false, false); break; } }
+        planOf = o; planOk = k; planLap = l; planS = g.s;
     }
     static String lapTxt(long ms) { return String.format(Locale.US, "%d:%04.1f", ms / 60000, (ms % 60000) / 1000.0); }
     /** Značka další brány (kroužek s číslem a vzdáleností, mimo obraz šipka u okraje) a čas kola. */
@@ -1849,6 +1865,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             if (roadsOn) drawPeds(c, dt);
         } finally { gs = null; Model3D.gl = null; }
         if (glF != null) {
+            boolean cam = mode == FREE || camMode(mode); double fe = cam ? cx + sY * 25 : e, fn = cam ? cy + cY * 25 : n, fg = ground(fe, fn); glF.focus(fe, fn, fg, cam ? Math.max(0, cz - fg - 10) : u - fg);
             gl.submit(glF, W, H, F, cyaw, cpitch, croll, glNear, Math.max(glFar, 4000), glFog0, glFog1);
             glF = null;
         }
@@ -3558,6 +3575,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         double s = Math.sin(yaw * D2R), cc = Math.cos(yaw * D2R);
         double[][] q = { { l / 2, w / 2 }, { l / 2, -w / 2 }, { -l / 2, -w / 2 }, { -l / 2, w / 2 } };
         if (gs != null) {
+            if (GlTerrain.deriv && GlTerrain.shadows == 2 && hgt < 40) return;            // skutečný stín z grafiky
             double[] qe2 = new double[4], qn2 = new double[4], qu2 = new double[4];
             for (int i = 0; i < 4; i++) { qe2[i] = se + q[i][0] * s + q[i][1] * cc; qn2[i] = sn + q[i][0] * cc - q[i][1] * s; qu2[i] = ground(qe2[i], qn2[i]) + 0.08; }
             gs.poly(qe2, qn2, qu2, 4, (int) (0x55 * Math.max(0.2, 1 - hgt / 200)) << 24);

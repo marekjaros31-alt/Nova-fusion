@@ -73,6 +73,8 @@ public final class RaceFly {
         double c = Math.max(-1, Math.min(1, a[0] * x + a[1] * y + a[2] * z)), g = Math.acos(c); if (g < 1e-6) return; if (g > Math.PI - 0.01) { x += 0.05; y -= 0.03; double l = Math.sqrt(x * x + y * y + z * z); x /= l; y /= l; z /= l; c = a[0] * x + a[1] * y + a[2] * z; g = Math.acos(Math.max(-1, Math.min(1, c))); }
         double k = Math.min(1, m / g), sg = Math.sin(g), p = Math.sin((1 - k) * g) / sg, q = Math.sin(k * g) / sg; a[0] = p * a[0] + q * x; a[1] = p * a[1] + q * y; a[2] = p * a[2] + q * z; norm(a);
     }
+    /** Plyn 0..1 stejného dronu v ručním řízení (pro zvuk motorů). */
+    public double throttle() { return Math.min(1, Math.pow(Math.max(0, th) / (5 * G), 1 / 1.3)); }
     public String text() {
         double sp = Math.sqrt(dot(v, v)); return st == 0 ? "Závod: start" : String.format(Locale.US, "%s · kolo %d/%d · %.0f km/h · náklon %.0f° · brány %d/%d%s", st == 2 ? "V cíli" : "Závod", lap, laps, (st == 2 ? vMax : sp) * 3.6, st == 2 ? tiltMax : tilt, gatesOk, gatesOk + gatesMiss, bestLap > 0 ? String.format(Locale.US, " · nejlepší %.2f s", bestLap) : "");
     }

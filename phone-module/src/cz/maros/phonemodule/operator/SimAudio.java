@@ -32,6 +32,8 @@ public class SimAudio implements Runnable {
     public volatile float volume = 0.8f;
     public volatile int bang;
     /** Hra: cinknutí (mince, cíl) – hodnota = výška tónu 1…3; zvyšuj ding; fire = šum plamene / vody 0…1. */
+    /** Závod: průlet bránou (tiché dvojité cinknutí) a dokončené kolo (stoupající znělka) – zvyšuj; gateHi = nejlepší kolo. */
+    public volatile int gate, lapDone; public volatile boolean gateHi;
     public volatile int ding, dingPitch = 1; public volatile float hiss;
     /** Sirena (cvicny nalet): kolisavy ton 350-750 Hz, perioda 8 s. */
     public volatile boolean siren;
@@ -75,6 +77,7 @@ public class SimAudio implements Runnable {
                     synth(jet, l, r);
                     impact(l, r);
                     chime(l, r);
+                    gateTone(l, r);
                     siren(l, r);
                     chase(l, r);
                 }
@@ -130,6 +133,22 @@ public class SimAudio implements Runnable {
         }
     }
 
+    private static final float[] N_GATE = { 988, 1319 }, N_LAP = { 784, 988, 1175 }, N_BEST = { 784, 988, 1175, 1568 };
+    private int gateSeen, lapSeen, toneI = -1; private float[] tone = N_GATE;
+    /** Měkké tóny: každý má náběh 6 ms a dozvuk, takže nelupne; nový průlet přeruší jen dozvuk předchozího. */
+    void gateTone(float[] l, float[] r) {
+        if (lapDone != lapSeen) { lapSeen = lapDone; gateSeen = gate; tone = gateHi ? N_BEST : N_LAP; toneI = 0; }
+        else if (gate != gateSeen) { gateSeen = gate; if (toneI < 0 || tone == N_GATE) { tone = N_GATE; toneI = 0; } }
+        if (toneI < 0) return;
+        boolean g = tone == N_GATE; double gap = g ? 0.055 : 0.1, tau = g ? 0.06 : 0.13, amp = g ? 0.13 : 0.17, end = (tone.length - 1) * gap + tau * 7;
+        for (int i = 0; i < CH; i++, toneI++) {
+            double t = toneI / (double) RATE, v = 0; if (t > end) { toneI = -1; return; }
+            for (int k = 0; k < tone.length; k++) { double q = t - k * gap; if (q < 0) break; double a = 2 * Math.PI * tone[k] * q; v += (Math.sin(a) + 0.18 * Math.sin(2 * a)) * Math.min(1, q / 0.006) * Math.exp(-q / tau); }
+            l[i] += v * amp; r[i] += v * amp;
+        }
+    }
+
+    private float bangLp;
     private int dingSeen; private float dingEnv, dingPh, dingF, hissLp, hissG;
     /** Hra: krátké dvojité cinknutí a šum (plamenomet, voda). */
     private void chime(float[] l, float[] r) {
@@ -144,13 +163,12 @@ public class SimAudio implements Runnable {
         }
     }
 
-        private void impact(float[] l, float[] r) {
+    private void impact(float[] l, float[] r) {
         if (bang != bangSeen) { bangSeen = bang; bangEnv = 1.2f; }
         if (bangEnv < 0.001f) return;
-        float lp = 0;
         for (int i = 0; i < CH; i++) {
-            lp += (noise() - lp) * 0.25f;
-            float s = lp * bangEnv * 1.5f;
+            bangLp += (noise() - bangLp) * 0.25f;                 // filtr drží stav mezi buffery (jinak praská 43× za s)
+            float s = bangLp * bangEnv * 1.5f;
             l[i] += s; r[i] += s;
             bangEnv *= 0.99975f;
         }

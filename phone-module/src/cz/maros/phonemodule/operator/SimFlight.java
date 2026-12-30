@@ -124,7 +124,7 @@ abstract class SimFlight extends SimBase {
     }
 
     @Override void racePose(RaceFly r) {
-        for (int i = 0; i < 3; i++) { aF[i] = r.F[i]; aU[i] = r.U[i]; } aR[0] = aF[1] * aU[2] - aF[2] * aU[1]; aR[1] = aF[2] * aU[0] - aF[0] * aU[2]; aR[2] = aF[0] * aU[1] - aF[1] * aU[0]; axesToEuler();
+        for (int i = 0; i < 3; i++) { aF[i] = r.F[i]; aU[i] = r.U[i]; } aR[0] = aF[1] * aU[2] - aF[2] * aU[1]; aR[1] = aF[2] * aU[0] - aF[0] * aU[2]; aR[2] = aF[0] * aU[1] - aF[1] * aU[0]; axesToEuler(); fpvThr = r.throttle();
     }
     void stepDrone(double dt) {
         if (raceBusy) { raceBusy = false; return; }
