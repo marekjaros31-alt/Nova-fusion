@@ -31,6 +31,8 @@ public class SimAudio implements Runnable {
     public volatile boolean enabled = true;
     public volatile float volume = 0.8f;
     public volatile int bang;
+    /** Hra: cinknutí (mince, cíl) – hodnota = výška tónu 1…3; zvyšuj ding; fire = šum plamene / vody 0…1. */
+    public volatile int ding, dingPitch = 1; public volatile float hiss;
     /** Sirena (cvicny nalet): kolisavy ton 350-750 Hz, perioda 8 s. */
     public volatile boolean siren;
     /** Honička: policejní siréna (houkání 650–1250 Hz) a rotor vrtulníku – hlasitost 0..1, stereo −1..1. */
@@ -72,6 +74,7 @@ public class SimAudio implements Runnable {
                     synth(veh, l, r);
                     synth(jet, l, r);
                     impact(l, r);
+                    chime(l, r);
                     siren(l, r);
                     chase(l, r);
                 }
@@ -123,6 +126,20 @@ public class SimAudio implements Runnable {
             sirPh += 2 * Math.PI * f / RATE;
             if (sirPh > 2 * Math.PI) sirPh -= 2 * Math.PI;
             float v = (float) (Math.sin(sirPh) + 0.3 * Math.sin(2 * sirPh)) * sirG;
+            l[i] += v; r[i] += v;
+        }
+    }
+
+    private int dingSeen; private float dingEnv, dingPh, dingF, hissLp, hissG;
+    /** Hra: krátké dvojité cinknutí a šum (plamenomet, voda). */
+    private void chime(float[] l, float[] r) {
+        if (ding != dingSeen) { dingSeen = ding; dingEnv = 0.6f; dingF = 880f * (1 + 0.25f * (dingPitch - 1)); }
+        float hg = hiss;
+        for (int i = 0; i < CH; i++) {
+            float v = 0;
+            if (dingEnv > 0.001f) { dingPh += 2 * (float) Math.PI * dingF / RATE; v += (float) (Math.sin(dingPh) + 0.5 * Math.sin(dingPh * 1.5)) * dingEnv * 0.35f; dingEnv *= 0.99965f; }
+            hissG += (hg - hissG) * 0.002f;
+            if (hissG > 0.002f) { hissLp += (noise() - hissLp) * 0.55f; v += hissLp * hissG * 0.25f; }
             l[i] += v; r[i] += v;
         }
     }

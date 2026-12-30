@@ -67,6 +67,17 @@ final class SimThumbs {
         return b;
     }
 
+    /** Náhled libovolných modelů (herní stroje: bagr, hasiči, policie). */
+    static Bitmap custom(String key, Model3D.Mesh[] ms, int px) {
+        String k = "c:" + key + ":" + px; Bitmap b = cache.get(k); if (b != null) return b;
+        b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b); Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xFF22303C); c.drawRoundRect(new RectF(0, 0, px, px), px * 0.14f, px * 0.14f, p);
+        p.setColor(0xFF2E4252); c.drawRect(px * 0.06f, px * 0.78f, px * 0.94f, px * 0.80f, p);
+        try { draw(c, p, ms, px); } catch (Throwable t) { glyphDraw(c, p, "?", px); }
+        cache.put(k, b); return b;
+    }
+
     private static void glyphDraw(Canvas c, Paint p, String g, int px) {
         p.setColor(Color.WHITE); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(px * 0.5f);
         Paint.FontMetrics fm = p.getFontMetrics();

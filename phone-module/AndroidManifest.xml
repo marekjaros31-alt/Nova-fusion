@@ -88,6 +88,14 @@
             android:screenOrientation="sensorLandscape" />
 
         <activity
+            android:name=".operator.GameActivity"
+            android:label="MAROS Hra"
+            android:exported="false"
+            android:theme="@android:style/Theme.Holo.NoActionBar.Fullscreen"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:screenOrientation="sensorLandscape" />
+
+        <activity
             android:name=".operator.GnssActivity"
             android:label="MAROS GPS a RTK"
             android:exported="false"

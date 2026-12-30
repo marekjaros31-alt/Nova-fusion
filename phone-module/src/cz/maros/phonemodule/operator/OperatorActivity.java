@@ -189,6 +189,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         col.addView(btn("Mapa", new Runnable() { public void run() { toggleMap(); } }));
         col.addView(btn("SLAM", new Runnable() { public void run() { slamState = slamState == 0 ? 1 : 0; prefs.edit().putInt("op.slam", slamState == 0 ? 0 : 1).commit(); layoutMap(); } }));
         col.addView(btn("Simulace", new Runnable() { public void run() { simulate(false); } }));
+        col.addView(btn("Hra 🎮", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, GameActivity.class)); } }));
         col.addView(btn("GPS/RTK", new Runnable() { public void run() { gnssDiag(); } }));
         col.addView(btn("IMU", new Runnable() { public void run() { imuPanel(); } }));
         col.addView(btn("Podvozek", new Runnable() { public void run() { chassisPanel(); } }));

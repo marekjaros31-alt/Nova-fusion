@@ -23,7 +23,7 @@ public final class SimMulti {
     public static final int PORT = 4279, MAX_OTHERS = 4, TIMEOUT_MS = 4000, HZ = 15;
     static final int MAGIC = 0x4D504C31, MAGIC2 = 0x4D504C32, GMAGIC = 0x4D504731, KMAGIC = 0x4D504B31;   // "MPL1", "MPL2", "MPG1", "MPK1"
     /** Příznaky hráče: účastní se honičky / náletu (hostitel je bere jako cíl). */
-    public static final int F_CHASE = 1, F_RAID = 2;
+    public static final int F_CHASE = 1, F_RAID = 2, F_OUT = 4, F_PARTY = 8;   // F_OUT: ve hře vyřazen (demolice), F_PARTY: v herní párty
 
     /** Stav hráče (příchozí). */
     public static final class Player {
@@ -97,9 +97,9 @@ public final class SimMulti {
     }
 
     // ------------------------------------------------------------------ společná hra (honička / nálet)
-    public static final int G_CHASE = 1, G_RAID = 2;
+    public static final int G_CHASE = 1, G_RAID = 2, G_PARTY = 3;
     /** Typ objektu hry: policejní auto, policejní vrtulník, cíl náletu (10 + druh K_*). */
-    public static final int E_POLICE = 1, E_PHELI = 2, E_THREAT = 10;
+    public static final int E_POLICE = 1, E_PHELI = 2, E_THREAT = 10, E_BALL = 30, E_INFO = 31;   // E_INFO: a = scénář, b = zbývá s, c = skóre A, yaw = skóre B
     public static final int MAX_ENTS = 28, MAX_BOOMS = 10, MAX_NOTES = 8;
     /** Objekt hry v metrech od počátku hry (lat0, lon0): e, n, u = výška n. m.; úhly ve stupních; a, b, c = směr reflektoru / rezerva. */
     public static final class Ent { public int id, type; public float e, n, u, yaw, pitch, roll, ve, vn, vu, a, b, c; }
@@ -276,7 +276,7 @@ public final class SimMulti {
         synchronized (peers) { peers.clear(); }
         synchronized (games) { games.clear(); }
         synchronized (kills) { kills.clear(); }
-        synchronized (outLock) { gOut[0] = gOut[1] = null; kOut.clear(); }
+        synchronized (outLock) { gOut[0] = gOut[1] = gOut[2] = null; kOut.clear(); }
         status = "vypnuto";
     }
 
@@ -316,7 +316,8 @@ public final class SimMulti {
         if (!on) return;
         byte[] d = null;
         if (g != null) { g.host = id; g.hostName = name; g.kind = kind; g.seq = ++gSeq; d = packGame(room, g); }
-        synchronized (outLock) { gOut[kind == G_RAID ? 1 : 0] = d; gAt[kind == G_RAID ? 1 : 0] = System.currentTimeMillis(); }
+        int slot = kind == G_RAID ? 1 : kind == G_PARTY ? 2 : 0;
+        synchronized (outLock) { gOut[slot] = d; gAt[slot] = System.currentTimeMillis(); }
     }
     /** Hráč: sestřel / náraz cíle id hostiteli (pošle se třikrát). */
     public void sendKill(long host, int tid, int reason) {
@@ -327,7 +328,7 @@ public final class SimMulti {
 
     private final Object outLock = new Object();
     private int oType, oSub, oFlags; private double oLat, oLon, oAlt, oYaw, oPitch, oRoll, oSpd, oVe, oVn, oVu, oSize; private boolean oHave; private long oAt;
-    private final byte[][] gOut = new byte[2][]; private final long[] gAt = new long[2]; private int gSeq;
+    private final byte[][] gOut = new byte[3][]; private final long[] gAt = new long[3]; private int gSeq;
     private final List<byte[]> kOut = new ArrayList<byte[]>();
     private Thread tx;
     public volatile String lastError = "";
@@ -341,7 +342,7 @@ public final class SimMulti {
                 if (oHave && now - oAt < 2000)                                        // stav z posledních 2 s (simulace běží)
                     d = pack(id, room, ++seq, name, oType, oSub, oLat, oLon, oAlt, (float) oYaw, (float) oPitch, (float) oRoll, (float) oSpd,
                              (float) oVe, (float) oVn, (float) oVu, (float) oSize, oFlags);
-                for (int k = 0; k < 2; k++) if (gOut[k] != null && now - gAt[k] < 1500) extra.add(gOut[k]);   // hra: jen dokud ji simulace obnovuje
+                for (int k = 0; k < 3; k++) if (gOut[k] != null && now - gAt[k] < 1500) extra.add(gOut[k]);   // hra: jen dokud ji simulace obnovuje
                 if (!kOut.isEmpty()) { int n = Math.min(kOut.size(), 12); for (int i = 0; i < n; i++) extra.add(kOut.remove(0)); }
             }
             if (d != null || !extra.isEmpty()) {

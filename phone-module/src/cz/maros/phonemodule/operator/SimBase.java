@@ -276,9 +276,15 @@ abstract class SimBase extends View implements TileCache.Listener {
         dem.peekOnly = far;                                                 // vzdaleny teren: jen co uz je v pameti
         try { h = terrainOn ? dem.heightWorld(wx(ee) / 32, wy(nn) / 32) : Double.NaN; }
         finally { dem.peekOnly = false; }
-        if (!Double.isNaN(h)) return h;
-        return Double.isNaN(h0) ? 0 : h0;
+        if (!Double.isNaN(h)) return gameAdj(ee, nn, h);
+        return gameAdj(ee, nn, Double.isNaN(h0) ? 0 : h0);
     }
+    /** Režim Hra (SimGame): výška herního ostrova, nebo skutečný terén + rampy a úpravy (bagr, krátery). Simulace: beze změny. */
+    double gameAdj(double ee, double nn, double h) { return h; }
+    /** Režim Hra: jemnější síť terénu u ramp a úprav (0 = běžná síť z výškových dat). */
+    int gameMeshRes(int m, double e0, double n0, double L, double dist) { return 0; }
+    /** Režim Hra: barevná textura herního ostrova místo mapových dlaždic (null = mapa). */
+    Bitmap gameTile(int lvl, int tx, int ty, double e0, double n0, double L) { return null; }
 
     // ---- nemovitosti (3D modely uzivatele): kresleni, podlahy pater, steny jako prekazky
     Props props;
@@ -2045,6 +2051,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         gLvl = lvl; gTx = tx; gTy = ty;
         double ts = 256.0 * (1 << (20 - lvl)), L = ts / k20;
         double e0 = (tx * ts - ox) / k20, n0 = -(ty * ts - oy) / k20;
+        Bitmap gb = gameTile(lvl, tx, ty, e0, n0, L);
+        if (gb != null) { mesh(c, gb, 0, 0, gb.getWidth(), gb.getHeight(), e0, n0, L, dist); return; }
         Bitmap b = tiles.get(src, lvl, tx, ty, dist);
         float sl = 0, st = 0, sr = 256, sb = 256;
         if (b == null) {
@@ -2121,10 +2129,15 @@ abstract class SimBase extends View implements TileCache.Listener {
     void mesh(Canvas c, Bitmap b, float sl, float st, float sr, float sb, double e0, double n0, double L, double dist) {
         int m = dist < L * 2 ? 8 : dist < L * 6 ? 4 : 2;
         float[] gh = terrainOn ? grid.get(gLvl, gTx, gTy, m) : null;
-        RnHold rh = gh != null && dist < 450 ? rnOk() : null;
+        int gm = gameMeshRes(m, e0, n0, L, dist);
+        if (gm > 0) {                                                            // hra: výšky přímo z povrchu (rampy, krátery, ostrov)
+            m = gm; gh = new float[(m + 1) * (m + 1)];
+            for (int j = 0; j <= m; j++) for (int i = 0; i <= m; i++) gh[j * (m + 1) + i] = (float) groundRaw(e0 + L * i / m, n0 - L * j / m);
+        }
+        RnHold rh = gm == 0 && gh != null && dist < 450 ? rnOk() : null;
         if (rh != null && Math.hypot(clamp(rh.net.cx, e0, e0 + L) - rh.net.cx, clamp(rh.net.cy, n0 - L, n0) - rh.net.cy) >= rh.net.radius) rh = null;
         int qq = q();
-        if (gh != null && qq > 0 && dist < (qq == 2 ? 450 : 220) && (rh != null || landTouches(e0, n0, L))) {
+        if (gm == 0 && gh != null && qq > 0 && dist < (qq == 2 ? 450 : 220) && (rh != null || landTouches(e0, n0, L))) {
             int m2 = m; int mMax = qq == 2 ? 32 : 16; while (m2 < mMax && L / m2 > 3.2) m2 *= 2;
             float[] g2 = rnTerrain(rh, gLvl, gTx, gTy, m2, e0, n0, L);           // terén srovnaný pod silnicemi (jemnější síť)
             if (g2 != null) { m = m2; gh = g2; }
