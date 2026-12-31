@@ -129,7 +129,150 @@ public class OperatorMapView extends View implements TileCache.Listener {
         txt.setTypeface(Typeface.MONOSPACE);
         txt.setShadowLayer(2 * d, 0, 0, Color.BLACK);
         bg.setColor(0xAA000000);
-        setBackgroundColor(0xFF050607);
+        halo.setStyle(Paint.Style.STROKE); halo.setStrokeJoin(Paint.Join.ROUND); halo.setColor(0xD0000000);
+    }
+
+    // ---- 3D na grafickém čipu: plocha GL leží těsně pod touto mapou, na plátno jde jen ovládání a texty panelu
+    private GlTerrain gl;
+    private GlCanvas gcv;
+    private GlTerrain.Frame gf;                      // právě skládaný snímek (null = kreslí se na plátno)
+    private final GlTerrain.Frame hf = new GlTerrain.Frame();   // při kreslení na plátno jen výšky viditelné sítě
+    private GlTerrain.Frame mf;                      // snímek, ze kterého se berou výšky sítě (null = dlaždice ještě nejsou)
+    private boolean glVis;
+    private double reach;                            // dosah terenu od stredu pohledu [m]; dal se silnice, mrizka ani domy nekresli
+    private static final float[] SKY_TOP = { 0x0B / 255f, 0x1A / 255f, 0x2C / 255f }, SKY_HOR = { 0x35 / 255f, 0x50 / 255f, 0x6B / 255f }, SKY_GND = { 0x10 / 255f, 0x14 / 255f, 0x18 / 255f };
+
+    /** Plocha pro 3D; null = kreslit procesorem (starý telefon, vypnuto v nastavení simulace). */
+    public void setGl(GlTerrain g) { gl = g; if (g != null) g.setVisibility(GONE); invalidate(); }
+    public void onResume() { if (gl != null) gl.onResume(); invalidate(); }
+    public void onPause() { if (gl != null) gl.onPause(); }
+    /** Plocha GL musí být hned pod mapou. */
+    public void front() { if (gl != null) gl.bringToFront(); bringToFront(); }
+
+    private boolean glOn() {
+        if (gl == null) return false;
+        final GlTerrain g = gl;
+        if (g.error != null) { android.util.Log.w("MAROS", "mapa 3D bez GL: " + g.error); gl = null; ui.post(new Runnable() { public void run() { g.setVisibility(GONE); } }); return false; }
+        final boolean want = !mini && geo && tilt > 1;
+        if (want != glVis) { glVis = want; if (want) g.shown = 0; ui.post(new Runnable() { public void run() { g.setVisibility(glVis ? VISIBLE : GONE); invalidate(); } }); }
+        return want;
+    }
+
+    /** Výška viditelné sítě terénu nad referencí; mimo nakreslené dlaždice def. */
+    private double meshU(double e, double n, double def) { double m = mf == null ? Double.NaN : mf.meshH(e, n); return Double.isNaN(m) ? def : m; }
+
+    private double[] le = new double[256], ln = new double[256], lu = new double[256];
+    private int lk;
+    private void lnAdd(double e, double n, double u) {
+        if (le.length <= lk) { le = java.util.Arrays.copyOf(le, lk * 2); ln = java.util.Arrays.copyOf(ln, lk * 2); lu = java.util.Arrays.copyOf(lu, lk * 2); }
+        le[lk] = e; ln[lk] = n; lu[lk++] = u;
+    }
+
+    // ---- budovy a domy ve grafické paměti
+    private static final class BldMesh { GlTerrain.Static st; double x0, y0; int nb, propVer, nan, tries; boolean ter; long at; }
+    private final java.util.HashMap<OsmLayer.Tile, BldMesh> bldMeshes = new java.util.HashMap<OsmLayer.Tile, BldMesh>();
+    private static final class PropMesh { GlTerrain.Static st; double yaw; boolean raw; }
+    private final java.util.HashMap<PropModel, PropMesh> propMeshes = new java.util.HashMap<PropModel, PropMesh>();
+    private float[] sxyz = new float[3 * 4096], suv = new float[2 * 4096]; private int[] scol = new int[4096]; private int sn;
+    private void sv(double x, double y, double h, int c, double a, double b) {
+        if (sn == scol.length) { sxyz = java.util.Arrays.copyOf(sxyz, sn * 6); suv = java.util.Arrays.copyOf(suv, sn * 4); scol = java.util.Arrays.copyOf(scol, sn * 2); }
+        sxyz[sn * 3] = (float) x; sxyz[sn * 3 + 1] = (float) y; sxyz[sn * 3 + 2] = (float) h; suv[sn * 2] = (float) a; suv[sn * 2 + 1] = (float) b; scol[sn++] = c;
+    }
+
+    /** Budovy viditelných dlaždic: síť se postaví jen při změně (nejvýš jedna za snímek), jinak se jen posune. */
+    private void glBuildings() {
+        long now = SystemClock.uptimeMillis(); boolean built = false; int pv = (props == null ? 0 : props.version) * 64 + propVis.size();
+        for (OsmLayer.Tile t : osmTiles) {
+            if (t.b.isEmpty()) continue;
+            BldMesh m = bldMeshes.get(t);
+            boolean stale = m == null || m.nb != t.b.size() || m.propVer != pv || m.ter != terrOn || m.nan > 0 && now - m.at > (m.tries < 12 ? 3000 : 15000);
+            if (stale && !built) {
+                BldMesh q = buildBld(t, pv, now); q.tries = m != null && m.nb == q.nb ? m.tries + 1 : 0;
+                if (m != null && m.st != null) m.st.release();
+                bldMeshes.put(t, q); m = q; built = true;
+            } else if (stale) postInvalidate();
+            if (m != null && m.st != null) gf.addStatic(m.st, oe(m.x0), on(m.y0), terrOn && !Double.isNaN(href) ? -href : 0);
+        }
+        java.util.HashSet<OsmLayer.Tile> live = new java.util.HashSet<OsmLayer.Tile>(osmTiles);
+        java.util.Iterator<java.util.Map.Entry<OsmLayer.Tile, BldMesh>> it = bldMeshes.entrySet().iterator();
+        while (it.hasNext()) { java.util.Map.Entry<OsmLayer.Tile, BldMesh> q = it.next(); if (!live.contains(q.getKey())) { if (q.getValue().st != null) q.getValue().st.release(); it.remove(); } }
+    }
+
+    private BldMesh buildBld(OsmLayer.Tile t, int pv, long now) {
+        BldMesh m = new BldMesh(); m.nb = t.b.size(); m.propVer = pv; m.ter = terrOn; m.at = now;
+        m.x0 = t.b.get(0).cx; m.y0 = t.b.get(0).cy; sn = 0;
+        double mp = f20 / k, lx = -0.55, ly = 0.83; double[] e = new double[16], n = new double[16];
+        for (OsmLayer.Bld b : t.b) {
+            if (underProp(b)) continue;
+            int c = b.x.length; if (e.length < c) { e = new double[c]; n = new double[c]; }
+            double base = terrOn ? OsmLayer.base(b, dem) : 0, lo;
+            if (Double.isNaN(base)) { m.nan++; continue; }                      // výška zatím není: dům až s ní (jinak by visel ve vzduchu)
+            lo = base; double area = 0;
+            for (int i = 0; i < c; i++) {
+                e[i] = (b.x[i] - m.x0) * mp; n[i] = -(b.y[i] - m.y0) * mp;
+                if (terrOn) { double g = dem.heightWorld(b.x[i] / 32, b.y[i] / 32); if (Double.isNaN(g)) m.nan++; else lo = Math.min(lo, g); }
+            }
+            for (int i = 0; i < c; i++) { int j = (i + 1) % c; area += e[i] * n[j] - e[j] * n[i]; }
+            area = Math.abs(area) / 2; lo = Math.max(lo, base - 12);
+            double top = base + b.h, bot = b.minH > 0.5 ? base + b.minH : lo - 2;   // spodek pod terén (hrubší síť v dálce může být níž)
+            // obdélníkové domky: sedlová nebo valbová střecha
+            double rh = 0; int r0 = 0;
+            if (c == 4 && b.minH < 0.5 && b.h >= 4 && b.h <= 16 && area < 350 && b.ridge != 3) {
+                boolean rect = true; double[] el = new double[4];
+                for (int i = 0; i < 4; i++) {
+                    int j = (i + 1) % 4, q = (i + 2) % 4; double ax = e[j] - e[i], ay = n[j] - n[i], bx2 = e[q] - e[j], by2 = n[q] - n[j]; el[i] = Math.hypot(ax, ay);
+                    if (Math.abs(ax * bx2 + ay * by2) > 0.2 * el[i] * Math.hypot(bx2, by2) || el[i] < 1) rect = false;
+                }
+                if (rect) { r0 = b.ridge == 1 ? 0 : b.ridge == 2 ? 1 : el[0] >= el[1] ? 0 : 1; rh = Math.min(b.h * 0.45, Math.max(1.5, Math.min(5, (r0 == 0 ? el[1] : el[0]) * 0.42))); }
+            }
+            double wt = top - rh, fh = (wt - base) / Math.max(1, Math.round((wt - base) / 3)); boolean fac = b.h >= 4;
+            for (int i = 0; i < c; i++) {
+                int j = (i + 1) % c; double de = e[j] - e[i], dn = n[j] - n[i], len = Math.hypot(de, dn); if (len < 1e-6) continue;
+                double ne = b.ccw ? dn / len : -dn / len, nn = b.ccw ? -de / len : de / len;
+                int cc = shade(b.color, 0.6 + 0.5 * Math.max(-0.25, ne * lx + nn * ly)) & 0x00FFFFFF | (fac ? 0xFE000000 : 0xFF000000);   // alfa 254 = okna po patrech
+                int nw = (int) (len / 2.7); double u0 = fac && nw > 0 ? 0 : -1, u1 = fac && nw > 0 ? nw : -1, v0 = fac ? (bot - base) / fh : -1, v1 = fac ? (wt - base) / fh : -1;
+                sv(e[i], n[i], bot, cc, u0, v0); sv(e[j], n[j], bot, cc, u1, v0); sv(e[j], n[j], wt, cc, u1, v1);
+                sv(e[i], n[i], bot, cc, u0, v0); sv(e[j], n[j], wt, cc, u1, v1); sv(e[i], n[i], wt, cc, u0, v1);
+            }
+            int rc = b.roofCol != 0 ? b.roofCol | 0xFF000000 : rh > 0 || b.h < 10 ? 0xFFA9746A : 0xFFA8ADB3;
+            if (rh > 0) {
+                int a0 = r0, a1 = (r0 + 1) % 4, a2 = (r0 + 2) % 4, a3 = (r0 + 3) % 4;
+                double cx = (e[0] + e[1] + e[2] + e[3]) / 4, cy = (n[0] + n[1] + n[2] + n[3]) / 4, ux = e[a1] - e[a0], uy = n[a1] - n[a0], L = Math.hypot(ux, uy), Wd = Math.hypot(e[a2] - e[a1], n[a2] - n[a1]);
+                double hl = b.ridge == 1 || b.ridge == 2 ? L / 2 : Math.max(0, (L - Wd) / 2); ux *= hl / L; uy *= hl / L;
+                roof(e, n, a0, a1, wt, cx + ux, cy + uy, cx - ux, cy - uy, top, cx, cy, rc, lx, ly); roof(e, n, a2, a3, wt, cx - ux, cy - uy, cx + ux, cy + uy, top, cx, cy, rc, lx, ly);
+                roof(e, n, a1, a2, wt, cx + ux, cy + uy, cx + ux, cy + uy, top, cx, cy, rc, lx, ly); roof(e, n, a3, a0, wt, cx - ux, cy - uy, cx - ux, cy - uy, top, cx, cy, rc, lx, ly);
+            } else {
+                if (b.roof == null) b.roof = GlTerrain.Frame.triangulate(e, n, c);
+                for (int i : b.roof) sv(e[i], n[i], top, rc, -1, -1);
+            }
+        }
+        if (sn > 0) m.st = new GlTerrain.Static(sxyz, scol, suv, sn);
+        return m;
+    }
+
+    private void roof(double[] e, double[] n, int a, int b, double wt, double x2, double y2, double x3, double y3, double top, double cx, double cy, int col, double lx, double ly) {
+        double mx = (e[a] + e[b]) / 2 - cx, my = (n[a] + n[b]) / 2 - cy, l = Math.max(1e-6, Math.hypot(mx, my)); int c = shade(col, 0.85 + 0.3 * (mx * lx + my * ly) / l);
+        sv(e[a], n[a], wt, c, -1, -1); sv(e[b], n[b], wt, c, -1, -1); sv(x2, y2, top, c, -1, -1);
+        if (x2 != x3 || y2 != y3) { sv(e[a], n[a], wt, c, -1, -1); sv(x2, y2, top, c, -1, -1); sv(x3, y3, top, c, -1, -1); }
+    }
+
+    /** Model nemovitosti: jednou do grafické paměti, světlo počítá čip (starší grafika dostane barvy už se stínem). */
+    private void glProp(Props.Prop q, double e, double n, double base, double ca, double sa) {
+        PropModel pm = q.lod; PropMesh m = propMeshes.get(pm); boolean raw = GlTerrain.deriv;
+        if (m == null || m.yaw != q.yaw || m.raw != raw) {
+            if (m != null) m.st.release();
+            sn = 0; int nt = pm.tris();
+            for (int t = 0; t < nt; t++) {
+                int o = t * 9; double[] v = new double[9];
+                for (int i = 0; i < 9; i++) v[i] = pm.v[o + i];
+                double ax = v[3] - v[0], ay = v[4] - v[1], az = v[5] - v[2], bx2 = v[6] - v[0], by2 = v[7] - v[1], bz = v[8] - v[2], nx = ay * bz - az * by2, ny = az * bx2 - ax * bz, nz = ax * by2 - ay * bx2, l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                double s = l < 1e-12 ? 0.8 : 0.62 + 0.38 * Math.abs(((nx * ca + ny * sa) * -0.45 + (ny * ca - nx * sa) * 0.55 + nz * 0.7) / l);
+                int c = (raw ? pm.col[t] : shade(pm.col[t], s)) | 0xFF000000;
+                for (int i = 0; i < 9; i += 3) sv(v[i] * ca + v[i + 1] * sa, -v[i] * sa + v[i + 1] * ca, v[i + 2], c, -1, -1);
+            }
+            m = new PropMesh(); m.yaw = q.yaw; m.raw = raw; m.st = new GlTerrain.Static(sxyz, scol, sn); m.st.raw = raw; propMeshes.put(pm, m);
+        }
+        gf.addStatic(m.st, e, n, base);
     }
 
     public void onTile() { postInvalidate(); }
@@ -173,13 +316,13 @@ public class OperatorMapView extends View implements TileCache.Listener {
         for (final Props.Prop q : propVis) {
             ll2en(q.lat, q.lon, en);
             final double oe0 = en[0], on0 = en[1];
-            final double base = objBase(oe0, on0, Double.NaN) + q.alt - q.zGround();
+            final double base = demBase(oe0, on0) + q.alt - q.zGround();
             final double a = Math.toRadians(q.yaw), ca = Math.cos(a), sa = Math.sin(a);
             PropRender.ModelProj mp = new PropRender.ModelProj() {
                 public boolean proj(double x, double y, double z, float[] o) { return OperatorMapView.this.proj(oe0 + x * ca + y * sa, on0 - x * sa + y * ca, base + z, o); }
             };
             double ly = lv[1] * ca + lv[0] * sa, lx = lv[0] * ca - lv[1] * sa;               // svetlo do souradnic modelu
-            propRend.draw(c, p, pth, q.lod, mp, lx, ly, lv[2], Double.NaN, 1f, false);
+            if (gf != null) glProp(q, oe0, on0, base, ca, sa); else propRend.draw(c, p, pth, q.lod, mp, lx, ly, lv[2], Double.NaN, 1f, false);
             // obrys pro klepnuti a popisek
             float[] fs = new float[q.foot.length];
             boolean okf = true;
@@ -297,6 +440,15 @@ public class OperatorMapView extends View implements TileCache.Listener {
         if (!railsOn || osmTiles.isEmpty()) return;
         p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.BUTT);
         boolean t3 = tilt > 1;
+        if (gf != null) {
+            for (int kind = OsmLayer.RAIL; kind <= OsmLayer.TRAM; kind++) for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Road r : t.rail) {
+                if (r.kind != kind || !osmNear(r.x0, r.y0, r.x1, r.y1) || !roadPts(r, 0.25)) continue;
+                boolean rail = kind == OsmLayer.RAIL;
+                gf.line(le, ln, lu, lk, (rail ? 3.2f : 2.2f) * d, rail ? 0xFF5D6670 : 0xFF8D6E63, 0.982);
+                gf.line(le, ln, lu, lk, (rail ? 1.2f : 0.8f) * d, rail ? 0xFFE0E0E0 : 0xFFD7CCC8, 0.980);
+            }
+            return;
+        }
         for (int pass = 0; pass < 2; pass++) for (int kind = OsmLayer.RAIL; kind <= OsmLayer.TRAM; kind++) {
             pth.reset();
             for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Road r : t.rail) {
@@ -744,6 +896,8 @@ public class OperatorMapView extends View implements TileCache.Listener {
     /** Vyska terenu nad referenci (0 bez dat nebo ve 2D). */
     private double terr(double e, double n) {
         if (!terrOn || Double.isNaN(href)) return 0;
+        double m = meshU(e, n, Double.NaN);
+        if (!Double.isNaN(m)) return m;             // presne na siti, ktera je videt (nazvy, trasa a znacky se proti terenu neposouvaji)
         double h = demAt(e, n);
         return Double.isNaN(h) ? 0 : h - href;      // skutecne meritko (x1)
     }
@@ -755,9 +909,12 @@ public class OperatorMapView extends View implements TileCache.Listener {
     private double objBase(double e, double n, double gpsMsl) {
         if (!terrOn || Double.isNaN(href)) return 0;
         double h = demAt(e, n);
-        if (!Double.isNaN(h)) return h - href;
+        if (!Double.isNaN(h)) return meshU(e, n, h - href);
         return Double.isNaN(gpsMsl) ? 0 : gpsMsl - href;
     }
+
+    /** Vyska skutecneho terenu nad referenci (domy: nemeni se s podrobnosti site). */
+    private double demBase(double e, double n) { if (!terrOn || Double.isNaN(href)) return 0; double h = demAt(e, n); return Double.isNaN(h) ? 0 : h - href; }
 
     /** Nadmorska vyska robota z GPS modulu (NMEA GGA), jinak NaN. */
     private double robotMsl() { return gps != null && gps.has("altMsl") ? gps.optDouble("altMsl") : Double.NaN; }
@@ -970,7 +1127,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
     private int gLvl, gTx, gTy;     // dlazdice, jejiz geometrie se kresli (mrizka vysek)
 
     private void drawTex(Canvas c, Bitmap b, float sl, float st, float sr, float sb, double[] en, double L) {
-        if (terrOn && meshOk(c)) drawMesh(c, b, sl, st, sr, sb, en[0], en[1], L);
+        if (gf != null || terrOn && meshOk(c)) drawMesh(c, b, sl, st, sr, sb, en[0], en[1], L);
         else drawQuad(c, b, sl, st, sr, sb, en, 0);
     }
 
@@ -1033,27 +1190,42 @@ public class OperatorMapView extends View implements TileCache.Listener {
 
     private void drawMesh(Canvas c, Bitmap b, float sl, float st, float sr, float sb, double e0, double n0, double L) {
         int m = (int) Math.max(2, Math.min(8, L / 8));
+        if (gf != null) m = !terrOn ? 1 : L > 90 ? 16 : L > 45 ? 8 : 4;                       // graficky cip zvladne jemnejsi sit
+        final int zs = m > 8 ? 2 : 1;                                                       // hloubka pro popisky staci hrubsi
+        GlTerrain.Frame hh = gf != null ? gf : hf; int go = hh.reserve(m);
         int nv = (m + 1) * (m + 1);
         if (mv.length < nv * 2) { mv = new float[nv * 2]; mt = new float[nv * 2]; mc = new int[nv]; mok = new boolean[nv]; mi = new short[m * m * 6]; }
         if (mi.length < m * m * 6) mi = new short[m * m * 6];
         if (mz.length < nv) mz = new float[nv];
         float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
         double lx = -0.45, ly = 0.55, lz = 0.70;      // svetlo od severozapadu shora
-        float[] gh = SharedMaps.grid().get(gLvl, gTx, gTy, m);
+        float[] gh = terrOn ? SharedMaps.grid().get(gLvl, gTx, gTy, m) : null;
+        float bw = b.getWidth(), bh = b.getHeight(); boolean front = true;
         for (int j = 0; j <= m; j++) for (int i = 0; i <= m; i++) {
             int v = j * (m + 1) + i;
-            double e = e0 + L * i / m, n = n0 - L * j / m, h = Float.isNaN(gh[v]) || Double.isNaN(href) ? 0 : gh[v] - href;
-            mok[v] = proj(e, n, h, pt);
+            double e = e0 + L * i / m, n = n0 - L * j / m, h = gh == null || Float.isNaN(gh[v]) || Double.isNaN(href) ? 0 : gh[v] - href;
+            int o = go + v * 5; hh.v[o] = (float) (e - hh.oe); hh.v[o + 1] = (float) (n - hh.on); hh.v[o + 2] = (float) (h - hh.ou);
+            if (gf != null) { hh.v[o + 3] = (sl + (sr - sl) * i / m) / bw; hh.v[o + 4] = (st + (sb - st) * j / m) / bh; if (i % zs != 0 || j % zs != 0) continue; }
+            mok[v] = proj(e, n, h, pt); front &= mok[v];
             mv[v * 2] = pt[0]; mv[v * 2 + 1] = pt[1]; mz[v] = pt[2];
             mt[v * 2] = sl + (sr - sl) * i / m; mt[v * 2 + 1] = st + (sb - st) * j / m;
             if (mok[v]) { minx = Math.min(minx, pt[0]); maxx = Math.max(maxx, pt[0]); miny = Math.min(miny, pt[1]); maxy = Math.max(maxy, pt[1]); }
-            if (Model3D.SHADING) {
+            if (Model3D.SHADING && gh != null) {
                 double dot = TerrainGrid.light(gh, m, i, j, L, 0, lx, ly, lz);
                 int g = (int) Math.max(90, Math.min(255, 255 * (0.30 + 0.85 * dot)));
                 mc[v] = 0xFF000000 | (g << 16) | (g << 8) | g;
             } else mc[v] = 0xFFFFFFFF;                                          // bez stinovani svahu
         }
-        if (maxx < 0 || maxy < 0 || minx > getWidth() || miny > getHeight()) return;
+        if (front && (maxx < 0 || maxy < 0 || minx > getWidth() || miny > getHeight()) || maxx < minx) return;
+        hh.commit(gf != null ? b : null, m); hh.at(e0, n0, L);
+        if (gf != null) {
+            for (int j = 0; j < m; j += zs) for (int i = 0; i < m; i += zs) {
+                int a = j * (m + 1) + i, bb = a + zs, cc = a + zs * (m + 1), dd = cc + zs;
+                if (mok[a] && mok[bb] && mok[cc]) zbTri(a, bb, cc);
+                if (mok[bb] && mok[dd] && mok[cc]) zbTri(bb, dd, cc);
+            }
+            return;
+        }
         int ni = 0;
         boolean camNorth = camN > n0 - L / 2, camEast = camE > e0 + L / 2;   // od vzdalenejsi strany ke kamere
         for (int jj = 0; jj < m; jj++) for (int ii = 0; ii < m; ii++) {
@@ -1216,6 +1388,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         drawn = 0; capHit = false;
         for (int tx = x0; tx <= x1; tx++) for (int ty = y0; ty <= y1; ty++) drawTile(c, root, tx, ty, maxLvl, rmax);
         // vic dlazdic nez se vejde do pameti: priste hrubsi (jinak by cast mapy zmizela), pri rezerve zpet jemnejsi
+        if (gf != null && drawn > 300) capHit = true;                       // strop pameti grafickeho cipu
         if (capHit && tileBias < 6) { tileBias *= 1.5f; postInvalidate(); }
         else if (!capHit && drawn < TileCache.MEM / 3 && tileBias > 1) tileBias = Math.max(1, tileBias / 1.25f);
         prefetchAhead(W, H);
@@ -1272,9 +1445,44 @@ public class OperatorMapView extends View implements TileCache.Listener {
             if (ps3 != null && !Double.isNaN(ps3[2])) href = ps3[2];               // sledovane letadlo: kamera obiha kolem nej ve vysce
             dem.clearFailed(false);
         }
-        rB = rFix && geo ? objBase(rE, rN, robotMsl()) : 0;
+        String mode = !geo ? (tilt > 1 ? "3D" : "2D") + " · bez GPS: místní mřížka · robot uprostřed"
+                : String.format(Locale.US, "%s · %s · zoom %.1f · %s", aerial ? "Letecká" : "Mapa",
+                    tilt > 1 ? String.format(Locale.US, "3D %.0f°", tilt) : "2D", z, saved ? "poslední místo, čekám na GPS" : FOLLOW_NAME[follow]);
+        boolean hole = false;
+        if (glOn()) {
+            gf = gl.begin();
+            try {
+                double near = D * 0.02 + 0.05, rm = Math.max(W, H) / k * 1.5;
+                reach = rm; gf.oe = camE; gf.on = camN; gf.ou = camU; gf.shiftY = (float) (syc - H / 2.0); gf.top = SKY_TOP; gf.hor = SKY_HOR; gf.gnd = SKY_GND; gf.endR = rm;
+                gf.cam(yaw, tilt - 90, F, near);
+                if (gcv == null) { gcv = new GlCanvas(d); gcv.outline = halo; }
+                Model3D.gl = gf;
+                world(gcv.begin(gl, gf, W, H), W, H, rFix, en);
+                gl.submit(gf, W, H, F, yaw, tilt - 90, 0, near, (D + rm) * 3, 0, 0);
+            } finally { gf = null; Model3D.gl = null; }
+            hole = gl.shown > 1;                                  // dokud plocha nic neukazuje, kresli se jeste i na platno (bez bliknuti)
+            if (!hole) postInvalidateDelayed(30);
+        }
+        if (!hole) {
+            hf.clear(); hf.oe = camE; hf.on = camN; hf.ou = camU;
+            c.drawColor(0xFF050607);
+            world(c, W, H, rFix, en);
+        }
+        if (mini) {   // nahled: jen ramecek, popisek a satelity robota
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFF4FC3F7); c.drawRect(1, 1, W - 1, H - 1, p);
+            int su = gps != null && gps.has("satsUsed") ? gps.optInt("satsUsed") : -1;
+            String lab = "MAPA" + (su >= 0 ? "  " + su + " sat" : "");
+            c.drawRect(0, 0, txt.measureText(lab) + 12 * d, 18 * d, bg);
+            c.drawText(lab, 6 * d, 13 * d, txt);
+        } else drawOverlay(c, W, H, rFix, mode);
+        postInvalidateDelayed(Math.abs(tilt - tiltTarget) > 0.5f ? 40 : tilt > 1 || follow != FREE ? 120 : 500);
+    }
 
-        if (tilt > 1) {   // obloha a zeme
+    /** Vse, co je pripoutane ke svetu: na platno, nebo (gf != null) do snimku grafickeho cipu. */
+    private void world(Canvas c, int W, int H, boolean rFix, double[] en) {
+        mf = null;                                                // nez jsou dlazdice, plati vyskova data
+        rB = rFix && geo ? objBase(rE, rN, robotMsl()) : 0;
+        if (tilt > 1 && gf == null) {   // obloha a zeme
             float hy = (float) (syc - F * cosT / sinT);
             p.setStyle(Paint.Style.FILL);
             p.setShader(new LinearGradient(0, Math.max(0, hy - H * 0.4f), 0, hy, 0xFF0B1A2C, 0xFF35506B, Shader.TileMode.CLAMP));
@@ -1284,22 +1492,19 @@ public class OperatorMapView extends View implements TileCache.Listener {
             c.drawRect(0, Math.max(0, hy), W, H, p);
             if (geo && skyOn) drawSkyBodies(c);
         }
-        String mode;
         if (geo) {
             setFocus(rFix);
             zbReset(W, H);
             drawTiles(W, H, c);
+            if (terrOn) { mf = gf != null ? gf : hf; rB = rFix ? objBase(rE, rN, robotMsl()) : 0; }
+            if (gf != null && skyOn) drawSkyBodies(c);
             p.setStyle(Paint.Style.FILL); p.setColor(aerial ? 0x22000000 : 0x55000000); c.drawRect(0, 0, W, H, p);
             osmVisible(W, H);
             if (roadsOn) drawRoads(c);
             drawRails(c);
-            mode = String.format(Locale.US, "%s · %s · zoom %.1f · %s", aerial ? "Letecká" : "Mapa",
-                    tilt > 1 ? String.format(Locale.US, "3D %.0f°", tilt) : "2D", z, saved ? "poslední místo, čekám na GPS" : FOLLOW_NAME[follow]);
-        } else {
-            mode = (tilt > 1 ? "3D" : "2D") + " · bez GPS: místní mřížka · robot uprostřed";
         }
         if (follow == FOLLOW_PLANE && tilt > 1) { /* mrizka by visela ve vysce letadla */ }
-        else if (terrOn) drawGridTerrain(c, W, H); else drawGrid(c, W, H);
+        else if (terrOn || gf != null) drawGridTerrain(c, W, H); else drawGrid(c, W, H);
         if (geo) {   // trasy: operator modre, robot oranzove (s tmavym lemem, at je videt i na letecke mape)
             drawTrack(c, opTrack, 0xFF4FC3F7, 2.5f * d, true);
             drawTrack(c, track, 0xFFFFB300, 3.5f * d, false);
@@ -1316,14 +1521,6 @@ public class OperatorMapView extends View implements TileCache.Listener {
         if (geo) drawBase(c, en);
         if (geo) drawRovers(c, en);
         if (rFix || !geo) drawRobot(c);      // data robota jen kdyz vime, kde robot je
-        if (mini) {   // nahled: jen ramecek, popisek a satelity robota
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFF4FC3F7); c.drawRect(1, 1, W - 1, H - 1, p);
-            int su = gps != null && gps.has("satsUsed") ? gps.optInt("satsUsed") : -1;
-            String lab = "MAPA" + (su >= 0 ? "  " + su + " sat" : "");
-            c.drawRect(0, 0, txt.measureText(lab) + 12 * d, 18 * d, bg);
-            c.drawText(lab, 6 * d, 13 * d, txt);
-        } else drawOverlay(c, W, H, rFix, mode);
-        postInvalidateDelayed(Math.abs(tilt - tiltTarget) > 0.5f ? 40 : tilt > 1 || follow != FREE ? 120 : 500);
     }
 
     private static final double[] STEPS = { 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000 };
@@ -1372,6 +1569,15 @@ public class OperatorMapView extends View implements TileCache.Listener {
     private void drawGridTerrain(Canvas c, int W, int H) {
         double reach = 2.0 * Math.hypot(W, H) / k;
         double step = gridStep(reach / 20);
+        if (gf != null) {
+            int n = (int) Math.ceil(Math.max(W, H) / k * 1.5 / step), sg = 4;
+            for (int i = -n; i <= n; i++) for (int axis = 0; axis < 2; axis++) {
+                lk = 0;
+                for (int j = -n * sg; j <= n * sg; j++) { double v = i * step, s = j * step / sg, e = axis == 0 ? v : s, nn = axis == 0 ? s : v; lnAdd(e, nn, e * e + nn * nn > reach * reach ? Double.NaN : terr(e, nn)); }
+                gf.line(le, ln, lu, lk, 1, 0x338A949E, 0.985);
+            }
+            return;
+        }
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1); p.setColor(0x338A949E);
         int n = (int) Math.ceil(reach / step), seg = 3, cnt = 0, need = (2 * n + 1) * 2 * (2 * n * seg) * 4;
         if (gridPts.length < need) gridPts = new float[need];
@@ -1410,7 +1616,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
             }
             c.save(); c.translate(x, y);
             if (!Double.isNaN(o.hdg)) c.rotate((float) (o.hdg - yaw));
-            Path ar = new Path();
+            Path ar = new GPath();
             ar.moveTo(0, -13 * d); ar.lineTo(-8 * d, 9 * d); ar.lineTo(0, 4 * d); ar.lineTo(8 * d, 9 * d); ar.close();
             p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawPath(ar, p);
             p.setStyle(Paint.Style.STROKE); p.setColor(Color.BLACK); p.setStrokeWidth(1.2f * d); c.drawPath(ar, p);
@@ -1425,10 +1631,17 @@ public class OperatorMapView extends View implements TileCache.Listener {
 
     private void drawTrack(Canvas c, List<double[]> list, int color, float w, boolean dashed) {
         if (list.size() < 2) return;
-        Path path = new Path();
+        Path path = new GPath();
         double[] en = new double[2];
         boolean pen = false;
         int n = 0;
+        if (gf != null) {                                                  // po terenu, domy a kopce ji zakryji
+            lk = 0;
+            synchronized (list) { for (double[] q : list) { ll2en(q[0], q[1], en); lnAdd(en[0], en[1], terr(en[0], en[1]) + 0.3); } }
+            gf.line(le, ln, lu, lk, w + 2.5f * d, 0x99000000, 0.980); gf.line(le, ln, lu, lk, w, color, 0.970);
+            if (projT(le[0], ln[0], 0.3, pt) && !hidden(pt[0], pt[1], pt[2])) { p.setStyle(Paint.Style.FILL); p.setColor(color); c.drawCircle(pt[0], pt[1], 4 * d, p); }
+            return;
+        }
         synchronized (list) {
             for (int i = 0; i < list.size(); i++) {
                 ll2en(list.get(i)[0], list.get(i)[1], en);
@@ -1450,7 +1663,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
     }
 
     private void groundCircle(Canvas c, double e, double n, double r, Paint pp) {
-        Path path = new Path();
+        Path path = new GPath();
         boolean any = false;
         for (int i = 0; i <= 32; i++) {
             double a = i * Math.PI / 16;
@@ -1493,7 +1706,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
                 boolean ok = projT(e + se * L, n + cn * L, 0.1, t) && projT(e - se * L * 0.6 + cn * w, n - cn * L * 0.6 - se * w, 0.1, a)
                         && projT(e - se * L * 0.3, n - cn * L * 0.3, 0.1, m) && projT(e - se * L * 0.6 - cn * w, n - cn * L * 0.6 + se * w, 0.1, b);
                 if (ok) {
-                    Path ar = new Path(); ar.moveTo(t[0], t[1]); ar.lineTo(a[0], a[1]); ar.lineTo(m[0], m[1]); ar.lineTo(b[0], b[1]); ar.close();
+                    Path ar = new GPath(); ar.moveTo(t[0], t[1]); ar.lineTo(a[0], a[1]); ar.lineTo(m[0], m[1]); ar.lineTo(b[0], b[1]); ar.close();
                     p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawPath(ar, p);
                     p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xFF101820); c.drawPath(ar, p);
                 }
@@ -1518,7 +1731,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
             c.drawLine(g[0], g[1], pt[0], pt[1], p);
             tx = pt[0]; ty = pt[1];
         }
-        Path tri = new Path();                                         // trojuhelnik = zakladna (geodeticka znacka)
+        Path tri = new GPath();                                         // trojuhelnik = zakladna (geodeticka znacka)
         tri.moveTo(tx, ty - 10 * d); tri.lineTo(tx + 9 * d, ty + 6 * d); tri.lineTo(tx - 9 * d, ty + 6 * d); tri.close();
         p.setStyle(Paint.Style.FILL); p.setColor(b[4] == 2 ? 0xFFBA68C8 : 0xFFFFB74D); c.drawPath(tri, p);
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(Color.WHITE); c.drawPath(tri, p);
@@ -1533,7 +1746,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         if (op.hasAccuracy()) { p.setStyle(Paint.Style.FILL); p.setColor(0x224FC3F7); groundCircle(c, oe, on, Math.max(6 * d * px, op.getAccuracy()), p); }
         if (imuOp != null && imuOp.ok && proj(oe, on, opB, pt)) {   // vysec smeru telefonu
             double oh = imuOp.heading * D2R, r = 60 * d * px;
-            Path cone = new Path();
+            Path cone = new GPath();
             cone.moveTo(pt[0], pt[1]);
             boolean ok = true;
             for (int s = -1; s <= 1 && ok; s += 2) {
@@ -1583,7 +1796,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         }
         // zaber kamery na zemi
         if (projLocal(0, 0, 0, a)) {
-            Path cone = new Path(); cone.moveTo(a[0], a[1]);
+            Path cone = new GPath(); cone.moveTo(a[0], a[1]);
             boolean ok = projRay(-30, 4, 0, b); cone.lineTo(b[0], b[1]);
             ok &= projRay(30, 4, 0, b); cone.lineTo(b[0], b[1]); cone.close();
             if (ok) { p.setStyle(Paint.Style.FILL); p.setColor(0x224FC3F7); c.drawPath(cone, p); }
@@ -1629,12 +1842,12 @@ public class OperatorMapView extends View implements TileCache.Listener {
             p.setStyle(Paint.Style.FILL); p.setColor(0xFF7D8790);
             for (int i = 0; i < 4; i++) {
                 int j = (i + 1) % 4;
-                Path side = new Path();
+                Path side = new GPath();
                 side.moveTo(lo[i][0], lo[i][1]); side.lineTo(lo[j][0], lo[j][1]); side.lineTo(hi[j][0], hi[j][1]); side.lineTo(hi[i][0], hi[i][1]); side.close();
                 c.drawPath(side, p);
             }
         }
-        Path arrow = new Path();
+        Path arrow = new GPath();
         arrow.moveTo(hi[0][0], hi[0][1]); for (int i = 1; i < 4; i++) arrow.lineTo(hi[i][0], hi[i][1]); arrow.close();
         p.setStyle(Paint.Style.FILL); p.setColor(0xFFE6E9EC); c.drawPath(arrow, p);
         p.setStyle(Paint.Style.STROKE); p.setColor(Color.BLACK); p.setStrokeWidth(1.5f * d); c.drawPath(arrow, p);
@@ -1806,7 +2019,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
 
     private final List<OsmLayer.Tile> osmTiles = new ArrayList<OsmLayer.Tile>();
     private double f20, camE, camN, osmR;
-    private final Path pth = new Path();
+    private final Path pth = new GPath();
     private static final int[] ROAD_COL = { 0xF0F2A65A, 0xF0F7D06B, 0xF0F9E79F, 0xF0FFFFFF, 0xF0EDEDED, 0xE0D8D0C0, 0xC0C9A27E };
 
     /** Ktere dlazdice OSM jsou videt (a nacist dalsi kolem, nejblizsi prvni). */
@@ -1844,6 +2057,21 @@ public class OperatorMapView extends View implements TileCache.Listener {
             pth.reset();
             for (OsmLayer.Tile t : osmTiles) for (OsmLayer.Road r : t.r) {
                 if (r.kind != kind || !osmNear(r.x0, r.y0, r.x1, r.y1)) continue;
+                if (gf != null) {
+                    if (!roadPts(r, 0.3)) continue;
+                    gf.line(le, ln, lu, lk, ROAD_DP[kind] * d, ROAD_COL[kind] | 0xFF000000, 0.982);
+                    if (kind <= 4 && r.name.length() > 0) {
+                        float[] ax = new float[lk], ay = new float[lk]; int q = 0;                 // usek pro nazev: body slouceny po ~55 dp (sit bodu je husta)
+                        for (int i = 0; i < lk; i++) {
+                            boolean ok = lu[i] == lu[i] && proj(le[i], ln[i], lu[i], pt) && !hidden(pt[0], pt[1], pt[2]);
+                            if (ok && q > 0 && !Float.isNaN(ax[q - 1]) && Math.hypot(pt[0] - ax[q - 1], pt[1] - ay[q - 1]) < 55 * d) continue;
+                            if (!ok && q > 0 && Float.isNaN(ax[q - 1])) continue;
+                            ax[q] = ok ? pt[0] : Float.NaN; ay[q++] = pt[1];
+                        }
+                        labR.add(r); labX.add(ax); labY.add(ay); labN.add(q);
+                    }
+                    continue;
+                }
                 double[] xs = r.x, ys = r.y;
                 float[] hs = null;
                 if (t3 && terrOn) { OsmLayer.prep(r, dem); xs = r.sx; ys = r.sy; hs = r.sh; }
@@ -1860,7 +2088,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
                 }
                 if (lab) { labR.add(r); labX.add(lsx.clone()); labY.add(lsy.clone()); labN.add(xs.length); }
             }
-            c.drawPath(pth, p);
+            if (gf == null) c.drawPath(pth, p);
         }
         p.setStrokeCap(Paint.Cap.BUTT);
         // nazvy ulic a silnic (hlavni drive)
@@ -1868,6 +2096,23 @@ public class OperatorMapView extends View implements TileCache.Listener {
         txt.setTextSize(10 * d);
         for (int i = labR.size() - 1; i >= 0; i--) labels.label(c, txt, labR.get(i).name, labX.get(i), labY.get(i), labN.get(i), getWidth(), getHeight(), 180 * d);
         txt.setTextSize(12 * d);
+    }
+
+    /** Osa silnice nebo koleje do le, ln, lu; vysky z viditelne site terenu. false = cela mimo obraz. */
+    private boolean roadPts(OsmLayer.Road r, double up) {
+        double[] xs = r.x, ys = r.y; float[] hs = null; lk = 0;
+        if (terrOn) { OsmLayer.prep(r, dem); xs = r.sx; ys = r.sy; hs = r.sh; }
+        int L = 0, R = 0, T = 0, B = 0, W = getWidth(), H = getHeight();
+        for (int i = 0; i < xs.length; i++) {
+            double e = oe(xs[i]), n = on(ys[i]), u = hs == null || Float.isNaN(hs[i]) || Double.isNaN(href) ? 0 : hs[i] - href;
+            if (e * e + n * n > reach * reach) u = Double.NaN;            // za okrajem terenu: prerusit caru
+            lnAdd(e, n, u);
+            if (u != u || !proj(e, n, u, pt)) { B++; continue; }
+            if (pt[0] < -50) L++; if (pt[0] > W + 50) R++; if (pt[1] < -50) T++; if (pt[1] > H + 50) B++;
+        }
+        if (L == lk || R == lk || T == lk || B == lk) return false;
+        for (int i = 0; i < lk; i++) if (lu[i] == lu[i]) lu[i] = meshU(le[i], ln[i], lu[i]) + up;
+        return true;
     }
 
     private final OsmLayer.Labels labels = new OsmLayer.Labels();
@@ -1902,6 +2147,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
             }
             return;
         }
+        if (gf != null) { glBuildings(); return; }
         final double ce = camE, cn = camN;
         java.util.Collections.sort(bldList, new java.util.Comparator<OsmLayer.Bld>() {
             public int compare(OsmLayer.Bld a, OsmLayer.Bld b) {
@@ -2103,7 +2349,11 @@ public class OperatorMapView extends View implements TileCache.Listener {
         double far = 1e6, a = ae[0] * D2R, el = ae[1] * D2R;
         if (!proj(camE + far * Math.cos(el) * Math.sin(a), camN + far * Math.cos(el) * Math.cos(a), camU + far * Math.sin(el), pt)) return;
         float r = 11 * d;
-        if (sun) {
+        if (gf != null && hidden(pt[0], pt[1], pt[2])) return;                 // za kopcem
+        if (sun && gf != null) {
+            p.setStyle(Paint.Style.FILL); p.setColor(0x10FFE082); for (int i = 6; i > 0; i--) c.drawCircle(pt[0], pt[1], r * (1 + i / 3f), p);
+            p.setColor(0xFFFFF3C4); c.drawCircle(pt[0], pt[1], r, p);
+        } else if (sun) {
             p.setStyle(Paint.Style.FILL);
             p.setShader(new android.graphics.RadialGradient(pt[0], pt[1], r * 3, 0x88FFE082, 0x00FFE082, Shader.TileMode.CLAMP));
             c.drawCircle(pt[0], pt[1], r * 3, p); p.setShader(null);
@@ -2114,14 +2364,14 @@ public class OperatorMapView extends View implements TileCache.Listener {
     /** Mesic s fazi: osvetlena cast (dorusta = vpravo). */
     private void moonIcon(Canvas c, float x, float y, float r, double illum, boolean waxing) {
         p.setStyle(Paint.Style.FILL); p.setColor(0xFF37474F); c.drawCircle(x, y, r, p);
-        float tw = (float) (r * Math.abs(1 - 2 * illum));
-        c.save(); if (!waxing) c.scale(-1, 1, x, y);
+        if (illum < 0.02) return;
+        float s = waxing ? 1 : -1, w = (float) (1 - 2 * illum);                      // osvetleny okraj a rozhrani (cast elipsy)
         pth.reset();
-        pth.addArc(new RectF(x - r, y - r, x + r, y + r), -90, 180);               // prava polovina
-        if (illum >= 0.5) pth.addArc(new RectF(x - tw, y - r, x + tw, y + r), 90, 180);
-        p.setColor(0xFFECEFF1); c.drawPath(pth, p);
-        if (illum < 0.5) { p.setColor(0xFF37474F); c.drawOval(new RectF(x - tw, y - r, x + tw, y + r), p); }
-        c.restore();
+        for (int i = 0; i <= 32; i++) {
+            double t = Math.PI * (i <= 16 ? i / 16.0 : 2 - i / 16.0) - Math.PI / 2; float px = x + s * r * (float) Math.cos(t) * (i <= 16 ? 1 : w), py = y + r * (float) Math.sin(t);
+            if (i == 0) pth.moveTo(px, py); else pth.lineTo(px, py);
+        }
+        pth.close(); p.setColor(0xFFECEFF1); c.drawPath(pth, p);
     }
 
     /** Ukazatel oblohy: kruh = obzor (sever podle natoceni mapy), stred = zenit; Slunce a Mesic na sve poloze. */
@@ -2188,7 +2438,6 @@ public class OperatorMapView extends View implements TileCache.Listener {
         List<RectF> used = new ArrayList<RectF>();
         float[] sizes = { 17, 15, 13, 12, 11, 10.5f };
         int[] cols = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFF1F3F4, 0xFFE0E0E0, 0xFFD6D6D6, 0xFFCFCFCF };
-        halo.setStyle(Paint.Style.STROKE); halo.setStrokeJoin(Paint.Join.ROUND); halo.setColor(0xD0000000);
         int drawn2 = 0;
         for (Integer oi : ord) {
             Places.Place pl = vis.get(oi);
@@ -2373,7 +2622,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         p.setStrokeJoin(Paint.Join.ROUND); p.setStrokeCap(Paint.Cap.ROUND);
         if (route.ready()) {
             double split = navOn && navState != null ? navState.along : -1;
-            Path done = new Path(), todo = new Path(), shadow = new Path();
+            Path done = new GPath(), todo = new GPath(), shadow = new GPath();
             boolean penD = false, penT = false, penS = false;
             float lx = 0, ly = 0; boolean have = false;
             int n = route.gLat.length;
@@ -2417,7 +2666,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xFF4A148C); c.drawCircle(pt[0], pt[1], 3.5f * d, p);
             }
         } else if (route.wps.size() >= 2) {                                // nahled pred vypoctem
-            Path pv = new Path(); boolean pen = false;
+            Path pv = new GPath(); boolean pen = false;
             for (RoutePlan.Wp q : route.wps) {
                 ll2en(q.lat, q.lon, en);
                 if (!projT(en[0], en[1], 0.5, pt)) { pen = false; continue; }

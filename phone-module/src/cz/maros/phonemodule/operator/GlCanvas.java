@@ -197,6 +197,8 @@ public final class GlCanvas extends Canvas {
     static final class Up { int page, x, y, gen; long no; Bitmap b; }
     private final HashMap<Key, Ent> map = new HashMap<Key, Ent>(); private final Key key = new Key(); private final long[] used = new long[PAGES];
     private int cur = -1, sx, sy, sh, migr;
+    /** Štětec, kterým se kreslí obrys textu (ostatní texty jsou vždy plné). */
+    Paint outline;
     int entries() { return map.size(); }
 
     private boolean page(int p) {
@@ -216,7 +218,7 @@ public final class GlCanvas extends Canvas {
         int w = (int) Math.min(pw - 2, Math.ceil(tw + 2 * pad + key.size * 0.1f)), h = (int) Math.min(ph - 2, Math.ceil(over + m.bottom + 2 * pad));
         if (sx + w + 1 > pw) { sx = 0; sy += sh + 1; sh = 0; }
         if (sy + h + 1 > ph) { if (!page((cur + 1) % PAGES)) return null; if (sx + w + 1 > pw) { sx = 0; sy = 9; sh = 0; } }
-        Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); Paint q = new Paint(p); q.setColor(0xFF000000 | key.rgb); q.setStyle(Paint.Style.FILL);
+        Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); Paint q = new Paint(p); q.setColor(0xFF000000 | key.rgb); if (p != outline) q.setStyle(Paint.Style.FILL);
         Ent e = new Ent(); e.page = cur; e.x = sx; e.y = sy; e.w = w; e.h = h; e.base = pad + over;
         new Canvas(bm).drawText(key.t, pad, e.base, q); push(cur, sx, sy, bm);
         sx += w + 1; sh = Math.max(sh, h); map.put(key.copy(), e);

@@ -149,6 +149,10 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         };
         slamState = prefs.getInt("op.slam", 1);     // okno SLAM je videt (vypnout tlacitkem SLAM)
         root.addView(slam, new FrameLayout.LayoutParams(-1, -1));
+        // 3D mapa na grafickem cipu: plocha hned pod mapou (stejna volba jako v simulaci)
+        if (getSharedPreferences("operator_map", MODE_PRIVATE).getBoolean("sim.gl", true) && GlTerrain.supported(this)) {
+            try { GlTerrain g = new GlTerrain(this); root.addView(g, new FrameLayout.LayoutParams(-1, -1)); map.setGl(g); } catch (Throwable t) { map.setGl(null); }
+        }
         root.addView(map, new FrameLayout.LayoutParams(-1, -1));
 
         hud = new HudView(this);
@@ -768,7 +772,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             map.btnRight = pw + dp(16);
             map.setLayoutParams(full);
             video.setLayoutParams(pip);
-            map.bringToFront();
+            map.front();
             video.bringToFront();
         } else {
             map.mini = true;
@@ -1485,7 +1489,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         h.removeCallbacks(othersPoll);
         h.postDelayed(othersPoll, 1000);
         if (slam != null) slam.setActive(slamState > 0);
-        if (map != null) map.reloadPrefs();
+        if (map != null) { map.onResume(); map.reloadPrefs(); }
     }
 
     @Override
@@ -1497,6 +1501,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         opImu.stop();
         slam.setActive(false);
         h.removeCallbacks(othersPoll);
+        map.onPause();
         map.saveView();
         if (joy.isActive()) api.drive(0, 0);
         stopLive();

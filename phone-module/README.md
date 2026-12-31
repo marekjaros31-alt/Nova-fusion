@@ -1506,6 +1506,14 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.222.0 – 3D mapa na grafickém čipu, bez mlhy
+
+- Panel Mapa ve 3D kreslí celý grafický čip: terén, silnice, koleje, domy, nemovitosti, letadla i vozidla. Názvy, trasa a značky jsou ve stejném snímku a leží přesně na viditelném terénu, takže při otáčení neujíždějí.
+- **Modrá mlha v dálce je pryč**, v mapě i v 3D simulaci. Obraz je čistý až po okraj terénu.
+- Silnice, koleje a trasy ve 3D zakryje kopec nebo dům. Domy mají střechy a okna, v dálce okna nezrní. Názvy ulic jsou ve 3D vidět častěji.
+- Mezi dlaždicemi terénu nejsou spáry.
+- Starý telefon bez OpenGL ES 2 nebo chyba grafiky: mapa se sama vrátí ke kreslení procesorem. Vypnout jde stejnou volbou jako u simulace (Vykreslování 3D přes OpenGL).
+
 ## 1.221.0 – D800: konec vypadávání obrazu a kolísání otáček
 
 - **Příčina:** hub posílal každých 12 bodů zvlášť, asi 1800 Wi-Fi paketů za sekundu na každý telefon. Část se ztrácela a aplikace po každé ztrátě zahodila celou rozpracovanou otáčku.
