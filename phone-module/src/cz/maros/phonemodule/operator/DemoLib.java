@@ -10,7 +10,7 @@ import java.util.List;
 public final class DemoLib {
     private DemoLib() { }
     // ukol v lekci: splneni se pozna porovnanim planu s vychozim stavem kapitoly
-    public static final int T_READ = 0, T_MOVE = 1, T_ALT = 2, T_ADD = 3, T_SPEED = 4, T_VEC = 5, T_GATE = 6, T_SIM = 7, T_REAL = 8;
+    public static final int T_READ = 0, T_MOVE = 1, T_ALT = 2, T_ADD = 3, T_SPEED = 4, T_VEC = 5, T_GATE = 6, T_SIM = 7, T_REAL = 8, T_WIND = 9, T_CAM = 10;
     public static final class Step { public final String text; public final int task; Step(int task, String text) { this.task = task; this.text = text; } }
     public static final class Chapter {
         public final int mode, no, world; public final String kind, title, desc; public final Step[] steps; public final String[] cues;       // "cislo bodu|text" titulku v simulaci
@@ -106,6 +106,19 @@ public final class DemoLib {
             new Chapter(5, 3, DemoWorld.PARK, "Extrém", "Park v závodním tempu", "Celý okruh 12 bran FPV parku plným tahem.", new Step[] {
                 SIM, s(T_SPEED, "Zkus změnit Největší tah a porovnej čas kola."), REAL },
                 "0|Start", "2|Slalom vlajek naplno", "9|Střemhlav věží", "17|Power loop", "27|Bando", "37|Kontejnery"),
+        }, {
+            new Chapter(6, 0, DemoWorld.ISLAND, "Tvorba", "První mise s Mavicem", "Pět bodů po přímkách. Mavic v každém bodě zastaví, natočí se a letí dál.", new Step[] {
+                s(T_READ, "Mavic neřídí MAROS, misi mu předá aplikace Litchi. Tady ji navrhneš a vyzkoušíš, na konci ji uložíš jako soubor."), s(T_MOVE, "Posuň některý bod prstem."), s(T_ALT, "Změň mu výšku. Počítá se od místa vzletu."), SIM, s(T_READ, "Kontrola nahoře hlídá i baterii, vítr a pravidla Litchi. Zkus na ni klepnout."), s(T_REAL, "Hotovo? Umístit do reality… přenese trasu na skutečné místo. Oranžové tlačítko Litchi… ji pak uloží a ukáže postup nahrání.") },
+                "0|Stoupá do výšky prvního bodu", "1|V bodě zastaví, tak to dělá i skutečný Mavic", "4|Poslední bod, pak návrat domů"),
+            new Chapter(6, 1, DemoWorld.ISLAND, "Ovládání", "Oblet s kamerou", "Dva kruhy kolem Kopce plynulou křivkou, kamera pořád míří na vrchol.", new Step[] {
+                s(T_READ, "Hladká křivka = v Litchi Curved Turns. Mavic body jen prolétne a nezastavuje. Čekání v bodě se na křivce přeskočí."), s(T_READ, "Oranžová značka CÍL je místo, na které kamera míří. Litchi podle ní natáčí dron i kameru."), s(T_CAM, "V panelu Plán změň Fotky nebo Výšku cíle kamery."), SIM, REAL },
+                "0|Nálet na kruh", "3|Letí bokem, kamera míří na vrchol", "8|Druhé kolo"),
+            new Chapter(6, 2, DemoWorld.ISLAND, "Simulace", "Vítr a baterie", "Stejná cesta tam a zpátky v osmimetrovém větru. Proti němu se víc naklání a letí dráž.", new Step[] {
+                SIM, s(T_READ, "Dole v simulaci vidíš baterii a vítr v nárazech. Kolem bodů si všimni odchylky, GPS a vítr ji dělají i doopravdy."), s(T_WIND, "V panelu Plán změň Vítr nebo jeho směr a sleduj odhad baterie nahoře."), s(T_READ, "Bez větru vydrží nová baterie asi 24 minut visení. Plánuj nejvýš do 85 %, zbytek je rezerva."), REAL },
+                "0|Po větru, malý náklon", "2|Otočka", "3|Proti větru: větší náklon a spotřeba", "5|Zpátky doma"),
+            new Chapter(6, 3, DemoWorld.ISLAND, "Extrém", "Filmový průlet 14 m/s", "Křivka přes náměstí a stadion kolem Kopce, skoro nejvyšší rychlostí misí.", new Step[] {
+                SIM, s(T_READ, "Litchi v misi letí nejvýš 15 m/s. Do 65 km/h se Mavic dostane jen ručně ve Sportu."), s(T_SPEED, "Změň rychlost. V zatáčkách rozhoduje boční zrychlení, na rovinkách rychlost."), REAL },
+                "0|Rozjezd nad náměstím", "3|Nad stadionem", "6|Kolem Kopce", "9|Návrat nad náměstí"),
         } };
 
     // ------------------------------------------------------------ extremni trate pro jednotlive stroje
@@ -125,7 +138,9 @@ public final class DemoLib {
         new Track(12, FlightPlan.V_CAR, "Šnek a únik", "Zavíjející se spirála a rovný výjezd plnou rychlostí, asi 40 × 60 m."),
         new Track(13, FlightPlan.V_CAR, "Závodní okruh", "Šikana, vlásenka a rovinka 12 m/s, asi 90 × 45 m."),
         new Track(14, FlightPlan.V_RACE, "Halová trať (styl Curych)", "Sedm bran v prostoru asi 30 × 25 × 6 m se Split-S, tři kola."),
-        new Track(15, FlightPlan.V_RACE, "Trojitý looping", "Tři přemety za sebou s rostoucím poloměrem.") };
+        new Track(15, FlightPlan.V_RACE, "Trojitý looping", "Tři přemety za sebou s rostoucím poloměrem."),
+        new Track(16, FlightPlan.V_MAVIC, "Filmový oblet", "Kruh 40 m kolem cíle se stoupáním z 15 na 35 m, kamera míří do středu."),
+        new Track(17, FlightPlan.V_MAVIC, "Mapování pole", "Řady 30 m od sebe ve výšce 50 m, fotka kolmo dolů každých 15 m, asi 200 × 120 m.") };
 
     // ------------------------------------------------------------ stavba planu (metry od nuly cvicne mapy)
     private static FlightPlan mk(int veh, int curve, double speed) { FlightPlan f = new FlightPlan(); f.setVeh(veh); f.curve = curve; f.speed = speed; f.clear = 0.5; return f; }
@@ -159,6 +174,8 @@ public final class DemoLib {
             case 11: f = mk(5, FlightPlan.C_SMOOTH, 6); fast(f); f.loops = 2; f.mode = FlightPlan.M_AIR; for (int i = 0; i <= 32; i++) { double t = 2 * Math.PI * (i % 32) / 32, r = 5 + 18 * Math.abs(Math.sin(2 * t)); p(f, r * Math.sin(t), r * Math.cos(t), 6 - 2 * Math.cos(2 * t)); } break;
             case 12: f = mk(6, FlightPlan.C_SMOOTH, 8); fast(f); f.mode = FlightPlan.M_CAR; arc(f, 0, 0, 18, 5, 0, 900, 0, 0, 31); pts(f, 3, -8, 0, 8, -14, 0, 18, -18, 0, 34, -20, 0, 52, -20, 0); f.pts.get(f.pts.size() - 1).speed = 12; f.pts.get(f.pts.size() - 2).speed = 12; break;
             case 14: return build(5, 2);
+            case 16: f = mk(8, FlightPlan.C_SMOOTH, 6); f.mode = FlightPlan.M_DJI; f.yawMode = FlightPlan.Y_POI; f.poiLat = DemoWorld.lat(0); f.poiLon = DemoWorld.lon(0); f.poiAlt = 5; arc(f, 0, 0, 40, 40, 180, 540, 15, 35, 13); f.end = FlightPlan.E_RTH; break;
+            case 17: f = mk(8, FlightPlan.C_LINE, 8); f.mode = FlightPlan.M_DJI; f.gimbal = -90; f.shot = 15; for (int i = 0; i < 5; i++) { int s = i % 2 == 0 ? -1 : 1; pts(f, s * 100, -60 + i * 30, 50, -s * 100, -60 + i * 30, 50); } f.end = FlightPlan.E_RTH; break;
             case 15: f = mk(7, FlightPlan.C_SMOOTH, 16); f.mode = FlightPlan.M_RACE; pts(f, 0, -24, 2, 0, -16, 2); for (int q = 0; q < 3; q++) { double r = 2 + q * 0.8, n = -10 + q * 9; for (int i = 0; i < 8; i++) { double a = Math.PI * 2 * i / 8; p(f, q * 1.2 + i * 0.15, n + r * Math.sin(a), 2 + r - r * Math.cos(a)); } p(f, q * 1.2 + 1.2, n + 4.5, 2); } pts(f, 3.6, 22, 2); return f;
             default: f = mk(6, FlightPlan.C_SMOOTH, 12); fast(f); f.loops = 3; f.mode = FlightPlan.M_CAR; pts(f, -40, -20, 0, -15, -20, 0, 15, -20, 0, 34, -18, 0, 43, -8, 0, 38, 3, 0, 26, 4, 0, 16, -3, 0, 5, -5, 0, -4, 2, 0, -2, 13, 0, -10, 21, 0, -22, 18, 0, -28, 8, 0, -38, 4, 0, -47, -5, 0, -48, -14, 0); close(f);
         }
@@ -198,6 +215,10 @@ public final class DemoLib {
             case 40: f = mk(6, FlightPlan.C_SMOOTH, 5); home(f, 0, 0); f.loops = 2; arc(f, 0, 0, 26, 26, 0, 360, 0, 0, 13); return f;
             case 41: f = mk(6, FlightPlan.C_LINE, 7); home(f, te, tn + 80); f.loops = 2; { double l = 110, w = 80, k = 6; pts(f, te, tn + w, 0, te + l - k, tn + w, 0, te + l, tn + w - k, 0, te + l, tn - w + k, 0, te + l - k, tn - w, 0, te - l + k, tn - w, 0, te - l, tn - w + k, 0, te - l, tn + w - k, 0, te - l + k, tn + w, 0); } close(f); f.curve = FlightPlan.C_LINE; return f;
             case 42: f = mk(6, FlightPlan.C_SMOOTH, 9); fast(f); home(f, se, sn); f.loops = 2; for (int i = 0; i <= 16; i++) { double t = 2 * Math.PI * (i % 16) / 16; p(f, se + 50 * Math.sin(t), sn + 24 * Math.sin(2 * t), 0); } return f;
+            case 60: f = mk(8, FlightPlan.C_LINE, 5); home(f, 0, 0); pts(f, 25, -25, 18, 45, 35, 22, -20, 50, 25, -50, -10, 22, 0, -30, 18); f.end = FlightPlan.E_RTH; return f;
+            case 61: f = mk(8, FlightPlan.C_SMOOTH, 7); home(f, he + 95, hn - 110); f.loops = 2; f.yawMode = FlightPlan.Y_POI; f.poiLat = DemoWorld.lat(hn); f.poiLon = DemoWorld.lon(he); f.poiAlt = 40; f.shot = 20; arc(f, he, hn, 75, 75, 140, 500, 62, 62, 13); f.end = FlightPlan.E_RTH; return f;
+            case 62: f = mk(8, FlightPlan.C_SMOOTH, 9); home(f, 0, 0); f.wind = 8; f.windDir = 270; pts(f, 20, 20, 30, 150, 28, 32, 280, 20, 32, 295, 0, 32, 280, -20, 32, 150, -28, 32, 20, -20, 30); f.end = FlightPlan.E_RTH; return f;
+            case 63: f = mk(8, FlightPlan.C_SMOOTH, 14); f.aLat = 3.5; f.aLong = 2.5; home(f, 0, 0); pts(f, 0, -20, 20, 60, -45, 24, 160, -60, 26, se, sn, 24, se + 70, sn + 60, 28, se - 40, sn + 150, 35, 60, 170, 45); arc(f, he, hn, 130, 130, 60, -120, 62, 62, 6); pts(f, -120, 40, 40, -20, 10, 24); f.end = FlightPlan.E_RTH; return f;
             case 50: f = mk(7, FlightPlan.C_SMOOTH, 13); home(f, -14, -3.5); pts(f, -14, -3.5, 1.5, -7, -3.5, 1.6, -1, -3.5, 1.6, 2, -3.4, 3.7, -1, -3.3, 6, -4, -3.2, 3.8, -1, -3.1, 1.8, 6, -3, 1.6, 13, -3, 1.6); return f;
             case 51: f = mk(7, FlightPlan.C_SMOOTH, 12); home(f, 13, 9.5); pts(f, 13, 9.5, 2, 7, 9.5, 4.6); gate(f, 1.5, 2, 9.5, 4.7); pts(f, -1.2, 9.5, 4.55, -2.5, 9.5, 3.1, -1.2, 9.5, 1.65); gate(f, 1.5, 2, 9.5, 1.5); pts(f, 7, 9.5, 1.7, 13, 9.5, 2); return f;
             case 52: f = mk(7, FlightPlan.C_SMOOTH, 20); f.loops = 3; home(f, -11.1, -9); pts(f, -11, -9, 2.0); hg(f, 0); pts(f, 2.8, -9.4, 2.7); hg(f, 1); pts(f, 12, -4, 2.4); hg(f, 2); pts(f, 9.4, 7.4, 3.2, 6, 9.4, 4.5); hg(f, 3); pts(f, -1.2, 9.5, 4.55, -2.5, 9.5, 3.1, -1.2, 9.5, 1.65); hg(f, 4); pts(f, 6.2, 8.8, 1.8, 7.8, 5, 2.2, 5, 1.6, 2.3); hg(f, 5); pts(f, -7, 1.6, 2.8); hg(f, 6); pts(f, -13.4, -6.2, 2.6); close(f); return f;
@@ -210,6 +231,8 @@ public final class DemoLib {
         switch (task) {
             case T_READ: case T_REAL: return true;
             case T_SIM: return simRun;
+            case T_WIND: return now.wind != was.wind || now.windDir != was.windDir;
+            case T_CAM: return now.gimbal != was.gimbal || now.shot != was.shot || now.poiAlt != was.poiAlt;
             case T_ADD: return now.pts.size() > was.pts.size();
             case T_SPEED: if (now.speed != was.speed) return true; break;
             default: break;

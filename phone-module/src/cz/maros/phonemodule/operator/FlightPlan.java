@@ -36,9 +36,9 @@ public final class FlightPlan {
     }
 
     /** Stroje podle simulace: {vychozi, nejmensi, nejvyssi rychlost, bocni, podelne zrychleni, stoupani, klesani}. Letadla: nejmensi rychlost = nad padovou, zatacka naklonem ~25 st. */
-    public static final int V_DISCOVERY = 0, V_BIXLER = 1, V_TORO = 2, V_CORSAIR = 3, V_TREX450 = 4, V_TREX250 = 5, V_CAR = 6, V_RACE = 7;
-    public static final String[] VEH = { "TBS Discovery (dron, INAV)", "Bixler 2", "Toro 300 (samokřídlo)", "F4U Corsair", "T-Rex 450", "T-Rex 250", "RC auto 1:10", "FPV závodní dron 5\"" };
-    public static final double[][] VEH_P = { { 4, 0, 12, 3, 2, 2.5, 1.5 }, { 13, 12, 18, 3, 2, 2, 2.5 }, { 14, 12, 26, 3, 3, 4, 3 }, { 18, 15.5, 28, 3, 3, 3, 3 }, { 6, 0, 15, 3, 2, 3, 2 }, { 5, 0, 12, 3, 2, 3, 2 }, { 3, 0, 12, 3, 2.5, 99, 99 }, { 16, 0, 32, 26, 13, 99, 99 } };       // zavodni dron: aLat = celkovy tah vcetne gravitace
+    public static final int V_DISCOVERY = 0, V_BIXLER = 1, V_TORO = 2, V_CORSAIR = 3, V_TREX450 = 4, V_TREX250 = 5, V_CAR = 6, V_RACE = 7, V_MAVIC = 8;
+    public static final String[] VEH = { "TBS Discovery (dron, INAV)", "Bixler 2", "Toro 300 (samokřídlo)", "F4U Corsair", "T-Rex 450", "T-Rex 250", "RC auto 1:10", "FPV závodní dron 5\"", "DJI Mavic Pro (Litchi)" };
+    public static final double[][] VEH_P = { { 4, 0, 12, 3, 2, 2.5, 1.5 }, { 13, 12, 18, 3, 2, 2, 2.5 }, { 14, 12, 26, 3, 3, 4, 3 }, { 18, 15.5, 28, 3, 3, 3, 3 }, { 6, 0, 15, 3, 2, 3, 2 }, { 5, 0, 12, 3, 2, 3, 2 }, { 3, 0, 12, 3, 2.5, 99, 99 }, { 16, 0, 32, 26, 13, 99, 99 }, { 5, 0, 15, 2.5, 2, 3, 2 } };       // zavodni dron: aLat = celkovy tah vcetne gravitace
     public int veh = V_DISCOVERY;
     public boolean plane() { return veh >= V_BIXLER && veh <= V_CORSAIR; }
     public boolean ground() { return veh == V_CAR; }
@@ -48,24 +48,24 @@ public final class FlightPlan {
     public void setVeh(int v) { veh = v; double[] p = VEH_P[v]; speed = p[0]; aLat = p[3]; aLong = p[4]; vUp = p[5]; vDown = p[6]; if (plane()) { if (curve == C_LINE) curve = C_SMOOTH; if (end == E_LAND) end = E_HOLD; } }
 
     // ------------------------------------------------------------ rezimy planovace (vyber v lobby)
-    public static final int M_INAV = 0, M_CURVE = 1, M_FPV = 2, M_AIR = 3, M_CAR = 4, M_RACE = 5;
-    public static final String[] MODE = { "Mise pro INAV", "Vlastní křivky", "FPV trať", "Letadla a heli", "RC auto", "Závodní 3D" };
-    public static final int[][] MODE_VEH = { { V_DISCOVERY, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY, V_TREX450, V_TREX250, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY }, { V_BIXLER, V_TORO, V_CORSAIR, V_TREX450, V_TREX250 }, { V_CAR }, { V_RACE } };
+    public static final int M_INAV = 0, M_CURVE = 1, M_FPV = 2, M_AIR = 3, M_CAR = 4, M_RACE = 5, M_DJI = 6;
+    public static final String[] MODE = { "Mise pro INAV", "Vlastní křivky", "FPV trať", "Letadla a heli", "RC auto", "Závodní 3D", "Mavic (Litchi)" };
+    public static final int[][] MODE_VEH = { { V_DISCOVERY, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY, V_TREX450, V_TREX250, V_BIXLER, V_TORO, V_CORSAIR }, { V_DISCOVERY }, { V_BIXLER, V_TORO, V_CORSAIR, V_TREX450, V_TREX250 }, { V_CAR }, { V_RACE }, { V_MAVIC } };
     public int mode = M_INAV;
     /** Bezier a B-spline jen tam, kde poleti (pojede) nas algoritmus. */
-    public static boolean curves(int m) { return m == M_CURVE || m == M_FPV || m == M_CAR || m == M_RACE; }
+    public static boolean curves(int m) { return m == M_CURVE || m == M_FPV || m == M_CAR || m == M_RACE || m == M_DJI; }
     /** Prazdny plan s vychozim nastavenim rezimu. */
-    public static FlightPlan fresh(int m) { FlightPlan f = new FlightPlan(); f.setMode(m); f.curve = m == M_INAV ? C_LINE : m == M_CURVE ? C_BEZIER : C_SMOOTH; return f; }
+    public static FlightPlan fresh(int m) { FlightPlan f = new FlightPlan(); f.setMode(m); f.curve = m == M_INAV || m == M_DJI ? C_LINE : m == M_CURVE ? C_BEZIER : C_SMOOTH; return f; }
     /** Prepne rezim: vybere povoleny stroj; ze zeme do vzduchu doplni vysku. Krivky, ktere rezim neumi, predtim rozlozi Traj.flatten. */
     public void setMode(int m) {
         mode = m; boolean g = ground(); if (!vehIn(m)) setVeh(MODE_VEH[m][0]);
-        if (g && !ground()) for (P p : pts) if (p.alt < 1) p.alt = plane() ? 40 : 10;
+        if (g && !ground()) for (P p : pts) if (p.alt < 1) p.alt = plane() ? 40 : 10; if (m == M_DJI) clear = Math.max(clear, 5);
         if (curve > C_SMOOTH && !curves(m)) curve = C_SMOOTH;
     }
     boolean vehIn(int m) { for (int v : MODE_VEH[m]) if (v == veh) return true; return false; }
     /** Rezim pro soubor, ktery ho nema ulozeny nebo mu neodpovida (stroj a krivka se nikdy nemeni). */
     int guessMode() {
-        if (ground()) return M_CAR; if (veh == V_RACE) return M_RACE; for (P p : pts) if (p.gate && veh == V_DISCOVERY) return M_FPV;
+        if (ground()) return M_CAR; if (veh == V_RACE) return M_RACE; if (veh == V_MAVIC) return M_DJI; for (P p : pts) if (p.gate && veh == V_DISCOVERY) return M_FPV;
         return curve > C_SMOOTH ? M_CURVE : vehIn(M_INAV) ? M_INAV : M_AIR;
     }
 
@@ -77,6 +77,14 @@ public final class FlightPlan {
     public double speed = 4, yawFix, poiLat = Double.NaN, poiLon = Double.NaN, homeLat = Double.NaN, homeLon = Double.NaN;
     /** Profil stroje: bocni a podelne zrychleni [m/s2], stoupani a klesani [m/s], odstup od prekazek [m]. */
     public double aLat = 3, aLong = 2, vUp = 2.5, vDown = 1.5, clear = 3;
+
+    /** Podminky letu a kamera (Mavic): vitr [m/s] a odkud fouka [st], sklon kamery [st], fotka kazdych shot metru (0 = nic, S_VIDEO = video cely let), vyska cile kamery nad startem. */
+    public double wind, windDir, gimbal = -15, shot, poiAlt; public static final double S_VIDEO = -1;
+    /** Cekani v bode [s], ktere stroj opravdu udela: Mavic na krivce body jen proleti. */
+    public int hold(P p) { return veh == V_MAVIC && curve != C_LINE ? 0 : p.hold; }
+
+    /** Zastaveni v bode [s] vcetne ustaleni: mise DJI po primkach v kazdem bode zastavi a natoci se. */
+    public int stop(P p) { return veh == V_MAVIC && curve == C_LINE ? Math.max(1, p.hold) : hold(p); }
 
     public double oLat() { return !Double.isNaN(homeLat) ? homeLat : pts.isEmpty() ? 0 : pts.get(0).lat; }
     public double oLon() { return !Double.isNaN(homeLat) ? homeLon : pts.isEmpty() ? 0 : pts.get(0).lon; }
@@ -95,6 +103,7 @@ public final class FlightPlan {
             o.put("aLat", aLat); o.put("aLong", aLong); o.put("vUp", vUp); o.put("vDown", vDown); o.put("clear", clear);
             if (!Double.isNaN(homeLat)) o.put("home", new JSONArray().put(r8(homeLat)).put(r8(homeLon)));
             if (!Double.isNaN(poiLat)) o.put("poi", new JSONArray().put(r8(poiLat)).put(r8(poiLon)));
+            if (veh == V_MAVIC || wind > 0) o.put("wind", r3(wind)).put("windDir", r3(windDir)).put("gimbal", r3(gimbal)).put("shot", r3(shot)).put("poiAlt", r3(poiAlt));
             JSONArray a = new JSONArray();
             for (P p : pts) {
                 JSONObject j = new JSONObject();
@@ -126,6 +135,7 @@ public final class FlightPlan {
         JSONArray h = o.optJSONArray("home"), q = o.optJSONArray("poi");
         if (h != null && okLL(h.optDouble(0), h.optDouble(1))) { f.homeLat = h.optDouble(0); f.homeLon = h.optDouble(1); }
         if (q != null && okLL(q.optDouble(0), q.optDouble(1))) { f.poiLat = q.optDouble(0); f.poiLon = q.optDouble(1); }
+        f.wind = num(o.optDouble("wind", 0), 0, 30, 0); f.windDir = num(o.optDouble("windDir", 0), 0, 360, 0); f.gimbal = num(o.optDouble("gimbal", -15), -90, 20, -15); f.shot = num(o.optDouble("shot", 0), S_VIDEO, 500, 0); f.poiAlt = num(o.optDouble("poiAlt", 0), -200, 500, 0);
         JSONArray a = o.optJSONArray("points");
         for (int i = 0; a != null && i < a.length() && i < 2000; i++) {
             JSONObject j = a.optJSONObject(i);

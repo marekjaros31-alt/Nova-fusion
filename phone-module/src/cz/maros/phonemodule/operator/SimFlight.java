@@ -129,6 +129,7 @@ abstract class SimFlight extends SimBase {
     void stepDrone(double dt) {
         if (raceBusy) { raceBusy = false; return; }
         if (fpv) { stepFpv(dt); return; }
+        if (mavic != null) { stepMavic(dt); return; }
         if (onGround) { homeE = e; homeN = n; homeU = u; }                     // domov = místo vzletu
         boolean sticks = Math.abs(rx) + Math.abs(ry) + Math.abs(lx) > 0.25;
         if (droneMode == D_RTH && sticks && !onGround) { droneMode = D_GPS; holdE = Double.NaN; msg("RTH zrušen páčkou – GPS HOLD"); }
@@ -183,6 +184,33 @@ abstract class SimFlight extends SimBase {
         if (onGround) { ve_ *= 0.8; vn_ *= 0.8; if (ly <= 0.05) { pitch *= 0.8; roll *= 0.8; } }
         spd = Math.hypot(ve_, vn_);
     }
+
+    /** Mavic Pro z planovace: model Mavic (odezva, naklon, vitr, baterie). Packy jako na ovladaci DJI v rezimu P: rychlost do 16 m/s, po pusteni brzdi a drzi misto. */
+    void stepMavic(double dt) {
+        Mavic q = mavic; if (onGround) { homeE = e; homeN = n; homeU = u; }
+        q.v[0] = ve_; q.v[1] = vn_; q.v[2] = vu_; double vE = 0, vN = 0, vU = 0, ty = Double.NaN, s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R), h = u - ground(e, n), me = e + q.errE(), mn = n + q.errN(); double[] tv = trajV;
+        boolean sticks = Math.abs(rx) + Math.abs(ry) + Math.abs(lx) > 0.25; if (droneMode == D_RTH && sticks && !onGround) { droneMode = D_GPS; holdE = Double.NaN; msg("Návrat zrušen páčkou"); }
+        if (q.bat < 0.1 && !onGround && tv == null && droneMode != D_RTH) { vU = -1.5; }
+        else if (tv != null) { vE = tv[0]; vN = tv[1]; vU = tv[2]; ty = tv[3]; holdE = holdU = Double.NaN; }
+        else if (droneMode == D_RTH) {                                          // navrat jako DJI: dal nez 20 m nejdriv do 30 m nad start
+            double dx = homeE - me, dy = homeN - mn, dist = Math.hypot(dx, dy), top = homeU + 30;
+            if (dist > 20 && u < top - 1 && !mavicHome) vU = 3;
+            else if (dist > 1) { mavicHome = true; double v = Math.min(10, dist * 0.5); vE = dx / dist * v; vN = dy / dist * v; if (dist > 5) ty = (Math.atan2(dx, dy) / D2R + 360) % 360; }
+            else { vE = dx * 0.6; vN = dy * 0.6; vU = h > 6 ? -3 : h > 1.5 ? -1 : -0.5; if (onGround) { droneMode = D_GPS; mavicHome = false; msg("Doma, přistáno"); return; } }
+        } else {
+            double f = -ry * Math.abs(ry) * 0.4 - ry * 0.6, r = rx * Math.abs(rx) * 0.4 + rx * 0.6; vE = 16 * (f * s + r * c); vN = 16 * (f * c - r * s); vU = ly > 0 ? ly * 4 : ly * 3; ty = Math.abs(lx) > 0.05 ? (yaw + lx * 40 + 360) % 360 : Double.NaN;
+            if (Math.hypot(rx, ry) < 0.08) { if (Math.hypot(ve_, vn_) > 1) holdE = Double.NaN; else { if (Double.isNaN(holdE)) { holdE = me; holdN = mn; } vE = (holdE - me) * 0.8; vN = (holdN - mn) * 0.8; } } else holdE = Double.NaN;
+            if (Math.abs(ly) < 0.05 && !onGround) { if (Double.isNaN(holdU)) holdU = u; vU = clamp(holdU - u, -1, 1); } else holdU = Double.NaN;
+        }
+        if (onGround && vU < 0.05) { q.ground(); q.yaw = yaw; ve_ = vn_ = 0; vu_ = -0.2; moveAir(dt, 0.15); pitch *= 0.8; roll *= 0.8; spd = 0; return; }
+        if (!onGround && vU < -0.8 && h < 0.7) vU = -0.8;                        // tesne nad zemi dosedne zvolna sam
+        q.yaw = yaw; q.step(vE, vN, vU, ty, false, h, dt); ve_ = q.v[0]; vn_ = q.v[1]; vu_ = q.v[2]; yaw = q.yaw; s = Math.sin(yaw * D2R); c = Math.cos(yaw * D2R);
+        pitch = -Math.atan((q.aE * s + q.aN * c) / G) / D2R; roll = Math.atan((q.aE * c - q.aN * s) / G) / D2R; moveAir(dt, 0.2); spd = Math.hypot(ve_, vn_);
+        int w = q.bat < 0.1 ? 2 : q.bat < 0.25 ? 1 : 0; if (w > mavicWarn) { mavicWarn = w; msg(w == 1 ? "Baterie 25 % – je čas vrátit se" : "Baterie 10 % – Mavic přistává sám"); if (w == 2) { trajAp = false; droneMode = D_GPS; } }
+    }
+    private int mavicWarn;
+    @Override void planRth(boolean on) { if (on) droneMode = D_RTH; else if (mode == DRONE) droneMode = D_GPS; holdE = holdU = Double.NaN; }
+    @Override void mavicReset() { mavicHome = false; mavicWarn = 0; }
 
     void stepHeli(double dt) {
         if (rcModel()) { stepRcHeli(dt); return; }

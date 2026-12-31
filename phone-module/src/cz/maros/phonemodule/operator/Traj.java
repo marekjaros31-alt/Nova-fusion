@@ -132,11 +132,12 @@ public final class Traj {
         }
         if (f.plane()) { T[0] = 0; vMax = V[0]; for (int i = 1; i < n; i++) { T[i] = T[i - 1] + ds / ((V[i] + V[i - 1]) / 2); vMax = Math.max(vMax, V[i]); } time = T[n - 1]; return; }      // letadlo nezastavuje
         V[0] = Math.min(V[0], 0.3); V[n - 1] = Math.min(V[n - 1], 0.3);
-        for (int i = 0; i < f.pts.size(); i++) if (f.pts.get(i).hold > 0) { int q = idx(ptS[i]); V[q] = Math.min(V[q], 0.3); }
+        for (int i = 0; i < f.pts.size(); i++) if (f.stop(f.pts.get(i)) > 0) { int q = idx(ptS[i]);
+            V[q] = Math.min(V[q], f.veh == FlightPlan.V_MAVIC ? 1.2 : 0.3); }
         for (int i = 1; i < n; i++) V[i] = Math.min(V[i], Math.sqrt(V[i - 1] * V[i - 1] + 2 * f.aLong * ds));
         for (int i = n - 2; i >= 0; i--) V[i] = Math.min(V[i], Math.sqrt(V[i + 1] * V[i + 1] + 2 * f.aLong * ds));
         T[0] = 0; vMax = V[0]; for (int i = 1; i < n; i++) { T[i] = T[i - 1] + ds / Math.max(0.15, (V[i] + V[i - 1]) / 2); vMax = Math.max(vMax, V[i]); }
-        double h = 0; for (FlightPlan.P p : f.pts) h += p.hold; time = T[n - 1] + h;
+        double h = 0; for (FlightPlan.P p : f.pts) h += f.stop(p); time = T[n - 1] + h;
     }
     private void yaw() {
         double last = f.yawFix;
@@ -184,6 +185,7 @@ public final class Traj {
             if (tight >= 0) o.add(new Issue(true, String.format(Locale.US, "U bodu %d je to pro letadlo moc ostré nebo strmé. Při %.0f m/s potřebuje poloměr aspoň %.0f m a stoupání nejvýš %.0f°", seg[tight] + 1, f.vMin(), f.vMin() * f.vMin() / f.aLat, Math.toDegrees(Math.asin(Math.min(1, f.vUp / f.vMin())))), S[tight]));
             for (int i = 0; i < f.pts.size(); i++) if (f.pts.get(i).hold > 0) { o.add(new Issue(false, "Letadlo neumí čekat na místě – čekání v bodě " + (i + 1) + " se přeskočí", ptS[i])); break; }
         }
+        if (f.veh == FlightPlan.V_MAVIC) Mavic.check(this, o);
         double slow = 1e9; int si = 0; for (int i = 0; i < n; i++) if (S[i] > 5 && S[i] < len - 5 && V[i] < slow) { slow = V[i]; si = i; }
         if (!f.plane() && f.curve != FlightPlan.C_LINE && slow < 0.35 * f.speed && slow < 1e8) o.add(new Issue(false, String.format(Locale.US, "Ostré místo u bodu %d: zpomalení na %.1f m/s", seg[si] + 1, slow), S[si]));
         return o;
@@ -242,7 +244,7 @@ public final class Traj {
         public final Traj t; public int st = CLIMB; public double s, err, errMax, errSum, wait; public int nErr, gatesOk, gatesMiss, stop;
         public double vE, vN, vU, yaw; public double kp = 1.2, vMaxCorr = 4, lead = 0.35, joinR = 0.8, eps = 0.4; public int loop = 1;
         private final boolean[] gate;
-        public Guide(Traj t) { this.t = t; gate = new boolean[t.f.pts.size()]; yaw = t.n > 0 ? t.Y[0] : 0; if (t.f.plane()) { joinR = 20; lead = 1.6; eps = 6; } else if (t.f.ground()) { joinR = 1.5; lead = 0.5; } }
+        public Guide(Traj t) { this.t = t; gate = new boolean[t.f.pts.size()]; yaw = t.n > 0 ? t.Y[0] : 0; if (t.f.plane()) { joinR = 20; lead = 1.6; eps = 6; } else if (t.f.ground()) { joinR = 1.5; lead = 0.5; } else if (t.f.veh == FlightPlan.V_MAVIC) { kp = 0.9; lead = 0.75; joinR = 1.5; eps = 1; } }
         private void to(double e, double n, double u, double x, double y, double z, double v) {
             double dx = x - e, dy = y - n, dz = z - u, h = Math.hypot(dx, dy), k = h < 1e-6 ? 0 : Math.min(v, h * kp) / h; vE = dx * k; vN = dy * k; vU = Math.max(-t.f.vDown, Math.min(t.f.vUp, dz * kp)); if (t.f.plane() && h > 1e-6) { vE = dx / h * v; vN = dy / h * v; }
         }
@@ -255,11 +257,11 @@ public final class Traj {
             if (st == FOLLOW) {
                 int hi = t.idx(s + Math.max(2, t.V[i] * 1.0)), bi = i; double bd = 1e18;                     // nejblizsi misto jen kousek dopredu
                 if (t.f.plane()) stop = t.f.pts.size();
-                if (stop < t.f.pts.size()) { while (stop < t.f.pts.size() && t.f.pts.get(stop).hold <= 0) stop++; if (stop < t.f.pts.size()) hi = Math.min(hi, t.idx(t.ptS[stop])); }
+                if (stop < t.f.pts.size()) { while (stop < t.f.pts.size() && t.f.stop(t.f.pts.get(stop)) <= 0) stop++; if (stop < t.f.pts.size()) hi = Math.min(hi, t.idx(t.ptS[stop])); }
                 for (int j = i; j <= hi; j++) { double d = sq(t.E[j] - e) + sq(t.N[j] - n) + sq(t.U[j] - u); if (d < bd) { bd = d; bi = j; } }
                 i = bi; s = t.S[i]; err = Math.sqrt(bd); errMax = Math.max(errMax, err); errSum += err; nErr++;
                 for (int k = 0; k < gate.length; k++) if (t.f.pts.get(k).gate && !gate[k] && s >= t.ptS[k]) { gate[k] = true; if (err <= t.f.pts.get(k).gateW / 2) gatesOk++; else gatesMiss++; }
-                if (stop < t.f.pts.size() && s >= t.ptS[stop] - 0.5) { st = WAIT; wait = t.f.pts.get(stop).hold; }
+                if (stop < t.f.pts.size() && s >= t.ptS[stop] - 0.5) { st = WAIT; wait = t.f.stop(t.f.pts.get(stop)); }
                 else if (i >= last - 1 || s > t.len - eps) { if (loop < t.f.loops) { loop++; s = 0; stop = 0; st = Math.hypot(t.E[0] - e, t.N[0] - n) < joinR * 2 && (t.f.ground() || Math.abs(t.U[0] - u) < joinR * 2) ? FOLLOW : JOIN; } else st = DONE; }
             }
             if (st == WAIT) { int q = t.idx(t.ptS[stop]); to(e, n, u, t.E[q], t.N[q], t.U[q], 1.5); yaw = t.Y[q]; wait -= dt; if (wait <= 0) { stop++; s = Math.max(s, t.S[q]); st = FOLLOW; } return; }
@@ -269,7 +271,8 @@ public final class Traj {
                 double dx = x - e, dy = y - n, h = Math.max(1e-6, Math.hypot(dx, dy)), v = t.V[i]; vE = dx / h * v; vN = dy / h * v; int z = t.idx(s + t.V[i] * 0.8);
                 vU = Math.max(-t.f.vDown, Math.min(t.f.vUp, (t.U[z] - u) * 0.8)); yaw = t.Y[i]; return;
             }
-            int a = t.idx(s + t.V[i] * lead), b = Math.min(last, a + 1); if (b == a) a = b - 1;
+            int a = t.idx(s + t.V[i] * lead); if (stop < t.f.pts.size()) a = Math.min(a, Math.max(i, t.idx(t.ptS[stop]) - 1)); int b = Math.min(last, a + 1);      // pred zastavkou se nezataci do dalsiho useku
+            if (b == a) a = b - 1;
             double v = Math.max(t.V[t.idx(s + Math.max(0.5, t.V[i] * lead))], 0.5), L = t.ds; double uu = (t.U[b] - t.U[a]) / L;
             double cx = (t.E[i] - e) * kp, cy = (t.N[i] - n) * kp, cz = (t.U[i] - u) * kp, c = Math.sqrt(cx * cx + cy * cy + cz * cz); if (c > vMaxCorr) { cx *= vMaxCorr / c; cy *= vMaxCorr / c; cz *= vMaxCorr / c; }
             double slow = 1 / (1 + Math.max(0, err - 0.5));                                                                   // daleko od krivky: nejdriv zpet

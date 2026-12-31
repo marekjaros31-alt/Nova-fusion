@@ -3932,11 +3932,15 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (air) { u = t.U[0]; onGround = false; spd = f.speed; thr = lever = 0.6f; apHdg = yaw; apAlt = u; apSpd = f.speed; trajG.st = Traj.Guide.FOLLOW; aimPending = false; }
         race = f.veh == FlightPlan.V_RACE && t.U != null ? new RaceFly(t) : null;
         if (race != null) { e = s[0]; n = s[1]; u = race.p[2]; ve_ = vn_ = vu_ = 0; yaw = t.Y[0]; pitch = roll = 0; }
+        planHome = false; mavicReset(); planRth(false);
+        if (f.veh == FlightPlan.V_MAVIC) { Mavic mq = new Mavic(); mq.reset(yaw); double[] w = Mavic.wind(f); mq.mE = w[0]; mq.mN = w[1]; mavic = mq; } else mavic = null;
         manualAt = 0;
     }
     /** Zavodni 3D let (RaceFly) misto obycejneho vedeni; raceBusy = poloha uz je spocitana, fyzika dronu se v tomhle kroku preskoci. */
     public volatile RaceFly race; boolean raceBusy;
     void racePose(RaceFly r) { }
+    /** Letovy model Mavicu, kdyz ho plan pouziva; planHome = po konci trasy uz zacal navrat. */
+    public volatile Mavic mavic; boolean mavicHome, planHome; void mavicReset() { } void planRth(boolean on) { }
     private void raceTick(double dt, Traj t, double[] o) {
         RaceFly r = race; if (crashed) return;
         r.p[0] = e - o[0]; r.p[1] = n - o[1]; r.p[2] = u; r.v[0] = ve_; r.v[1] = vn_; r.v[2] = vu_;
@@ -3954,10 +3958,15 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (race == null && now - trajResAt > 3000) resolveTraj(t);                                 // teren se nacita postupne
         double[] o = en(t.f.oLat(), t.f.oLon()); double k = 1;                       // plan pocita v rovine od sveho pocatku; na stovky metru stejne jako mapa
         if (race != null && mode == DRONE) { raceTick(dt, t, o); return; }
-        g.step((e - o[0]) * k, (n - o[1]) * k, u, dt);
+        Mavic mv = mode == DRONE ? mavic : null; if (mv == null) g.step((e - o[0]) * k, (n - o[1]) * k, u, dt); else g.step(e - o[0] + mv.errE(), n - o[1] + mv.errN(), u + mv.errU(), dt);      // Mavic se ridi polohou z GPS
         double s = Math.sin(yaw * D2R), c = Math.cos(yaw * D2R), hv = Math.hypot(g.vE, g.vN), cr = hv > 0.2 ? (Math.atan2(g.vE, g.vN) / D2R + 360) % 360 : yaw, he = ((cr - yaw + 540) % 360) - 180, hy = ((g.yaw - yaw + 540) % 360) - 180;
         lx = ly = rx = ry = 0;
-        if (mode == DRONE) { trajV = new double[] { g.vE, g.vN, g.vU, g.yaw }; return; }
+        if (mode == DRONE) {
+            trajV = new double[] { g.vE, g.vN, g.vU, g.yaw };
+            if (g.st == Traj.Guide.DONE && t.f.end == FlightPlan.E_LAND) { if (onGround) { trajV = null; return; } trajV[2] = u - ground(e, n) > 3 ? -Math.min(2, t.f.vDown) : -0.7; }
+            else if (g.st == Traj.Guide.DONE && t.f.end == FlightPlan.E_RTH) { trajV = null; if (!planHome) { planHome = true; mavicReset(); planRth(true); msg("Konec trasy, návrat domů"); } }
+            return;
+        }
         if (mode == HELI) {
             double aE = clamp((g.vE - ve_) * 1.4 + 0.3 * g.vE, -4, 4), aN = clamp((g.vN - vn_) * 1.4 + 0.3 * g.vN, -4, 4), af = aE * s + aN * c, ar = aE * c - aN * s;
             ry = (float) clamp(Math.atan(af / G) / D2R / 35, -1, 1); rx = (float) clamp(Math.atan(ar / G) / D2R / 40, -1, 1); lx = (float) clamp(hy / 60, -1, 1); ly = (float) clamp(g.vU / 9, -1, 1);
@@ -3971,11 +3980,12 @@ abstract class SimBase extends View implements TileCache.Listener {
             if (g.st == Traj.Guide.DONE) apHdg = (yaw + 30) % 360; else { apHdg = cr; apAlt = u + clamp(g.vU, -t.f.vDown, t.f.vUp) / 0.12; }
         } else trajAp = false;
     }
+    private String mvTxt() { Mavic q = mavic; return q == null || mode != DRONE ? "" : q.text(); }
     String trajInfo() {
         Traj t = trajT; Traj.Guide g = trajG;
         if (t.n < 2) return "Plán: klepni na zem a přidej body";
         if (!trajAp) return "Plán: " + t.f.summary(t);
-        return SystemClock.uptimeMillis() - manualAt < 3000 ? "Řídíš ručně – trajektorie pokračuje za 3 s bez páčky" : race != null ? race.text() : g == null ? "" : g.text();
+        return SystemClock.uptimeMillis() - manualAt < 3000 ? "Řídíš ručně – trajektorie pokračuje za 3 s bez páčky" : race != null ? race.text() : g == null ? "" : g.st == Traj.Guide.DONE && mode == DRONE && t.f.end != FlightPlan.E_HOLD ? (onGround ? "Přistáno" : t.f.end == FlightPlan.E_LAND ? "Trajektorie: přistávám" : "Trajektorie: návrat domů") + mvTxt() : g.text() + mvTxt();
     }
     /** Bod planu nejbliz k mistu na obrazovce (do 28 dp), -1 = zadny. */
     public int planAt(float x, float y) {

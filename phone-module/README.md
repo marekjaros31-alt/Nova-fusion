@@ -1506,6 +1506,14 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.220.0 – DJI Mavic Pro v plánovači, export pro Litchi
+- **Nový režim Mavic (Litchi)**: stroj DJI Mavic Pro (2016), kamera (video, fotky po metrech, sklon, cíl s výškou), vítr a odhad baterie i s návratem. Kontrola hlídá baterii, vítr a pravidla Litchi.
+- **Export `.litchi.csv`** pro Litchi Mission Hub a čtení stejného formátu zpět (metry i stopy). Přímky = Straight Lines, křivky se nahradí nejvýš 99 body s oblouky do 0,5 m od plánu. Po uložení se ukáže postup nahrání; Path Mode, Heading Mode a Finish Action v souboru nejsou a nastavují se v Litchi ručně.
+- **Letový model Mavicu** (`Mavic.java`): zpoždění náklonu, rozjezd a brzdění, odpor vzduchu, vítr s nárazy, nepřesnost GPS a spotřeba podle údajů výrobce. Konstanty regulace jsou odhad.
+- **Demo**: čtyři kapitoly s Mavicem a dvě hotové tratě (Filmový oblet, Mapování pole).
+- **Konec trasy v simulaci**: dron opravdu přistane nebo se vrátí domů, dřív zůstal viset.
+- **OPRAVA**: před bodem s čekáním stroj zatáčel už do dalšího úseku a mohl se u něj zdržet.
+
 ## 1.219.0 – stíny z grafiky, zvuk bran, rychlejší simulace
 - **Zvuk průletu bránou** už není výbuch: krátké měkké pípnutí, za dokončené kolo stoupající znělka, nejlepší kolo má o tón víc. Motory závodního dronu zní podle skutečného tahu.
 - **Stíny v simulaci**: dům, budovy, stroje a předměty vrhají stín na zem, silnice i stěny. Stěna modelu domu odvrácená od slunce je tmavší. Slunce je pevné (jihovýchod, 50°).

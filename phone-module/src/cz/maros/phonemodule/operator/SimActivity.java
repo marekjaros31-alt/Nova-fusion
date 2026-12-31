@@ -80,7 +80,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (fplan != null) {                                    // z planovace misi: rovnou do simulace se strojem z planu
             if (fplan.plane()) mp.edit().putInt("sim.rcPlane", fplan.veh).commit(); else if (fplan.veh == FlightPlan.V_TREX450 || fplan.veh == FlightPlan.V_TREX250) mp.edit().putInt("sim.rcHeli", fplan.veh).commit();
             mp.edit().putInt("sim.start", 0).putBoolean("sim.heli3d", false).commit();
-            pick(fplan.plane() ? SimView.RCPLANE : fplan.ground() ? SimView.RC : fplan.veh == FlightPlan.V_RACE ? SimView.FPV : fplan.veh >= FlightPlan.V_TREX450 ? SimView.RCHELI : SimView.DRONE); saveSettings(); startSim();
+            pick(fplan.plane() ? SimView.RCPLANE : fplan.ground() ? SimView.RC : fplan.veh == FlightPlan.V_RACE ? SimView.FPV : fplan.veh == FlightPlan.V_TREX450 || fplan.veh == FlightPlan.V_TREX250 ? SimView.RCHELI : SimView.DRONE); saveSettings(); startSim();
         }
     }
     @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); if (fplan != null) o.putString("fplan", fplan.toJson().toString()); }

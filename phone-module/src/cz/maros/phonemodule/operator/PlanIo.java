@@ -21,8 +21,8 @@ import javax.xml.parsers.DocumentBuilderFactory;
 public final class PlanIo {
     private PlanIo() { }
 
-    public static final String[] FMT = { "Plán MAROS (.json) – všechno včetně křivek", "INAV Configurator / mwp (.mission)", "Mise pro PC a kokpit MAROS (.mise.json)", "GPX – body trasy", "KML – 3D trasa (Google Earth)", "CSV – hustá trajektorie (čas, poloha, rychlost, kurz)", "Trasa pro podvozek a simulaci (MAROS/routes)" };
-    public static final String[] EXT = { ".plan.json", ".mission", ".mise.json", ".gpx", ".kml", ".csv", ".json" };
+    public static final String[] FMT = { "Plán MAROS (.json) – všechno včetně křivek", "INAV Configurator / mwp (.mission)", "Mise pro PC a kokpit MAROS (.mise.json)", "GPX – body trasy", "KML – 3D trasa (Google Earth)", "CSV – hustá trajektorie (čas, poloha, rychlost, kurz)", "Trasa pro podvozek a simulaci (MAROS/routes)", "Litchi Mission Hub – DJI Mavic (.litchi.csv)" };
+    public static final String[] EXT = { ".plan.json", ".mission", ".mise.json", ".gpx", ".kml", ".csv", ".json", ".litchi.csv" };
 
     // ------------------------------------------------------------ INAV
     /** Limit INAV 9 (NAV_MAX_WAYPOINTS u bezneho radice). Skutecny limit hlasi radic (MSP_WP_GETINFO). */
@@ -120,6 +120,7 @@ public final class PlanIo {
                 for (int i = 0; i < f.pts.size(); i++) { FlightPlan.P p = f.pts.get(i); s.append(String.format(Locale.US, "<Placemark><name>%d</name><Point><altitudeMode>relativeToGround</altitudeMode><coordinates>%.8f,%.8f,%.2f</coordinates></Point></Placemark>\n", i + 1, p.lon, p.lat, p.alt)); }
                 return s.append("</Document></kml>\n").toString();
             }
+            case 7: return Litchi.write(t);
             case 6: {
                 if (t.n < 2) throw new IllegalArgumentException("Plán potřebuje aspoň dva body"); JSONArray a = new JSONArray();
                 if (f.curve == FlightPlan.C_LINE) for (FlightPlan.P p : f.pts) a.put(new JSONArray().put(FlightPlan.r8(p.lat)).put(FlightPlan.r8(p.lon)).put(""));
@@ -157,9 +158,9 @@ public final class PlanIo {
         String s = new String(b, "UTF-8"); if (s.startsWith("\uFEFF")) s = s.substring(1); String q = s.trim(); FlightPlan f;
         if (q.startsWith("{")) f = json(new JSONObject(q));
         else if (q.startsWith("<")) f = xml(q);
-        else f = csv(q);
+        else f = Litchi.is(q.substring(0, Math.max(0, q.indexOf('\n')))) ? Litchi.read(q) : csv(q);
         if (f.pts.isEmpty()) throw new IllegalArgumentException("V souboru nejsou žádné body");
-        String n = fileName.replaceAll("(?i)(\\.plan|\\.mise)?\\.(json|mission|gpx|kml|csv|xml)$", ""); if (n.length() > 0) f.name = n;
+        String n = fileName.replaceAll("(?i)(\\.plan|\\.mise|\\.litchi)?\\.(json|mission|gpx|kml|csv|xml)$", ""); if (n.length() > 0) f.name = n;
         return f;
     }
     private static FlightPlan json(JSONObject o) {
@@ -215,7 +216,7 @@ public final class PlanIo {
         FlightPlan f = new FlightPlan(); int la = 0, lo = 1, al = 2, sp = -1; boolean first = true; int row = 0; List<FlightPlan.P> l = new ArrayList<FlightPlan.P>();
         for (String ln : s.split("\r?\n")) {
             row++; if (ln.trim().length() == 0 || ln.startsWith("#")) continue; String[] c = ln.split("[,;\t]");
-            if (first) { first = false; if (ln.matches(".*[A-Za-z]{3}.*")) { la = lo = -1; al = -1; for (int i = 0; i < c.length; i++) { String h = c[i].trim().toLowerCase(Locale.ROOT); if (h.startsWith("lat")) la = i; else if (h.startsWith("lon") || h.equals("lng")) lo = i; else if (h.startsWith("alt") || h.startsWith("vys")) al = i; else if (h.startsWith("speed")) sp = i; } if (la < 0 || lo < 0) throw new IllegalArgumentException("CSV potřebuje sloupce lat a lon"); continue; } }
+            if (first) { first = false; if (ln.matches(".*[A-Za-z]{3}.*")) { la = lo = -1; al = -1; for (int i = 0; i < c.length; i++) { String h = c[i].trim().toLowerCase(Locale.ROOT); if (h.startsWith("lat")) la = i; else if (h.startsWith("lon") || h.equals("lng")) lo = i; else if (al < 0 && (h.startsWith("alt") || h.startsWith("vys"))) al = i; else if (h.startsWith("speed")) sp = i; } if (la < 0 || lo < 0) throw new IllegalArgumentException("CSV potřebuje sloupce lat a lon"); continue; } }
             try { FlightPlan.P p = pt(d(c[la]), d(c[lo]), al >= 0 && al < c.length ? d(c[al]) : 10, l.size()); if (sp >= 0 && sp < c.length) p.speed = Math.max(0, d(c[sp])); l.add(p); }
             catch (RuntimeException e) { throw new IllegalArgumentException("CSV řádek " + row + " nejde přečíst"); }
         }
