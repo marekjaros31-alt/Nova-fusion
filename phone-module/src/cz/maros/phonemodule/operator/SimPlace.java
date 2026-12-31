@@ -401,7 +401,7 @@ abstract class SimPlace extends SimFlight {
                 c.drawLine(oR[0], oR[1], (float) (oR[0] - ah * Math.cos(ang + 0.4)), (float) (oR[1] - ah * Math.sin(ang + 0.4)), plPaint);
             }
             if (okR) {
-                float r = 6 * d; Path dia = new Path();
+                float r = 6 * d; Path dia = new GPath();
                 dia.moveTo(oR[0], oR[1] - r); dia.lineTo(oR[0] + r, oR[1]); dia.lineTo(oR[0], oR[1] + r); dia.lineTo(oR[0] - r, oR[1]); dia.close();
                 plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(col); c.drawPath(dia, plPaint);
                 plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0xFF000000); plPaint.setStrokeWidth(1.5f * d); c.drawPath(dia, plPaint);

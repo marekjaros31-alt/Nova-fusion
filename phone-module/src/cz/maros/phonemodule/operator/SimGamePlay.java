@@ -1155,7 +1155,7 @@ abstract class SimGamePlay extends SimGame {
         if (on) { tag(c, gpt[0], gpt[1], s, col); return; }
         double rel = (Math.atan2(te - cx, tn - cy) / D2R - cyaw) * D2R;
         float x = (float) (W / 2 + Math.sin(rel) * W * 0.4), y = (float) (H / 2 - Math.cos(rel) * H * 0.36);
-        Path a = new Path(); float r = 14 * d;
+        Path a = new GPath(); float r = 14 * d;
         a.moveTo(x + (float) Math.sin(rel) * r, y - (float) Math.cos(rel) * r);
         a.lineTo(x + (float) Math.cos(rel) * r * 0.6f, y + (float) Math.sin(rel) * r * 0.6f);
         a.lineTo(x - (float) Math.cos(rel) * r * 0.6f, y - (float) Math.sin(rel) * r * 0.6f); a.close();
@@ -1174,7 +1174,7 @@ abstract class SimGamePlay extends SimGame {
                 case K_FIRE: case K_FLAME: {
                     col = age < 0.3 ? 0xFFFFF59D : age < 0.6 ? 0xFFFFB300 : 0xFFFF5722;
                     int a = (int) (230 * (1 - age)); p.setColor((a << 24) | (col & 0xFFFFFF));
-                    Path fl = new Path(); float x = gpt[0], y = gpt[1];
+                    Path fl = new GPath(); float x = gpt[0], y = gpt[1];
                     fl.moveTo(x, y - r * 1.8f); fl.quadTo(x + r, y - r * 0.2f, x, y + r * 0.6f); fl.quadTo(x - r, y - r * 0.2f, x, y - r * 1.8f); c.drawPath(fl, p);
                     continue;
                 }
@@ -1185,7 +1185,7 @@ abstract class SimGamePlay extends SimGame {
                 default: col = q.col;
             }
             p.setColor(col);
-            if (q.kind == K_CONF || q.kind == K_CHUNK || q.kind == K_LEAF) { c.save(); c.rotate((float) ((q.rot + q.t * 6) / D2R), gpt[0], gpt[1]); c.drawRect(gpt[0] - r, gpt[1] - r * 0.6f, gpt[0] + r, gpt[1] + r * 0.6f, p); c.restore(); }
+            if (q.kind == K_CONF || q.kind == K_CHUNK || q.kind == K_LEAF) { c.save(); c.translate(gpt[0], gpt[1]); c.rotate((float) ((q.rot + q.t * 6) / D2R)); c.translate(-gpt[0], -gpt[1]); c.drawRect(gpt[0] - r, gpt[1] - r * 0.6f, gpt[0] + r, gpt[1] + r * 0.6f, p); c.restore(); }
             else c.drawCircle(gpt[0], gpt[1], r, p);
         }
     }

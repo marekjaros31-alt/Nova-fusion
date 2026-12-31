@@ -676,7 +676,7 @@ public class OsmLayer {
             }
             float ang = (float) Math.toDegrees(Math.atan2(sy[bi] - sy[bi - 1], sx[bi] - sx[bi - 1]));
             if (ang > 90) ang -= 180; else if (ang < -90) ang += 180;
-            c.save(); c.rotate(ang, mx, my);
+            c.save(); c.translate(mx, my); c.rotate(ang); c.translate(-mx, -my);
             c.drawText(name, mx - tw / 2, my - 3, t);
             c.restore();
             placed.add(new float[] { mx, my }); names.add(name);

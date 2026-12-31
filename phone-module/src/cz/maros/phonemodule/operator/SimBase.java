@@ -157,7 +157,7 @@ abstract class SimBase extends View implements TileCache.Listener {
     final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG), bg = new Paint();
     final Paint tilePaint = new Paint(Paint.FILTER_BITMAP_FLAG), meshPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     final Matrix mx = new Matrix();
-    final Path pth = new Path();
+    final Path pth = new GPath();
 
     // start a prevody
     final double lat0, lon0, ox, oy, k20;
@@ -1849,6 +1849,8 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (Math.abs(lx) + Math.abs(ly) + Math.abs(rx) + Math.abs(ry) > 0.05) lastInputMs = SystemClock.uptimeMillis();
         if (prefetchOn && prefetchTh == null) prefetchStart(); else if (!prefetchOn && prefetchTh != null) prefetchStop();
         drawGround(c);
+        Canvas scr = c;
+        if (glF != null) { if (glCv == null) glCv = new GlCanvas(d); c = glCv.begin(gl, glF, W, H); }     // popisky, značky a trasa do stejného snímku jako terén
         if (gl != null) skyDots(c);
         osmVisible();
         gs = glF; Model3D.gl = glF;                                     // OpenGL: 3D do GPU, na platno jen popisky a HUD
@@ -1866,11 +1868,11 @@ abstract class SimBase extends View implements TileCache.Listener {
         } finally { gs = null; Model3D.gl = null; }
         if (glF != null) {
             boolean cam = mode == FREE || camMode(mode); double fe = cam ? cx + sY * 25 : e, fn = cam ? cy + cY * 25 : n, fg = ground(fe, fn); glF.focus(fe, fn, fg, cam ? Math.max(0, cz - fg - 10) : u - fg);
-            gl.submit(glF, W, H, F, cyaw, cpitch, croll, glNear, Math.max(glFar, 4000), glFog0, glFog1);
-            glF = null;
         }
-        hud(c, now);
+        hudWorld(c);
         drawPlacement(c);
+        if (glF != null) { gl.submit(glF, W, H, F, cyaw, cpitch, croll, glNear, Math.max(glFar, 4000), glFog0, glFog1); glF = null; }
+        hud(scr, now);
         sound(dt);
         long spent = SystemClock.uptimeMillis() - now, frameMs = detail == 0 ? 50 : detail == 2 ? 16 : 33;   // 20 / 30 / 60 snimku/s
         postInvalidateDelayed(Math.max(1, frameMs - spent));
@@ -2029,6 +2031,14 @@ abstract class SimBase extends View implements TileCache.Listener {
     GlTerrain.Frame gs;
     double glNear, glFar, glFog0, glFog1;
     GlTerrain.Frame glF;
+    GlCanvas glCv;
+    /** Výška země pro kreslení: přesně ta síť terénu, která je v tomto snímku vidět (jinak plave trasa a silnice nad hrubým terénem v dálce). */
+    double groundVis(double ee, double nn) {
+        GlTerrain.Frame f = glF; double m = f == null ? Double.NaN : f.meshH(ee, nn); if (Double.isNaN(m)) return ground(ee, nn);
+        RnHold rh = rnOk(); if (rh == null) return m;
+        RoadNet.Q q = rnQ.get(); rh.net.probe(ee, nn, groundRaw(ee, nn), q);
+        return Double.isNaN(q.surf) ? m : Math.max(m, q.surf);                              // vozovka, chodník, most: nakreslený povrch nad sítí
+    }
 
     // ---- teren s dlazdicemi
     TileCache.Source src;
@@ -2179,11 +2189,13 @@ abstract class SimBase extends View implements TileCache.Listener {
             m = gm; gh = new float[(m + 1) * (m + 1)];
             for (int j = 0; j <= m; j++) for (int i = 0; i <= m; i++) gh[j * (m + 1) + i] = (float) groundRaw(e0 + L * i / m, n0 - L * j / m);
         }
-        RnHold rh = gm == 0 && gh != null && dist < 450 ? rnOk() : null;
+        RnHold rh = gm == 0 && gh != null && (dist < 450 || glF != null) ? rnOk() : null;
         if (rh != null && Math.hypot(clamp(rh.net.cx, e0, e0 + L) - rh.net.cx, clamp(rh.net.cy, n0 - L, n0) - rh.net.cy) >= rh.net.radius) rh = null;
         int qq = q();
-        if (gm == 0 && gh != null && qq > 0 && dist < (qq == 2 ? 450 : 220) && (rh != null || landTouches(e0, n0, L))) {
-            int m2 = m; int mMax = qq == 2 ? 32 : 16; while (m2 < mMax && L / m2 > 3.2) m2 *= 2;
+        boolean nearT = dist < (qq == 2 ? 450 : 220);
+        if (gm == 0 && gh != null && qq > 0 && (nearT ? rh != null || landTouches(e0, n0, L) : rh != null)) {
+            int m2 = m; int mMax = nearT && qq == 2 ? 32 : 16; double cell = nearT ? 3.2 : Math.max(6.4, dist * 0.025);   // i dál pod silnicemi: jinak vozovky plavou nad hrubou sítí
+            while (m2 < mMax && L / m2 > cell) m2 *= 2;
             float[] g2 = rnTerrain(rh, gLvl, gTx, gTy, m2, e0, n0, L);           // terén srovnaný pod silnicemi (jemnější síť)
             if (g2 != null) { m = m2; gh = g2; }
         }
@@ -2251,7 +2263,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             }
         }
         if (ni == 0) return;
-        if (gf != null) { gf.commit(b, m); return; }                       // kresli GPU (hloubka uz v zb pro popisky)
+        if (gf != null) { gf.commit(b, m); gf.at(e0, n0, L); return; }                       // kresli GPU (hloubka uz v zb pro popisky)
         BitmapShader bs = shaders.get(b);                                   // bez nove alokace kazdy snimek
         if (bs == null) { bs = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); shaders.put(b, bs); }
         meshPaint.setShader(bs);
@@ -2732,7 +2744,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         }
         synchronized (rnTerC) {
             rnTerC.put((Long) j[0], new Object[] { h, rh != null ? rh.ver : 0, (Integer) j[9], (Integer) j[10] });
-            if (rnTerC.size() > 260) { java.util.Iterator<Long> it = rnTerC.keySet().iterator(); it.next(); it.remove(); }
+            if (rnTerC.size() > 420) { java.util.Iterator<Long> it = rnTerC.keySet().iterator(); it.next(); it.remove(); }
         }
     }
 
@@ -2761,7 +2773,7 @@ abstract class SimBase extends View implements TileCache.Listener {
 
     /**
      * Silnice do GPU: body zhustene po ~8 m a vyska z terenu v kazdem bodu (sleduje kopce, neutika pod teren),
-     * zdvih nad terenem roste se vzdalenosti (hruba sit terenu v dalce), spoje bez mezer; u hlavnich bila stredova cara.
+     * vyska z prave viditelne site terenu (i hrube v dalce), zdvih jen proti probliknuti, spoje bez mezer; u hlavnich bila stredova cara.
      */
     void glRoad(OsmLayer.Road r, int kind, double hDef) {
         long now = lastT;
@@ -2770,7 +2782,9 @@ abstract class SimBase extends View implements TileCache.Listener {
         }
         int k = r.gK;
         if (k >= rgE.length) { rgE = new double[k * 2]; rgN = new double[k * 2]; rgU = new double[k * 2]; }
-        for (int i = 0; i < k; i++) { double pe = r.gE[i], pn = r.gN[i]; rgE[i] = pe; rgN[i] = pn; rgU[i] = r.gG[i] + 0.25 + Math.hypot(pe - cx, pn - cy) * 0.004; }
+        for (int i = 0; i < k; i++) { double pe = r.gE[i], pn = r.gN[i]; rgE[i] = pe; rgN[i] = pn; 
+            double g = gs.meshH(pe, pn); g = Double.isNaN(g) ? r.gG[i] : r.bridge ? Math.max(g, r.gG[i]) : g;                    // výška přímo z viditelné sítě terénu
+            rgU[i] = g + 0.10 + Math.hypot(pe - cx, pn - cy) * 0.0005; }
         gs.roadStrip(rgE, rgN, rgU, k, ROAD_W[kind], ROAD_GL[kind]);
         if (kind <= 2) {                                                         // stredova cara
             for (int i = 0; i < k; i++) rgU[i] += 0.02;
@@ -2833,6 +2847,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 }
                 for (int i = 0; i < nn2; i++) {
                     double ee = be(r.sx[i]), nn = bn(r.sy[i]), h = terrainOn && !Float.isNaN(r.sh[i]) ? r.sh[i] : hDef;
+                    if (gs != null && !r.bridge) { double mh = gs.meshH(ee, nn); if (!Double.isNaN(mh)) h = mh; }
                     toCam(ee, nn, h + 0.3, rc, 0);
                     double z = rc[2];
                     if (z < NEAR) {                                                  // za kamerou: dokoncit usek k predni rovine
@@ -3324,7 +3339,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             int rk = Math.max(0, Math.min(5, p.rank));
             double e = (p.wx - ox) / k20, n = -(p.wy - oy) / k20, dist = Math.hypot(e - cx, n - cy);
             if (dist > RNG[rk] || dist < 80 || p.name == null || p.name.length() == 0) continue;
-            double g = ground(e, n);
+            double g = groundVis(e, n);
             if (Double.isNaN(g)) g = Double.isNaN(h0) ? 0 : h0;
             if (!proj(e, n, g + Math.max(15, dist * 0.015), a)) continue;
             if (a[0] < -50 || a[0] > W + 50 || a[1] < 0 || a[1] > H) continue;
@@ -3393,7 +3408,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         if (modValid && mode != MODCAM) {                              // skutecny robot (modul) podle jeho GPS a kurzu
             double[] w = en(modLat, modLon), l = sunVec();
             Model3D.draw(c, p, pth, projector, cx, cy, cz, Model3D.M_ROBOT, w[0], w[1], ground(w[0], w[1]), modYaw, 0, 0, 1.5, l[0], l[1], l[2]);
-            if (proj(w[0], w[1], ground(w[0], w[1]) + 1.2, pt)) { txt.setTextSize(10 * d); c.drawText("Modul", pt[0] - 14 * d, pt[1], txt); txt.setTextSize(12 * d); }
+            if (proj(w[0], w[1], groundVis(w[0], w[1]) + 1.2, pt)) { txt.setTextSize(10 * d); c.drawText("Modul", pt[0] - 14 * d, pt[1], txt); txt.setTextSize(12 * d); }
         }
     }
 
@@ -3878,6 +3893,18 @@ abstract class SimBase extends View implements TileCache.Listener {
         return l;
     }
 
+    /** Části HUDu mířící do scény – kreslí se s ní. */
+    void hudWorld(Canvas c) {
+        if (mode == JET || mode == HELI) {                          // zamerny kruh: kam leti zbran (600 m pred nosem)
+            double cp = Math.cos(pitch * D2R), dd = 600;
+            if (proj(e + dd * cp * Math.sin(yaw * D2R), n + dd * cp * Math.cos(yaw * D2R), u + 1 + dd * Math.sin(pitch * D2R), pt)) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xCC69F0AE);
+                c.drawCircle(pt[0], pt[1], 14 * d, p); c.drawLine(pt[0] - 22 * d, pt[1], pt[0] - 8 * d, pt[1], p); c.drawLine(pt[0] + 8 * d, pt[1], pt[0] + 22 * d, pt[1], p);
+                p.setStyle(Paint.Style.FILL);
+            }
+        }
+    }
+
     void hudPart2(Canvas c, long now, List<String> l, float lh, float x0, float y0, float mw) {
         c.drawRect(x0 - 4 * d, y0 - lh, x0 + mw + 4 * d, y0 + (l.size() - 1) * lh + 6 * d, bg);
         for (int i = 0; i < l.size(); i++) c.drawText(l.get(i), x0, y0 + i * lh, txt);
@@ -3887,14 +3914,6 @@ abstract class SimBase extends View implements TileCache.Listener {
             c.drawRect(W / 2f - tw / 2 - 10 * d, H * 0.3f - 24 * d, W / 2f + tw / 2 + 10 * d, H * 0.3f + 10 * d, bg);
             c.drawText(msg, W / 2f - tw / 2, H * 0.3f, txt);
             txt.setTextSize(12 * d);
-        }
-        if (mode == JET || mode == HELI) {                          // zamerny kruh: kam leti zbran (600 m pred nosem)
-            double cp = Math.cos(pitch * D2R), dd = 600;
-            if (proj(e + dd * cp * Math.sin(yaw * D2R), n + dd * cp * Math.cos(yaw * D2R), u + 1 + dd * Math.sin(pitch * D2R), pt)) {
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xCC69F0AE);
-                c.drawCircle(pt[0], pt[1], 14 * d, p); c.drawLine(pt[0] - 22 * d, pt[1], pt[0] - 8 * d, pt[1], p); c.drawLine(pt[0] + 8 * d, pt[1], pt[0] + 22 * d, pt[1], p);
-                p.setStyle(Paint.Style.FILL);
-            }
         }
         if (airplane() || mode == DRONE) {                         // umely horizont v kokpitu
             if (view == 1) {
@@ -4229,7 +4248,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 boolean isDone = rtS[i] < done;
                 if ((pass == 0) != isDone && !(pass == 1 && i + 1 < rtE.length && rtS[i + 1] >= done)) { pen = false; pzc = -1; continue; }
                 if (Math.hypot(rtE[i] - cx, rtN[i] - cy) > 2500) { pen = false; pzc = -1; continue; }
-                double h = ground(rtE[i], rtN[i]) + (air && !Double.isNaN(rtA[i]) ? rtA[i] : 0.35);
+                double h = groundVis(rtE[i], rtN[i]) + (air && !Double.isNaN(rtA[i]) ? rtA[i] : 0.35);
                 toCam(rtE[i], rtN[i], h, rc, 0);
                 double zc = rc[2];
                 if (zc < NEAR) {
@@ -4264,7 +4283,7 @@ abstract class SimBase extends View implements TileCache.Listener {
             double h = ground(q[0], q[1]) + (air && !Double.isNaN(rs.aimAlt) ? rs.aimAlt : 0.5);
             if (projVis(q[0], q[1], h, a)) {
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFFFFEB3B);
-                Path dm = new Path(); dm.moveTo(a[0], a[1] - 7 * d); dm.lineTo(a[0] + 7 * d, a[1]); dm.lineTo(a[0], a[1] + 7 * d); dm.lineTo(a[0] - 7 * d, a[1]); dm.close();
+                Path dm = new GPath(); dm.moveTo(a[0], a[1] - 7 * d); dm.lineTo(a[0] + 7 * d, a[1]); dm.lineTo(a[0], a[1] + 7 * d); dm.lineTo(a[0] - 7 * d, a[1]); dm.close();
                 c.drawPath(dm, p);
             }
         }
@@ -4362,13 +4381,13 @@ abstract class SimBase extends View implements TileCache.Listener {
             for (int k = 0; k <= st; k++) {
                 double t = (double) k / st, ee = A[0] + (B[0] - A[0]) * t, nn = A[1] + (B[1] - A[1]) * t;
                 if (Math.hypot(ee - cx, nn - cy) > 2500) { hv = false; continue; }
-                boolean v = projVis(ee, nn, ground(ee, nn) + 0.25, fb);
+                boolean v = projVis(ee, nn, groundVis(ee, nn) + 0.25, fb);
                 if (v && hv) { p.setColor(0x90000000); p.setStrokeWidth(6 * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); p.setColor(col); p.setStrokeWidth(3.5f * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); }
                 if (v) { fa[0] = fb[0]; fa[1] = fb[1]; } hv = v;
             }
         }
         for (int i = 0; i < m; i++) {                                                         // sloupky v rozích
-            double g0 = ground(q[i][0], q[i][1]);
+            double g0 = groundVis(q[i][0], q[i][1]);
             if (projVis(q[i][0], q[i][1], g0, fa) && projVis(q[i][0], q[i][1], g0 + 1.5, fb)) { p.setColor(col); p.setStrokeWidth(3 * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); }
         }
     }
@@ -4395,12 +4414,12 @@ abstract class SimBase extends View implements TileCache.Listener {
         for (int i = 0; i < l.size(); i += Math.max(1, l.size() / 1500)) {
             RpS r = l.get(i); if (Double.isNaN(r.lat)) { hv = false; continue; }
             double[] q = en(r.lat, r.lon); if (Math.hypot(q[0] - cx, q[1] - cy) > 2500) { hv = false; continue; }
-            boolean v = projVis(q[0], q[1], ground(q[0], q[1]) + 0.2, fb);
+            boolean v = projVis(q[0], q[1], groundVis(q[0], q[1]) + 0.2, fb);
             if (v && hv) { p.setColor(r.stop ? 0xFFFF5252 : r.t <= l.get(0).t + rpT ? 0xFF00E5FF : 0x8800E5FF); p.setStrokeWidth(3 * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); }
             if (v) { fa[0] = fb[0]; fa[1] = fb[1]; } hv = v;
         }
         RpS r = rpCur; if (r == null || Double.isNaN(r.lat)) return;
-        double[] q = en(r.lat, r.lon); double g = ground(q[0], q[1]) + 0.3;
+        double[] q = en(r.lat, r.lon); double g = groundVis(q[0], q[1]) + 0.3;
         if (projVis(q[0], q[1], g, fa)) {
             p.setStyle(Paint.Style.FILL); p.setColor(r.stop ? 0xFFFF5252 : 0xFFFFEA00); c.drawCircle(fa[0], fa[1], 8 * d, p);
             if (!Double.isNaN(r.hdg) && projVis(q[0] + 1.5 * Math.sin(r.hdg * D2R), q[1] + 1.5 * Math.cos(r.hdg * D2R), g, fb)) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3 * d); c.drawLine(fa[0], fa[1], fb[0], fb[1], p); }
@@ -4512,7 +4531,7 @@ abstract class SimBase extends View implements TileCache.Listener {
                 float[] t = new float[3], l = new float[3], m = new float[3], q = new float[3];
                 if (proj(w[0] + se * L, w[1] + cn * L, g + 0.05, t) && proj(w[0] - se * L * 0.6 + cn * wd, w[1] - cn * L * 0.6 - se * wd, g + 0.05, l)
                         && proj(w[0] - se * L * 0.3, w[1] - cn * L * 0.3, g + 0.05, m) && proj(w[0] - se * L * 0.6 - cn * wd, w[1] - cn * L * 0.6 + se * wd, g + 0.05, q)) {
-                    Path ar = new Path(); ar.moveTo(t[0], t[1]); ar.lineTo(l[0], l[1]); ar.lineTo(m[0], m[1]); ar.lineTo(q[0], q[1]); ar.close();
+                    Path ar = new GPath(); ar.moveTo(t[0], t[1]); ar.lineTo(l[0], l[1]); ar.lineTo(m[0], m[1]); ar.lineTo(q[0], q[1]); ar.close();
                     p.setStyle(Paint.Style.FILL); p.setColor(col & a); c.drawPath(ar, p);
                 }
             }
@@ -4544,7 +4563,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         }
         boolean hid = hidden(top[0], top[1], top[2]);
         float lx = top[0], ly = top[1] - 14 * d;
-        Path tri = new Path();
+        Path tri = new GPath();
         tri.moveTo(lx, ly - 9 * d); tri.lineTo(lx + 8 * d, ly + 5 * d); tri.lineTo(lx - 8 * d, ly + 5 * d); tri.close();
         p.setStyle(Paint.Style.FILL); p.setColor((b[4] == 2 ? 0xFFBA68C8 : 0xFFFFB74D) & (hid ? 0x88FFFFFF : 0xFFFFFFFF)); c.drawPath(tri, p);
         txt.setTextSize(11 * d); txt.setColor(hid ? 0x99FFFFFF : Color.WHITE);

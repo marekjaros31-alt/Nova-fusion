@@ -1506,6 +1506,13 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.220.1 – názvy, trasa a silnice drží v 3D na terénu
+
+- Simulace 3D: názvy měst a ulic, značky, trasa, ploty a cíle se kreslí v grafickém čipu ve stejném snímku jako terén (`GlCanvas`, `GPath`). Dřív ležely na samostatné vrstvě a při otáčení pohledu se proti terénu rozjížděly. Na horní vrstvě zůstal jen HUD.
+- Silnice, trasa a popisky berou výšku přímo ze sítě terénu, která je v daném snímku vidět; silnice v dálce už nejsou zvednuté nad terén.
+- Terén pod silnicemi je jemnější i dál než 450 m (jen kde silnice jsou).
+- Mapa ve 3D pohledu (panel Mapa) se nezměnila, kreslí ji zatím procesor.
+
 ## 1.220.0 – DJI Mavic Pro v plánovači, export pro Litchi
 - **Nový režim Mavic (Litchi)**: stroj DJI Mavic Pro (2016), kamera (video, fotky po metrech, sklon, cíl s výškou), vítr a odhad baterie i s návratem. Kontrola hlídá baterii, vítr a pravidla Litchi.
 - **Export `.litchi.csv`** pro Litchi Mission Hub a čtení stejného formátu zpět (metry i stopy). Přímky = Straight Lines, křivky se nahradí nejvýš 99 body s oblouky do 0,5 m od plánu. Po uložení se ukáže postup nahrání; Path Mode, Heading Mode a Finish Action v souboru nejsou a nastavují se v Litchi ručně.

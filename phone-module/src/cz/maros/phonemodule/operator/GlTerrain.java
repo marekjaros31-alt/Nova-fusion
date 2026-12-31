@@ -20,8 +20,8 @@ import javax.microedition.khronos.egl.EGLDisplay;
 import javax.microedition.khronos.opengles.GL10;
 
 /**
- * Vykreslovani terenu a oblohy pres OpenGL ES 2 (beta). Lezi POD SimView: SimView dal kresli silnice, budovy,
- * vozidla a HUD na pruhledne platno, sem jen posila snimek (kamera + dlazdice s vyskami).
+ * Vykreslovani sceny pres OpenGL ES 2. Lezi POD SimView: SimView sem posila snimek (kamera, dlazdice s vyskami, silnice, budovy, vozidla)
+ * a pres GlCanvas i vse, co je pripoutane ke svetu (nazvy, znacky, trasa) – jeden snimek, nic se proti sobe neposouva. Na platno jde jen HUD.
  * Hloubka z GPU, mipmapy (mene blikani v dalce), opar k horizontu. Vrcholy relativne ke kamere (bez ztraty presnosti).
  */
 public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Renderer {
@@ -71,6 +71,23 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             if (nst == st.length) { st = java.util.Arrays.copyOf(st, nst * 2); sto = java.util.Arrays.copyOf(sto, nst * 6); }
             st[nst] = s; sto[nst * 3] = (float) (ae - oe); sto[nst * 3 + 1] = (float) (an - on); sto[nst * 3 + 2] = (float) (au - ou); nst++;
         }
+        // ---- vrstva nad scénou (názvy, značky, trasa) z GlCanvas: x, y v prostoru obrazovky, u, v atlasu, r, g, b, a (přednásobené)
+        float[] ov = new float[8 * 4096]; int nov, nob, ovGen = -1, ovW, ovH; int[] obPage = new int[64], obStart = new int[64]; long no;
+
+        // ---- výška sítě terénu tak, jak je v tomto snímku vidět (silnice a popisky na ní leží přesně)
+        private double[] te = new double[256 * 3]; private int hitT;
+        /** Dlaždice z commit(): severozápadní roh a délka strany [m]. */
+        public void at(double e0, double n0, double L) { int i = (nt - 1) * 3; if (te.length < i + 3) te = java.util.Arrays.copyOf(te, te.length * 2); te[i] = e0; te[i + 1] = n0; te[i + 2] = L; }
+        /** Výška vykreslené sítě v bodě [m n. m.]; NaN = není tu žádná dlaždice (mimo obraz). */
+        public double meshH(double e, double n) {
+            if (nt == 0) return Double.NaN;
+            if (hitT >= nt || !in(hitT, e, n)) { int k = 0; while (k < nt && !in(k, e, n)) k++; if (k == nt) return Double.NaN; hitT = k; }
+            int t = hitT, m = mm[t], o = start[t] * 5 + 2; double c = te[t * 3 + 2] / m, x = (e - te[t * 3]) / c, y = (te[t * 3 + 1] - n) / c;
+            int i = Math.min(m - 1, (int) x), j = Math.min(m - 1, (int) y); x -= i; y -= j;
+            int p = o + (j * (m + 1) + i) * 5, r = p + (m + 1) * 5; double q = v[p + 5], s = v[r];                     // stejná úhlopříčka jako indices()
+            return ou + (x + y <= 1 ? v[p] + (q - v[p]) * x + (s - v[p]) * y : v[r + 5] + (s - v[r + 5]) * (1 - x) + (q - v[r + 5]) * (1 - y));
+        }
+        private boolean in(int t, double e, double n) { double x = e - te[t * 3], y = te[t * 3 + 1] - n, L = te[t * 3 + 2]; return x >= 0 && y >= 0 && x <= L && y <= L; }
         public float[] v = new float[5 * 4096];
         public int nv;
         Bitmap[] bmp = new Bitmap[256];
@@ -101,7 +118,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             nv += (m + 1) * (m + 1);
         }
 
-        void clear() { nv = 0; for (int i = 0; i < nt; i++) bmp[i] = null; nt = 0; ncv = 0; nrv = 0; ncn = 0; near = false; foc = false; for (int i = 0; i < nin; i++) in[i] = null; nin = 0; for (int i = 0; i < nst; i++) st[i] = null; nst = 0; for (int i = 0; i < nup; i++) up[i] = null; nup = 0; }
+        void clear() { nov = nob = 0; ovGen = -1; hitT = 0; nv = 0; for (int i = 0; i < nt; i++) bmp[i] = null; nt = 0; ncv = 0; nrv = 0; ncn = 0; near = false; foc = false; for (int i = 0; i < nin; i++) in[i] = null; nin = 0; for (int i = 0; i < nst; i++) st[i] = null; nst = 0; for (int i = 0; i < nup; i++) up[i] = null; nup = 0; }
 
         /** Interier: dum a postava/vozidlo uvnitr se kresli az po smazani hloubky – teren (svah nad podlahou) je pak nezakryje. */
         public boolean near;
@@ -247,7 +264,11 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     }
 
     private final Frame[] pool = { new Frame(), new Frame(), new Frame() };
-    private Frame pending, drawing, last;
+    private Frame pending, drawing, last; private long frames;
+    /** Texty čekající na nahrání do atlasu. */
+    final java.util.concurrent.ConcurrentLinkedQueue<GlCanvas.Up> ups = new java.util.concurrent.ConcurrentLinkedQueue<GlCanvas.Up>();
+    /** Pořadí grafického kontextu (po ztrátě se atlas textů staví znovu). */
+    int ctx() { return glGen; }
     private final Object lock = new Object();
     public volatile String error;
     public volatile int texCount, uploads;
@@ -273,8 +294,8 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     /** Volny snimek pro naplneni (UI vlakno). */
     public Frame begin() {
         synchronized (lock) {
-            for (Frame f : pool) if (f != pending && f != drawing && f != last) { f.clear(); return f; }
-            Frame f = pending; pending = null; f.clear(); return f;         // GPU nestiha: nahradit cekajici snimek
+            for (Frame f : pool) if (f != pending && f != drawing && f != last) { f.clear(); f.no = ++frames; return f; }
+            Frame f = pending; pending = null; f.clear(); f.no = ++frames; return f;         // GPU nestiha: nahradit cekajici snimek
         }
     }
 
@@ -352,6 +373,41 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
     private static final String FS_C =
             HP + "uniform vec3 uFog; varying vec4 vC; varying float vF;" + SH_F +
             "void main(){ vec3 c = vC.rgb; if (uK.x + uK.y > 0.0 && vC.a > 0.9) c *= mix(SHC, vec3(1.0), sun(0.6, 0.35)); gl_FragColor = vec4(mix(c, uFog, vF), vC.a); }";
+    // vrstva nad scénou: čáry, plochy a texty z atlasu, bez hloubky
+    private static final String VS_O = "attribute vec2 aP; attribute vec2 aT; attribute vec4 aC; varying vec2 vT; varying vec4 vC; void main(){ vT = aT; vC = aC; gl_Position = vec4(aP, 0.0, 1.0); }";
+    private static final String FS_O = HP + "uniform sampler2D uS; varying vec2 vT; varying vec4 vC; void main(){ gl_FragColor = texture2D(uS, vT) * vC; }";
+    private int progO, oP, oT, oC, oS; private final int[] ovTex = new int[GlCanvas.PAGES]; private FloatBuffer ob;
+
+    private void overlay(Frame f) {
+        for (GlCanvas.Up u; (u = ups.peek()) != null && u.no <= f.no;) {
+            ups.poll();
+            if (u.gen == glGen && f.ovW > 0) {
+                if (ovTex[u.page] == 0) {
+                    int[] t = new int[1]; GLES20.glGenTextures(1, t, 0); ovTex[u.page] = t[0]; GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0]);
+                    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, f.ovW, f.ovH, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR); GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE); GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+                }
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ovTex[u.page]); GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, u.x, u.y, u.b);
+            }
+            u.b.recycle();
+        }
+        if (f.nov == 0 || f.ovGen != glGen) return;
+        ob = buf(ob, f.ov, f.nov * 8);
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glUseProgram(progO); GLES20.glUniform1i(oS, 0);
+        GLES20.glEnableVertexAttribArray(oP); GLES20.glEnableVertexAttribArray(oT); GLES20.glEnableVertexAttribArray(oC);
+        ob.position(0); GLES20.glVertexAttribPointer(oP, 2, GLES20.GL_FLOAT, false, 32, ob);
+        ob.position(2); GLES20.glVertexAttribPointer(oT, 2, GLES20.GL_FLOAT, false, 32, ob);
+        ob.position(4); GLES20.glVertexAttribPointer(oC, 4, GLES20.GL_FLOAT, false, 32, ob);
+        for (int i = 0; i < f.nob; i++) {
+            int a = f.obStart[i], n = (i + 1 < f.nob ? f.obStart[i + 1] : f.nov) - a; if (n <= 0 || ovTex[f.obPage[i]] == 0) continue;
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ovTex[f.obPage[i]]); GLES20.glDrawArrays(GLES20.GL_TRIANGLES, a, n);
+        }
+        GLES20.glDisableVertexAttribArray(oP); GLES20.glDisableVertexAttribArray(oT); GLES20.glDisableVertexAttribArray(oC);
+        GLES20.glDisable(GLES20.GL_BLEND);
+    }
+
     private int progC, cP, cC, cM, cFd, cFog;
     // statické sítě (budovy): posun uO = kotva − kamera
     private static final String VS_ST =
@@ -383,7 +439,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             " else if (uK.x + uK.y > 0.0) c *= nl > 0.02 ? mix(SHC, vec3(1.0), s) : vec3(0.90, 0.92, 0.96); \n#endif\n }\n#endif\n" +
             " gl_FragColor = vec4(mix(c, uFog, vF), 1.0); }";
     private int stU = -1, upBytes, stCam = -1, stT = -1;
-    private int progSt, stP, stC, stM, stFd, stFog, stO, stPs, glGen;
+    private int progSt, stP, stC, stM, stFd, stFog, stO, stPs; private volatile int glGen;
     private final java.util.ArrayList<Static> statics = new java.util.ArrayList<Static>();
     private long frameNo;
     public volatile int staticVerts, staticMeshes;
@@ -491,6 +547,8 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             sTop = GLES20.glGetUniformLocation(progS, "uTop"); sHor = GLES20.glGetUniformLocation(progS, "uHor"); sGnd = GLES20.glGetUniformLocation(progS, "uGnd");
             quad = fb(new float[] { -1, -1, 1, -1, -1, 1, 1, 1 });
             progC = prog(VS_C, FS_C);
+            progO = prog(VS_O, FS_O); java.util.Arrays.fill(ovTex, 0);
+            oP = GLES20.glGetAttribLocation(progO, "aP"); oT = GLES20.glGetAttribLocation(progO, "aT"); oC = GLES20.glGetAttribLocation(progO, "aC"); oS = GLES20.glGetUniformLocation(progO, "uS");
             cP = GLES20.glGetAttribLocation(progC, "aP"); cC = GLES20.glGetAttribLocation(progC, "aC");
             cM = GLES20.glGetUniformLocation(progC, "uM"); cFd = GLES20.glGetUniformLocation(progC, "uFd"); cFog = GLES20.glGetUniformLocation(progC, "uFog");
             String ex = GLES20.glGetString(GLES20.GL_EXTENSIONS), dv = ""; if (ex != null && ex.contains("OES_standard_derivatives")) dv = "#extension GL_OES_standard_derivatives : enable\n#define DV 1\n";
@@ -525,6 +583,7 @@ public final class GlTerrain extends GLSurfaceView implements GLSurfaceView.Rend
             terrain(f);
             statics(f);
             colored(f);
+            overlay(f);
         } catch (Throwable t) { error = t.getClass().getSimpleName() + ": " + t.getMessage(); }
         finally { synchronized (lock) { drawing = null; } }
     }

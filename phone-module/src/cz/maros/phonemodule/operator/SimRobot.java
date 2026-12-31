@@ -287,7 +287,7 @@ abstract class SimRobot extends SimPlace {
             c.drawLine(oR[0], oR[1], (float) (oR[0] - ah * Math.cos(ang + 0.4)), (float) (oR[1] - ah * Math.sin(ang + 0.4)), plPaint);
         }
         if (okR) {
-            float r = 6 * d; Path dia = new Path();
+            float r = 6 * d; Path dia = new GPath();
             dia.moveTo(oR[0], oR[1] - r); dia.lineTo(oR[0] + r, oR[1]); dia.lineTo(oR[0], oR[1] + r); dia.lineTo(oR[0] - r, oR[1]); dia.close();
             plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(0xFFFFEB3B); c.drawPath(dia, plPaint);
             plPaint.setStyle(Paint.Style.STROKE); plPaint.setColor(0xFF000000); plPaint.setStrokeWidth(1.5f * d); c.drawPath(dia, plPaint);
@@ -301,7 +301,7 @@ abstract class SimRobot extends SimPlace {
         int k = 10; float[] o = new float[3]; float px = 0, py = 0; boolean have = false;
         for (int i = 0; i <= k; i++) {
             double t = (double) i / k, e = e1 + (e2 - e1) * t, n = n1 + (n2 - n1) * t;
-            if (proj(e, n, ground(e, n) + hAbove, o)) {
+            if (proj(e, n, groundVis(e, n) + hAbove, o)) {
                 if (have) c.drawLine(px, py, o[0], o[1], plPaint);
                 px = o[0]; py = o[1]; have = true;
             } else have = false;
@@ -323,7 +323,7 @@ abstract class SimRobot extends SimPlace {
             if (!proj(e0 + aE * dx + pE * dy, n0 + aN * dx + pN * dy, baseU + dz, o)) return false;
             s[i][0] = o[0]; s[i][1] = o[1];
         }
-        Path top = new Path(); top.moveTo(s[1][0], s[1][1]); top.lineTo(s[3][0], s[3][1]); top.lineTo(s[7][0], s[7][1]); top.lineTo(s[5][0], s[5][1]); top.close();
+        Path top = new GPath(); top.moveTo(s[1][0], s[1][1]); top.lineTo(s[3][0], s[3][1]); top.lineTo(s[7][0], s[7][1]); top.lineTo(s[5][0], s[5][1]); top.close();
         plPaint.setStyle(Paint.Style.FILL); plPaint.setColor(topCol); c.drawPath(top, plPaint);
         plPaint.setStyle(Paint.Style.STROKE); plPaint.setStrokeWidth(2 * d); plPaint.setColor(outline);
         int[][] E = { {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7} };
