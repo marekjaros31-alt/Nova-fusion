@@ -459,7 +459,7 @@ public class UdpLink implements Runnable {
         for (NetInfo.If f : NetInfo.list()) { if (ips.length() > 0) ips.append(','); ips.append('"').append(f.ip).append('"'); }
         return "{\"maros\":\"phone-module\",\"name\":\"MAROS Phone\",\"ver\":\"" + version
                 + "\",\"ip\":\"" + ip + "\",\"http\":" + httpPort + ",\"ips\":[" + ips + "]" + (vpn ? ",\"via\":\"vpn\"" : "")
-                + ",\"l3d\":1,\"services\":[\"camera\",\"imu\",\"gps\",\"files\",\"control\",\"lidar\",\"pantilt\",\"slam\",\"nav\"]}";
+                + ",\"l3d\":1,\"d8\":2,\"services\":[\"camera\",\"imu\",\"gps\",\"files\",\"control\",\"lidar\",\"pantilt\",\"slam\",\"nav\"]}";
     }
 
     private InetAddress broadcastAddress() throws Exception {

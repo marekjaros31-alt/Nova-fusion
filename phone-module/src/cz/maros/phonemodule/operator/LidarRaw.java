@@ -1,5 +1,7 @@
 package cz.maros.phonemodule.operator;
 
+import cz.maros.phonemodule.D800Link;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,7 +21,8 @@ public final class LidarRaw {
     public static final class Src {
         public final String key, from; public final int kind; public String name; public int color;
         public float[] x = new float[0], y = new float[0]; public int n;
-        public long at, frames; public float rpm, hz;
+        public long at, frames; public float rpm, hz, cover = 100;            // otáčky hlášené lidarem, přijaté skeny za s, úplnost otáčky [%]
+        final D800Link.Rate rate = new D800Link.Rate();
         public boolean show = true;
         public float dx, dy, yaw;                       // montáž: posun [m] vpravo / vpřed, natočení [° po směru hodin]
         Src(String key, String from, int kind) { this.key = key; this.from = from; this.kind = kind; }
@@ -47,7 +50,7 @@ public final class LidarRaw {
     private static void ensure(Src s, int n) { if (s.x.length < n) { s.x = new float[n]; s.y = new float[n]; } }
 
     private static void stamp(Src s, long now) {
-        if (s.at > 0 && now > s.at) { float h = 1000f / (now - s.at); s.hz = s.hz == 0 ? h : s.hz * 0.8f + h * 0.2f; }
+        s.rate.tick(now); s.hz = s.rate.hz(now);
         s.at = now; s.frames++;
     }
 

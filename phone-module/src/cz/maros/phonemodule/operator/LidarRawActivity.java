@@ -63,6 +63,7 @@ public class LidarRawActivity extends Activity {
     private boolean frozen;
     private final Set<String> busy = new HashSet<String>();
     private WifiManager.MulticastLock bcast;
+    private WifiManager.WifiLock fast;
     private GridView view;
     private Button freezeBtn;
     private volatile String rxErr = "";
@@ -114,6 +115,7 @@ public class LidarRawActivity extends Activity {
         alive = true;
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            fast = wm.createWifiLock(android.os.Build.VERSION.SDK_INT >= 29 ? 4 : android.os.Build.VERSION.SDK_INT >= 12 ? 3 : WifiManager.WIFI_MODE_FULL, "maros:lidarraw"); fast.setReferenceCounted(false); fast.acquire();   // bez usínání Wi-Fi
             bcast = wm.createMulticastLock("maros:lidarraw"); bcast.setReferenceCounted(false); bcast.acquire();
         } catch (Throwable ignored) { }
         new Thread(new Runnable() { public void run() { rxBins(); } }, "lraw-4213").start();
@@ -127,6 +129,7 @@ public class LidarRawActivity extends Activity {
         h.removeCallbacks(tick);
         synchronized (socks) { for (DatagramSocket s : socks) try { s.close(); } catch (Exception ignored) { } socks.clear(); }
         if (bcast != null && bcast.isHeld()) bcast.release();
+        if (fast != null && fast.isHeld()) fast.release();
         super.onPause();
     }
 
@@ -135,7 +138,7 @@ public class LidarRawActivity extends Activity {
     private final java.util.List<DatagramSocket> socks = new java.util.ArrayList<DatagramSocket>();
 
     private DatagramSocket bind(int port) throws Exception {
-        DatagramSocket s = new DatagramSocket(null); s.setReuseAddress(true); s.setSoTimeout(1000); s.bind(new InetSocketAddress(port));
+        DatagramSocket s = new DatagramSocket(null); s.setReuseAddress(true); s.setSoTimeout(1000); s.setReceiveBufferSize(D800Link.RCVBUF); s.bind(new InetSocketAddress(port));
         synchronized (socks) { socks.add(s); }
         return s;
     }
@@ -193,7 +196,7 @@ public class LidarRawActivity extends Activity {
     }
 
     private void rxD800() {
-        byte[] buf = new byte[256];
+        byte[] buf = new byte[1500];
         Map<String, D800Link.RevAssembler> asm = new HashMap<String, D800Link.RevAssembler>();
         D800Link.Cloud cl = new D800Link.Cloud();
         while (alive) {
@@ -204,10 +207,10 @@ public class LidarRawActivity extends Activity {
                         DatagramPacket p = new DatagramPacket(buf, buf.length); s.receive(p);
                         String ip = p.getAddress() != null ? p.getAddress().getHostAddress() : "?";
                         D800Link.RevAssembler a = asm.get(ip);
-                        if (a == null) { a = new D800Link.RevAssembler(0.03f, 25f); asm.put(ip, a); }
+                        if (a == null) { a = new D800Link.RevAssembler(0.03f, 25f, true); asm.put(ip, a); }
                         if (!a.feed(p.getData(), p.getLength(), cl) || frozen) continue;
                         LidarRaw.Src sr = source(ip, LidarRaw.KIND_D800, "D800 / STL-27L · " + ip);
-                        raw.putPolar(sr, cl.ang, cl.dist, cl.n, cl.rpm, SystemClock.uptimeMillis());
+                        raw.putPolar(sr, cl.ang, cl.dist, cl.n, cl.rpm, SystemClock.uptimeMillis()); sr.cover = cl.cover; view.postInvalidate();
                     } catch (SocketTimeoutException ignored) { }
                 }
                 s.close();
@@ -224,7 +227,7 @@ public class LidarRawActivity extends Activity {
             DatagramSocket ds = null;
             try {
                 String ip = myIp();
-                byte[] b = ("{\"lidar-viewer\":1,\"ip\":\"" + ip + "\"}").getBytes("UTF-8");
+                byte[] b = ("{\"lidar-viewer\":1,\"d8\":2,\"ip\":\"" + ip + "\"}").getBytes("UTF-8");
                 ds = new DatagramSocket(); ds.setBroadcast(true);
                 ds.send(new DatagramPacket(b, b.length, InetAddress.getByName("255.255.255.255"), 4210));
             } catch (Exception ignored) { } finally { if (ds != null) ds.close(); }
@@ -468,7 +471,9 @@ public class LidarRawActivity extends Activity {
                 boolean stale = s.stale(now);
                 p.setColor(s.color); c.drawRect(8 * d, y - 10 * d, 18 * d, y, p);
                 t.setTypeface(Typeface.DEFAULT); t.setColor(!s.show ? 0xFF546E7A : stale ? 0xFFFF8A65 : 0xFFE0E0E0);
-                String st2 = !s.show ? "skryto" : stale ? "bez dat " + (now - s.at) / 1000 + " s" : String.format(Locale.US, "%d bodů · %.1f Hz", s.n, s.hz);
+                String st2 = !s.show ? "skryto" : stale ? "bez dat " + (now - s.at) / 1000 + " s" : s.kind == LidarRaw.KIND_D800
+                        ? String.format(Locale.US, "%d bodů · otáčky %.1f Hz · přijato %.1f/s · úplnost %.0f %%", s.n, s.rpm / 60, s.hz, s.cover)
+                        : String.format(Locale.US, "%d bodů%s · přijato %.1f/s", s.n, s.rpm > 0 ? String.format(Locale.US, " · otáčky %.1f Hz", s.rpm / 60) : "", s.hz);
                 c.drawText(s.name + " – " + st2, 24 * d, y, t);
                 y += 18 * d;
             }

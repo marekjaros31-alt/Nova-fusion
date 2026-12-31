@@ -1506,6 +1506,14 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.221.0 – D800: konec vypadávání obrazu a kolísání otáček
+
+- **Příčina:** hub posílal každých 12 bodů zvlášť, asi 1800 Wi-Fi paketů za sekundu na každý telefon. Část se ztrácela a aplikace po každé ztrátě zahodila celou rozpracovanou otáčku.
+- **Hub (2.9.436):** posílá dávky po 15 paketech lidaru a v každé zopakuje i minulou dávku, asi 120 paketů za sekundu. Ztráta jedné dávky nic nestojí. Telefon, který odešel, už data nedostává. Starší aplikace dostává data postaru.
+- **Aplikace (1.221.0):** ztracený paket stojí jen svých 12 bodů, zbytek otáčky zůstane. Funguje i se starým firmwarem hubu. Panel Surová data chybějící úhly dokreslí z minulé otáčky; SLAM bere jen skutečné body.
+- **Hz:** otáčky se berou přímo z údaje lidaru. Zvlášť je „přijato/s“ a „úplnost“ otáčky v procentech.
+- `/api/d800` má navíc `rxHz` a `cover`. Hub hlásí do logu vadné pakety z lidaru a neodeslané datagramy.
+
 ## 1.220.1 – názvy, trasa a silnice drží v 3D na terénu
 
 - Simulace 3D: názvy měst a ulic, značky, trasa, ploty a cíle se kreslí v grafickém čipu ve stejném snímku jako terén (`GlCanvas`, `GPath`). Dřív ležely na samostatné vrstvě a při otáčení pohledu se proti terénu rozjížděly. Na horní vrstvě zůstal jen HUD.

@@ -101,7 +101,7 @@ public class ApiRouter implements HttpServer.Handler {
                 JSONObject o = new JSONObject();
                 o.put("mode", s.mode.name()).put("x", ps[0]).put("y", ps[1]).put("th", Math.toDegrees(ps[2]))
                  .put("scans", s.scans).put("keyframes", s.keyframeCount()).put("loops", s.loops).put("res", s.res)
-                 .put("hz", Math.round(svc.d800.hz() * 10) / 10.0).put("lost", svc.d800.lost()).put("ageMs", svc.d800.ageMs());
+                 .put("hz", Math.round(svc.d800.hz() * 10) / 10.0).put("rxHz", Math.round(svc.d800.rxHz() * 10) / 10.0).put("cover", Math.round(svc.d800.cover())).put("lost", svc.d800.lost()).put("ageMs", svc.d800.ageMs());
                 res.sendJson(o.toString());
                 return;
             }

@@ -47,6 +47,7 @@ public class LidarLink implements Runnable {
     private String from = "";
     private long frames, bad;
     private float hzSmooth;
+    private final D800Link.Rate hzRate = new D800Link.Rate();
     public static final int SRC_N = 2;
     public static final String[] SRC_NAME = { "LiDAR Bridge (LDS, ~8 m)", "D800 / STL-27L (dToF, 25 m)" };
     private volatile int prefer = -1;            // -1 automaticky, 0 bridge, 1 dron
@@ -150,9 +151,8 @@ public class LidarLink implements Runnable {
                             if (!accept(src, now)) continue;
                             System.arraycopy(tmp, 0, mm, 0, BINS);
                             if (at > 0) {
-                                float hz = 1000f / Math.max(1, now - at);
-                                hzSmooth = hzSmooth == 0 ? hz : hzSmooth * 0.8f + hz * 0.2f;
-                            }
+                                hzRate.tick(now); hzSmooth = hzRate.hz(now);
+                            } else hzRate.tick(now);
                             seq = meta[0]; rpm = meta[1]; duty = meta[2];
                             imuFlags = meta[6]; if (imuFlags != 0) { imuHdg = meta[4] / 100.0; imuYaw = meta[5] / 100.0; imuAt = now; }
                             at = now; counter++; frames++;
