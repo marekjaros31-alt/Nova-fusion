@@ -39,8 +39,8 @@ import java.util.List;
 
 /**
  * Stereo hloubka ze dvou krajních ESP32-CAM (firmware esp32-cam-left.yaml / esp32-cam-right.yaml), na pravítku 270 mm
- * na ose LiDARu, koukají dopředu. Telefon stáhne L i R JPEG (port 8081), převede na grayscale, spočítá block-matching
- * disparitu a z ní hloubku (depth = ohnisko_px * báze_mm / disparita_px). Výsledek je barevná hloubková mapa; klepnutím
+ * na ose LiDARu, koukají dopředu. Telefon stáhne L i R JPEG (port 8081), převede na grayscale, srovná je podle
+ * kalibrace šachovnicí (StereoCalib, tlačítko Kalibrace), spočítá posun bodů a z něj hloubku (ohnisko_px * báze_mm / posun_px). Výsledek je barevná hloubková mapa; klepnutím
  * změří vzdálenost v bodě. Kamery se rozliší podle text senzoru "Stereo Side" (R/L, web_server port 80), bázi vezme
  * z "Baseline mm". Pro shodu L/R musí mít obě kamery zamčenou expozici (viz yaml). Výpočet běží v nízkém rozlišení
  * (procWidth), aby telefon stíhal pár FPS.
@@ -59,11 +59,19 @@ public class StereoActivity extends Activity {
     // konfigurace (prefs)
     private String leftIp = "", rightIp = "";
     private int baselineMm = 270;
-    private float focalPx = 700f;         // ohnisko v px pro procWidth; kalibrace tlačítkem
-    private int maxDisp = 48;             // rozsah hledání disparity
+    private float focalPx = 0;            // ručně zadané ohnisko v px pro procW (0 = odhad z běžného objektivu 66°); s kalibrací se nepoužije
+    private static final float NEAR_MM = 500;   // nejbližší měřená vzdálenost (určuje rozsah hledání posunu)
     private int blockR = 3;               // poloměr bloku (blok = 2r+1)
     private int procW = 160;              // šířka výpočtu (výška dopočtena dle poměru)
     private boolean showRaw = false;      // true = vedle sebe L/R náhled místo hloubky
+
+    // kalibrace šachovnicí
+    private volatile StereoCalib.Result cal;
+    private StereoCalib.Rect rect; private StereoCalib.Result rectOf; private int rectW, rectH;
+    private volatile boolean calMode, calBusy, calWant; private float squareMm = 25;
+    private final java.util.ArrayList<double[]> calL = new java.util.ArrayList<double[]>(), calR = new java.util.ArrayList<double[]>(), calF = new java.util.ArrayList<double[]>();
+    private double[] prevL, prevR; private volatile double[] seeL, seeR; private int calW, calH; private volatile long savedAt; private volatile String calHint = "";
+    private LinearLayout colMain, colCal;
 
     // měření klepnutím
     private volatile int tapX = -1, tapY = -1;
@@ -77,8 +85,8 @@ public class StereoActivity extends Activity {
         leftIp = prefs.getString("stereo.left", "");
         rightIp = prefs.getString("stereo.right", "");
         baselineMm = prefs.getInt("stereo.base", 270);
-        focalPx = prefs.getFloat("stereo.focal", 700f);
-        maxDisp = prefs.getInt("stereo.maxdisp", 48);
+        focalPx = prefs.getFloat("stereo.focal", 0); if (focalPx == 700f) focalPx = 0;       // 700 bylo chybné výchozí číslo (hloubka 5× větší)
+        cal = StereoCalib.Result.load(prefs.getString("stereo.calib", "")); squareMm = prefs.getFloat("stereo.square", 25);
         blockR = prefs.getInt("stereo.blockr", 3);
         procW = prefs.getInt("stereo.procw", 160);
 
@@ -95,18 +103,22 @@ public class StereoActivity extends Activity {
         ip.gravity = Gravity.TOP | Gravity.LEFT;
         root.addView(info, ip);
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2);
+        colMain = new LinearLayout(this); colMain.setOrientation(LinearLayout.VERTICAL);
+        colMain.addView(btn("Kamery", new Runnable() { public void run() { assignDialog(); } }));
+        colMain.addView(btn("Hledat", new Runnable() { public void run() { scan(); } }));
+        colMain.addView(btn("Kalibrace", new Runnable() { public void run() { calDialog(); } }));
+        colMain.addView(btn("Detail", new Runnable() { public void run() { detailDialog(); } }));
+        colMain.addView(btn("L/R", new Runnable() { public void run() { showRaw = !showRaw; } }));
+        colMain.addView(btn("Zpět", new Runnable() { public void run() { finish(); } }));
+        colCal = new LinearLayout(this); colCal.setOrientation(LinearLayout.VERTICAL); colCal.setVisibility(View.GONE);
+        colCal.addView(btn("Spočítat", new Runnable() { public void run() { if (calF.size() < 8) toast("Zatím " + calF.size() + " záběrů, potřeba je aspoň 8"); else calWant = true; } }));
+        colCal.addView(btn("Smazat poslední", new Runnable() { public void run() { synchronized (calF) { int n = calF.size() - 1; if (n >= 0) { calL.remove(n); calR.remove(n); calF.remove(n); } } } }));
+        colCal.addView(btn("Ukončit", new Runnable() { public void run() { calEnd(); } }));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -1);
         cp.gravity = Gravity.TOP | Gravity.RIGHT;
-        col.addView(btn("Kamery", new Runnable() { public void run() { assignDialog(); } }));
-        col.addView(btn("Hledat", new Runnable() { public void run() { scan(); } }));
-        col.addView(btn("Báze", new Runnable() { public void run() { numDialog("Báze kamer [mm]", baselineMm, new IntSet() { public void set(int v) { baselineMm = Math.max(10, v); prefs.edit().putInt("stereo.base", baselineMm).commit(); } }); } }));
-        col.addView(btn("Ohnisko", new Runnable() { public void run() { numDialog("Ohnisko [px @ procW]", (int) focalPx, new IntSet() { public void set(int v) { focalPx = Math.max(50, v); prefs.edit().putFloat("stereo.focal", focalPx).commit(); } }); } }));
-        col.addView(btn("Detail", new Runnable() { public void run() { detailDialog(); } }));
-        col.addView(btn("L/R", new Runnable() { public void run() { showRaw = !showRaw; } }));
-        col.addView(btn("Zpět", new Runnable() { public void run() { finish(); } }));
-        root.addView(col, cp);
+        LinearLayout both = new LinearLayout(this); both.setOrientation(LinearLayout.VERTICAL); both.addView(colMain); both.addView(colCal);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(both);
+        root.addView(sv, cp);
 
         setContentView(root);
 
@@ -134,20 +146,28 @@ public class StereoActivity extends Activity {
             long t0 = SystemClock.uptimeMillis();
             try {
                 if (leftIp.isEmpty() || rightIp.isEmpty()) { note = "Přiřaď levou a pravou kameru (tlačítko Kamery / Hledat)"; sleep(600); continue; }
-                byte[] lj = fetch(EspCams.snapUrl(leftIp), 3000);
-                byte[] rj = fetch(EspCams.snapUrl(rightIp), 3000);
+                final String rUrl = EspCams.snapUrl(rightIp); final byte[][] rb = new byte[1][];                     // obě najednou, ať jsou snímky co nejblíž u sebe
+                Thread rt = new Thread(new Runnable() { public void run() { rb[0] = fetch(rUrl, 3000); } }, "stereo-r"); rt.start();
+                byte[] lj = fetch(EspCams.snapUrl(leftIp), 3000); rt.join(6500); byte[] rj = rb[0];
                 if (lj == null || rj == null) { note = "Kamera neodpovídá (L=" + (lj != null) + " R=" + (rj != null) + ")"; sleep(700); continue; }
                 int[] dimL = new int[2]; int[] dimR = new int[2];
-                int[] gl = gray(lj, procW, dimL);
-                int[] gr = gray(rj, procW, dimR);
+                final boolean cm = calMode; int want = cm ? 640 : procW;
+                int[] gl = gray(lj, want, dimL);
+                int[] gr = gray(rj, want, dimR);
                 if (gl == null || gr == null || dimL[0] != dimR[0] || dimL[1] != dimR[1]) { note = "Snímky nejdou zpracovat / různé rozlišení"; sleep(700); continue; }
                 final int w = dimL[0], ht = dimL[1];
                 Bitmap bmp;
-                if (showRaw) bmp = sideBySide(gl, gr, w, ht);
-                else bmp = depthMap(gl, gr, w, ht);
+                String msg = "";
+                if (cm) { calStep(gl, gr, w, ht); bmp = sideBySide(gl, gr, w, ht); }
+                else if (showRaw) bmp = sideBySide(gl, gr, w, ht);
+                else {
+                    bmp = depthMap(gl, gr, w, ht);
+                    if (cal == null) msg = "Bez kalibrace je vzdálenost jen přibližná – tlačítko Kalibrace"; else if (rect == null) msg = "Kalibrace je pro jiný poměr stran snímku, použít ji nejde";
+                }
+                if (cm != calMode) continue;
                 depth = bmp;
                 lastFps = 1000f / Math.max(1, SystemClock.uptimeMillis() - t0);
-                note = "";
+                note = msg;
                 postInvalidate();
             } catch (Throwable t) {
                 note = "Chyba: " + t;
@@ -156,44 +176,110 @@ public class StereoActivity extends Activity {
         }
     }
 
-    /** Block-matching disparita (reference = levý obraz, hledá se posun vpravo) → pseudobarevná hloubka. */
+    /** Ohnisko bez kalibrace: ručně zadané, jinak běžný objektiv OV2640 (66° vodorovně). */
+    private float focalFor(int w) { return focalPx > 0 ? focalPx * w / procW : 0.77f * w; }
+
+    /** Srovnání podle kalibrace + posun bodů → pseudobarevná hloubka. */
     private Bitmap depthMap(int[] gl, int[] gr, int w, int ht) {
-        int[] out = new int[w * ht];
-        final int r = blockR, md = maxDisp;
-        float tapM = -1; int tx = tapX, ty = tapY;
-        for (int y = 0; y < ht; y++) {
-            for (int x = 0; x < w; x++) {
-                int bestD = 0; long bestC = Long.MAX_VALUE; long second = Long.MAX_VALUE;
-                int dmax = Math.min(md, x);                    // disparita nemůže přesáhnout polohu
-                for (int d = 0; d <= dmax; d++) {
-                    long c = 0;
-                    for (int dy = -r; dy <= r; dy++) {
-                        int yy = clamp(y + dy, 0, ht - 1);
-                        int base = yy * w;
-                        for (int dx = -r; dx <= r; dx++) {
-                            int xx = clamp(x + dx, 0, w - 1);
-                            int xr = clamp(x + dx - d, 0, w - 1);
-                            int diff = gl[base + xx] - gr[yy * w + xr];
-                            c += diff < 0 ? -diff : diff;
-                        }
-                    }
-                    if (c < bestC) { second = bestC; bestC = c; bestD = d; }
-                    else if (c < second) second = c;
-                }
-                // slabá shoda (uniformní plocha / okraj) → neznámo
-                boolean weak = bestC > (long) (2 * r + 1) * (2 * r + 1) * 40 || (second < Long.MAX_VALUE && bestC * 100 > second * 92);
-                int color;
-                if (bestD <= 0 || weak) color = 0xFF101014;
-                else {
-                    float depthM = focalPx * baselineMm / (bestD * 1000f);   // mm→m
-                    color = depthColor(depthM);
-                    if (tx >= 0 && Math.abs(x - tx) <= 2 && Math.abs(y - ty) <= 2) tapM = depthM;
-                }
-                out[y * w + x] = color;
-            }
+        StereoCalib.Result c = cal; float fb = focalFor(w) * baselineMm;
+        if (c == null || Math.abs(c.w / (double) c.h - w / (double) ht) > 0.02) rect = null;
+        else {
+            if (rect == null || rectOf != c || rectW != w || rectH != ht) { rect = c.maps(w, ht, w, ht); rectOf = c; rectW = w; rectH = ht; }
+            gl = StereoCalib.Rect.apply(gl, w, ht, rect.l, w, ht); gr = StereoCalib.Rect.apply(gr, w, ht, rect.r, w, ht); fb = (float) (rect.f * rect.baseMm);
         }
-        tapDepthM = tapM;
+        float[] d = StereoCalib.disparity(gl, gr, w, ht, Math.min(w / 2, (int) Math.ceil(fb / NEAR_MM)), blockR);
+        int[] out = new int[w * ht];
+        for (int i = 0; i < out.length; i++) out[i] = d[i] > 0 ? depthColor(fb / d[i] / 1000f) : 0xFF101014;
+        int tx = tapX, ty = tapY; float m = -1;
+        if (tx >= 0) {                                                            // prostřední hodnota z okolí 5 × 5
+            float[] v = new float[25]; int k = 0;
+            for (int y = Math.max(0, ty - 2); y <= Math.min(ht - 1, ty + 2); y++) for (int x = Math.max(0, tx - 2); x <= Math.min(w - 1, tx + 2); x++) if (d[y * w + x] > 0) v[k++] = d[y * w + x];
+            if (k >= 5) { java.util.Arrays.sort(v, 0, k); m = fb / v[k / 2] / 1000f; }
+        }
+        tapDepthM = m;
         return Bitmap.createBitmap(out, w, ht, Bitmap.Config.ARGB_8888);
+    }
+
+    // ---------------------------------------------------------------- kalibrace
+    private void calDialog() {
+        if (leftIp.isEmpty() || rightIp.isEmpty()) { toast("Nejdřív přiřaď levou a pravou kameru"); return; }
+        final EditText e = new EditText(this); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); e.setText(squareMm == (int) squareMm ? String.valueOf((int) squareMm) : String.valueOf(squareMm));
+        StereoCalib.Result c = cal;
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Kalibrace šachovnicí")
+            .setMessage((c != null ? "Teď platí: " + quality(c) + "\n\n" : "") + "Vytiskni kalibracni-sachovnice-A4.pdf (9 × 6 rohů) na 100 % a nalep na rovnou desku. Ukazuj ji oběma kamerám v různých polohách a vždy chvíli drž v klidu. Snímky se ukládají samy, pípnou.\n\nStrana jednoho pole [mm], přeměř pravítkem:")
+            .setView(e)
+            .setPositiveButton("Začít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                try { float v = Float.parseFloat(e.getText().toString().trim().replace(',', '.')); if (!(v >= 5 && v <= 200)) throw new NumberFormatException(); squareMm = v; prefs.edit().putFloat("stereo.square", v).commit(); calStart(); } catch (Exception ex) { toast("Strana pole musí být 5 až 200 mm"); }
+            } })
+            .setNegativeButton("Zrušit", null);
+        if (c != null) b.setNeutralButton("Smazat kalibraci", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { setCal(null); toast("Kalibrace smazaná"); } });
+        b.show();
+    }
+    private void setCal(StereoCalib.Result c) { cal = c; if (c == null) prefs.edit().remove("stereo.calib").commit(); else prefs.edit().putString("stereo.calib", c.save()).commit(); tapX = tapY = -1; }
+    private void calStart() {
+        synchronized (calF) { calL.clear(); calR.clear(); calF.clear(); } prevL = prevR = seeL = seeR = null; calW = 0; calWant = false; calMore = 0; calHint = "Hledám šachovnici…"; calMode = true; depth = null;
+        colMain.setVisibility(View.GONE); colCal.setVisibility(View.VISIBLE);
+    }
+    private void calEnd() { calMode = false; depth = null; tapX = tapY = -1; colMain.setVisibility(View.VISIBLE); colCal.setVisibility(View.GONE); }
+    @Override public void onBackPressed() { if (calMode) calEnd(); else super.onBackPressed(); }
+
+    /** Jeden snímek kalibrace (vlákno stereo): najít šachovnici, v klidu a v nové poloze uložit, po dostatku poloh spočítat. */
+    private void calStep(int[] gl, int[] gr, int w, int ht) {
+        if (calBusy) return;
+        if (w < 600) { calHint = "Snímek má jen " + w + " × " + ht + ". Nastav v esp32-cam-left / right.yaml cam_resolution: 640x480"; seeL = seeR = null; return; }
+        if (calW != w || calH != ht) { synchronized (calF) { calL.clear(); calR.clear(); calF.clear(); } calW = w; calH = ht; prevL = prevR = null; }
+        double[] a = StereoCalib.find(gl, w, ht), b = StereoCalib.find(gr, w, ht); seeL = a; seeR = b;
+        boolean still = a != null && b != null && prevL != null && prevR != null && StereoCalib.motion(a, prevL) < 0.8 * w / 640 && StereoCalib.motion(b, prevR) < 0.8 * w / 640;
+        prevL = a; prevR = b; String hint; int n;
+        synchronized (calF) {
+            boolean nova = true; double[] f = null;
+            if (a != null && b != null) { f = StereoCalib.feature(StereoCalib.mean(a, b), w, ht); for (double[] q : calF) if (StereoCalib.diff(f, q) < 0.13) nova = false; }
+            if (still && nova) { calL.add(a); calR.add(b); calF.add(f); savedAt = SystemClock.uptimeMillis(); beep(); }
+            hint = StereoCalib.hint(calF); n = calF.size();
+            if (a == null && b == null) calHint = (hint == null ? "" : hint + "\n") + "Šachovnici nevidí žádná kamera";
+            else if (a == null || b == null) calHint = (hint == null ? "" : hint + "\n") + (a == null ? "Levá" : "Pravá") + " kamera nevidí celou šachovnici";
+            else if (still && nova) calHint = "Uloženo. " + (hint == null ? "" : hint);
+            else if (!nova) calHint = (hint == null ? "" : hint + "\n") + "Tuhle polohu už mám";
+            else calHint = (hint == null ? "" : hint + "\n") + "Drž v klidu…";
+        }
+        if (calWant || (hint == null || n >= 40) && n >= calMore) { calMore = 0; calSolve(w, ht); }
+    }
+
+    private void calSolve(final int w, final int ht) {
+        calBusy = true; calWant = false; calHint = "Počítám…"; postInvalidate();
+        final java.util.ArrayList<double[]> l, rr; synchronized (calF) { l = new java.util.ArrayList<double[]>(calL); rr = new java.util.ArrayList<double[]>(calR); }
+        StereoCalib.Result q = null; boolean sw = false;
+        try {
+            q = StereoCalib.solve(l, rr, w, ht, squareMm);
+            if (q != null && q.maps(16, 12, 16, 12).sign < 0) { sw = true; q = StereoCalib.solve(rr, l, w, ht, squareMm); }
+        } catch (Throwable t) { q = null; }
+        final StereoCalib.Result res = q; final boolean swapped = sw;
+        h.post(new Runnable() { public void run() {
+            if (isFinishing() || !calMode) { calBusy = false; return; }
+            AlertDialog.Builder b = new AlertDialog.Builder(StereoActivity.this).setTitle("Výsledek kalibrace").setCancelable(false);
+            if (res == null) { b.setMessage("Nepodařilo se spočítat. Přidej záběry s větším náklonem šachovnice."); }
+            else {
+                double base = res.base(); String m = quality(res) + "\nPoužito " + res.views + " záběrů" + (res.dropped > 0 ? ", " + res.dropped + " rozmazaných vyřazeno" : "");
+                if (Math.abs(base / baselineMm - 1) > 0.04) m += "\n\nRozestup nesedí s nastavenými " + baselineMm + " mm. Přeměř pole šachovnice a vzdálenost objektivů, jinak bude vzdálenost o tolik mimo.";
+                if (swapped) m += "\n\nLevá a pravá kamera byly prohozené, opravím to.";
+                if (res.rms > 0.8) m += "\n\nChyba je velká. Doporučuji zopakovat: papír úplně rovný, víc světla, šachovnici držet v klidu.";
+                b.setMessage(m).setPositiveButton("Použít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int x) {
+                    if (swapped) { String t = leftIp; leftIp = rightIp; rightIp = t; prefs.edit().putString("stereo.left", leftIp).putString("stereo.right", rightIp).commit(); }
+                    setCal(res); calBusy = false; calEnd(); toast("Kalibrace uložená. Klepni do obrazu a změř vzdálenost.");
+                } });
+            }
+            b.setNeutralButton("Přidat záběry", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int x) { if (calF.size() >= 30) synchronized (calF) { for (int i = 0; i < 10; i++) { calL.remove(0); calR.remove(0); calF.remove(0); } } calMore = calF.size() + 6; calBusy = false; } });
+            b.setNegativeButton("Zahodit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int x) { calBusy = false; calEnd(); } });
+            b.show();
+        } });
+    }
+    private volatile int calMore = 0;     // po "Přidat záběry" počkat ještě na pár dalších
+
+    private static String quality(StereoCalib.Result c) {
+        return String.format(java.util.Locale.US, "%s (chyba %.2f px)\nRozestup kamer %.1f mm, natočení %.1f°\nOhnisko L %.0f / R %.0f px", c.rms < 0.4 ? "Výborná" : c.rms <= 0.8 ? "Dobrá" : "Slabá", c.rms, c.base(), c.angle(), c.l[0], c.r[0]);
+    }
+    private void beep() {
+        try { final android.media.ToneGenerator t = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 60); t.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120); h.postDelayed(new Runnable() { public void run() { t.release(); } }, 400); } catch (Throwable ignored) { }
     }
 
     private Bitmap sideBySide(int[] gl, int[] gr, int w, int ht) {
@@ -213,7 +299,7 @@ public class StereoActivity extends Activity {
         float lo = 0.2f, hi = 6.0f;
         float t = (m - lo) / (hi - lo); if (t < 0) t = 0; if (t > 1) t = 1;
         float hue = 240f * t;                 // 0=červená ... 240=modrá
-        return Color.HSVToColor(new float[] { 360f - hue, 0.9f, 1.0f });
+        return Color.HSVToColor(new float[] { hue, 0.9f, 1.0f });
     }
 
     // ---------------------------------------------------------------- obraz: fetch + grayscale
@@ -304,6 +390,7 @@ public class StereoActivity extends Activity {
         for (int i = 0; i < known.size(); i++) items[i] = EspCams.label(i, known.get(i));
         new AlertDialog.Builder(this).setTitle("Levá kamera (L)").setItems(items, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, final int li) {
+                if (known.get(li).equals(rightIp) && cal != null) setCal(null);      // prohození stran: kalibrace už neplatí
                 leftIp = known.get(li); prefs.edit().putString("stereo.left", leftIp).commit();
                 new AlertDialog.Builder(StereoActivity.this).setTitle("Pravá kamera (R)").setItems(items, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d2, int ri) {
@@ -324,12 +411,13 @@ public class StereoActivity extends Activity {
     }
 
     private void detailDialog() {
-        final String[] it = { "Rozsah disparity: " + maxDisp, "Blok (poloměr): " + blockR, "Šířka výpočtu: " + procW };
+        final String[] it = { "Šířka výpočtu: " + procW + " (víc = podrobnější, pomalejší)", "Vyhlazení (poloměr bloku): " + blockR, "Báze kamer: " + baselineMm + " mm", "Ohnisko bez kalibrace: " + (int) focalFor(procW) + " px" };
         new AlertDialog.Builder(this).setTitle("Detail / výkon").setItems(it, new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, int w) {
-                if (w == 0) numDialog("Rozsah disparity (16..96)", maxDisp, new IntSet() { public void set(int v) { maxDisp = Math.max(8, Math.min(96, v)); prefs.edit().putInt("stereo.maxdisp", maxDisp).commit(); } });
+                if (w == 0) numDialog("Šířka výpočtu (96..320)", procW, new IntSet() { public void set(int v) { float f = focalPx / procW; procW = Math.max(96, Math.min(320, v)); if (focalPx > 0) focalPx = f * procW; prefs.edit().putInt("stereo.procw", procW).putFloat("stereo.focal", focalPx).commit(); tapX = tapY = -1; } });
                 else if (w == 1) numDialog("Blok – poloměr (1..6)", blockR, new IntSet() { public void set(int v) { blockR = Math.max(1, Math.min(6, v)); prefs.edit().putInt("stereo.blockr", blockR).commit(); } });
-                else numDialog("Šířka výpočtu (96..320)", procW, new IntSet() { public void set(int v) { procW = Math.max(96, Math.min(320, v)); prefs.edit().putInt("stereo.procw", procW).commit(); } });
+                else if (w == 2) numDialog("Báze kamer [mm]", baselineMm, new IntSet() { public void set(int v) { baselineMm = Math.max(10, v); prefs.edit().putInt("stereo.base", baselineMm).commit(); } });
+                else numDialog("Ohnisko [px při šířce " + procW + "], 0 = odhad", (int) focalPx, new IntSet() { public void set(int v) { focalPx = Math.max(0, v); prefs.edit().putFloat("stereo.focal", focalPx).commit(); } });
             }
         }).show();
     }
@@ -364,7 +452,7 @@ public class StereoActivity extends Activity {
         private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
         DepthView(Context c) { super(c); }
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if (e.getAction() == MotionEvent.ACTION_DOWN && depth != null) {
+            if (e.getAction() == MotionEvent.ACTION_DOWN && depth != null && !calMode) {
                 Bitmap d = depth; int w = getWidth(), ht = getHeight();
                 float sc = Math.min(w / (float) d.getWidth(), ht / (float) d.getHeight());
                 float ox = (w - d.getWidth() * sc) / 2f, oy = (ht - d.getHeight() * sc) / 2f;
@@ -382,7 +470,8 @@ public class StereoActivity extends Activity {
                 pt.setFilterBitmap(false);
                 cv.drawBitmap(d, new Rect(0, 0, d.getWidth(), d.getHeight()),
                         new RectF(ox, oy, ox + d.getWidth() * sc, oy + d.getHeight() * sc), pt);
-                if (tapX >= 0 && !showRaw) {
+                if (calMode) drawCal(cv, ox, oy, sc, d.getWidth() / 2);
+                if (tapX >= 0 && !showRaw && !calMode) {
                     pt.setColor(0xFFFFFF00); pt.setStyle(Paint.Style.STROKE); pt.setStrokeWidth(dp(2));
                     float cx = ox + tapX * sc, cy = oy + tapY * sc; cv.drawCircle(cx, cy, dp(7), pt);
                     pt.setStyle(Paint.Style.FILL); pt.setTextSize(dp(14));
@@ -392,13 +481,28 @@ public class StereoActivity extends Activity {
             }
             info.setText(buildInfo());
         }
+        private void drawCal(Canvas cv, float ox, float oy, float sc, int w) {
+            for (int k = 0; k < 2; k++) {
+                double[] p = k == 0 ? seeL : seeR; if (p == null) continue; float x0 = ox + k * w * sc;
+                pt.setStyle(Paint.Style.STROKE); pt.setStrokeWidth(dp(2)); pt.setColor(SystemClock.uptimeMillis() - savedAt < 900 ? 0xFF66FF66 : 0xFFFFC107);
+                for (int i = 0; i + 1 < StereoCalib.N; i++) cv.drawLine(x0 + (float) p[i * 2] * sc, oy + (float) p[i * 2 + 1] * sc, x0 + (float) p[i * 2 + 2] * sc, oy + (float) p[i * 2 + 3] * sc, pt);
+                pt.setStyle(Paint.Style.FILL); pt.setColor(0xFFFF5252); cv.drawCircle(x0 + (float) p[0] * sc, oy + (float) p[1] * sc, dp(4), pt);
+            }
+            pt.setStyle(Paint.Style.FILL); pt.setColor(0xAA66FF66);                // kde už šachovnice byla
+            synchronized (calF) { for (double[] f : calF) cv.drawCircle(ox + (float) f[0] * w * sc, oy + (float) f[1] * d2(sc), dp(3), pt); }
+            pt.setTextSize(dp(18)); pt.setColor(0xFFFFFFFF); String[] t = calHint.split("\n"); float y = getHeight() - dp(14) - (t.length - 1) * dp(23);
+            for (String s : t) { pt.setShadowLayer(dp(3), 0, 0, 0xFF000000); cv.drawText(s, dp(12), y, pt); y += dp(23); } pt.clearShadowLayer();
+        }
+        private float d2(float sc) { Bitmap d = depth; return d == null ? 0 : d.getHeight() * sc; }
     }
 
     private String buildInfo() {
         StringBuilder s = new StringBuilder();
         s.append("STEREO HLOUBKA   ").append(String.format(java.util.Locale.US, "%.1f fps", lastFps)).append('\n');
         s.append("L ").append(leftIp.isEmpty() ? "–" : leftIp).append("   R ").append(rightIp.isEmpty() ? "–" : rightIp).append('\n');
-        s.append("báze ").append(baselineMm).append(" mm   ohnisko ").append((int) focalPx).append(" px   disp ").append(maxDisp).append("   procW ").append(procW);
+        StereoCalib.Result c = cal;
+        if (calMode) { s.append("kalibrace: ").append(calF.size()).append(" záběrů z asi 20, pole ").append(squareMm).append(" mm"); return s.toString(); }
+        if (c != null) s.append(String.format(java.util.Locale.US, "kalibrováno: rozestup %.0f mm, chyba %.2f px", c.base(), c.rms)); else s.append("báze ").append(baselineMm).append(" mm, bez kalibrace");
         if (showRaw) s.append("\n[náhled L | R]");
         if (note.length() > 0) s.append('\n').append(note);
         return s.toString();

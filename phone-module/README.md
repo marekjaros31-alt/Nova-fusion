@@ -1506,6 +1506,14 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.223.0 – kalibrace stereo kamer
+
+- Stereo → **Kalibrace**: šachovnice 9 × 6 rohů, pole 25 mm (`kalibracni-sachovnice-A4.pdf`, tisk na 100 %). Aplikace sama pozná šachovnici v obou obrazech, vede k potřebným polohám, snímky ukládá v klidu a pípne, po dostatku poloh vše spočítá.
+- Výsledek: ohniska, zkreslení objektivů, rozestup a natočení kamer, chyba v pixelech. Rozmazané a nesoučasné snímky vyřadí, prohozenou levou a pravou kameru opraví.
+- Hloubka se počítá ze srovnaných obrazů, s přesností pod pixel a rychleji. Oba snímky se stahují najednou.
+- **OPRAVA:** výchozí ohnisko 700 px dávalo vzdálenost asi 5× větší. Bez kalibrace se teď bere odhad pro běžný objektiv.
+- **OPRAVA:** kontrola jednoznačnosti zahazovala i správné body; daleko je modře (dřív zeleně).
+
 ## 1.222.0 – 3D mapa na grafickém čipu, bez mlhy
 
 - Panel Mapa ve 3D kreslí celý grafický čip: terén, silnice, koleje, domy, nemovitosti, letadla i vozidla. Názvy, trasa a značky jsou ve stejném snímku a leží přesně na viditelném terénu, takže při otáčení neujíždějí.
