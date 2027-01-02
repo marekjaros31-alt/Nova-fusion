@@ -35,6 +35,26 @@ public final class Rovers {
         switch (q) { case 4: return "RTK FIX"; case 5: return "RTK FLOAT"; case 2: return "DGPS"; case 1: return "GPS"; default: return "bez fixu"; }
     }
 
+    /** Slouci dva prehledy uzlu: kazdy prijimac (node/dev) jednou, s mladsi telemetrii. */
+    public static JSONObject merge(JSONObject a, JSONObject b) {
+        java.util.LinkedHashMap<String, JSONObject> m = new java.util.LinkedHashMap<String, JSONObject>();
+        for (JSONObject o : new JSONObject[] { a, b }) {
+            JSONArray l = o == null ? null : o.optJSONArray("rx");
+            for (int i = 0; l != null && i < l.length(); i++) {
+                JSONObject e = l.optJSONObject(i);
+                if (e == null) continue;
+                String k = e.optString("node") + "/" + e.optString("dev");
+                JSONObject q = m.get(k);
+                if (q == null || !q.has("tlm") || e.has("tlm") && e.optLong("age", 99999) < q.optLong("age", 99999)) m.put(k, e);
+            }
+        }
+        JSONObject out = new JSONObject();
+        JSONArray rx = new JSONArray();
+        for (JSONObject e : m.values()) rx.put(e);
+        try { out.put("rx", rx); } catch (org.json.JSONException ignored) { }
+        return out;
+    }
+
     /** Poradi kvality: 4 RTK fix > 5 float > 2 DGPS > 1 GPS > ostatni. */
     static int rank(int q) { return q == 4 ? 5 : q == 5 ? 4 : q == 2 ? 3 : q == 1 ? 2 : q > 0 ? 1 : 0; }
 

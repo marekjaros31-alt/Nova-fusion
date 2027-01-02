@@ -70,6 +70,7 @@ public class RtkLink {
     public synchronized void start() {
         if (running) return;
         running = true;
+        backoff = 2000;
         th = new Thread("rtk") { public void run() { loop(); } };
         th.setDaemon(true);
         th.start();
@@ -81,35 +82,47 @@ public class RtkLink {
         status = "odpojeno";
         try { if (sock != null) sock.close(); } catch (Exception ignored) { }
         closeFwd();
+        if (th != null) th.interrupt();                                       // cekani na dalsi pokus hned skonci
+    }
+
+    private volatile long backoff = 2000;
+
+    /** Navrat do aplikace: po uspani telefonu byva spojeni mrtve – pripojit znovu hned, ne az po 30 s. */
+    public synchronized void kick() {
+        if (!running) return;
+        backoff = 1000;
+        if (connected && System.currentTimeMillis() - lastDataAt > 5000 && System.currentTimeMillis() - connectedAt > 5000) { try { if (sock != null) sock.close(); } catch (Exception ignored) { } }
+        else if (!connected && th != null) th.interrupt();
     }
 
     private void loop() {
-        long backoff = 2000;
-        while (running) {
+        while (running && Thread.currentThread() == th) {
             try {
                 connect();
                 backoff = 2000;
                 read();
             } catch (Exception e) {
-                if (!running) break;
+                if (!running || Thread.currentThread() != th) break;
                 connected = false;
-                status = "chyba: " + e.getMessage() + " – znovu za " + backoff / 1000 + " s";
-                addLog("! " + e.getMessage());
+                status = "chyba: " + why(e) + " – znovu za " + backoff / 1000 + " s";
+                addLog("! " + why(e));
             } finally {
-                try { if (sock != null) sock.close(); } catch (Exception ignored) { }
-                sock = null; out = null;
+                if (Thread.currentThread() == th) { try { if (sock != null) sock.close(); } catch (Exception ignored) { } sock = null; out = null; }
             }
-            try { Thread.sleep(backoff); } catch (InterruptedException e) { break; }
+            try { Thread.sleep(backoff); } catch (InterruptedException e) { continue; }   // kick() = zkusit hned, stop() = konec cyklu
             backoff = Math.min(30000, backoff * 2);
         }
-        connected = false;
+        if (Thread.currentThread() == th) connected = false;
     }
+
+    private static String why(Exception e) { return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(); }
 
     private void connect() throws Exception {
         if (host.length() == 0) throw new Exception("není zadán server");
         status = "připojuji " + host + ":" + port + "…";
         Socket s = new Socket();
         s.connect(new InetSocketAddress(host, port), 10000);
+        if (!running || Thread.currentThread() != th) { s.close(); throw new Exception("zrušeno"); }
         s.setSoTimeout(30000);
         s.setTcpNoDelay(true);
         sock = s;
@@ -220,16 +233,23 @@ public class RtkLink {
         return "$" + b + "*" + String.format(Locale.US, "%02X", cs);
     }
 
-    /** Posle prikaz do zakladny (jen TCP rezim). */
+    /** Posle prikaz do zakladny (jen TCP rezim) na pozadi a v poradi; vysledek je v zaznamu. */
     public boolean send(String cmd) {
         if (ntrip || out == null || !connected) return false;
         final String c = withChecksum(cmd.trim());
-        try {
-            synchronized (this) { out.write((c + "\r\n").getBytes("US-ASCII")); out.flush(); }
-            addLog("> " + c);
-            return true;
-        } catch (Exception e) { addLog("! odeslání: " + e.getMessage()); return false; }
+        writer.execute(new Runnable() { public void run() {                      // sit nesmi bezet ve vlakne obrazovky (Android zapis odmitne)
+            try {
+                OutputStream o = out;
+                if (o == null) throw new Exception("spojení se základnou se mezitím přerušilo");
+                o.write((c + "\r\n").getBytes("US-ASCII")); o.flush();
+                addLog("> " + c);
+            } catch (Exception e) { addLog("! neodesláno " + c + ": " + why(e)); }
+        } });
+        return true;
     }
+
+    private final java.util.concurrent.ExecutorService writer = java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+        public Thread newThread(Runnable r) { Thread t = new Thread(r, "rtk-cmd"); t.setDaemon(true); return t; } });
 
     /** GGA pro caster. */
     static String gga(double lat, double lon, double alt, long ms) {

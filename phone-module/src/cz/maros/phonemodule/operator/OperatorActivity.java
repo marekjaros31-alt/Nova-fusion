@@ -340,6 +340,16 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         torchBtn.setTextColor(can ? Color.WHITE : 0xFF777777);
     }
 
+    /** Uzly slysene primo z Wi-Fi (i bez modulu Phone) + ty, ktere vidi modul. */
+    private final NodeFeed feed = new NodeFeed();
+    private void showNodes(JSONObject module) {
+        if (map == null || !resumed) return;
+        JSONObject o = feed.nodes(module);
+        String[] lb = new String[1];
+        map.setBase(BaseStation.find(o, lb), lb[0]);
+        map.setRovers(Rovers.find(o, 10000));
+    }
+
     /** Ostatni moduly v siti do mapy: stav kazde 2 s, trasa kazdych 30 s. */
     private long othersTick;
     private int baseTick;
@@ -351,14 +361,9 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             if (trackToo) othersTick = android.os.SystemClock.uptimeMillis();
             if (map != null && currentUrl.length() > 0) {                                  // RTK zakladna a rovery (Sensor Hub, dron) do mapy, kazde ~2 s
                 api.getFrom(currentUrl, "/api/gnss/nodes", 2500, new RemoteApi.Result() {
-                    public void done(JSONObject o, String err) {
-                        if (o == null || map == null) return;
-                        String[] lb = new String[1];
-                        map.setBase(BaseStation.find(o, lb), lb[0]);
-                        map.setRovers(Rovers.find(o, 10000));
-                    }
+                    public void done(JSONObject o, String err) { showNodes(o); }
                 });
-            }
+            } else showNodes(null);
             java.util.Set<String> alive = new java.util.HashSet<String>();
             for (final Discovery.Device dv : devices) {
                 final String u = dv.url();
@@ -1485,6 +1490,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         h.post(driveTick);
         startLocation();
         opImu.start();    // kompas telefonu i pro nahled mapy
+        feed.start(this);
         othersTick = 0;
         h.removeCallbacks(othersPoll);
         h.postDelayed(othersPoll, 1000);
@@ -1500,6 +1506,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         stopLocation();
         opImu.stop();
         slam.setActive(false);
+        feed.stop();
         h.removeCallbacks(othersPoll);
         map.onPause();
         map.saveView();

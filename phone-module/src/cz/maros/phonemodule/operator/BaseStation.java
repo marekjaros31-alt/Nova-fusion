@@ -28,7 +28,7 @@ public final class BaseStation {
             String name = e.optString("node", "základna");
             double[] q = sv.length() > 0 ? RtkLink.parseSvin(sv) : null;
             if (q != null && q[3] != 0) {
-                double[] g = GnssActivity.ecef2lla(q[3], q[4], q[5]);
+                double[] g = RtkLink.ecefToGeo(q[3], q[4], q[5]);
                 int st = (int) q[0];
                 if (label != null) label[0] = "RTK základna " + name + (st == 2 ? " · pevná" : st == 1 ? String.format(Locale.US, " · měří %.0f/%.0f s", q[1], q[2]) : "")
                         + (Double.isNaN(q[6]) ? "" : String.format(Locale.US, " · ±%.2f m", q[6]));
@@ -40,6 +40,10 @@ public final class BaseStation {
                 int md = rk.optInt("mode", -1);
                 if (label != null) label[0] = "RTK základna " + name + (md == 2 ? " · pevná" : md == 1 ? " · survey-in" : "") + " · RTCM 1005";
                 return new double[] { la, lo, rk.optDouble("alt", Double.NaN), Double.NaN, md == 2 ? 2 : -1 };
+            }
+            if (t.optBoolean("fix") && t.has("lat")) {                       // jeste bez mereni: aspon bezna poloha z GGA
+                if (label != null) label[0] = "RTK základna " + name + " · jen GPS";
+                return new double[] { t.optDouble("lat"), t.optDouble("lon"), t.optDouble("alt", Double.NaN), Double.NaN, -1 };
             }
         }
         return null;

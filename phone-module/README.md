@@ -1506,6 +1506,16 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.224.0 – RTK bez modulu Phone
+
+- **Mapa a simulace ukazují základnu i Sensor Hub bez modulu Phone.** Polohy se berou přímo z Wi-Fi (UDP 4216); když je zapnutý i modul, platí čerstvější údaj.
+- GNSS → RTK: nahoře je jedna věta, jestli RTK jede, a když ne, kde to vázne (základna uvnitř, nezná polohu, korekce nedochází, slabý příjem hubu) a co s tím.
+- FLOAT: ukáže, kolik silných signálů mají základna a hub společných (na FIX zhruba 12 a víc), a upozorní na starý firmware přijímače.
+- Karty v Přehledu: texty vpravo už nepřetékají.
+- **OPRAVA:** ruční příkazy do základny po TCP končily chybou `odeslání: null` a vůbec neodešly (SURVEY-IN, POLOHA, ULOŽIT, STAV). Teď jdou na pozadí a v pořadí.
+- SURVEY-IN má předvyplněno 100 s / 100 m (dřív 3600 s / 1,5 m, což doma u okna nikdy neskončilo).
+- Po návratu do aplikace se mrtvé spojení se základnou obnoví hned.
+
 ## 1.223.0 – kalibrace stereo kamer
 
 - Stereo → **Kalibrace**: šachovnice 9 × 6 rohů, pole 25 mm (`kalibracni-sachovnice-A4.pdf`, tisk na 100 %). Aplikace sama pozná šachovnici v obou obrazech, vede k potřebným polohám, snímky ukládá v klidu a pípne, po dostatku poloh vše spočítá.

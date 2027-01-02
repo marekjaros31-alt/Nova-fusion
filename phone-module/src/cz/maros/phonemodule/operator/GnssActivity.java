@@ -51,8 +51,9 @@ public class GnssActivity extends Activity implements android.location.LocationL
     static String corrLine(JSONObject c) {
         int age = c.optInt("age", -1);
         String b = c.optBoolean("locked") ? "" : " · UART roveru: hledám rychlost (" + c.optInt("baud") + " Bd), korekce zatím nezapisuji";
-        if (age < 0) return "korekce ze základny (ESP-NOW): ŽÁDNÉ – hub nic nedostal (je základna zapnutá, na stejném Wi-Fi kanálu?)" + b;
-        return "korekce ze základny (ESP-NOW): " + (age < 5 ? "PŘICHÁZEJÍ" : "STOJÍ") + " · " + c.optLong("n") + " rámců · poslední před " + age + " s" + b;
+        if (age < 0) return "korekce ze základny: ŽÁDNÉ – hub nic nedostal (je základna zapnutá a ve stejné Wi-Fi?)" + b;
+        String via = c.optString("src");
+        return "korekce ze základny (" + ("wifi".equals(via) ? "Wi-Fi" : "radio".equals(via) ? "rádio" : "ESP-NOW") + "): " + (age < 5 ? "PŘICHÁZEJÍ" : "STOJÍ") + " · " + c.optLong("n") + " rámců · poslední před " + age + " s" + b;
     }
 
     static final class Src {
@@ -206,6 +207,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
         }, null);
         try { JSONObject off = new JSONObject(); off.put("mode", "off"); direct.settings(off); } catch (Exception ignored) { }   // automatiku dela modul
         direct.start();
+        if (rtk != null) rtk.kick();
         h.post(poll);
     }
 
@@ -760,17 +762,17 @@ public class GnssActivity extends Activity implements android.location.LocationL
             if (b != null) { nodeCmd(b, "raw", c); return; }
             toast("Základna není dostupná – ani TCP most, ani uzel GNSS přes Wi-Fi"); return;
         }
-        if (!rtk.send(c)) toast("Nepodařilo se odeslat");
+        toast(rtk.send(c) ? "Posílám základně – výsledek je dole v záznamu" : "Nepodařilo se odeslat");
     }
 
     void surveyIn() {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         int pd = (int) (16 * d); l.setPadding(pd, pd / 2, pd, 0);
-        final EditText et = field(l, "Doba měření [s] (3600 = 1 h)", "3600", true);
-        final EditText ea = field(l, "Cílová přesnost 3D [m]", "1.5", true);
+        final EditText et = field(l, "Doba měření [s]", "100", true);
+        final EditText ea = field(l, "Cílová přesnost 3D [m]", "100", true);
         new AlertDialog.Builder(this).setTitle("Survey-in základny").setView(l)
-                .setMessage("Základna zprůměruje svou polohu. Po skončení ji ulož jako pevnou (tlačítko POLOHA) a ulož nastavení (ULOŽIT).")
+                .setMessage("Základna zprůměruje svou polohu a pak začne posílat korekce. 100 s a 100 m stačí: RTK funguje na centimetry vůči základně, jen celá mapa může být o pár metrů posunutá. Kratší čas a menší metry doma u okna nemusí nikdy skončit.")
                 .setPositiveButton("Spustit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
                     String t = et.getText().toString().trim(), a = ea.getText().toString().trim().replace(',', '.');
                     baseCmd("PQTMCFGSVIN,W,1," + t + "," + a + ",0,0,0");
@@ -952,11 +954,11 @@ public class GnssActivity extends Activity implements android.location.LocationL
                 ln.add(pg.running() ? "GPS běží " + dur(System.currentTimeMillis() - pg.onSince) + " · zapnuta " + pg.starts + "× od spuštění aplikace" : "GPS vypnutá" + (pg.err.length() > 0 ? " – " + pg.err : ""));
             }
             if (st != null) ln.add("drift CEP50 " + fm(st[0]) + " · CEP95 " + fm(st[1]));
-            if (st != null) ln.add("max " + fm(st[2]) + " · posun " + fm(st[3]) + "/min (" + (int) st[4] + " bodů)");
+            if (st != null) ln.add("max " + fm(st[2]) + " · posun " + fm(st[3]) + "/min");
             if (s.q == 4 || s.q == 5 || !Double.isNaN(s.age)) ln.add("korekce " + (Double.isNaN(s.age) ? "–" : String.format(Locale.US, "%.1f s", s.age)) + (s.ref.length() > 0 ? " · základna " + s.ref : ""));
             if (s.kf.length() > 0) ln.add("filtr polohy: " + s.kf);
             if (!Double.isNaN(s.lat)) ln.add(String.format(Locale.US, "%.6f, %.6f", s.lat, s.lon));
-            if (s.err.length() > 0) ln.add(s.err);
+            if (s.err.length() > 0) ln.add(s.err.startsWith("Failed to connect") ? "neodpovídá – je zapnutý?" : s.err);
             for (int i = 0; i < ln.size(); i++) text(c, ln.get(i), tx, ty + (44 + i * 15) * d, 11.5f, i == ln.size() - 1 && s.err.length() > 0 ? 0xFFFF8A65 : 0xFFCFD8DC, false);
             // satelity po systemech (pouzite plne, viditelne obrys)
             float by = ty + (44 + ln.size() * 15 + 4) * d, bx = tx;
@@ -1054,7 +1056,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
             p.setColor(0xFF66BB6A); c.drawPath(pu, p);
             p.setColor(0xFF4FC3F7); c.drawPath(pa, p);
             text(c, String.format(Locale.US, "satelity (max %.0f)", maxU), r.left, r.top - 3 * d, 9, 0xFF66BB6A, false);
-            text(c, String.format(Locale.US, "přesnost (max %.0f m) · 5 min", maxA), r.left + 92 * d, r.top - 3 * d, 9, 0xFF4FC3F7, false);
+            text(c, String.format(Locale.US, "přesnost (max %.0f m)", maxA), r.left + 92 * d, r.top - 3 * d, 9, 0xFF4FC3F7, false);
         }
 
         // ---------------------------------------------------------------- satelity
@@ -1238,9 +1240,56 @@ public class GnssActivity extends Activity implements android.location.LocationL
             return r.bottom + m;
         }
 
+        /** Jede RTK? Jedna veta a co s tim. */
+        float checkCard(Canvas c, float y) {
+            Src b = null, rv = null;
+            for (Src s : srcs) {
+                if (!s.node || s.tlm == null) continue;
+                if (s.base) { if (b == null || s.tlmAge < b.tlmAge) b = s; }
+                else if (s.tlm.has("corr") || s.chip.toUpperCase(Locale.ROOT).contains("LC29")) { if (rv == null || s.tlmAge < rv.tlmAge) rv = s; }
+            }
+            if (b == null && rv == null) return y;
+            RtkCheck.In in = new RtkCheck.In();
+            in.base = b != null && b.tlmAge < 10000; in.rover = rv != null && rv.tlmAge < 10000;
+            if (in.base) { in.rtcm = b.rtkAlive || b.rtkMode < 0; in.svin = b.svinSt == 1; in.pos = b.rtcmPos && !(b.svinSt == 1 && b.rtkMode != 2); in.baseStrong = strong(b); }
+            if (in.rover) {
+                in.q = rv.q; in.sats = rv.used; in.roverStrong = strong(rv);
+                in.ver = rv.tlm.optString("ver", "");
+                if (in.base && rv.sats != null && b.sats != null && !rv.sats.isEmpty() && !b.sats.isEmpty()) {
+                    java.util.HashSet<String> k = new java.util.HashSet<String>(), k2 = new java.util.HashSet<String>();
+                    for (GnssSky.Sv q : b.sats) if (q.cn0 >= 35) k.add(q.sys + q.id + q.band);
+                    for (GnssSky.Sv q : rv.sats) if (q.cn0 >= 35 && k.contains(q.sys + q.id + q.band)) k2.add(q.sys + q.id + q.band);
+                    in.common = k2.size();
+                }
+                JSONObject cr = rv.tlm.optJSONObject("corr");
+                if (cr != null) { in.corrAge = cr.optInt("age", -1); in.src = cr.optString("src"); }
+            }
+            int[] lv = new int[1];
+            List<String> o = RtkCheck.run(in, lv), l = new ArrayList<String>();
+            float m = 10 * d, w = getWidth() - 2 * m - 24 * d;
+            List<String> hd = wrap(o.get(0), w - 20 * d, 15);
+            for (int i = 1; i < o.size(); i++) l.addAll(wrap(o.get(i), w, 12.5f));
+            RectF r = new RectF(m, y, getWidth() - m, y + (16 + hd.size() * 20 + l.size() * 18) * d);
+            card(c, r);
+            int col = lv[0] == RtkCheck.OK ? 0xFF66BB6A : lv[0] == RtkCheck.WAIT ? 0xFFFFCA28 : 0xFFFF7043;
+            p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawCircle(r.left + 18 * d, r.top + 17 * d, 6 * d, p);
+            float ty = r.top + 22 * d;
+            for (String s : hd) { text(c, s, r.left + 32 * d, ty, 15, Color.WHITE, true); ty += 20 * d; }
+            for (String s : l) { text(c, s, r.left + 12 * d, ty, 12.5f, 0xFFCFD8DC, false); ty += 18 * d; }
+            return r.bottom + m;
+        }
+
+        /** Ruzne druzice s dobrym signalem (>= 35 dB-Hz); -1 = prijimac druzice nehlasi. */
+        int strong(Src s) {
+            if (s.sats == null || s.sats.isEmpty()) return -1;
+            java.util.HashSet<String> k = new java.util.HashSet<String>();
+            for (GnssSky.Sv q : s.sats) if (q.cn0 >= 35) k.add(q.sys + q.id);
+            return k.size();
+        }
+
         float rtkPanel(Canvas c) {
             int W = getWidth();
-            float m = 10 * d, y = m;
+            float m = 10 * d, y = checkCard(c, m);
             // stav RTK zdroju
             boolean narrow = W < 620 * d;
             float col2 = narrow ? 30 * d : Math.min(260 * d, W * 0.42f), cw2 = W - 2 * m - col2 - 16 * d;

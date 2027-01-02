@@ -2308,9 +2308,10 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     } };
     private boolean realPolling;
     private void pollReal() {
-        if (sim == null || !sim.followReal || module == null || realPolling) return;
-        realPolling = true;
-        if (misVeh == 0 || misVeh == 2) {                                          // robot / RC auto přes modul: SLAM + georeference, jinak GPS + kurz
+        if (sim == null || !sim.followReal || realPolling) return;
+        if (misVeh == 0 || misVeh == 2) {
+            if (module == null) return;
+            realPolling = true;                                          // robot / RC auto přes modul: SLAM + georeference, jinak GPS + kurz
             api.get("/api/slam", new RemoteApi.Result() { public void done(final org.json.JSONObject s, String err) {
                 api.get("/api/status", new RemoteApi.Result() { public void done(org.json.JSONObject st, String e2) {
                     realPolling = false;
@@ -2320,15 +2321,17 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 } });
             } });
         } else {                                                                     // dron / RC letadlo / vrtulník: GNSS uzel s polohou
-            api.get("/api/gnss/nodes", new RemoteApi.Result() { public void done(org.json.JSONObject o, String err) {
+            final RemoteApi.Result rr = new RemoteApi.Result() { public void done(org.json.JSONObject o0, String err) {
                 realPolling = false;
-                if (o == null) return;
+                if (sim == null) return;
+                org.json.JSONObject o = feed.nodes(o0);
                 String key = misVeh == 1 ? "dron" : misVeh == 3 ? "plane" : "heli";
                 for (Rovers.R r : Rovers.find(o, 5000)) if (r.node.toLowerCase(java.util.Locale.ROOT).contains(key) || misVeh == 1 && r.node.toLowerCase(java.util.Locale.ROOT).contains("drone")) {
                     double agl = Double.NaN;
                     sim.feedReal(r.lat, r.lon, r.hdg, agl); break;
                 }
-            } });
+            } };
+            if (module == null) rr.done(null, null); else { realPolling = true; api.get("/api/gnss/nodes", rr); }
         }
     }
     /** Poloha robota: SLAM přes georeferenci (přesné, i uvnitř), jinak GPS modulu + kurz podvozku / modulu. */
@@ -2453,22 +2456,25 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private final Runnable tick = new Runnable() { public void run() { if (!started) return; try { colors(); arms(); pollModule(); pollSlam(); pollSync(); pollReal(); } catch (Throwable ignored) { } h.postDelayed(this, 500); } };
     private boolean polling;
     private int tickN;
+    private final NodeFeed feed = new NodeFeed();
 
     /** Data vzdaleneho modulu z jeho web serveru (/api/status): GPS, IMU (kurz, sklon, naklon), hlava (pan/tilt). */
     private int baseN;
 
     private void pollModule() {
-        if (module != null && (++baseN % 2) == 1) {                      // RTK zakladna a rovery do simulace (kazdou ~1 s)
-            api.get("/api/gnss/nodes", new RemoteApi.Result() {
-                public void done(org.json.JSONObject o, String err) {
-                    if (o == null || sim == null) return;
+        if ((++baseN % 2) == 1) {                                        // RTK zakladna a rovery do simulace (kazdou ~1 s): primo z Wi-Fi, i bez modulu
+            final RemoteApi.Result nr = new RemoteApi.Result() {
+                public void done(org.json.JSONObject o0, String err) {
+                    if (sim == null || !resumed) return;
+                    org.json.JSONObject o = feed.nodes(o0);
                     String[] lb = new String[1];
                     double[] b = BaseStation.find(o, lb);
                     sim.setBase(b, lb[0]);
                     sim.setRovers(Rovers.find(o, 10000));
                     if (sync != null && sync.active) sync.feedNodes(o, module);
                 }
-            });
+            };
+            if (module == null) nr.done(null, null); else api.get("/api/gnss/nodes", nr);
         }
         boolean want = module != null && (sim.mode == SimView.MODCAM || sim.mode == SimView.AIRVIEW || (++tickN & 3) == 0);       // jinak jen kazde 2 s (robot ve svete)
         if (!want || polling) { if (module == null) sim.modInfo = "modul není připojen (spusť simulaci z Operátora)"; return; }
@@ -2757,7 +2763,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     @Override
     protected void onResume() {
         super.onResume();
-        resumed = true; if (sim != null) sim.rcIn.open();
+        resumed = true; feed.start(this); if (sim != null) sim.rcIn.open();
         if (sim != null && started) sim.reloadCloudPlacesIfChanged();           // v panelu modelů / mračen mohlo být něco vyjmuto z mapy
         if (glv != null) glv.onResume();
         if (audio != null && started) audio.start();
@@ -2778,7 +2784,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
 
     @Override
     protected void onPause() {
-        resumed = false; if (sim != null) sim.rcIn.close();
+        resumed = false; feed.stop(); if (sim != null) sim.rcIn.close();
         if (glv != null) glv.onPause();
         if (audio != null) audio.stop();
         sensors();
