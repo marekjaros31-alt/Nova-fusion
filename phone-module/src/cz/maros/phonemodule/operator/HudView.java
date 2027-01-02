@@ -28,7 +28,7 @@ public class HudView extends View {
     private JSONObject imu, gps, bat, wifi, cam, chassis, lidar, head, guard; private long guardAt;
     private long lidarAt;
     private final Paint dot = new Paint();
-    public float leftInset;
+    public float leftInset, infoTop;      // infoTop = kde začínají řádky s údaji (na výšku až pod náhledy)
     public boolean mapMode;           // nativni mapa: bez horizontu a mini radaru (jsou v mape)           // misto pro sloupec tlacitek vlevo
     public float zeroRoll, zeroPitch;
     public MjpegView video;
@@ -57,6 +57,10 @@ public class HudView extends View {
     private final android.graphics.RectF rr = new android.graphics.RectF();
     /** Zaoblený podklad textu. */
     private void pill(Canvas c, float l, float t, float r, float b) { rr.set(l, t, r, b); c.drawRoundRect(rr, 10 * d, 10 * d, bg); }
+    /** Řádek údajů na podkladu (čitelný i přes světlý obraz); vrací y dalšího řádku. */
+    private float info(Canvas c, String s, float x, float y, float lh) {
+        pill(c, x - 6 * d, y - 13.5f * d, x + txt.measureText(s) + 6 * d, y + 5 * d); c.drawText(s, x, y, txt); return y + lh + 4 * d;
+    }
     /** Uprostřed obrazu: nadpis a nápověda na kartě (ztracené spojení, stojící obraz). */
     private void notice(Canvas c, float cx, float cy, String t, String sub, int col) {
         big.setTextSize(18 * d); big.setColor(col); float ts = txt.getTextSize(); txt.setTextSize(12.5f * d);
@@ -107,8 +111,8 @@ public class HudView extends View {
         if (guard.has("log")) { t.add("● záznam"); col.add(R); }
         if (t.isEmpty()) return;
         float tot = 0, sep = txt.measureText("  ·  "); for (String s : t) tot += txt.measureText(s); tot += sep * (t.size() - 1);
-        float sc = tot > w - 4 * pad ? (w - 4 * pad) / tot : 1, ts = txt.getTextSize(); txt.setTextSize(ts * sc); tot *= sc; sep *= sc;
-        float y = h - lh * 2 - pad * 2, x = w / 2f - tot / 2;
+        float mw = (h > w ? w - leftInset : w) - 4 * pad, sc = tot > mw ? mw / tot : 1, ts = txt.getTextSize(); txt.setTextSize(ts * sc); tot *= sc; sep *= sc;
+        float y = h - lh * 2 - pad * 2 - (h > w ? 160 * d : 0), x = h > w ? leftInset + (w - leftInset - tot) / 2 : w / 2f - tot / 2;   // na výšku nad joystickem
         pill(c, x - pad, y - lh, x + tot + pad, y + pad);
         for (int i = 0; i < t.size(); i++) {
             txt.setColor(col.get(i)); c.drawText(t.get(i), x, y, txt); x += txt.measureText(t.get(i));
@@ -194,7 +198,8 @@ public class HudView extends View {
         final float lx = leftInset + pad;
         c.drawText(top, lx, lh, txt);
         txt.setColor(Color.WHITE);
-        if (imu != null && imu.has("heading")) {
+        final boolean tall = h > w;
+        if (!tall && imu != null && imu.has("heading")) {
             c.drawText(String.format(Locale.US, "%03.0f°", imu.optDouble("heading")), w / 2f, lh + 2 * d, big);
         }
         StringBuilder r = new StringBuilder();
@@ -215,10 +220,10 @@ public class HudView extends View {
         } else if (cam != null && cam.optString("error").length() > 0) {
             v.append("kamera: ").append(cam.optString("error"));
         }
-        c.drawText(v.toString(), lx, lh * 2 + pad, txt);
+        float iy = Math.max(lh + pad, infoTop) + lh; if (v.length() > 0) iy = info(c, v.toString(), lx, iy, lh);
         if (imu != null && imu.has("roll")) {
-            c.drawText(String.format(Locale.US, "R %+.0f°  P %+.0f°  %s", roll() - zeroRoll, pitch() - zeroPitch,
-                    imu.optString("mount", "")), lx, lh * 3 + pad, txt);
+            iy = info(c, String.format(Locale.US, "R %+.0f°  P %+.0f°  %s", roll() - zeroRoll, pitch() - zeroPitch,
+                    imu.optString("mount", "")) + (tall && imu.has("heading") ? String.format(Locale.US, "  kurz %03.0f°", imu.optDouble("heading")) : ""), lx, iy, lh);
         }
         // LiDAR z LiDAR Bridge (UDP 4213): mini radar vlevo dole, dosah 4 m, vpred nahoru
         if (!mapMode && lidar != null && SystemClock.uptimeMillis() - lidarAt < 2000) drawRadar(c, leftInset + pad + 58 * d, h - lh * 2 - pad - 62 * d, 56 * d);
@@ -230,7 +235,7 @@ public class HudView extends View {
             else if (chassis.optBoolean("cockpit")) { txt.setColor(0xFFFFB300); cs = chassis.optString("name") + ": jede kokpit (má přednost)"; }
             else { txt.setColor(0xFF9FF0A5); cs = chassis.optString("name") + "  L " + chassis.optInt("l") + "  R " + chassis.optInt("r"); }
             if (age <= 1500 && chassis.optInt("tofMm", -1) >= 0) cs += String.format(Locale.US, "  ToF %.2f m", chassis.optInt("tofMm") / 1000f);
-            c.drawText(cs, lx, lh * 4 + pad, txt);
+            iy = info(c, cs, lx, iy, lh);
             txt.setColor(Color.WHITE);
         }
         // Pan-Tilt hlava (C8 po Wi-Fi)
@@ -242,7 +247,7 @@ public class HudView extends View {
             JSONObject cmd = head.optJSONObject("cmd");
             if (cmd != null && cmd.optBoolean("servo")) hs += cmd.optBoolean("mine") ? "  (řídím)" : "  (čeká)";
             txt.setColor(head.optBoolean("failsafe") ? 0xFFFFB300 : 0xFF9BE7FF);
-            c.drawText(hs, lx, lh * 5 + pad, txt);
+            iy = info(c, hs, lx, iy, lh);
             txt.setColor(Color.WHITE);
         }
         if (imu != null && imu.optBoolean("near")) {
@@ -280,7 +285,7 @@ public class HudView extends View {
         if (SystemClock.uptimeMillis() < toastUntil && toast.length() > 0) {
             float room = w - leftInset - 4 * pad; android.text.TextPaint tp = new android.text.TextPaint(txt); tp.setColor(Color.WHITE);
             android.text.StaticLayout sl = new android.text.StaticLayout(toast, tp, (int) Math.min(room, tp.measureText(toast) + 2), android.text.Layout.Alignment.ALIGN_CENTER, 1, 0, false);
-            float x = leftInset + (w - leftInset - sl.getWidth()) / 2f, y = h - lh * 2.5f - sl.getHeight() - (h > w ? 190 * d : 0);   // na výšku nad joystickem
+            float x = leftInset + (w - leftInset - sl.getWidth()) / 2f, y = h - lh * 2.5f - sl.getHeight() - (h > w ? 205 * d : 0);   // na výšku nad joystickem
             bg.setColor(0xE61B2530); pill(c, x - 1.6f * pad, y - pad, x + sl.getWidth() + 1.6f * pad, y + sl.getHeight() + pad); bg.setColor(PILL);
             c.save(); c.translate(x, y); sl.draw(c); c.restore();
         }

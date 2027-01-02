@@ -309,6 +309,7 @@ public class SlamView extends View {
         int col = avg >= 0.5 ? 0xFF66BB6A : avg >= 0.25 ? 0xFFFFB300 : 0xFFEF5350;
         String head = String.format(Locale.US, "SLAM %s · shoda %.2f", o.optBoolean("running") ? "běží" : "stojí", score);
         if (mini) {
+            head = String.format(Locale.US, "SLAM %.2f", score);
             c.drawRect(0, 0, txt.measureText(head) + 12 * d, 18 * d, bg);
             p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawCircle(W - 9 * d, 9 * d, 5 * d, p);
             c.drawText(head, 6 * d, 13 * d, txt);

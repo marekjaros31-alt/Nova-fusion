@@ -185,7 +185,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         Btn stop = railBtn("stop", "STOP", new Runnable() { public void run() { stopChassis(); } });
         stop.setBackgroundColor(0xF0B71C1C); stop.setTextSize(12); rail.addView(stop);
         LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(0, 0, 0, dp(6));
-        Btn pn = railBtn("grid", "Panely", new Runnable() { public void run() { panels(panelBox == null); } }); pn.setBackgroundColor(0xE01565C0); col.addView(pn);
+        Btn pn = railBtn("grid", "Panely", new Runnable() { public void run() { panels(panelBox == null); } }); pn.setBackgroundColor(0xF01565C0); col.addView(pn);
         // prepinani mezi moduly: klepnuti = seznam se stavem, podrzeni = dalsi modul online
         modBtn = railBtn("module", "Modul", new Runnable() { public void run() { chooseDevice(); } });
         modBtn.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { nextModule(); return true; } });
@@ -221,7 +221,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     private static final int RAIL = 76;
     private Btn railBtn(String icon, String label, Runnable r) {
-        Btn b = Look.tile(this, icon, label, 20, r); b.setPadding(0, dp(9), 0, dp(4)); b.setBackgroundColor(0xB3101820);
+        Btn b = Look.tile(this, icon, label, 20, r); b.setPadding(0, dp(9), 0, dp(4)); b.setBackgroundColor(0xD9101820);
         b.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(56)));
         return b;
     }
@@ -303,6 +303,8 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         ScrollView sv = new ScrollView(this); sv.addView(l); v.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
         panelBox.addView(v); FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(-1, -1); pp.leftMargin = dp(RAIL); ((ViewGroup) video.getParent()).addView(panelBox, pp);   // lišta se STOP zůstane vidět
     }
+    /** Otočení displeje: náhledy a údaje přes obraz přepočítat na novou šířku. */
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); h.postDelayed(new Runnable() { public void run() { layoutMap(); } }, 120); }
     @Override public void onBackPressed() { if (panelBox != null) panels(false); else super.onBackPressed(); }
 
     // ------------------------------------------------------------ connection
@@ -379,7 +381,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     private void updateTorchBtn() {
         if (torchBtn == null) return;
         boolean can = camSt == null || !camSt.optBoolean("running") || camSt.optBoolean("hasFlash");
-        torchBtn.setBackgroundColor(torch ? 0xF0FFB300 : 0xB3101820);
+        torchBtn.setBackgroundColor(torch ? 0xF0FFB300 : 0xD9101820);
         int tc = torch ? 0xFF1B1300 : can ? Look.TEXT : 0xFF6B7780; torchBtn.setTextColor(tc); torchBtn.icon("light", 20, tc);
     }
 
@@ -864,8 +866,9 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         joy.bringToFront();
         buttons.bringToFront();
         if (panelBox != null) panelBox.bringToFront();
-        mapBtn.setBackgroundColor(mapOn ? 0xE01565C0 : 0xB3101820); slamBtn.setBackgroundColor(slamState > 0 ? 0xE01565C0 : 0xB3101820);
+        mapBtn.setBackgroundColor(mapOn ? 0xF01565C0 : 0xD9101820); slamBtn.setBackgroundColor(slamState > 0 ? 0xF01565C0 : 0xD9101820);
         hud.mapMode = mapOn;
+        hud.infoTop = root.getHeight() > root.getWidth() ? dp(36) + ph : 0;
         hud.invalidate();
         map.invalidate();
     }
