@@ -35,3 +35,7 @@
 .operator.SondeActivity
 .operator.StereoActivity
 .operator.BlockProgActivity
+.operator.OperatorActivity|100 440|3|panely
+.operator.OperatorActivity|100 440|1|panely2|500 2000 500 500
+.operator.OperatorActivity|100 590|3|modul
+.operator.SimActivity|1150 990|25|let

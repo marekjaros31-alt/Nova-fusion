@@ -79,7 +79,7 @@ public class DroneActivity extends Activity implements RadioNet.Listener {
         head.setText((on ? "Poslouchám " : "Slot Remote ID vypnutý · ") + "dronů v dosahu: " + drones.size() + (basePos ? "" : " · base nezná svou polohu (vzdálenosti nelze spočítat)"));
         list.removeAllViews();
         for (JSONObject x : drones) {
-            LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setBackgroundColor(0xFF15202A); c.setPadding((int) (8 * d), (int) (5 * d), (int) (8 * d), (int) (5 * d));
+            LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); cz.maros.phonemodule.compat.Look.card(c); c.setPadding((int) (8 * d), (int) (5 * d), (int) (8 * d), (int) (5 * d));
             String id = x.optString("id"); if (id.length() == 0) id = x.optString("mac");
             c.addView(RadioNet.tv(this, "✈ " + id + " · " + x.optString("ua") + (x.optString("st").length() > 0 ? " · " + x.optString("st") : ""), 0xFFECEFF1, 14, true));
             StringBuilder s = new StringBuilder();

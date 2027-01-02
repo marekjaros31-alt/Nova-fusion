@@ -217,7 +217,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
     private void renderNodes(final Conv c) {
         list.addView(RadioNet.tv(this, "Uzly v dosahu: " + c.nodesTotal + ("mc".equals(c.kind) ? " (z ohlášení ADVERT, podpis se neověřuje)" : ""), 0xFFB0BEC5, 13, true));
         for (final JSONObject n : c.nodes.values()) {
-            LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(0xFF15202A); box.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
+            LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); cz.maros.phonemodule.compat.Look.card(box); box.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
             String name = n.optString("ln"); if (name.length() == 0) name = n.optString("id");
             long ago = n.optLong("_now") - n.optLong("h");
             String type = "mc".equals(c.kind) ? new String[] { "", "chat", "opakovač", "místnost", "senzor" }[Math.max(0, Math.min(4, n.optInt("ty")))] : n.optString("sn");
@@ -280,7 +280,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
         final int text = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, dec = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
         final JSONArray ms = n.optJSONArray("modems") != null ? n.optJSONArray("modems") : new JSONArray();
         final int[] modem = { n.optInt("modem", -1) };
-        final android.widget.Button bm = new android.widget.Button(this); bm.setText(modemText(ms, modem[0], n)); 
+        final android.widget.Button bm = new cz.maros.phonemodule.compat.Btn(this); bm.setText(modemText(ms, modem[0], n)); 
         TextView t0 = new TextView(this); t0.setText("Rychlost sítě (v aplikaci Nastavení, LoRa, předvolba)"); l.addView(t0); l.addView(bm);
         final android.widget.CheckBox au = new android.widget.CheckBox(this); au.setText("Kmitočet spočítat jako Meshtastic (EU_868)"); au.setChecked(Math.abs(n.optDouble("freq") - n.optDouble("auto")) < 0.0006); l.addView(au);
         final EditText fr = field(l, "Kmitočet [MHz]", String.format(Locale.US, "%.4f", n.optDouble("freq")), dec); fr.setEnabled(!au.isChecked());

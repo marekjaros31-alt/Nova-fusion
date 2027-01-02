@@ -104,10 +104,10 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         barBtn("Celá trasa", 88, new Runnable() { public void run() { wholeDialog(); } });
         bCheck = barBtn("Kontrola", 84, new Runnable() { public void run() { checkDialog(); } });
         Button s = barBtn("▶ Simulace 3D", 112, new Runnable() { public void run() { simulate(); } });
-        s.setBackgroundDrawable(Ui.round(0xFF2E7D32, 0x33FFFFFF, 8 * d, 1));
+        s.setBackgroundColor(0xFF2E7D32);
         barBtn("Soubor", 70, new Runnable() { public void run() { fileDialog(); } });
         bUp = barBtn("Nahrát…", 108, new Runnable() { public void run() { uploadDialog(); } });
-        bUp.setBackgroundDrawable(Ui.round(0xFFE65100, 0x33FFFFFF, 8 * d, 1));
+        bUp.setBackgroundColor(0xFFE65100);
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false); hs.addView(bar); hs.setBackgroundColor(0xFF1B242C);
         root.addView(hs, new LinearLayout.LayoutParams(-1, -2));
@@ -155,7 +155,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         if (!inLobby && f.world != 0) { keep(); showDemo(f.mode); return; }
         lobbyDemo = -1; if (!inLobby) map.saveView(); keep(); inLobby = true; pickHome = pickPoi = false; labels(); lobby.removeAllViews(); lobby.setBackgroundColor(0xFF0B1015); lobby.setClickable(true);
         LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (10 * d));
-        LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout top = new cz.maros.phonemodule.compat.Bar(this);
         top.addView(btn("Zpět", C_BTN, new Runnable() { public void run() { finish(); } }), new LinearLayout.LayoutParams((int) (66 * d), (int) (40 * d)));
         TextView t = new TextView(this); t.setText("Plánovač misí – co chceš naplánovat?"); t.setTextColor(Color.WHITE); t.setTextSize(18); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding((int) (12 * d), 0, 0, 0); top.addView(t); v.addView(top);
         int mode = prefs.getInt("mode", -1);
@@ -190,7 +190,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     private int lobbyDemo = -1, demoStep; private DemoLib.Chapter demoCh; private FlightPlan demoOrig; private boolean simRun;
     private void showDemo(final int m) {
         inLobby = true; lobbyDemo = m; pickHome = pickPoi = false; lobby.removeAllViews(); lobby.setBackgroundColor(0xFF0B1015); lobby.setClickable(true);
-        LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (10 * d)); LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (10 * d)); LinearLayout top = new cz.maros.phonemodule.compat.Bar(this);
         top.addView(btn("‹ Režimy", C_BTN, new Runnable() { public void run() { lobbyDemo = -1; showLobby(); } }), new LinearLayout.LayoutParams((int) (82 * d), (int) (40 * d)));
         TextView t = new TextView(this); t.setText("Demo: " + FlightPlan.MODE[m]); t.setTextColor(Color.WHITE); t.setTextSize(18); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding((int) (12 * d), 0, (int) (12 * d), 0); top.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(btn("Hotové tratě…", 0xFF8D6E00, new Runnable() { public void run() { tracksDialog(m); } }), new LinearLayout.LayoutParams((int) (120 * d), (int) (40 * d))); v.addView(top);
@@ -271,16 +271,16 @@ public class MissionActivity extends Activity implements InavLink.Listener {
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
     private Button btn(String label, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(label); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setPadding(2, 0, 2, 0); b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
-        b.setBackgroundDrawable(Ui.round(col, 0x33FFFFFF, 8 * d, 1));
+        b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }
     private Button barBtn(String t, int w, Runnable r) { Button b = btn(t, C_BTN, r); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (w * d), (int) (42 * d)); lp.rightMargin = (int) (3 * d); bar.addView(b, lp); return b; }
     private void labels() {
-        bMode.setText(FlightPlan.MODE[f.mode]); bMode.setBackgroundDrawable(Ui.round(M_COL[f.mode], 0x33FFFFFF, 8 * d, 1)); bUp.setText(f.world != 0 ? "Do reality…" : f.mode == FlightPlan.M_INAV ? "Nahrát…" : f.ground() ? "Pro podvozek" : f.mode == FlightPlan.M_DJI ? "Litchi…" : "Do stroje…");
-        bAdd.setText(pickHome ? "Klepni: domov" : pickPoi ? "Klepni: cíl" : add ? "Přidávám body" : "Jen upravuji"); bAdd.setBackgroundDrawable(Ui.round(pickHome || pickPoi ? 0xFFE65100 : add ? C_ON : C_BTN, 0x33FFFFFF, 8 * d, 1));
+        bMode.setText(FlightPlan.MODE[f.mode]); bMode.setBackgroundColor(M_COL[f.mode]); bUp.setText(f.world != 0 ? "Do reality…" : f.mode == FlightPlan.M_INAV ? "Nahrát…" : f.ground() ? "Pro podvozek" : f.mode == FlightPlan.M_DJI ? "Litchi…" : "Do stroje…");
+        bAdd.setText(pickHome ? "Klepni: domov" : pickPoi ? "Klepni: cíl" : add ? "Přidávám body" : "Jen upravuji"); bAdd.setBackgroundColor(pickHome || pickPoi ? 0xFFE65100 : add ? C_ON : C_BTN);
     }
 
     // ------------------------------------------------------------ zmeny, zpet / vpred, vypocet
@@ -346,7 +346,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         String bt = ""; if (f.veh == FlightPlan.V_MAVIC && t != null && t.n > 1) { Mavic.Est es = Mavic.estimate(t); bt = String.format(Locale.US, " · baterie asi %.0f %%", es.used * 100); }
         info.setText(f.name + " · " + f.summary(quick) + bt + (upMsg.length() > 0 ? " · " + upMsg : ""));
         bCheck.setText(f.pts.size() < 2 ? "Kontrola" : t == null ? "Počítám…" : bad > 0 ? "⚠ " + bad + " chyb" : warn > 0 ? "Pozn.: " + warn : "✓ V pořádku");
-        bCheck.setBackgroundDrawable(Ui.round(t == null || f.pts.size() < 2 ? C_BTN : bad > 0 ? 0xFFB71C1C : warn > 0 ? 0xFF8D6E00 : 0xFF2E7D32, 0x33FFFFFF, 8 * d, 1));
+        bCheck.setBackgroundColor(t == null || f.pts.size() < 2 ? C_BTN : bad > 0 ? 0xFFB71C1C : warn > 0 ? 0xFF8D6E00 : 0xFF2E7D32);
     }
 
     // ------------------------------------------------------------ pravy panel: bod nebo cely plan

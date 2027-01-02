@@ -71,7 +71,7 @@ public class Lidar3DActivity extends Activity {
         if (u != null) urls = u; if (n != null) names = n;
         colorMode = prefs.getInt("color", 0);
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0B1016);
-        LinearLayout bar = new LinearLayout(this);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         addBtn(bar, "Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } });
         addBtn(bar, "Konfigurace…", 0xFF1565C0, new Runnable() { public void run() { configWizard(); } });
         runBtn = addBtn(bar, "Start", 0xFF2E7D32, new Runnable() { public void run() { toggleRun(); } });
@@ -96,7 +96,7 @@ public class Lidar3DActivity extends Activity {
     @Override protected void onDestroy() { alive = false; h.removeCallbacks(poll); super.onDestroy(); }
 
     private Button addBtn(LinearLayout bar, String t, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (42 * d), 1); lp.leftMargin = (int) (2 * d);

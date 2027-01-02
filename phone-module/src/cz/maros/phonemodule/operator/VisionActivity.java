@@ -287,7 +287,7 @@ public class VisionActivity extends Activity {
             row[i / 2].addView(tile, new LinearLayout.LayoutParams(0, -1, 1));
         }
         grid.addView(rows, new FrameLayout.LayoutParams(-1, -1));
-        Button back = new Button(this);
+        Button back = new cz.maros.phonemodule.compat.Btn(this);
         back.setText("Zpět"); back.setTextColor(Color.WHITE); back.setTextSize(12); back.setBackgroundColor(0xC0263340);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showGrid(false); } });
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams((int) (90 * d), (int) (40 * d), Gravity.TOP | Gravity.RIGHT);
@@ -471,7 +471,7 @@ public class VisionActivity extends Activity {
 
     /** Tlačítko svislého sloupce v Max: pevná šířka (addBtn má šířku 0 s váhou pro vodorovnou lištu – ve sloupci bylo neviditelné). */
     private void addOvlBtn(String t, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (96 * d), (int) (40 * d));
@@ -480,7 +480,7 @@ public class VisionActivity extends Activity {
     }
 
     private void addBtn(LinearLayout bar, String t, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (42 * d), 1);

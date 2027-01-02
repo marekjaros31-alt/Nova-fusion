@@ -55,6 +55,7 @@
     <application
         android:label="MAROS Phone"
         android:icon="@drawable/icon"
+        android:theme="@style/Maros"
         android:largeHeap="true"
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true">
@@ -75,7 +76,7 @@
             android:name=".operator.OperatorActivity"
             android:label="MAROS Operátor"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:theme="@style/Maros.Full"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:screenOrientation="sensor" />
 
@@ -83,7 +84,7 @@
             android:name=".operator.SimActivity"
             android:label="MAROS Simulace"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:theme="@style/Maros.Full"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:screenOrientation="sensorLandscape" />
 
@@ -91,7 +92,7 @@
             android:name=".operator.GameActivity"
             android:label="MAROS Hra"
             android:exported="false"
-            android:theme="@android:style/Theme.Holo.NoActionBar.Fullscreen"
+            android:theme="@style/Maros.Full"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:screenOrientation="sensorLandscape" />
 
@@ -99,21 +100,21 @@
             android:name=".operator.GnssActivity"
             android:label="MAROS GPS a RTK"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.IndoorActivity"
             android:label="MAROS Mapování interiéru"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.MissionActivity"
             android:label="MAROS Plánovač misí"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
@@ -121,7 +122,7 @@
             android:name=".operator.InavActivity"
             android:label="MAROS INAV"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
@@ -129,35 +130,35 @@
             android:name=".operator.SpecActivity"
             android:label="MAROS Spektrum"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.DroneActivity"
             android:label="MAROS Drony"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.LearnActivity"
             android:label="MAROS ovladače"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.ElrsActivity"
             android:label="MAROS ExpressLRS"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.MeshActivity"
             android:label="MAROS Komunikační centrum"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
@@ -165,28 +166,28 @@
             android:name=".operator.LogActivity"
             android:label="MAROS GPS logger"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.RadioActivity"
             android:label="MAROS Komunikace"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.DiagActivity"
             android:label="MAROS Diagnostika"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.ChassisCalActivity"
             android:label="MAROS Kalibrace podvozku"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
@@ -194,21 +195,21 @@
             android:name=".operator.ChassisActivity"
             android:label="MAROS Podvozek"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.ImuActivity"
             android:label="MAROS IMU"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.SensorsActivity"
             android:label="MAROS Lidary a ToF"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <!-- ARCore (3D sken jako VoxelMap): volitelne, aplikace bezi i bez nej; min_apk_version doplni build.sh z AAR -->
@@ -227,14 +228,14 @@
             android:name=".ar.ArScanActivity"
             android:label="MAROS 3D sken ARCore"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:theme="@style/Maros.Full"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.LidarRawActivity"
             android:label="MAROS lidary – surová data"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
@@ -242,7 +243,7 @@
             android:label="MAROS 3D lidar"
             android:screenOrientation="sensorLandscape"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
@@ -250,56 +251,56 @@
             android:label="MAROS Vize"
             android:screenOrientation="sensorLandscape"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.SyncActivity"
             android:label="MAROS Synchronizace telefonů"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.CloudsActivity"
             android:label="MAROS Mračna bodů"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.CloudEditActivity"
             android:label="MAROS Editor mračna"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:theme="@style/Maros.Full"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.ModelsActivity"
             android:label="MAROS 3D modely"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.PropertyActivity"
             android:label="MAROS Nemovitosti"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.DataActivity"
             android:label="MAROS Data"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.SettingsActivity"
             android:label="MAROS Nastavení"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
@@ -312,26 +313,26 @@
             android:name=".compat.MeshtasticActivity"
             android:label="Meshtastic BLE"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".operator.SondeActivity"
             android:label="Meteobalóny"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
         <activity
             android:name=".operator.StereoActivity"
             android:label="Stereo hloubka"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
         <activity
             android:name=".operator.BlockProgActivity"
             android:label="NAV PROG"
             android:exported="false"
-            android:theme="@android:style/Theme.NoTitleBar"
+            android:theme="@style/Maros"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <service

@@ -474,7 +474,7 @@ public class SlamView extends View {
 
     private void border(Canvas c, int W, int H) {
         if (!mini) return;
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFFFFB300);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xFF33434F);
         c.drawRect(1, 1, W - 1, H - 1, p);
     }
 

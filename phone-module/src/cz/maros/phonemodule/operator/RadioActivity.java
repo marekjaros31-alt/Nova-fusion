@@ -139,7 +139,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
 
     private void card(final NodeSt n, final int slot) {
         JSONObject o = n.slot.get(slot);
-        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setBackgroundColor(0xFF15202A); c.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); cz.maros.phonemodule.compat.Look.card(c); c.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = (int) (8 * d);
         final RadioCfg rc = new RadioCfg(); rc.read(o);
         JSONObject st = o.optJSONObject("st"), ca = o.optJSONObject("calc"), fx = o.optJSONObject("fx");

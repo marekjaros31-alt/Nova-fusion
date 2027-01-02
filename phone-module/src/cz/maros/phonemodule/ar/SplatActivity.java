@@ -179,7 +179,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     private Button btn(LinearLayout bar, String t, int col, final Runnable r) {
-        Button b = new Button(this); b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1); lp.leftMargin = (int) (2 * d); bar.addView(b, lp); return b;
     }

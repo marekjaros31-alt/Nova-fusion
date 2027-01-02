@@ -165,17 +165,17 @@ public class GnssActivity extends Activity implements android.location.LocationL
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        String[] tn = { "Přehled", "Drift", "Satelity", "RTK", "A-GNSS", "Zpět" };
+        Ui.header(this, root, "GPS a RTK", new Runnable() { public void run() { finish(); } });
+        LinearLayout bar = new LinearLayout(this); bar.setBackgroundColor(cz.maros.phonemodule.compat.Look.BAR); bar.setPadding((int) (4 * d), (int) (2 * d), (int) (4 * d), (int) (2 * d));
+        String[] tn = { "Přehled", "Drift", "Satelity", "RTK", "A-GNSS" };
         for (int i = 0; i < tn.length; i++) {
             final int k = TAB_IDX[i];
-            Button bt = new Button(this);
+            Button bt = new cz.maros.phonemodule.compat.Btn(this);
             bt.setText(tn[i]); bt.setTextColor(Color.WHITE); bt.setTextSize(13);
             bt.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                if (k < 0) { finish(); return; }
                 tab = k; prefs.edit().putInt("tab", k).commit(); view.scroll = 0; colors(); view.invalidate();
             } });
-            if (k >= 0) tabs.add(bt);
+            tabs.add(bt);
             bar.addView(bt, new LinearLayout.LayoutParams(0, (int) (46 * d), 1));
         }
         root.addView(bar);
@@ -186,7 +186,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
     }
 
     /** Poradi zalozek na liste -> cislo panelu (Drift je novy panel 5, ostatni cisla zustala). */
-    private static final int[] TAB_IDX = { 0, 5, 1, 3, 4, -1 };   // 2 (horizonty) se presunul do panelu IMU
+    private static final int[] TAB_IDX = { 0, 5, 1, 3, 4 };   // 2 (horizonty) se presunul do panelu IMU
 
     private void colors() { for (int i = 0; i < tabs.size(); i++) tabs.get(i).setBackgroundColor(TAB_IDX[i] == tab ? 0xFF1565C0 : 0xFF1B242C); }
 

@@ -880,7 +880,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), 0);
         root.addView(hscroll(placeBar), lp);
-        pMeasure = new Button(this); pMeasure.setText("ULOŽIT\nBOD"); pMeasure.setTextColor(Color.BLACK); pMeasure.setTextSize(16);
+        pMeasure = new cz.maros.phonemodule.compat.Btn(this); pMeasure.setText("ULOŽIT\nBOD"); pMeasure.setTextColor(Color.BLACK); pMeasure.setTextSize(16);
         pMeasure.setBackgroundColor(0xDD00E676); pMeasure.setVisibility(View.GONE);
         pMeasure.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toast(sim.commitLaserPoint()); } });
         FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams((int) (110 * d), (int) (90 * d), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
@@ -888,7 +888,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         root.addView(pMeasure, mlp);
     }
     private Button pbtn(String s, final Runnable r) {
-        Button b = new Button(this); b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(0x99101820);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(0x99101820);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); updatePlaceLabels(); sim.postInvalidate(); } });
         b.setMinWidth((int) (64 * d)); b.setPadding((int) (8 * d), 0, (int) (8 * d), 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, (int) (46 * d)); lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0); b.setLayoutParams(lp); return b;
@@ -2426,7 +2426,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
 
     private Button btn(String s, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(s); b.setTextColor(Color.WHITE); b.setTextSize(13); b.setBackgroundColor(0x99101820);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             r.run();

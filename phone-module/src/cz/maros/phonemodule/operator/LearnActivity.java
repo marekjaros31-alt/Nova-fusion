@@ -41,7 +41,7 @@ public class LearnActivity extends Activity implements RadioNet.Listener {
         bar.addView(RadioNet.btn(this, "Zpět", 0xFF1565C0, new Runnable() { public void run() { finish(); } }), RadioNet.fixed(this, 62));
         root.addView(bar);
         head = RadioNet.tv(this, "Připojuji…", 0xFFB0BEC5, 12, false); head.setPadding((int) (10 * d), (int) (4 * d), (int) (10 * d), (int) (2 * d)); root.addView(head);
-        LinearLayout learn = new LinearLayout(this); learn.setBackgroundColor(0xFF15202A); learn.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d)); learn.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout learn = new LinearLayout(this); learn.setBackgroundColor(0xFF141C24); learn.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d)); learn.setOrientation(LinearLayout.VERTICAL);
         lastTv = RadioNet.tv(this, ir ? "Stiskni tlačítko „Učit" + "“ a pak zamiř ovladačem na přijímač a zmáčkni tlačítko." : "Stiskni „Učit“ a pak zmáčkni tlačítko na ovladači poblíž přijímače.", 0xFFCFD8DC, 13, false);
         learn.addView(lastTv);
         LinearLayout r = new LinearLayout(this);
@@ -71,7 +71,7 @@ public class LearnActivity extends Activity implements RadioNet.Listener {
         JSONArray sv = o.optJSONArray("saved"); list.removeAllViews();
         if (sv != null) for (int i = 0; i < sv.length(); i++) {
             final int idx = i; JSONObject e = sv.optJSONObject(i); if (e == null) continue;
-            LinearLayout row = new LinearLayout(this); row.setBackgroundColor(0xFF15202A); row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            LinearLayout row = new LinearLayout(this); cz.maros.phonemodule.compat.Look.card(row); row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             LinearLayout txt = new LinearLayout(this); txt.setOrientation(LinearLayout.VERTICAL); txt.setPadding((int) (8 * d), (int) (6 * d), (int) (6 * d), (int) (6 * d));
             txt.addView(RadioNet.tv(this, e.optString("n"), 0xFFECEFF1, 15, true));
             txt.addView(RadioNet.tv(this, e.optString("c"), 0xFF90A4AE, 11, false));

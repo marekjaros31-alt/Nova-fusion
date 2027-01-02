@@ -98,7 +98,7 @@ public class StereoActivity extends Activity {
         info.setTextColor(0xFFFFFFFF);
         info.setTextSize(13);
         info.setPadding(dp(10), dp(8), dp(10), dp(8));
-        info.setBackgroundColor(0x88000000);
+        info.setBackgroundDrawable(Ui.round(0xB30B1015, 0, dp(10), 0));
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(-2, -2);
         ip.gravity = Gravity.TOP | Gravity.LEFT;
         root.addView(info, ip);
@@ -434,9 +434,9 @@ public class StereoActivity extends Activity {
     }
 
     private Button btn(String label, final Runnable r) {
-        Button b = new Button(this); b.setText(label);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(label);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(92), -2); lp.topMargin = dp(4);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(100), dp(44)); lp.topMargin = dp(4);
         b.setLayoutParams(lp);
         return b;
     }

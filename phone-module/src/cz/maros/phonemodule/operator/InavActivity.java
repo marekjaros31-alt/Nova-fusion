@@ -105,9 +105,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setBackgroundColor(0xFF1B242C);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         bar.addView(btn("Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } }), new LinearLayout.LayoutParams((int) (64 * d), (int) (42 * d)));
         for (int i = 0; i < TABS.length; i++) {
             final int k = i;
@@ -205,10 +203,10 @@ public class InavActivity extends Activity implements InavLink.Listener {
     private void toast(String t) { Toast.makeText(this, t, Toast.LENGTH_LONG).show(); }
 
     private Button btn(String label, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(label); b.setTextColor(Color.WHITE); b.setTextSize(12);
         b.setPadding(2, 0, 2, 0);
-        b.setBackgroundDrawable(Ui.round(col, 0x33FFFFFF, 8 * d, 1));
+        b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }

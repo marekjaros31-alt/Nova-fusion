@@ -56,8 +56,8 @@ public class ModelsActivity extends Activity {
         super.onCreate(b);
         d = getResources().getDisplayMetrics().density;
         store = PropertyActivity.store(this);
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0F1418);
-        LinearLayout bar = new LinearLayout(this); bar.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d));
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Ui.BG);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         TextView t = new TextView(this); t.setText("Moje 3D modely"); t.setTextColor(0xFFE1F5FE); t.setTextSize(18); t.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(t, new LinearLayout.LayoutParams(0, -1, 1));
         bar.addView(btn("Obnovit", new Runnable() { public void run() { fill(); } }));
@@ -73,7 +73,7 @@ public class ModelsActivity extends Activity {
     @Override protected void onDestroy() { alive = false; synchronized (pending) { pending.notifyAll(); } super.onDestroy(); }
 
     private Button btn(String s, final Runnable r) {
-        Button b = new Button(this); b.setText(s); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x99101820);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(s); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x99101820);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }

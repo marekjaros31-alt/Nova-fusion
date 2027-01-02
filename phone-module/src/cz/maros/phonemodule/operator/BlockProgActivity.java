@@ -269,7 +269,7 @@ public class BlockProgActivity extends Activity {
     private void postUi() { h.post(new Runnable() { public void run() { rebuildStrip(); refresh(); } }); }
     private String infoText() {
         StringBuilder s = new StringBuilder("BLOKOVÝ PROGRAM (NAV PROG)   bloků ").append(count).append("/").append(MAXN);
-        s.append("\nrobot: ").append(base.length() == 0 ? "– (vyber modul v menu)" : base);
+        s.append("\nrobot: ").append(base.length() == 0 ? "– (vyber modul v operátoru)" : base);
         if (runningSeq) s.append("\n▶ běží blok ").append(runCursor + 1);
         if (note.length() > 0) s.append("\n").append(note);
         return s.toString();
@@ -284,7 +284,7 @@ public class BlockProgActivity extends Activity {
     }
     private LinearLayout row() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL); l.setPadding(dp(4), dp(2), dp(4), dp(2)); return l; }
     private Button btn(String label, int color, final Runnable r) {
-        Button b = new Button(this); b.setText(label); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(color);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(label); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(color);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f); lp.leftMargin = dp(3); lp.rightMargin = dp(3); b.setLayoutParams(lp);
         return b;

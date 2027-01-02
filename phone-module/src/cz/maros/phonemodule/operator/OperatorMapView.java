@@ -1469,9 +1469,9 @@ public class OperatorMapView extends View implements TileCache.Listener {
             world(c, W, H, rFix, en);
         }
         if (mini) {   // nahled: jen ramecek, popisek a satelity robota
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFF4FC3F7); c.drawRect(1, 1, W - 1, H - 1, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xFF33434F); c.drawRect(1, 1, W - 1, H - 1, p);
             int su = gps != null && gps.has("satsUsed") ? gps.optInt("satsUsed") : -1;
-            String lab = "MAPA" + (su >= 0 ? "  " + su + " sat" : "");
+            String lab = "Mapa" + (su >= 0 ? "  " + su + " sat" : "");
             c.drawRect(0, 0, txt.measureText(lab) + 12 * d, 18 * d, bg);
             c.drawText(lab, 6 * d, 13 * d, txt);
         } else drawOverlay(c, W, H, rFix, mode);

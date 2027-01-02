@@ -350,9 +350,9 @@ public class IndoorActivity extends Activity {
     private void toast(String t) { Toast.makeText(this, t, Toast.LENGTH_LONG).show(); }
 
     private Button btn(String label, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(label); b.setTextColor(Color.WHITE); b.setTextSize(12);
-        b.setBackgroundDrawable(Ui.round(col, 0x33FFFFFF, 8 * d, 1));
+        b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, (int) (40 * d));
         lp.bottomMargin = (int) (3 * d);

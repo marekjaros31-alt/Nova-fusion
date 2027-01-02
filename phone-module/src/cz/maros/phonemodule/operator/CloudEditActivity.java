@@ -105,7 +105,7 @@ public class CloudEditActivity extends Activity {
     }
 
     private Button btn(String s, final Runnable r) {
-        Button b = new Button(this); b.setText(s); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x00000000); b.setTextSize(13);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(s); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x00000000); b.setTextSize(13);
         b.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d));
         if (r != null) b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;

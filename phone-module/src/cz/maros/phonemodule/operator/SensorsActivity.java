@@ -94,18 +94,16 @@ public class SensorsActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF1B242C);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         TextView title = new TextView(this);
         title.setText("  Lidary a ToF – nastavení a diagnostika");
         title.setTextColor(Color.WHITE); title.setTextSize(16); title.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button help = new Button(this);
+        Button help = new cz.maros.phonemodule.compat.Btn(this);
         help.setText("Nápověda"); help.setTextColor(Color.WHITE); help.setTextSize(13); help.setBackgroundColor(0xFF263340);
         help.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { help(); } });
         bar.addView(help, new LinearLayout.LayoutParams((int) (110 * d), (int) (46 * d)));
-        Button raw = new Button(this);
+        Button raw = new cz.maros.phonemodule.compat.Btn(this);
         raw.setText("Surová data"); raw.setTextColor(Color.WHITE); raw.setTextSize(13); raw.setBackgroundColor(0xFF2E7D32);
         raw.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             Intent ri = new Intent(SensorsActivity.this, LidarRawActivity.class); ri.putExtra("urls", urls); ri.putExtra("names", names); startActivity(ri);
@@ -113,7 +111,7 @@ public class SensorsActivity extends Activity {
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams((int) (130 * d), (int) (46 * d));
         rl.rightMargin = (int) (4 * d);
         bar.addView(raw, rl);
-        Button back = new Button(this);
+        Button back = new cz.maros.phonemodule.compat.Btn(this);
         back.setText("Zpět"); back.setTextColor(Color.WHITE); back.setTextSize(13); back.setBackgroundColor(0xFF1565C0);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams((int) (90 * d), (int) (46 * d));

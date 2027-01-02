@@ -40,18 +40,30 @@ public class HudView extends View {
         d = c.getResources().getDisplayMetrics().density;
         txt.setColor(Color.WHITE);
         txt.setTextSize(13 * d);
-        txt.setTypeface(Typeface.MONOSPACE);
+        txt.setTypeface(cz.maros.phonemodule.compat.Look.medium());
         txt.setShadowLayer(2 * d, 0, 0, Color.BLACK);
         big.set(txt);
         big.setTextSize(20 * d);
-        big.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        big.setTypeface(Typeface.DEFAULT_BOLD);
         big.setTextAlign(Paint.Align.CENTER);
         line.setColor(0xCCFFB300);
         line.setStrokeWidth(2 * d);
         line.setStyle(Paint.Style.STROKE);
         warn.set(big);
         warn.setColor(0xFFEF5350);
-        bg.setColor(0x88000000);
+        bg.setColor(PILL); bg.setAntiAlias(true);
+    }
+    private static final int PILL = 0xB30B1015;
+    private final android.graphics.RectF rr = new android.graphics.RectF();
+    /** Zaoblený podklad textu. */
+    private void pill(Canvas c, float l, float t, float r, float b) { rr.set(l, t, r, b); c.drawRoundRect(rr, 10 * d, 10 * d, bg); }
+    /** Uprostřed obrazu: nadpis a nápověda na kartě (ztracené spojení, stojící obraz). */
+    private void notice(Canvas c, float cx, float cy, String t, String sub, int col) {
+        big.setTextSize(18 * d); big.setColor(col); float ts = txt.getTextSize(); txt.setTextSize(12.5f * d);
+        float w = Math.max(big.measureText(t), txt.measureText(sub)) / 2 + 20 * d;
+        pill(c, cx - w, cy - 34 * d, cx + w, cy + 32 * d); c.drawText(t, cx, cy - 4 * d, big);
+        txt.setColor(0xFFB0BEC5); c.drawText(sub, cx - txt.measureText(sub) / 2, cy + 17 * d, txt);
+        txt.setColor(Color.WHITE); txt.setTextSize(ts); big.setTextSize(20 * d); big.setColor(Color.WHITE);
     }
 
     public void update(JSONObject ev) {
@@ -97,7 +109,7 @@ public class HudView extends View {
         float tot = 0, sep = txt.measureText("  ·  "); for (String s : t) tot += txt.measureText(s); tot += sep * (t.size() - 1);
         float sc = tot > w - 4 * pad ? (w - 4 * pad) / tot : 1, ts = txt.getTextSize(); txt.setTextSize(ts * sc); tot *= sc; sep *= sc;
         float y = h - lh * 2 - pad * 2, x = w / 2f - tot / 2;
-        c.drawRect(x - pad, y - lh, x + tot + pad, y + pad, bg);
+        pill(c, x - pad, y - lh, x + tot + pad, y + pad);
         for (int i = 0; i < t.size(); i++) {
             txt.setColor(col.get(i)); c.drawText(t.get(i), x, y, txt); x += txt.measureText(t.get(i));
             if (i < t.size() - 1) { txt.setColor(0xFF9E9E9E); c.drawText("  ·  ", x, y, txt); x += sep; }
@@ -115,7 +127,7 @@ public class HudView extends View {
         final float range = 4f, k = r / range;
         bg.setColor(0x66000000);
         c.drawCircle(cx, cy, r, bg);
-        bg.setColor(0x88000000);
+        bg.setColor(PILL);
         Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         ring.setStyle(Paint.Style.STROKE); ring.setColor(0x778A949E); ring.setStrokeWidth(d);
         c.drawCircle(cx, cy, r, ring); c.drawCircle(cx, cy, r / 2, ring);
@@ -250,7 +262,7 @@ public class HudView extends View {
                 g = "GPS hledá… sat " + gps.optInt("satsUsed") + "/" + gps.optInt("satsSeen");
             }
             float gw = txt.measureText(g);
-            c.drawRect(w / 2f - gw / 2 - pad, h - lh - pad * 1.5f, w / 2f + gw / 2 + pad, h, bg);
+            pill(c, w / 2f - gw / 2 - pad, h - lh - pad * 1.5f, w / 2f + gw / 2 + pad, h - 2 * d);
             c.drawText(g, w / 2f - gw / 2, h - pad, txt);
         }
 
@@ -259,17 +271,18 @@ public class HudView extends View {
 
         // ---- link lost / stalled video
         if (!link) {
-            c.drawText("SPOJENÍ ZTRACENO", w / 2f, h / 2f - 40 * d, warn);
+            if (!mapMode) notice(c, (leftInset + w) / 2f, h / 2f - 30 * d, bat == null && imu == null ? "Modul není připojený" : "Spojení ztraceno", bat == null && imu == null ? "Hledám na Wi-Fi… nebo klepni na Modul" : "Zkouším se znovu připojit…", 0xFFFF7A78);
         } else if (video != null && video.lastFrameAt > 0 && SystemClock.uptimeMillis() - video.lastFrameAt > 3000) {
-            c.drawText("OBRAZ STOJÍ", w / 2f, h / 2f - 40 * d, warn);
+            notice(c, (leftInset + w) / 2f, h / 2f - 30 * d, "Obraz stojí", "Modul žije, ale neposílá snímky", 0xFFFFB300);
         }
 
         // ---- toast
         if (SystemClock.uptimeMillis() < toastUntil && toast.length() > 0) {
-            float tw2 = txt.measureText(toast);
-            float y = h - lh * 3;
-            c.drawRect(w / 2f - tw2 / 2 - pad, y - lh, w / 2f + tw2 / 2 + pad, y + pad, bg);
-            c.drawText(toast, w / 2f - tw2 / 2, y, txt);
+            float room = w - leftInset - 4 * pad; android.text.TextPaint tp = new android.text.TextPaint(txt); tp.setColor(Color.WHITE);
+            android.text.StaticLayout sl = new android.text.StaticLayout(toast, tp, (int) Math.min(room, tp.measureText(toast) + 2), android.text.Layout.Alignment.ALIGN_CENTER, 1, 0, false);
+            float x = leftInset + (w - leftInset - sl.getWidth()) / 2f, y = h - lh * 2.5f - sl.getHeight();
+            bg.setColor(0xE61B2530); pill(c, x - 1.6f * pad, y - pad, x + sl.getWidth() + 1.6f * pad, y + sl.getHeight() + pad); bg.setColor(PILL);
+            c.save(); c.translate(x, y); sl.draw(c); c.restore();
         }
 
         // keep "image stalled" detection alive

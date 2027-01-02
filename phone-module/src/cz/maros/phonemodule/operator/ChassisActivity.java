@@ -70,9 +70,7 @@ public class ChassisActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF1B242C);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         title = new TextView(this);
         title.setTextColor(Color.WHITE); title.setTextSize(16); title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { nextModule(); } });
@@ -582,7 +580,7 @@ public class ChassisActivity extends Activity {
     // ------------------------------------------------------------ helpers
 
     private Button btn(String t, int bg, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(13); b.setBackgroundColor(bg); b.setPadding(2, 2, 2, 2);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
