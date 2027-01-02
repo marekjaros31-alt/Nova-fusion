@@ -736,7 +736,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
                         try { if (!Double.isNaN(me.lat)) dist = String.format(Locale.US, " · %.0f km", cz.maros.phonemodule.RoutePlan.distM(me.lat, me.lon, Double.parseDouble(a[2]), Double.parseDouble(a[3])) / 1000); } catch (Exception ignored) { }
                         it[i] = a[0] + dist + "\n" + a[1];
                     }
-                    new AlertDialog.Builder(GnssActivity.this).setTitle("Body (mountpoint)").setItems(it, new DialogInterface.OnClickListener() {
+                    new AlertDialog.Builder(GnssActivity.this).setTitle("Body (mountpoint)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface dd, int w) {
                             rtk.mount = l.get(w)[0];
                             getSharedPreferences("gnss_diag", MODE_PRIVATE).edit().putString("rtk.mount", rtk.mount).commit();
@@ -786,7 +786,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
         if (rtk.svinStatus >= 1 && rtk.svinX != 0) { it.add(String.format(Locale.US, "Naměřená poloha (±%.1f m)", rtk.svinAcc)); xyz.add(new double[] { rtk.svinX, rtk.svinY, rtk.svinZ }); }
         if (!Double.isNaN(rtk.baseLat)) { it.add(String.format(Locale.US, "Poloha, kterou teď vysílá: %.7f, %.7f, %.1f m", rtk.baseLat, rtk.baseLon, rtk.baseH)); xyz.add(new double[] { rtk.baseX, rtk.baseY, rtk.baseZ }); }
         it.add("Zadat souřadnice (třeba z Mapy.cz)…");
-        new AlertDialog.Builder(this).setTitle("Pevná poloha základny").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Pevná poloha základny").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 if (w < xyz.size()) { double[] q = xyz.get(w); sendFixed(q[0], q[1], q[2]); return; }
                 LinearLayout l = new LinearLayout(GnssActivity.this);
@@ -819,7 +819,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
         final String[] c = { "PQTMCFGSVIN,R", "PQTMVERNO", "PQTMSAVEPAR", "PQTMSRR", "PQTMCFGMSGRATE,W,PQTMSVINSTATUS,1,1", "PAIR432,1", "PAIR436,1", "Vlastní příkaz…" };
         String[] it = { "Načíst nastavení survey-in", "Verze firmwaru", "Uložit nastavení (NVM)", "Restart přijímače", "Zapnout hlášení survey-in",
                 "RTCM MSM7 (místo MSM4)", "RTCM i s efemeridami", "Vlastní příkaz…" };
-        new AlertDialog.Builder(this).setTitle("Příkazy základny (Quectel)").setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Příkazy základny (Quectel)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 if (w < c.length - 1) { baseCmd(c[w]); return; }
                 final EditText e = new EditText(GnssActivity.this);

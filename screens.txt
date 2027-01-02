@@ -1,9 +1,41 @@
-.operator.RadioActivity|5 5|1|live
-.operator.RadioActivity|270 1260|2|liveDet
-.operator.RadioActivity|800 1260|2|liveMenu
-.operator.MeshActivity|5 5|1|live
-.operator.OperatorActivity|5 5|4|conn
+.operator.RadioActivity|400 1215|2|livePres
+.operator.RadioActivity|300 1458|2|liveDet
+.operator.RadioActivity|780 1458|2|liveMenu
 .operator.OperatorActivity|100 430|3|connP|600 2000 600 300
-.operator.OperatorActivity|5 5|4|connL
-.operator.OperatorActivity|100 360|3|connLP
-.operator.ChassisActivity|5 5|2|land
+.MainActivity
+.operator.OperatorActivity
+.operator.SimActivity
+.operator.GameActivity
+.operator.GnssActivity
+.operator.IndoorActivity
+.operator.MissionActivity
+.operator.InavActivity
+.operator.SpecActivity
+.operator.DroneActivity
+.operator.LearnActivity
+.operator.ElrsActivity
+.operator.MeshActivity
+.operator.LogActivity
+.operator.RadioActivity
+.operator.DiagActivity
+.operator.ChassisCalActivity
+.operator.ChassisActivity
+.operator.ImuActivity
+.operator.SensorsActivity
+.ar.SplatActivity
+.ar.ArScanActivity
+.operator.LidarRawActivity
+.operator.Lidar3DActivity
+.operator.VisionActivity
+.operator.SyncActivity
+.operator.CloudsActivity
+.operator.CloudEditActivity
+.operator.ModelsActivity
+.operator.PropertyActivity
+.operator.DataActivity
+.operator.SettingsActivity
+.operator.OperatorWebActivity
+.compat.MeshtasticActivity
+.operator.SondeActivity
+.operator.StereoActivity
+.operator.BlockProgActivity

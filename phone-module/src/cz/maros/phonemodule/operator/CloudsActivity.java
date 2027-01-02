@@ -133,7 +133,7 @@ public class CloudsActivity extends Activity {
     }
     private void menu(final File f) {
         final String[] it = { "Otevřít / upravit (laso, zředění, šum)", "Spojit s dalšími mračny…", "Přejmenovat…", "Smazat soubor", "Vložit do simulace (kam se díváš)", "Vyjmout z mapy a simulace (soubor zůstane)" };
-        new AlertDialog.Builder(this).setTitle(f.getName()).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle(f.getName()).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             if (w == 0) startActivity(CloudEditActivity.open(CloudsActivity.this, f.getAbsolutePath()));
             else if (w == 1) mergeDialog(f);
             else if (w == 2) renameDialog(f);
@@ -167,7 +167,7 @@ public class CloudsActivity extends Activity {
     private void limitDialog() {
         final int[] v = { Integer.MAX_VALUE, 1000000, 3000000, 8000000, 20000000 };
         String[] it = new String[v.length]; for (int i = 0; i < v.length; i++) it[i] = (v[i] == maxPts() ? "● " : "") + (v[i] == Integer.MAX_VALUE ? "Bez limitu – celé mračno (výchozí)" : PointCloud.fmtCount(v[i]) + " bodů");
-        new AlertDialog.Builder(this).setTitle("Kolik bodů načíst (větší mračna se rovnoměrně zředí)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("Kolik bodů načíst (větší mračna se rovnoměrně zředí)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             getSharedPreferences("maros_clouds", 0).edit().putInt("maxPts", v[w]).commit();
         } }).show();
     }
@@ -326,7 +326,7 @@ public class CloudsActivity extends Activity {
     private void catalog() {
         String[] it = new String[CAT.length];
         for (int i = 0; i < CAT.length; i++) it[i] = CAT[i][0] + "\n   " + CAT[i][1];
-        new AlertDialog.Builder(this).setTitle("Hezká veřejná mračna ke stažení").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) { fetch(CAT[w]); } }).show();
+        new AlertDialog.Builder(this).setTitle("Hezká veřejná mračna ke stažení").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) { fetch(CAT[w]); } }).show();
     }
     private void fetch(final String[] c) {
         if (c[2].equals("potree")) { budgetDialog(c[0], c[3], c[4]); return; }
@@ -343,7 +343,7 @@ public class CloudsActivity extends Activity {
         final long[] v = { 500000, 3000000, 10000000, 30000000, 100000000, 300000000, Long.MAX_VALUE };
         String[] it = { "Náhled – 0,5 mil. bodů", "3 mil. bodů (~60 MB)", "10 mil. bodů (~190 MB)", "30 mil. bodů (~570 MB)", "100 mil. bodů (~1,9 GB)", "300 mil. bodů (~5,7 GB)",
                 String.format(Locale.US, "Celé mračno – omezuje jen volné místo (%.1f GB volno)", free / 1073741824.0) };
-        new AlertDialog.Builder(this).setTitle(title + " – kolik bodů stáhnout (rovnou do souboru, paměť telefonu nevadí)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
+        new AlertDialog.Builder(this).setTitle(title + " – kolik bodů stáhnout (rovnou do souboru, paměť telefonu nevadí)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
             task("Stahuji " + title, new Job() { public String run(Prog pr) throws Exception {
                 File out = uniq(new File(cloudDir(), name + ".ply"));
                 long n = PotreeFetch.loadToFile(url, v[w], out, room, PotreeFetch.HTTP, pp(pr));

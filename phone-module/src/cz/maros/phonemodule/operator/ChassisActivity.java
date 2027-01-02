@@ -264,14 +264,14 @@ public class ChassisActivity extends Activity {
     private void modeMenu() {
         final String[] it = { "Auto (doporučeno) – regulace kol, když je jízda zkalibrovaná a enkodéry fungují", "Closed loop – vždy regulace rychlosti kol z enkodérů", "Open loop – přímý výkon motorů (jako dřív)" };
         final int[] val = { 2, 1, 0 };
-        new AlertDialog.Builder(this).setTitle("Režim jízdy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Režim jízdy").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             post("/api/chassis/dcfg", m("mode", String.valueOf(val[w])), "režim jízdy uložen");
         } }).show();
     }
 
     private void tuneMenu() {
         final String[] it = { "Kalibrace geometrie po krocích (pulzy/m, rozteč kol)…", "Autotune jízdy (rychlostní regulace kol)…", "Kalibrace otáčení (natočení na kurz)…", "Přerušit kalibraci", "Smazat kalibraci jízdy", "Smazat kalibraci otáčení" };
-        new AlertDialog.Builder(this).setTitle("Kalibrace podvozku (doporučené pořadí shora)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Kalibrace podvozku (doporučené pořadí shora)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (w == 0) { android.content.Intent ci = new android.content.Intent(ChassisActivity.this, ChassisCalActivity.class); ci.putExtra("url", urls.length > 0 ? urls[sel] : ""); startActivity(ci); return; }
             w--;
             if (w == 0) confirm("Autotune jízdy", "Podvozek sám pojede rovně dopředu a pak zpět (každým směrem asi 0,5–1 m): postupně přidá výkon, zjistí, kdy se každé kolo rozjede, "
@@ -391,7 +391,7 @@ public class ChassisActivity extends Activity {
         final int cur = profId();
         String[] items = new String[PROF.length];
         for (int i = 0; i < PROF.length; i++) items[i] = (i == cur ? "● " : "○ ") + PROF[i] + " – " + PROF_INFO[i];
-        new AlertDialog.Builder(this).setTitle("Profil podvozku").setItems(items, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, final int w) {
+        new AlertDialog.Builder(this).setTitle("Profil podvozku").setItems(cz.maros.phonemodule.compat.Look.items(items), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, final int w) {
             if (w == cur) { Toast.makeText(ChassisActivity.this, PROF[w] + " už je aktivní", Toast.LENGTH_SHORT).show(); return; }
             new AlertDialog.Builder(ChassisActivity.this).setTitle("Přepnout na " + PROF[w] + "?")
                     .setMessage("Podvozek uloží profil a restartuje se (asi 5 s). Každý profil má vlastní nastavení a kalibraci – přepnutím zpět se vrátí původní."
@@ -475,7 +475,7 @@ public class ChassisActivity extends Activity {
     /** Nastavení: jízda (kola, rychlosti, regulace), odometrie a kurz, velikost podvozku a rychlost autonomie. */
     private void settingsMenu() {
         String[] it = { "Jízda – kola, rychlosti, regulace…", "Odometrie – kurz z IMU / enkodérů / telefonu, korekce ze SLAM…", "Velikost podvozku a rychlost autonomie (navigace)…" };
-        new AlertDialog.Builder(this).setTitle("Nastavení podvozku").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Nastavení podvozku").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) settings(); else if (w == 1) odoDialog(); else sizeDialog();
         } }).show();
     }

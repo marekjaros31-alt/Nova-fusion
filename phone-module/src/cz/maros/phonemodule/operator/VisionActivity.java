@@ -382,7 +382,7 @@ public class VisionActivity extends Activity {
 
     private void followDialog() {
         final String[] it = { "Sledovat červený předmět", "Sledovat jinou barvu…", "Sledovat vybraný objekt (klepni na něj)", "Nastavení sledování…", "Zastavit sledování" };
-        new AlertDialog.Builder(this).setTitle("Sledování").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Sledování").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) startColorFollow(prefs.getString("fCol", "red"));
             else if (w == 1) {
                 final String[] ck = { "red", "orange", "yellow", "green", "blue", "learned" };
@@ -548,7 +548,7 @@ public class VisionActivity extends Activity {
         it.add("Rozlišení obrazu…");
         it.add("Hledat ESP32-CAM v síti…");
         it.add("Vlastní MJPEG adresa…");
-        new AlertDialog.Builder(this).setTitle("Zdroj obrazu").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Zdroj obrazu").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w < us.size()) { prefs.edit().putString("src", w < urls.length ? "@module:" + w : us.get(w)).commit(); restart(); return; }
             if (w == us.size()) { localCamDialog(); return; }
             if (nModCam > 0 && w == us.size() + 1) { moduleCamDialog(); return; }
@@ -586,7 +586,7 @@ public class VisionActivity extends Activity {
         final String cur = prefs.getString("src", "");
         String[] it = new String[a.length()];
         for (int i = 0; i < a.length(); i++) { JSONObject o = a.optJSONObject(i); it[i] = o.optString("label") + (cur.equals("@local:" + o.optString("key")) ? "  ✓" : ""); }
-        new AlertDialog.Builder(this).setTitle("Kamera tohoto telefonu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+        new AlertDialog.Builder(this).setTitle("Kamera tohoto telefonu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
             final JSONObject o = a.optJSONObject(w);
             new AlertDialog.Builder(VisionActivity.this).setTitle("Jak je telefon držený / upevněný?").setItems(new String[] { "Na šířku (obraz beze změny)", "Na výšku (otočit o 90°)", "Na výšku obráceně (270°)", "Vzhůru nohama (180°)" },
                 new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int r) {
@@ -613,7 +613,7 @@ public class VisionActivity extends Activity {
                     if (a == null || a.length() == 0) { toast("Modul nehlásí žádnou kameru"); return; }
                     String[] it = new String[a.length()];
                     for (int i = 0; i < a.length(); i++) { JSONObject o = a.optJSONObject(i); it[i] = o.optString("label") + (o.optString("key").equals(sel) ? "  ✓" : ""); }
-                    new AlertDialog.Builder(VisionActivity.this).setTitle("Kamera modulu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                    new AlertDialog.Builder(VisionActivity.this).setTitle("Kamera modulu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                         final JSONObject o = a.optJSONObject(w);
                         new Thread(new Runnable() { public void run() {
                             String err = null;
@@ -653,7 +653,7 @@ public class VisionActivity extends Activity {
         String s0 = prefs.getString("src", ""); int mi0 = 0;
         if (s0.startsWith("@module")) try { mi0 = Integer.parseInt(s0.substring(s0.indexOf(':') + 1)); } catch (Exception ignored) { }
         final String base = urls.length > 0 ? urls[Math.min(mi0, urls.length - 1)] : "";
-        new AlertDialog.Builder(this).setTitle(local ? "Rozlišení – kamera tohoto telefonu" : "Rozlišení – kamera modulu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+        new AlertDialog.Builder(this).setTitle(local ? "Rozlišení – kamera tohoto telefonu" : "Rozlišení – kamera modulu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
             if (local) { prefs.edit().putInt("localW", rs[w][0]).putInt("localH", rs[w][1]).commit(); toast("Rozlišení " + rs[w][0] + " × " + rs[w][1]); restart(); return; }
             new Thread(new Runnable() { public void run() {
                 String err = null;
@@ -733,7 +733,7 @@ public class VisionActivity extends Activity {
         String[] it = { aTxt,
                 "B – z obrazu tohoto zdroje, síť přes obraz (kamera robota / modulu / ESP32-CAM / tento telefon)",
                 "B – z obrazu tohoto zdroje, jen body" };
-        new AlertDialog.Builder(this).setTitle("3D model z obrazu – režim").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("3D model z obrazu – režim").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) {
                 if (ar == 2) { toast("ARCore běží jen na certifikovaných telefonech (developers.google.com/ar/devices). Použij B, nebo MASt3R-SLAM na PC – ten zvládne kameru jakéhokoli telefonu."); h.post(new Runnable() { public void run() { model3dModeDialog(); } }); return; }
                 openArScan(); return;

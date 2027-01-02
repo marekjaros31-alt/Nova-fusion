@@ -323,7 +323,7 @@ public class ImuActivity extends Activity {
         it.add("Zadat skutečný kurz zařízení…");
         if (HeadingCal.has(key)) it.add("Zrušit kalibraci");
         new AlertDialog.Builder(this).setTitle("Kalibrovat sever – " + v.title)
-                .setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
+                .setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
                     double raw = v.raw;
                     if (w == 3) { HeadingCal.clear(key); toast(v.title + ": kalibrace zrušena"); view.refresh(); return; }
                     if (Double.isNaN(raw) || SystemClock.uptimeMillis() - v.at > STALE_MS) { toast(v.title + ": zařízení teď neposílá kurz"); return; }
@@ -370,7 +370,7 @@ public class ImuActivity extends Activity {
             it.add("Kalibrace kompasu telefonu – jak na to"); op.add(103);
         } else return;
         new AlertDialog.Builder(this).setTitle("Akcelerometr a kompas – " + v.title)
-                .setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
+                .setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
                     imuCmd(v, op.get(w), it.get(w));
                 } }).setNegativeButton("Zavřít", null).show();
     }

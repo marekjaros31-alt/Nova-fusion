@@ -205,7 +205,7 @@ public class CloudEditActivity extends Activity {
         final double[] v = { 0.005, 0.01, 0.02, 0.05, 0.1, 0.25 };
         String[] it = new String[v.length]; for (int i = 0; i < v.length; i++) it[i] = (v[i] < 0.01 ? "5 mm" : v[i] < 1 ? (int) Math.round(v[i] * 100) + " cm" : v[i] + " m") + (v[i] < sp * 0.7 ? " (skoro beze změny)" : "");
         new AlertDialog.Builder(this).setTitle(String.format(Locale.US, "Zředit mřížkou – body teď po cca %.1f cm%s", sp * 100, cv.clouds.size() > 1 ? " (aktivní mračno)" : ""))
-            .setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
+            .setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
                 final int ci = cv.active, st = stepFor(ci), ac = ++action;
                 bg("Zřeďuji", new Job() { public String run(PointCloud.Progress pr) { int k = a.voxelThin(v[w], st); if (k > 0) undo.add(new int[] { ac, ci, st }); return "Odebráno " + PointCloud.fmtCount(k) + " bodů, zbývá " + PointCloud.fmtCount(a.alive()); } },
                    new Runnable() { public void run() { edited = true; cv.markDirty(ci); } });
@@ -214,7 +214,7 @@ public class CloudEditActivity extends Activity {
     private void noiseDialog() {
         final PointCloud a = act();
         final String[] it = { "Jemně (jen úplně osamocené body)", "Středně", "Silně (i řídké okraje)" };
-        new AlertDialog.Builder(this).setTitle("Odstranit šum – létající body" + (cv.clouds.size() > 1 ? " (aktivní mračno)" : "")).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
+        new AlertDialog.Builder(this).setTitle("Odstranit šum – létající body" + (cv.clouds.size() > 1 ? " (aktivní mračno)" : "")).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
             final int ci = cv.active, st = stepFor(ci), ac = ++action;
             bg("Odstraňuji šum", new Job() { public String run(PointCloud.Progress pr) {
                 double sp = a.spacing(); double r = sp * (w == 0 ? 3 : w == 1 ? 4 : 5); int mn = w == 0 ? 2 : w == 1 ? 6 : 12;
@@ -247,7 +247,7 @@ public class CloudEditActivity extends Activity {
         if (cv.clouds.size() < 2) { toast("Doladění potřebuje aspoň dvě mračna – přidej další tlačítkem Spojit"); return; }
         final String[] it = { "Jemně – mračna už skoro sedí (do 5 cm)", "Středně – posun do 30 cm", "Hrubě – posun do 1 m" };
         final double[] dd = { 0.05, 0.3, 1.0 };
-        new AlertDialog.Builder(this).setTitle("Doladit aktivní mračno na ostatní (ICP)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
+        new AlertDialog.Builder(this).setTitle("Doladit aktivní mračno na ostatní (ICP)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
             final PointCloud a = act(); final List<PointCloud> others = new ArrayList<PointCloud>();
             for (PointCloud q : cv.clouds) if (q != a) others.add(q);
             final double[] R0 = a.R.clone(); final double t0x = a.tx, t0y = a.ty, t0z = a.tz;
@@ -283,7 +283,7 @@ public class CloudEditActivity extends Activity {
     private void meshDialog() {
         if (cv.clouds.isEmpty()) return;
         final String[] it = { "Hrubý – rychle, málo ploch (velké scény, terén)", "Střední (doporučeno)", "Jemný – nejvíc detailu (malé předměty, místnosti)" };
-        new AlertDialog.Builder(this).setTitle("Potáhnout mračno sítí – uloží GLB, PLY a OBJ do MAROS/models").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
+        new AlertDialog.Builder(this).setTitle("Potáhnout mračno sítí – uloží GLB, PLY a OBJ do MAROS/models").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
             final String nm = cv.clouds.get(0).name.replaceAll("[^\\p{L}\\p{N} ._-]", "_") + (cv.clouds.size() > 1 ? " spojené" : "") + " síť";
             final File dir = new File(Environment.getExternalStorageDirectory(), "MAROS/models"); dir.mkdirs();
             final File glb = CloudsActivity.uniq(new File(dir, nm + ".glb"));

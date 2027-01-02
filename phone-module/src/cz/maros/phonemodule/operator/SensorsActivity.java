@@ -435,7 +435,7 @@ public class SensorsActivity extends Activity {
     private void speedDialog(final String node, final String dev, final String via, boolean pwm) {
         final String[] it = { "Automaticky (lidar sám, 10 Hz)", "6 Hz (nejhustší body)", "7 Hz", "8 Hz", "9 Hz", "10 Hz", "11 Hz", "12 Hz", "13 Hz (nejrychlejší)" };
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Otáčky lidaru D800")
-                .setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { cfg(node, dev, via, "lidar_hz", w == 0 ? 0 : 5 + w); } });
+                .setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { cfg(node, dev, via, "lidar_hz", w == 0 ? 0 : 5 + w); } });
         if (!pwm) toast("PWM pin lidaru není zapojený do hubu – volba se uloží, ale lidar pojede dál sám 10 Hz. Zapoj PWM (pin 2 konektoru) na lidar_pwm_pin.");
         b.show();
     }

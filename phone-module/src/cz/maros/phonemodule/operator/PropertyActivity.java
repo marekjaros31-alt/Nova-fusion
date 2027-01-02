@@ -265,7 +265,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
     void placeMenu(final Props.Prop p) {
         String[] it = { "Podle adresy" + (p.address.length() > 0 ? " (" + p.address + ")" : "") + "…", "Na moji polohu (GPS telefonu)", "Zarovnat na budovu z mapy (OSM)",
                 "Otočit o 90°", "Otočit o 180°", "Natočení ručně…", "Posunout…", "Výška nad terénem…" };
-        new AlertDialog.Builder(this).setTitle("Umístění: " + p.name).setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Umístění: " + p.name).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 switch (w) {
                     case 0: geocode(p); break;
@@ -295,7 +295,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
     private void nudge(final Props.Prop p) {
         if (!p.placed()) { toast("Nejdřív umísti podle adresy nebo polohy"); return; }
         String[] it = { "Sever +1 m", "Jih +1 m", "Východ +1 m", "Západ +1 m", "Sever +0,2 m", "Jih +0,2 m", "Východ +0,2 m", "Západ +0,2 m" };
-        new AlertDialog.Builder(this).setTitle("Posunout").setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Posunout").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 double s = w < 4 ? 1 : 0.2, dn = w % 4 == 0 ? s : w % 4 == 1 ? -s : 0, de = w % 4 == 2 ? s : w % 4 == 3 ? -s : 0;
                 p.lat += dn / 111320.0; p.lon += de / (111320.0 * Math.cos(Math.toRadians(p.lat)));
@@ -321,7 +321,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
                         if (l.isEmpty()) { toast("Adresa nenalezena" + (err != null ? ": " + err : "")); return; }
                         String[] it = new String[l.size()];
                         for (int i = 0; i < it.length; i++) it[i] = l.get(i).name + "\n" + l.get(i).detail;
-                        new AlertDialog.Builder(PropertyActivity.this).setTitle("Vyber místo").setItems(it, new DialogInterface.OnClickListener() {
+                        new AlertDialog.Builder(PropertyActivity.this).setTitle("Vyber místo").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d2, int k) { p.lat = l.get(k).lat; p.lon = l.get(k).lon; store.save(p); changed(p); alignOsm(p, false); }
                         }).show();
                     } });
@@ -398,7 +398,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
         it.add("Mapování a navigace robota (připravená mapa patra)…");
         it.add("Simulace: start sem");
         it.add("Simulace: cíl sem");
-        new AlertDialog.Builder(this).setTitle(where).setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle(where).setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 if (w == 0) view.navigate(storey, x, y, where);
                 else if (w == 1) addPoi(p, storey, x, y);
@@ -454,7 +454,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
                     + (r.area > 0 ? String.format(Locale.US, " · %.1f m²", r.area) : ""));
         }
         for (Props.Poi q : p.pois) { obj.add(q); it.add("● " + q.name + " (" + q.type + ")"); }
-        new AlertDialog.Builder(this).setTitle("Místnosti a body").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Místnosti a body").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 Object o = obj.get(w);
                 if (o instanceof PropModel.Room) {

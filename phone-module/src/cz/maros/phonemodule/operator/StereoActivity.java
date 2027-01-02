@@ -388,11 +388,11 @@ public class StereoActivity extends Activity {
         if (known.size() < 2) { toast("Potřebuju aspoň 2 kamery – dej Hledat"); if (known.isEmpty()) return; }
         final String[] items = new String[known.size()];
         for (int i = 0; i < known.size(); i++) items[i] = EspCams.label(i, known.get(i));
-        new AlertDialog.Builder(this).setTitle("Levá kamera (L)").setItems(items, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Levá kamera (L)").setItems(cz.maros.phonemodule.compat.Look.items(items), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, final int li) {
                 if (known.get(li).equals(rightIp) && cal != null) setCal(null);      // prohození stran: kalibrace už neplatí
                 leftIp = known.get(li); prefs.edit().putString("stereo.left", leftIp).commit();
-                new AlertDialog.Builder(StereoActivity.this).setTitle("Pravá kamera (R)").setItems(items, new DialogInterface.OnClickListener() {
+                new AlertDialog.Builder(StereoActivity.this).setTitle("Pravá kamera (R)").setItems(cz.maros.phonemodule.compat.Look.items(items), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d2, int ri) {
                         rightIp = known.get(ri); prefs.edit().putString("stereo.right", rightIp).commit();
                         int bm = readBaseline(rightIp); if (bm > 0) { baselineMm = bm; prefs.edit().putInt("stereo.base", bm).commit(); }
@@ -412,7 +412,7 @@ public class StereoActivity extends Activity {
 
     private void detailDialog() {
         final String[] it = { "Šířka výpočtu: " + procW + " (víc = podrobnější, pomalejší)", "Vyhlazení (poloměr bloku): " + blockR, "Báze kamer: " + baselineMm + " mm", "Ohnisko bez kalibrace: " + (int) focalFor(procW) + " px" };
-        new AlertDialog.Builder(this).setTitle("Detail / výkon").setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Detail / výkon").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, int w) {
                 if (w == 0) numDialog("Šířka výpočtu (96..320)", procW, new IntSet() { public void set(int v) { float f = focalPx / procW; procW = Math.max(96, Math.min(320, v)); if (focalPx > 0) focalPx = f * procW; prefs.edit().putInt("stereo.procw", procW).putFloat("stereo.focal", focalPx).commit(); tapX = tapY = -1; } });
                 else if (w == 1) numDialog("Blok – poloměr (1..6)", blockR, new IntSet() { public void set(int v) { blockR = Math.max(1, Math.min(6, v)); prefs.edit().putInt("stereo.blockr", blockR).commit(); } });

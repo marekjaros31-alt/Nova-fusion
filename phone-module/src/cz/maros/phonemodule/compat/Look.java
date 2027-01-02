@@ -85,6 +85,20 @@ public final class Look {
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }
+    /** Položky seznamu v dialogu: první řádek normálně, popis pod ním menší a tlumený. */
+    public static CharSequence[] items(CharSequence[] a) {
+        CharSequence[] o = new CharSequence[a.length];
+        for (int i = 0; i < a.length; i++) {
+            String s = String.valueOf(a[i]); int n = s.indexOf('\n');
+            if (n <= 0) { o[i] = a[i]; continue; }
+            StringBuilder b = new StringBuilder(s.substring(0, n)); for (String l : s.substring(n + 1).split("\n")) b.append('\n').append(l.trim());
+            android.text.SpannableString t = new android.text.SpannableString(b.append('\n'));
+            t.setSpan(new android.text.style.RelativeSizeSpan(0.82f), n + 1, t.length() - 1, 0); t.setSpan(new android.text.style.ForegroundColorSpan(DIM), n + 1, t.length() - 1, 0);
+            t.setSpan(new android.text.style.RelativeSizeSpan(0.45f), t.length() - 1, t.length(), 0); o[i] = t;
+        }
+        return o;
+    }
+
     /** Samotné vstupní pole v dialogu: odsadit od okrajů (ostatní obsah má vlastní odsazení). */
     public static View pad(View v) {
         if (!(v instanceof android.widget.EditText) || v.getParent() != null) return v;

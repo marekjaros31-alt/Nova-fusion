@@ -372,7 +372,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         String info = camSt != null && camSt.has("sensorW") ? "Senzor " + camSt.optInt("sensorW") + "×" + camSt.optInt("sensorH") + " px, stream " + camSt.optInt("w") + "×" + camSt.optInt("h")
                 + String.format(Locale.US, ", teď %.1f×", zNow()).replace('.', ',') + "\nNa videu: dva prsty = zoom, dvojklepnutí = 1× / nativní" : "Na videu: dva prsty = zoom, dvojklepnutí = 1× / nativní";
         new AlertDialog.Builder(this).setTitle("Zoom kamery").setMessage(null)
-                .setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                .setItems(cz.maros.phonemodule.compat.Look.items(names.toArray(new String[0])), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) { sendZoom(vals.get(w), true); }
                 }).setNegativeButton("Zavřít", null).show();
         hud.showToast(info);
@@ -490,7 +490,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         it.add((cur.length() == 0 ? "● " : "") + "Kamera modulu" + (currentUrl.length() > 0 ? " (" + currentUrl.replace("http://", "") + ")" : ""));
         for (int i = 0; i < cams.size(); i++) it.add((cams.get(i).equals(cur) ? "● " : "") + EspCams.label(i, cams.get(i)));
         it.add("Hledat kamery ESP32-CAM v síti…");
-        new AlertDialog.Builder(this).setTitle("Obraz").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Obraz").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
                 if (w == 0) prefs.edit().putString("op.src", "").commit();
                 else if (w <= cams.size()) prefs.edit().putString("op.src", cams.get(w - 1)).commit();
@@ -548,7 +548,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     private void tasksDialog() {
         final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
                 "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…", "Fúze polohy: RTK + optický tok PMW3901 + lidar…", "Překážky: ToF záchranná brzda a objíždění (lidar)…" };
-        new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 8) { taskSettings(); return; }
             if (w == 10) { chassisSpeed(); return; }
             if (w == 11) { teachDialog(); return; }
@@ -592,7 +592,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             String st = rec ? String.format(java.util.Locale.US, "Nahrávám „%s“: %.1f m, %d bodů, %d měření", t.optString("name"), t.optDouble("lenM", 0), t.optInt("pts"), t.optInt("marks")) : t.optString("msg", "");
             final String[] it = rec ? new String[] { "Bod měření tady (značka)", "Ukončit a uložit záznam" }
                     : new String[] { "Začít záznam trasy (jeď ručně nebo autonomně)", "Opakovat trasu od začátku…", "Navázat na trasu od nejbližšího bodu…" };
-            new AlertDialog.Builder(OperatorActivity.this).setTitle(st.length() > 0 ? st : "Záznamník trasy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            new AlertDialog.Builder(OperatorActivity.this).setTitle(st.length() > 0 ? st : "Záznamník trasy").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                 if (rec) { api.post("/api/nav", w == 0 ? p("rec", "mark") : p("rec", "stop"), toastResult(w == 0 ? "Bod měření označen" : "Trasa uložena")); return; }
                 if (w == 0) {
                     final android.widget.EditText ed = new android.widget.EditText(OperatorActivity.this); ed.setText("trasa " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date()));
@@ -604,7 +604,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 if (routes == null || routes.length() == 0) { hud.showToast("Zatím žádná uložená trasa"); return; }
                 final String[] rn = new String[routes.length()]; for (int i = 0; i < rn.length; i++) rn[i] = routes.optString(i);
                 final boolean near = w == 2;
-                new AlertDialog.Builder(OperatorActivity.this).setTitle(near ? "Navázat na trasu" : "Opakovat trasu").setItems(rn, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, final int k) {
+                new AlertDialog.Builder(OperatorActivity.this).setTitle(near ? "Navázat na trasu" : "Opakovat trasu").setItems(cz.maros.phonemodule.compat.Look.items(rn), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, final int k) {
                     new AlertDialog.Builder(OperatorActivity.this).setTitle(rn[k]).setMessage("Robot pojede trasu sám (SLAM, překážky objede lidarem). Převezmeš ho joystickem nebo STOP.\n\nNahrát cestou nové 3D mračno (lidar D800) a po dojetí ho porovnat s minulým průjezdem?")
                         .setPositiveButton("Jet a měřit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int w3) { goRepeat(rn[k], near, true); } })
                         .setNeutralButton("Jen jet", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int w3) { goRepeat(rn[k], near, false); } })
@@ -1237,7 +1237,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         }
         names[list.size()] = "+ Zadat IP ručně…";
         names[list.size() + 1] = "Zapomenout nedostupné";
-        new AlertDialog.Builder(this).setTitle("Moduly (" + devices.size() + " v síti)").setItems(names, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Moduly (" + devices.size() + " v síti)").setItems(cz.maros.phonemodule.compat.Look.items(names), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
                 if (w < list.size()) connect(list.get(w)[0], true);
                 else if (w == list.size()) manualIp();
@@ -1281,7 +1281,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 "Vysoká – 800×480, 15 fps", "HD – 1280×720, 15 fps (nové telefony)" };
         final String[][] set = { { "320x240", "50", "10" }, { "640x480", "60", "15" },
                 { "800x480", "70", "15" }, { "1280x720", "70", "15" } };
-        new AlertDialog.Builder(this).setTitle("Kvalita obrazu").setItems(names, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Kvalita obrazu").setItems(cz.maros.phonemodule.compat.Look.items(names), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
                 Map<String, String> m = new HashMap<String, String>();
                 m.put("size", set[w][0]);

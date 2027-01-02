@@ -342,7 +342,7 @@ public class LidarRawActivity extends Activity {
 
     private void viewDialog() {
         String[] it = { dotMode == 0 ? "Body: velké" : "Body: malé", showRing ? "Skrýt kruhy vzdálenosti" : "Ukázat kruhy vzdálenosti" };
-        new AlertDialog.Builder(this).setTitle("Zobrazení").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Zobrazení").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) { dotMode = 1 - dotMode; prefs.edit().putInt("dot", dotMode).commit(); }
             else { showRing = !showRing; prefs.edit().putBoolean("ring", showRing).commit(); }
             view.invalidate();

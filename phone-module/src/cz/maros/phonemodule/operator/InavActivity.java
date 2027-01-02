@@ -257,7 +257,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
             if (hubs.isEmpty()) { if (!auto) toast("Žádný Sensor Hub Drone v síti – zadej IP ručně"); hostDialog(); return; }
             String[] it = new String[hubs.size()];
             for (int i = 0; i < it.length; i++) it[i] = hubs.get(i)[0] + " · " + hubs.get(i)[1];
-            new AlertDialog.Builder(InavActivity.this).setTitle("Sensor Hub Drone").setItems(it, new DialogInterface.OnClickListener() {
+            new AlertDialog.Builder(InavActivity.this).setTitle("Sensor Hub Drone").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface dd, int w) { setHost(hubs.get(w)[1]); } }).show();
         } });
     }
@@ -625,7 +625,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
         if (!needDisarmed("Změna nastavení")) return;
         if (s.isLookup()) {
             final String[] it = s.lookup.toArray(new String[0]);
-            new AlertDialog.Builder(this).setTitle(s.name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { writeSetting(s, it[w]); } }).show();
+            new AlertDialog.Builder(this).setTitle(s.name).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { writeSetting(s, it[w]); } }).show();
             return;
         }
         final EditText e = new EditText(this);
@@ -774,7 +774,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
     private void wpDialog(final int i) {
         final InavProto.Wp w = wps.get(i);
         String[] it = { "Výška…", "Rychlost…", "Akce: bod trasy", "Akce: čekat 5 s", "Akce: domů a přistát", "Akce: přistát", "Smazat bod" };
-        new AlertDialog.Builder(this).setTitle("Bod " + (i + 1) + " · " + InavProto.wpText(w)).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int k) {
+        new AlertDialog.Builder(this).setTitle("Bod " + (i + 1) + " · " + InavProto.wpText(w)).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int k) {
             if (k == 0) numDialog("Výška nad startem [m]", w.altCm / 100.0, new Num() { public void set(double v) { w.altCm = (int) Math.round(v * 100); } });
             else if (k == 1) numDialog("Rychlost [m/s]", w.p1 / 100.0, new Num() { public void set(double v) { w.p1 = (int) Math.round(v * 100); } });
             else if (k == 2) { w.action = InavProto.WPA_WAYPOINT; w.p1 = (int) Math.round(defSpeed * 100); }
@@ -1001,7 +1001,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
         List<String> esp = EspCams.known(this);
         for (int i = 0; i < esp.size(); i++) { us.add(EspCams.streamUrl(esp.get(i))); it.add(EspCams.label(i, esp.get(i))); }
         it.add("Vlastní adresa MJPEG (ESP32-CAM, IP kamera)…");
-        new AlertDialog.Builder(this).setTitle("Obraz").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Obraz").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w < us.size()) { prefs.edit().putString("cam", us.get(w)).commit(); startVideo(); return; }
             final EditText e = new EditText(InavActivity.this);
             e.setText(prefs.getString("cam", "http://10.0.0.50:81/stream"));

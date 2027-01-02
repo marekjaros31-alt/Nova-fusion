@@ -283,7 +283,7 @@ public class GameActivity extends Activity {
         boolean was = sim.gRunning; sim.gRunning = false;
         final boolean w = was;
         String[] it = sim.scen == SimGame.S_FREE ? new String[] { "▶ Pokračovat", "↻ Znovu", "🚗 Jiný stroj", "🧹 Obnovit svět (smazat stavby a díry)", "🏠 Lobby" } : new String[] { "▶ Pokračovat", "↻ Znovu", "🚗 Jiný stroj", "🏠 Lobby" };
-        new AlertDialog.Builder(this).setTitle("Pauza").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int k) {
+        new AlertDialog.Builder(this).setTitle("Pauza").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int k) {
             if (k == 0) sim.gRunning = w && !sim.gOver;
             else if (k == 1) play(lastScen, lastVeh);
             else if (k == 2) vehDialog(lastScen);

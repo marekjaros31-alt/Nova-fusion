@@ -394,7 +394,7 @@ public class SlamView extends View {
     }
 
     private void menu(String title, final String[] it, final Runnable[] act) {
-        new android.app.AlertDialog.Builder(getContext()).setTitle(title).setItems(it, new android.content.DialogInterface.OnClickListener() {
+        new android.app.AlertDialog.Builder(getContext()).setTitle(title).setItems(cz.maros.phonemodule.compat.Look.items(it), new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface dl, int w) { act[w].run(); }
         }).show();
     }

@@ -249,7 +249,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         }
         it.add("Restartovat slot"); ac.add(new Runnable() { public void run() { cmd(n, "restart", RadioNet.slot(slot), "Slot znovu spuštěn"); } });
         it.add("Smazat slot…"); ac.add(new Runnable() { public void run() { confirmDel(n, slot); } });
-        new AlertDialog.Builder(this).setTitle("Slot " + (slot + 1)).setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { ac.get(w).run(); } }).show();
+        new AlertDialog.Builder(this).setTitle("Slot " + (slot + 1)).setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { ac.get(w).run(); } }).show();
     }
 
     /** Vodorovny pruh vytizeni kanalu: zelena do limitu, cervena nad limit, zbytek volny. */
@@ -299,14 +299,14 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
     /** Zmenit funkci slotu; uzel k ni sam nastavi kmitocet, modulaci a vykon (firmware 2.9.453+). */
     private void roleMenu(final NodeSt n, final int slot, final RadioCfg cur) {
         final int[] r = RadioCfg.rolesFor(cur.iface); String[] it = new String[r.length]; for (int i = 0; i < r.length; i++) it[i] = (r[i] == cur.role ? "● " : "") + RadioCfg.ROLE[r[i]];
-        new AlertDialog.Builder(this).setTitle("Funkce – slot " + (slot + 1)).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Funkce – slot " + (slot + 1)).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (r[w] == cur.role) return; JSONObject e = RadioNet.slot(slot); try { e.put("role", r[w]); } catch (Exception ignored) { } cmd(n, "set", e, "Slot " + (slot + 1) + ": " + RadioCfg.ROLE[r[w]]);
         } }).show();
     }
     /** Hotove spojeni zakladna - dron: nastavi obe strany (poradi jako pairs() v radio_cfg.h). */
     private void pairMenu(final NodeSt n, final int slot) {
         final String[] it = { "868 MHz: dosah i korekce", "2,4 GHz: rychlé korekce", "433 MHz: úzký kanál", "868 MHz: nejdál, jen telemetrie" };
-        new AlertDialog.Builder(this).setTitle("Spojení základna a dron").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, final int w) {
+        new AlertDialog.Builder(this).setTitle("Spojení základna a dron").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, final int w) {
             new AlertDialog.Builder(RadioActivity.this).setTitle(it[w]).setMessage("Přepne základnu i dron. Na obou modulech musí být připojená anténa pro toto pásmo, jinak se modul může zničit.").setPositiveButton("Přepnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int q) {
                 JSONObject e = RadioNet.slot(slot); try { e.put("id", w).put("both", 1); } catch (Exception ignored) { } askAt = SystemClock.uptimeMillis(); cmd(n, "pair", e, null);
             } }).setNegativeButton("Zrušit", null).show();
@@ -347,7 +347,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         final int slot = free;
         new AlertDialog.Builder(this).setTitle("Nový slot " + (slot + 1) + " – rádio / transport").setItems(RadioCfg.IFACE, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, final int tr) {
             final int[] roles = RadioCfg.rolesFor(tr); String[] rn = new String[roles.length]; for (int i = 0; i < roles.length; i++) rn[i] = RadioCfg.ROLE[roles[i]];
-            new AlertDialog.Builder(RadioActivity.this).setTitle("Slot " + (slot + 1) + " – funkce").setItems(rn, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w) {
+            new AlertDialog.Builder(RadioActivity.this).setTitle("Slot " + (slot + 1) + " – funkce").setItems(cz.maros.phonemodule.compat.Look.items(rn), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w) {
                 final int role = roles[w]; final List<Integer> ids = RadioCfg.presetsFor(tr, role);
                 if (ids.isEmpty()) { Toast.makeText(RadioActivity.this, "Žádná předvolba", Toast.LENGTH_SHORT).show(); return; }
                 new AlertDialog.Builder(RadioActivity.this).setTitle("Slot " + (slot + 1) + " – " + RadioCfg.ROLE[role]).setItems(presetItems(ids), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int p) {

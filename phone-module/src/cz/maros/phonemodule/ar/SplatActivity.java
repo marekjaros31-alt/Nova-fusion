@@ -204,7 +204,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     private void openMenu() {
         String[] it = { "Mapy a ukázky (SPZ scény, FPV park, Sponza…)…", "Cesium / 3D Tiles – splatový tileset (ion asset nebo tileset.json)…", "Sketchfab – HLEDAT MAPY (města, herní mapy, tratě, vesnice…) nebo odkaz…",
                 "Soubor z telefonu – .spz / .splat / .ply / .glb / .obj / .zip (MAROS/splat, Stažené)…", "Ze zadané adresy (.spz / .ply / .glb / tileset.json…)…" };
-        new AlertDialog.Builder(this).setTitle("Otevřít").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Otevřít").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) samplesDialog(); else if (w == 1) tilesDialog(); else if (w == 2) sketchfabSearch(); else if (w == 3) filesDialog(); else urlDialog();
         } }).show();
     }
@@ -212,7 +212,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
     private void samplesDialog() {
         String[] it = new String[SAMPLES.length];
         for (int i = 0; i < it.length; i++) { File f = local(SAMPLES[i][2]); it[i] = SAMPLES[i][0] + (!SAMPLES[i][1].startsWith("builtin:") && f.isFile() ? "  ✓ staženo" : ""); }
-        new AlertDialog.Builder(this).setTitle("Ukázky ke stažení (Wi-Fi doporučeno)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Ukázky ke stažení (Wi-Fi doporučeno)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (SAMPLES[w][1].startsWith("builtin:")) { loadMesh(MeshMap.park(), "MAROS FPV park"); return; }
             if (SAMPLES[w][1].startsWith("tiles:")) { tilesDialog(); return; }
             File f = local(SAMPLES[w][2]);
@@ -260,7 +260,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         if (fs.isEmpty()) { toast("V MAROS/splat ani ve Stažených není žádný .spz / .splat / .ply / .glb."); return; }
         String[] it = new String[fs.size()];
         for (int i = 0; i < it.length; i++) it[i] = fs.get(i).getName() + "  (" + fs.get(i).length() / (1 << 20) + " MB)";
-        new AlertDialog.Builder(this).setTitle("Soubor splatu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { load(fs.get(w)); } }).show();
+        new AlertDialog.Builder(this).setTitle("Soubor splatu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { load(fs.get(w)); } }).show();
     }
 
     private void urlDialog() {
@@ -307,7 +307,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         String[] it = new String[SF_PRESETS.length + 2];
         for (int i = 0; i < SF_PRESETS.length; i++) it[i] = SF_PRESETS[i][0];
         it[SF_PRESETS.length] = "Vlastní hledání…"; it[SF_PRESETS.length + 1] = "Odkaz na model / API token…";
-        new AlertDialog.Builder(this).setTitle("Sketchfab – stažitelné modely (CC licence)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Sketchfab – stažitelné modely (CC licence)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w < SF_PRESETS.length) sfQuery(SF_PRESETS[w][1]);
             else if (w == SF_PRESETS.length) {
                 final EditText e = new EditText(SplatActivity.this); e.setHint("např. tokyo street, desert map, harbor"); e.setText(prefs.getString("sf.q", ""));
@@ -341,7 +341,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
                 String[] it = new String[res.size()];
                 for (int i = 0; i < it.length; i++) { String[] r = res.get(i); int f = Integer.parseInt(r[4]);
                     it[i] = r[1] + "\n" + r[2] + " · " + (f >= 1000 ? (f / 1000) + " tis." : String.valueOf(f)) + " trojúhelníků · " + r[3]; }
-                new AlertDialog.Builder(SplatActivity.this).setTitle("„" + q + "“ – vyber model").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+                new AlertDialog.Builder(SplatActivity.this).setTitle("„" + q + "“ – vyber model").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
                     String[] r = res.get(w); String k = prefs.getString("sf.token", "");
                     prefs.edit().putString("sf.last", "https://sketchfab.com/3d-models/" + r[0]).apply();
                     toast("„" + r[1] + "“ – autor " + r[2] + " (" + r[3] + ")");
@@ -384,7 +384,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
         String[] it = { (!fly ? "✓ " : "") + "Obíhání kolem scény", (fly && !acro ? "✓ " : "") + "Let – jednoduchý (kamera na páčkách)",
                 (acro ? "✓ " : "") + "FREESTYLE DRON – akro (fyzika, režim 2: levá = plyn + bočení, pravá = klopení + klonění)",
                 "Měřítko scény pro dron… (" + SCALE_NAME[scaleIdx()] + ")", "Celá scéna (vycentrovat)" };
-        new AlertDialog.Builder(this).setTitle("Pohled").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Pohled").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) setFly(false); else if (w == 1) { acro = false; setFly(true); } else if (w == 2) startAcro(); else if (w == 3) scaleMenu(); else { setFly(false); fit(); }
         } }).show();
     }

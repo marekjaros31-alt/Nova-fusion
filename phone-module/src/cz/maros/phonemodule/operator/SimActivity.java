@@ -384,7 +384,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         android.widget.TextView t = label(left, String.format(java.util.Locale.US, "V simulaci: %d domů z Nemovitostí (%d v mapě, všechny v paměti), %d vložených mračen / modelů – klepni pro úklid", nd, np, nc), 0xFF90A4AE, 12);
         t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             String[] it = { "Odebrat všechna vložená mračna a modely ze simulace", "Odebrat všechny domy z mapy a simulace (v Nemovitostech zůstanou)", "Smazat všechny domy z Nemovitostí (uvolní paměť)" };
-            new AlertDialog.Builder(SimActivity.this).setTitle("Úklid simulace").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+            new AlertDialog.Builder(SimActivity.this).setTitle("Úklid simulace").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
                 new AlertDialog.Builder(SimActivity.this).setMessage(it_q(w)).setPositiveButton("Ano", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                     if (w == 0) {
                         try { org.json.JSONArray a = new org.json.JSONArray(mp.getString("sim.clouds", "[]")); for (int i = 0; i < a.length(); i++) PhoneSync.markGone(SyncActivity.prefs(SimActivity.this), "p:" + a.getJSONObject(i).optString("path")); } catch (Exception e) { }
@@ -511,7 +511,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         bRaid = btn("Nálet", new Runnable() { public void run() {
             String rh = sim.raid ? null : sim.remoteGame(SimMulti.G_RAID);
             String[] it = { sim.raidGuest ? "Odpojit se od náletu" : sim.raid && !sim.train ? "Ukončit útok" : rh != null ? "Připojit se k náletu hráče " + rh : "Spustit útok", "Nastavení útoku…", sim.train ? "Ukončit cvičný režim" : "Cvičný režim – tutoriál (cíle krouží, neútočí)" };
-            new AlertDialog.Builder(SimActivity.this).setTitle("Cvičný útok").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            new AlertDialog.Builder(SimActivity.this).setTitle("Cvičný útok").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 if (w == 1) { raidSettings(); return; }
                 if (w == 2) { sim.setTrain(!sim.train); bRaid.setBackgroundColor(sim.train ? 0xCC0277BD : 0x99101820); return; }
                 sim.setRaid(!(sim.raid && !sim.train));
@@ -523,7 +523,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         bChase = btn("Honička", new Runnable() { public void run() {
             String ch = sim.chase ? null : sim.remoteGame(SimMulti.G_CHASE);
             String[] it = { sim.chaseGuest ? "Odpojit se od honičky" : sim.chase ? "Ukončit honičku" : ch != null ? "Připojit se k honičce hráče " + ch : "Spustit honičku", "Počet policejních aut: " + sim.chaseCars + "…", "Vrtulník s reflektorem: " + (sim.chaseHeli ? "ano" : "ne") };
-            new AlertDialog.Builder(SimActivity.this).setTitle("Honička s policií").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            new AlertDialog.Builder(SimActivity.this).setTitle("Honička s policií").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 if (w == 1) {
                     final String[] n = { "1", "2", "3", "4", "5", "6" };
                     new AlertDialog.Builder(SimActivity.this).setTitle("Policejních aut").setSingleChoiceItems(n, sim.chaseCars - 1, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
@@ -671,7 +671,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         for (CloudPlace0 c : placed) it[k++] = "✎ " + c.c.name + "  (vložené mračno – upravit polohu)";
         it[k] = "Správce modelů s náhledy…";
         final int nP = ps.size(), nF = fs.size(), nC = cl.size();
-        new AlertDialog.Builder(this).setTitle("Vložit model nebo mračno tam, kam se díváš").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Vložit model nebo mračno tam, kam se díváš").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (w == 0) {
                 if (sim.mode != SimView.FREE) { sim.setMode(SimView.FREE); help(); }
                 sim.addCloud("builtin:park", "MAROS FPV park"); showModelBar(true);
@@ -710,7 +710,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             it[k++] = ic + " " + c.name + (c.hidden ? "  (skryté)" : "") + (!Double.isNaN(c.spX) ? "  · má spawn uvnitř" : "") + String.format(java.util.Locale.US, "  · %s", dd < 1000 ? Math.round(dd) + " m" : String.format(java.util.Locale.US, "%.1f km", dd / 1000));
         }
         for (SimBase.Spawn s3 : sp) it[k++] = "📍 " + s3.name + "  (" + SimView.MODE_NAME[s3.mode] + ")";
-        new AlertDialog.Builder(this).setTitle("Spawnpointy – modely, mračna, místa").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
+        new AlertDialog.Builder(this).setTitle("Spawnpointy – modely, mračna, místa").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
             if (w == 0) {
                 final android.widget.EditText et = new android.widget.EditText(SimActivity.this); et.setText("Místo " + (sim.spawns.size() + 1));
                 new AlertDialog.Builder(SimActivity.this).setTitle("Název spawnpointu").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d1, int w1) {
@@ -728,11 +728,11 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         boolean land = SimBase.landscape(c.vox);
         final String[] it = { "Teleport dovnitř…" + (!Double.isNaN(c.spX) ? " (na spawnpoint)" : ""), "Teleport vedle – " + (land ? "a najet do krajiny" : "a vejít / vjet") + "…", "Nastavit spawn uvnitř sem (kde teď jsem)",
                 c.hidden ? "Zobrazit" : "Skrýt (nekreslí se, nenaráží se)", "Sladit výšku s terénem (najet do něj bez schodu)", "Upravit polohu a velikost", "Odebrat ze simulace" };
-        new AlertDialog.Builder(this).setTitle(c.name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
+        new AlertDialog.Builder(this).setTitle(c.name).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
             if (w == 0 || w == 1) {
                 if (c.st == null && !c.isPark()) { toast("Ještě se připravuje…"); return; }
                 final boolean in = w == 0;
-                new AlertDialog.Builder(SimActivity.this).setTitle(in ? "Dovnitř „" + c.name + "“" : "Vedle „" + c.name + "“").setItems(ENTER_NAMES, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d1, int w1) {
+                new AlertDialog.Builder(SimActivity.this).setTitle(in ? "Dovnitř „" + c.name + "“" : "Vedle „" + c.name + "“").setItems(cz.maros.phonemodule.compat.Look.items(ENTER_NAMES), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d1, int w1) {
                     if (c.hidden) { c.hidden = false; sim.saveCloudPlaces(); }
                     if (in) sim.enterCloud(c, ENTER_MODES[w1]); else sim.besideCloud(c, ENTER_MODES[w1]);
                     showModelBar(false); help(); } }).show();
@@ -748,7 +748,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         it[0] = "Teleport (" + SimView.MODE_NAME[s3.mode] + ")";
         for (int i = 0; i < ENTER_NAMES.length; i++) it[i + 1] = "Teleport – " + ENTER_NAMES[i];
         it[it.length - 1] = "Smazat";
-        new AlertDialog.Builder(this).setTitle(s3.name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
+        new AlertDialog.Builder(this).setTitle(s3.name).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
             if (w == 0) sim.goSpawn(s3, s3.mode);
             else if (w <= ENTER_NAMES.length) sim.goSpawn(s3, ENTER_MODES[w - 1]);
             else { PhoneSync.markGone(SyncActivity.prefs(SimActivity.this), "s:" + s3.name + "@" + Math.round(s3.lat * 1e5) + "," + Math.round(s3.lon * 1e5)); sim.spawns.remove(s3); sim.saveSpawns(); toast("Smazáno"); return; }
@@ -821,7 +821,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (c.st == null) { toast("Ještě se připravuje…"); return; }
         final int[] modes = { SimView.CAR, SimView.WALK, SimView.DRONE, SimView.FPV, SimView.RC, SimView.ROBOT, SimView.BIKE, SimView.MOTO };
         String[] it = { "Autem", "Pěšky (chůze)", "Dron s kamerou", "FPV dron", "RC auto", "Robot (SLAM, lidar)", "Kolo", "Motorka" };
-        new AlertDialog.Builder(this).setTitle("Vstoupit do „" + c.name + "“ – podlahy a zdi jsou z bodů").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Vstoupit do „" + c.name + "“ – podlahy a zdi jsou z bodů").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             sim.enterCloud(c, modes[w]); showModelBar(false); help();
         } }).show();
     }
@@ -910,7 +910,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (module == null) { toast("Modul není připojen – spusť simulaci z Operátora"); return; }
         String[] it = new String[l.size()];
         for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
-        new AlertDialog.Builder(this).setTitle("Na kterém bodu robot stojí?").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Na kterém bodu robot stojí?").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             MissionPoints.P p = l.get(w);
             if (!p.hasHdg()) toast("Bod nemá směr – počítám 0°");
             sim.alignStart(p); placeBar.setVisibility(View.GONE); pMeasure.setVisibility(View.GONE); alignBar.setVisibility(View.VISIBLE); updateAlignLabels();
@@ -991,7 +991,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (l.isEmpty()) { toast("Zatím žádné body"); return; }
         String[] it = new String[l.size()];
         for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
-        new AlertDialog.Builder(this).setTitle("Body (" + l.size() + ")").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Body (" + l.size() + ")").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             final MissionPoints.P p = l.get(w);
             new AlertDialog.Builder(SimActivity.this).setTitle(label(p)).setItems(new String[] { "Smazat bod", "Smazat všechny body" }, new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface d2, int k) { if (k == 0) sim.points().remove(p); else sim.points().clear(); sim.postInvalidate(); }
@@ -1028,7 +1028,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (nSync == 1) { syncAt(only, false); return; }                 // jediný bod Synchronizace: rovnou v něm
         String[] it = new String[l.size()];
         for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
-        new AlertDialog.Builder(this).setTitle("Bod synchronizace – kde komponenty stojí").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Bod synchronizace – kde komponenty stojí").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             syncAt(l.get(w), false);
         } }).show();
     }
@@ -1136,7 +1136,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 "Bojový dron (krouží a útočí): " + (sim.uavCount(1) > 0 ? "přistát" : "vzlétnout"),
                 "Kamera pozorovacího dronu: " + (sim.reconCam ? "vypnout" : "zapnout"),
                 "Operátor se brání sám (puška, Javelin, PVO): " + (sim.figAuto ? "vypnout" : "zapnout") };
-        new AlertDialog.Builder(this).setTitle("Obrana a přežití").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Obrana a přežití").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             switch (w) {
                 case 0: sim.defPlace(0); break;
                 case 1: sim.defPlace(1); break;
@@ -1197,7 +1197,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         vrSlamBtn = pbtn("SLAM: běží", new Runnable() { public void run() {
             final SimView.VRobot r = sim.vr; if (r == null) return;
             String[] it = { r.slamRun ? "Pozastavit SLAM" : "Spustit SLAM", "Nová mapa (smazat SLAM mapu)" };
-            new AlertDialog.Builder(SimActivity.this).setTitle("SLAM virtuálního robota").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            new AlertDialog.Builder(SimActivity.this).setTitle("SLAM virtuálního robota").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 if (w == 0) r.slamRun = !r.slamRun; else { r.slamReset(); toast("SLAM: nová mapa od aktuální polohy"); }
                 vrSlamBtn.setText(r.slamRun ? "SLAM: běží" : "SLAM: stojí");
             } }).show();
@@ -1286,14 +1286,14 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             final String[] it = rec ? new String[] { "Bod měření tady", "Ukončit a uložit záznam" }
                     : new String[] { "Začít záznam trasy", "Opakovat trasu (měřit 3D a porovnat)…", "Navázat od nejbližšího bodu…", "Zobrazit trasu a změny v simulaci…" };
             String st = rec ? String.format(java.util.Locale.US, "Nahrávám: %.1f m, %d měření", t.optDouble("lenM", 0), t.optInt("marks")) : t.optString("msg", "Záznamník trasy");
-            new AlertDialog.Builder(SimActivity.this).setTitle(st.length() > 0 ? st : "Záznamník trasy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            new AlertDialog.Builder(SimActivity.this).setTitle(st.length() > 0 ? st : "Záznamník trasy").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                 java.util.Map<String, String> q = new java.util.HashMap<String, String>();
                 if (rec) { q.put("rec", w == 0 ? "mark" : "stop"); api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) { toast(r != null ? (r.has("error") ? r.optString("error") : "OK") : "Modul neodpověděl: " + e2); } }); return; }
                 if (w == 0) { q.put("rec", "start"); q.put("name", "trasa " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date())); api.post("/api/nav", q, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) { toast(r != null ? "Nahrávám trasu – jeď (ručně nebo autonomně)" : "Modul neodpověděl: " + e2); } }); return; }
                 if (routes == null || routes.length() == 0) { toast("Zatím žádná uložená trasa"); return; }
                 final String[] rn = new String[routes.length()]; for (int i = 0; i < rn.length; i++) rn[i] = routes.optString(i);
                 final int mode = w;
-                new AlertDialog.Builder(SimActivity.this).setTitle("Trasa").setItems(rn, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                new AlertDialog.Builder(SimActivity.this).setTitle("Trasa").setItems(cz.maros.phonemodule.compat.Look.items(rn), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
                     if (mode == 3) { showTeach(rn[k]); return; }
                     java.util.Map<String, String> q2 = new java.util.HashMap<String, String>(); q2.put("repeat", rn[k]); q2.put("from", mode == 2 ? "near" : "start"); q2.put("scan", "1");
                     api.post("/api/nav", q2, new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) {
@@ -1325,7 +1325,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 "Sestavit trasu z uložených bodů…", "Otevřít trasu uloženou v telefonu…", "Stáhnout trasu z modulu robota…",
                 plan.size() >= 2 ? "Upravit rozpracovanou „" + planName + "“ (" + plan.size() + " bodů)" : "Nová prázdná trasa (body přidáš ručně)",
                 "⬡ Hranice oblasti (geofence)…", "▶ Záznamy jízd z modulu (černá skříňka)…" };
-        new AlertDialog.Builder(this).setTitle("Plánovač tras").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+        new AlertDialog.Builder(this).setTitle("Plánovač tras").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             if (w == 0) { synchronized (sim.planRecPts) { sim.planRecPts.clear(); } sim.planRec = true; toast("Nahrávám trasu – jeď. Konec: Plánovač tras → Ukončit"); }
             else if (w == 1 || w == 2) { plan.clear(); planMk.clear(); planName = "klikaná " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date()); planClick(w == 1); }
             else if (w == 3) planFromPoints();
@@ -1369,7 +1369,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 String nice = n.length() >= 21 ? n.substring(12, 14) + "." + n.substring(10, 12) + ". " + n.substring(15, 17) + ":" + n.substring(17, 19) : n;
                 it[i] = nice + String.format(java.util.Locale.US, "  (%.0f kB)", e.optLong("size") / 1024.0) + (n.equals(o.optString("current")) ? "  ● právě zapisuje" : "");
             }
-            new AlertDialog.Builder(SimActivity.this).setTitle("Záznamy jízd – přehrát").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            new AlertDialog.Builder(SimActivity.this).setTitle("Záznamy jízd – přehrát").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                 final String n = a.optJSONObject(w).optString("name");
                 api.getBytes("/api/drivelog?name=" + android.net.Uri.encode(n), new RemoteApi.Bytes() { public void done(byte[] b, String e2) {
                     if (e2 != null || b == null) { toast("Stažení: " + e2); return; }
@@ -1442,7 +1442,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         it.add(String.format(java.util.Locale.US, "Rezerva od hranice: %.1f m…", fence.margin));
         it.add(sim.fenceTry ? "Zkoušet v simulaci: ZAPNUTO (vypnout)" : "Zkoušet v simulaci s vozidlem (zapnout)");
         it.add("Nahrát do modulu robota (hlídá každou jízdu)"); it.add("Stáhnout z modulu"); it.add("Vypnout hranici v modulu"); it.add("Zapnout hranici v modulu");
-        new AlertDialog.Builder(this).setTitle("Hranice oblasti – " + nz + " zón").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Hranice oblasti – " + nz + " zón").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0 || w == 1) { fenceNew = new java.util.ArrayList<double[]>(); fenceNewAllow = w == 0; fenceClick(true); return; }
             if (w < 2 + nz) { fenceZone(w - 2); return; }
             int k = w - 2 - nz;
@@ -1551,7 +1551,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final String[] it = { "＋ Přidat bod na konec tady (kde stojíš / kam se díváš)", "＋ Vložit bod tady před nejbližší", "↔ Přesunout nejbližší bod sem", "✕ Smazat nejbližší bod",
                 "◎ Značka měření u nejbližšího bodu (zapnout / vypnout)", "Přejmenovat…", "Uložit do telefonu (MAROS/routes)", "Nahrát do modulu robota", "Nahrát do modulu a spustit (jet a měřit)",
                 "Přidávat body klikáním na mapě (2D)", "Přidávat body klikáním na zem (3D)", "▶ Jet v simulaci podle polohy (kód modulu, bez SLAM)…" };
-        new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "%s: %d bodů, %.0f m, %d měření", planName, plan.size(), planLen(), mk)).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+        new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "%s: %d bodů, %.0f m, %d měření", planName, plan.size(), planLen(), mk)).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             double[] h = sim.poiHere(); int ni = planNearest();
             if (w == 0) { plan.add(new double[] { h[0], h[1] }); planMk.add(""); }
             else if (w == 1) { int at = ni < 0 ? plan.size() : ni; plan.add(at, new double[] { h[0], h[1] }); planMk.add(at, ""); }
@@ -1645,7 +1645,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final java.io.File[] fs = planDir().listFiles(new java.io.FilenameFilter() { public boolean accept(java.io.File d, String n) { return n.endsWith(".json"); } });
         if (fs == null || fs.length == 0) { toast("V MAROS/routes zatím žádná trasa"); return; }
         java.util.Arrays.sort(fs); String[] it = new String[fs.length]; for (int i = 0; i < fs.length; i++) it[i] = fs[i].getName().replaceAll("\\.json$", "");
-        new AlertDialog.Builder(this).setTitle("Trasy v telefonu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+        new AlertDialog.Builder(this).setTitle("Trasy v telefonu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             try {
                 java.io.FileInputStream in = new java.io.FileInputStream(fs[w]); byte[] b; try { b = new byte[(int) fs[w].length()]; int o = 0, r; while (o < b.length && (r = in.read(b, o, b.length - o)) > 0) o += r; } finally { in.close(); }
                 org.json.JSONObject j = new org.json.JSONObject(new String(b, "UTF-8")); org.json.JSONArray a = j.getJSONArray("pts");
@@ -1659,7 +1659,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             org.json.JSONArray rs = o != null ? o.optJSONArray("routes") : null;
             if (rs == null || rs.length() == 0) { toast(o == null ? "Modul neodpovídá: " + err : "V modulu zatím žádná trasa"); return; }
             final String[] it = new String[rs.length()]; for (int i = 0; i < it.length; i++) it[i] = rs.optString(i);
-            new AlertDialog.Builder(SimActivity.this).setTitle("Trasy v modulu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, final int w) {
+            new AlertDialog.Builder(SimActivity.this).setTitle("Trasy v modulu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, final int w) {
                 api.get("/api/teach?route=" + android.net.Uri.encode(it[w]), new RemoteApi.Result() { public void done(org.json.JSONObject r, String e2) {
                     org.json.JSONArray pa = r != null ? r.optJSONArray("pts") : null; if (pa == null) { toast("Trasa: " + e2); return; }
                     java.util.List<double[]> raw = new java.util.ArrayList<double[]>(); java.util.List<String> mks = new java.util.ArrayList<String>(); double[] wv = new double[2];
@@ -1759,7 +1759,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         String[] it = new String[l.size()]; final boolean[] on = new boolean[l.size()];
         for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
         if (single) {
-            new AlertDialog.Builder(this).setTitle("Reálný robot – cíl").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            new AlertDialog.Builder(this).setTitle("Reálný robot – cíl").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 realNav("goto", realXY(l.get(w)), "Robot plánuje cestu po SLAM mapě k P" + l.get(w).id);
             } }).show();
             return;
@@ -1896,7 +1896,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void doorDialog(final Props.Prop q, final PropDoors.Door d, final double vx, final double vy) {
         String[] it = { "Pravé – otvírat od sebe", "Pravé – otvírat k sobě", "Levé – otvírat od sebe", "Levé – otvírat k sobě",
             String.format(java.util.Locale.US, "Úhel otevření… (teď %.0f°)", d.openDeg), Math.abs(d.angle) > 0.5 ? "Zavřít" : "Otevřít" };
-        new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "Dveře %.2f × %.2f m", d.width(), d.z1 - d.z0)).setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle(String.format(java.util.Locale.US, "Dveře %.2f × %.2f m", d.width(), d.z1 - d.z0)).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface di, int w) {
                 if (w <= 3) { PropDoors.configure(d, w <= 1, w % 2 == 0, vx, vy); sim.doorSet(q, d, d.openDeg); toast("Nastaveno – klepnutím na dveře otevřeš / zavřeš"); }
                 else if (w == 4) floatDialog("Úhel otevření [°] (0 = zavřeno, max 180)", d.openDeg, new FSet() { public void set(double v) {
@@ -1914,7 +1914,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         it.add("Uložený bod zájmu…"); it.add("Vybrat bod na mapě"); it.add("Hledat ulici / adresu…");
         if (hasGps) it.add("Moje poloha (GPS telefonu)");
         it.add("Uložit toto místo jako bod zájmu");
-        new AlertDialog.Builder(this).setTitle("Místo").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Místo").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             String s = it.get(w);
             if (s.startsWith("Pokračovat")) { cb.at(Double.NaN, Double.NaN, Double.NaN); return; }
             if (s.startsWith("Uložený")) poiDialog(cb);
@@ -1947,7 +1947,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             }
         } catch (Throwable ignored) { }
         if (ll.isEmpty()) { toast("Zatím žádné body zájmu – ulož místo nebo bod laserem"); return; }
-        new AlertDialog.Builder(this).setTitle("Bod zájmu").setItems(nm.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Bod zájmu").setItems(cz.maros.phonemodule.compat.Look.items(nm.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             double[] q = ll.get(w); cb.at(q[0], q[1], q[2]);
         } }).show();
     }
@@ -1962,7 +1962,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                     if (l == null || l.isEmpty()) { toast(err != null ? "Hledání: " + err + " (potřebuje internet)" : "Nic nenalezeno"); return; }
                     String[] it = new String[l.size()];
                     for (int i = 0; i < it.length; i++) it[i] = l.get(i).name + (l.get(i).detail != null && l.get(i).detail.length() > 0 ? "\n" + l.get(i).detail : "");
-                    new AlertDialog.Builder(SimActivity.this).setTitle("Nalezeno").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                    new AlertDialog.Builder(SimActivity.this).setTitle("Nalezeno").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
                         cb.at(l.get(k).lat, l.get(k).lon, Double.NaN);
                     } }).show();
                 } });
@@ -1990,7 +1990,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         int k = 0;
         if (combo) it[k++] = "▶ Synchronizovat v " + label(fSync) + ", pak start z " + label(fStart);
         for (MissionPoints.P p : l) it[k++] = label(p);
-        new AlertDialog.Builder(this).setTitle("Mise 1/5 – bod startu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Mise 1/5 – bod startu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (combo && w == 0) { misPt = fStart; syncAt(fSync, true); return; }
             misPt = l.get(w - (combo ? 1 : 0)); missionVehicle();
         } }).show();
@@ -2013,7 +2013,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         final boolean pl = misVeh == 3;
         String[] it = pl ? new String[] { "Bixler 2 (start z ruky)", "Toro 300 – české samokřídlo, silný brushless (z ruky)", "F4U Corsair (z dráhy nebo z ruky)" }
                 : new String[] { "T-Rex 450 – stabilizace", "T-Rex 450 – 3D", "T-Rex 250 – stabilizace", "T-Rex 250 – 3D" };
-        new AlertDialog.Builder(this).setTitle(pl ? "Mise – RC letadlo" : "Mise – RC vrtulník").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle(pl ? "Mise – RC letadlo" : "Mise – RC vrtulník").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (pl) mp.edit().putInt("sim.rcPlane", w + 1).commit();
             else { mp.edit().putInt("sim.rcHeli", w >= 2 ? SimView.RC_TREX250 : SimView.RC_TREX450).putBoolean("sim.heli3d", w % 2 == 1).commit(); sim.heli3D = w % 2 == 1; }
             missionPrepare();
@@ -2049,7 +2049,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private boolean pendingHand;
     private void missionMode() {
         String[] it = { "Jen simulace – plně virtuální, podle skutečného algoritmu", "Synchronizace s reálným prostředkem v reálném čase" };
-        new AlertDialog.Builder(this).setTitle("Mise 4/5 – " + VEH[misVeh] + " připraven na P" + misPt.id).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Mise 4/5 – " + VEH[misVeh] + " připraven na P" + misPt.id).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             misReal = w == 1;
             if (misReal && module == null) { toast("Modul není připojen – synchronizace s reálným prostředkem nejde, pokračuji virtuálně"); misReal = false; }
             missionRun();
@@ -2059,7 +2059,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if ((misVeh == 0 || misVeh == 2) && !misReal) { virtualRobotRun(); return; }
         if ((misVeh == 0 || misVeh == 2) && misReal) { realRobotRun(); return; }
         String[] it = { "Spustit misi / algoritmus (trasa přes body)", "Ruční řízení" };
-        new AlertDialog.Builder(this).setTitle("Mise 5/5 – spuštění").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Mise 5/5 – spuštění").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (w == 1) startManual(); else missionTargets();
         } }).show();
     }
@@ -2067,7 +2067,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void realRobotRun() {
         realBegin(); h.removeCallbacks(realDrive);
         String[] it = { "Automatické SLAM mapování (průzkum)", "Zmapovat a uklidit (vysavač)", "Na bod mise", "Trasa přes body", "Hlídka dokola přes body", "Ruční řízení (SLAM mapuje)", "Panel operátora (reálný modul)" };
-        new AlertDialog.Builder(this).setTitle("Mise 5/5 – reálný " + VEH[misVeh] + " (SLAM + navigace modulu)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Mise 5/5 – reálný " + VEH[misVeh] + " (SLAM + navigace modulu)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (w == 0) realNav("explore", "1", "Automatické SLAM mapování – SLAM mapa z modulu se kreslí živě");
             else if (w == 1) realNav("mission", "mapvacuum", "Zmapovat a uklidit – jede navigace modulu");
             else if (w == 2) realTargets(true, false);
@@ -2084,7 +2084,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (!misComp[0]) toast("Bez LiDAR Bridge nemá SLAM skeny – robot nebude vědět, kde je");
         if (!misComp[1]) toast("Bez Phone modulu neběží SLAM navigace – jen ruční řízení podvozku");
         String[] it = { "Automatické SLAM mapování (průzkum)", "Na bod mise", "Trasa přes body", "Hlídka dokola přes body", "Ruční řízení (SLAM mapuje)" };
-        new AlertDialog.Builder(this).setTitle(misVeh == 2 ? "Mise 5/5 – virtuální RC auto (lidar, SLAM, navigace modulu, optical flow)" : "Mise 5/5 – virtuální robot (SLAM + navigace modulu)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle(misVeh == 2 ? "Mise 5/5 – virtuální RC auto (lidar, SLAM, navigace modulu, optical flow)" : "Mise 5/5 – virtuální robot (SLAM + navigace modulu)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (w == 0) { h.postDelayed(new Runnable() { public void run() { r.explore(); } }, 1200); toast("Průzkum začne po prvních skenech – SLAM mapa se kreslí živě (červeně stěny, zeleně volno)"); }
             else if (w == 4) { r.task = "ruční řízení"; toast("Ruční řízení – SLAM mapuje za jízdy"); }
             else vrTargets(r, w == 1, w == 3);
@@ -2097,7 +2097,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         String[] it = new String[l.size()]; final boolean[] on = new boolean[l.size()];
         for (int i = 0; i < it.length; i++) it[i] = label(l.get(i));
         if (single) {
-            new AlertDialog.Builder(this).setTitle("Cíl").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            new AlertDialog.Builder(this).setTitle("Cíl").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 final double[] g = sim.world(l.get(w).lat, l.get(w).lon);
                 h.postDelayed(new Runnable() { public void run() { r.goTo(g[0], g[1]); } }, 1200);
                 toast("Robot plánuje cestu po SLAM mapě k P" + l.get(w).id);
@@ -2564,7 +2564,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         String[] it = new String[SimView.VIEW_NAME.length + 1];
         for (int i = 0; i < SimView.VIEW_NAME.length; i++) it[i] = (i == sim.view ? "● " : "") + SimView.VIEW_NAME[i];
         it[SimView.VIEW_NAME.length] = "Vybrat skutečné letadlo (pro kamerové režimy)…";
-        new AlertDialog.Builder(this).setTitle("Pohled").setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Pohled").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dl, int w) {
                 if (w == SimView.VIEW_NAME.length) { planeDialog(); return; }
                 sim.view = w; sim.viewChanged(); sim.savePrefs(); help();
@@ -2577,7 +2577,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         if (l.isEmpty()) { android.widget.Toast.makeText(this, "Zatím žádná letadla (data ADS-B se načítají každých 10 s)", android.widget.Toast.LENGTH_LONG).show(); return; }
         String[] it = new String[l.size()];
         for (int i = 0; i < it.length; i++) it[i] = l.get(i)[1];
-        new AlertDialog.Builder(this).setTitle("Skutečná letadla (nejbližší nahoře)").setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Skutečná letadla (nejbližší nahoře)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dl, int w) {
                 sim.selectPlane(l.get(w)[0]);
                 if (!SimView.camMode(sim.mode)) { sim.setMode(SimView.CHASE); sim.savePrefs(); }
@@ -2682,7 +2682,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         String info = sim.treesInfo == null || sim.treesInfo.isEmpty() ? "načítá se…" : sim.treesInfo;
         final String[] it = { "Najít stromy tady – pomocník (výšky ČÚZK + ortofoto)…", "Přidat soubor stromů (z PC / GeoJSON)…", "Načíst znovu", "Smazat vrstvy stromů…",
                 "Automaticky kolem polohy: " + (sim.autoTrees ? "ZAPNUTO" : "vypnuto") + " (čtverce 500 m, ukládá se jako záloha)" + (sim.autoTreeInfo.length() > 0 ? " · " + sim.autoTreeInfo : "") };
-        new AlertDialog.Builder(this).setTitle("Stromy: " + info).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Stromy: " + info).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) treeGenDialog();
             else if (w == 1) {
                 android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT); i.setType("*/*"); i.addCategory(android.content.Intent.CATEGORY_OPENABLE);

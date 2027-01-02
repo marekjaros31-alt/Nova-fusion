@@ -3033,7 +3033,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         String[] items = air ? new String[] { String.format(Locale.US, "Výška nad terénem (%.0f m)…", q.alt), "Smazat bod", "Adresa bodu", "Vložit bod před" }
                 : new String[] { "Smazat bod", "Adresa bodu", "Vložit bod před" };
         new android.app.AlertDialog.Builder(getContext()).setTitle("Bod " + (i + 1) + (q.name.length() > 0 ? " – " + q.name : ""))
-                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                .setItems(cz.maros.phonemodule.compat.Look.items(items), new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface dd, int w) {
                         int k2 = air ? w : w + 1;
                         if (k2 == 0) {
@@ -3146,7 +3146,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
             double dm = Double.isNaN(cLat) ? -1 : dist(cLat, cLon, pl.lat, pl.lon);
             it[i] = pl.name + (pl.detail.length() > 0 ? "\n" + pl.detail : "") + (dm >= 0 ? (dm >= 1000 ? String.format(Locale.US, " · %.0f km", dm / 1000) : String.format(Locale.US, " · %.0f m", dm)) : "");
         }
-        new android.app.AlertDialog.Builder(getContext()).setTitle("Nalezeno").setItems(it, new android.content.DialogInterface.OnClickListener() {
+        new android.app.AlertDialog.Builder(getContext()).setTitle("Nalezeno").setItems(cz.maros.phonemodule.compat.Look.items(it), new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface dd, int w) {
                 Router.Place pl = l.get(w);
                 pinLat = pl.lat; pinLon = pl.lon; pinText = pl.name;

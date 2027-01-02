@@ -146,7 +146,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
         String[] it = { (viewMode == VIEW_AR_MESH ? "✓ " : "") + "Síť přes obraz kamery",
                 (viewMode == VIEW_AR_ONLY ? "✓ " : "") + "Jen obraz kamery",
                 (viewMode == VIEW_3D ? "✓ " : "") + "3D prohlížení – 1 prst otáčí, 2 prsty přiblíží a posunou, dvojklik = celý model" };
-        new AlertDialog.Builder(this).setTitle("Pohled").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { setView(w); } }).show();
+        new AlertDialog.Builder(this).setTitle("Pohled").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { setView(w); } }).show();
     }
     private void setView(int w) {
         if (w == VIEW_3D && viewMode != VIEW_3D) fitPending = true;
@@ -156,7 +156,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void fileMenu() {
         String[] it = { "Uložit sken (model.glb + model.ply)", "Otevřít uložený sken…", "Projít jako v simulaci (Nemovitosti: chůze, mapa, robot)…", "Nový sken (smazat model)" };
-        new AlertDialog.Builder(this).setTitle("Soubor").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Soubor").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) save(false);
             else if (w == 1) openDialog();
             else if (w == 2) save(true);
@@ -575,7 +575,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
     private void editMenu() {
         String[] it = { "Uzavřít díry – malé (do ~30 cm)", "Uzavřít díry – i velké (do ~1 m)", "Odstranit malé kousky (odletlé body)",
                 "Oříznout výšku (podlaha / strop)…", "Vyhladit", "Zpět o krok" + (undo.isEmpty() ? " (není co)" : " (" + undo.size() + ")") };
-        new AlertDialog.Builder(this).setTitle("Upravit model").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Upravit model").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) edit(0, 40, 0, 0); else if (w == 1) edit(0, 130, 0, 0); else if (w == 2) edit(1, 0, 0, 0);
             else if (w == 3) cropDialog(); else if (w == 4) edit(3, 0, 0, 0);
             else if (!undo.isEmpty()) { loaded = undo.remove(undo.size() - 1); uploaded = null; toast("Vráceno"); }
@@ -625,7 +625,7 @@ public class ArScanActivity extends Activity implements GLSurfaceView.Renderer {
         if (fs.isEmpty()) { toast("V MAROS/vision zatím není žádný uložený model"); return; }
         String[] it = new String[fs.size()];
         for (int i = 0; i < it.length; i++) { File p = fs.get(i); it[i] = p.getParentFile().getName() + "  (" + p.length() / 1024 + " kB)"; }
-        new AlertDialog.Builder(this).setTitle("Otevřít uložený sken").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { load(fs.get(w)); } }).show();
+        new AlertDialog.Builder(this).setTitle("Otevřít uložený sken").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { load(fs.get(w)); } }).show();
     }
 
     private void load(final File f) {

@@ -260,7 +260,7 @@ public class IndoorActivity extends Activity {
         final PropModel.Room r = p.roomAt(x, y, p.model.storeys.isEmpty() ? -1 : storey);
         final String rn = r != null ? (r.name.length() > 0 ? r.name : r.number) : "okolí 4 × 4 m";
         String[] it = { "Jeď sem", "Vysát " + (r != null ? "místnost " + rn : rn), "Robot stojí tady (najít polohu)", "Odsud bude start (domů)" };
-        new AlertDialog.Builder(this).setTitle(r != null ? "Místnost " + rn : "Místo v plánu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle(r != null ? "Místnost " + rn : "Místo v plánu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) simpleTap(x, y);
             else if (w == 1) coverRoom(r, x, y);
             else if (w == 2) findAt(x, y);
@@ -305,7 +305,7 @@ public class IndoorActivity extends Activity {
             it.add("Hlídka „" + r.name + "“ dokola"); act.add(new Runnable() { public void run() { route(r, true); } });
         }
         it.add("Domů na start"); act.add(new Runnable() { public void run() { navCmd("home", "1", "Jedu domů na start"); } });
-        new AlertDialog.Builder(this).setTitle("Úlohy").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Úlohy").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w > 0 && !localized()) { toast("Robot zatím nezná polohu v plánu – nejdřív „Připravit“ / „Kde je robot“"); return; }
             act.get(w).run();
         } }).show();
@@ -427,7 +427,7 @@ public class IndoorActivity extends Activity {
     private void chooseStorey() {
         String[] it = new String[floors.length];
         for (int i = 0; i < it.length; i++) it[i] = storeyName(i) + (IndoorPlan.file(p.dir, i).exists() ? " · mapa připravena" : "");
-        new AlertDialog.Builder(this).setTitle("Patro").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Patro").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             savePlan(); storey = w; loadPlan();
             if (plan == null) sliceDialog();
         } }).show();
@@ -437,7 +437,7 @@ public class IndoorActivity extends Activity {
         final double[] cuts = { 0.10, 0.15, 0.20, 0.30, 0.50 };
         String[] it = { "10 cm – vysavač (LiDAR nízko)", "15 cm", "20 cm – podvozek Robot007 (doporučeno)", "30 cm", "50 cm – vyšší robot" };
         new AlertDialog.Builder(this).setTitle("Řez " + storeyName(storey) + " – výška LiDARu nad podlahou")
-                .setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, final int w) {
+                .setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, final int w) {
                     if (plan != null && plan.map.count(NavMap.WALL) > 0)
                         Ui.confirm(IndoorActivity.this, "Nový řez", "Úpravy mapy tohoto patra se nahradí řezem z modelu (start a trasy zůstanou).", new Runnable() { public void run() { slice(cuts[w]); } });
                     else slice(cuts[w]);
@@ -476,7 +476,7 @@ public class IndoorActivity extends Activity {
         it.add("+ Nová trasa");
         if (plan.active >= 0) { it.add("Smazat poslední bod"); it.add(plan.routes.get(plan.active).loop ? "Vypnout hlídku (dokola)" : "Zapnout hlídku (dokola)"); it.add("Smazat trasu"); }
         final int n = plan.routes.size();
-        new AlertDialog.Builder(this).setTitle("Trasy").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Trasy").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w < n) { plan.active = w; setTool(T_ROUTE); }
             else if (w == n) newRoute();
             else if (w == n + 1) { List<double[]> pt = plan.routes.get(plan.active).pts; if (!pt.isEmpty()) pt.remove(pt.size() - 1); }
@@ -553,7 +553,7 @@ public class IndoorActivity extends Activity {
                 "Jen lokalizace v připravené mapě (mapa se nemění)",
                 "Prozkoumat neznámé automaticky (robot sám jezdí k hranicím mapy)",
                 "Smazat naučenou mapu v robotu (připravená zůstane)" };
-        new AlertDialog.Builder(this).setTitle("Mapování podvozkem s LiDARem").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, final int w) {
+        new AlertDialog.Builder(this).setTitle("Mapování podvozkem s LiDARem").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, final int w) {
             if (w == 5) { Ui.confirm(IndoorActivity.this, "Smazat naučenou mapu?", "Smažou se i klíče skenů. Připravená mapa v robotu zůstane.", new Runnable() { public void run() { slamCmd("reset", "1", "Naučená mapa smazána"); } }); return; }
             final String km = w == 0 ? "auto" : w == 1 ? "manual" : "cont";
             final String mm = w == 3 ? "loc" : "map";
@@ -622,7 +622,7 @@ public class IndoorActivity extends Activity {
         it.add("Domů na start"); act.add(new Runnable() { public void run() { navCmd("home", "1", "Jedu domů na start"); } });
         it.add("Prozkoumat neznámé (mapování)"); act.add(new Runnable() { public void run() { navCmd("explore", "1", "Průzkum spuštěn"); } });
         it.add("Robot teď stojí na startu – najít polohu znovu"); act.add(new Runnable() { public void run() { resetPose(); } });
-        new AlertDialog.Builder(this).setTitle("Autonomní jízda").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { act.get(w).run(); } }).show();
+        new AlertDialog.Builder(this).setTitle("Autonomní jízda").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { act.get(w).run(); } }).show();
     }
 
     private void route(IndoorPlan.Route r, boolean loop) {
@@ -660,7 +660,7 @@ public class IndoorActivity extends Activity {
     private void findMenu() {
         if (!needModule()) return;
         String[] it = { "Robot stojí v místnosti… (klepni do ní)", "Hledat v celé mapě", "Ručně: posunout a otočit robota v mapě", "Robot stojí na startu" };
-        new AlertDialog.Builder(this).setTitle("Kde je robot?").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Kde je robot?").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) setTool(T_FIND);
             else if (w == 1) withMap(new Runnable() { public void run() { slamCmd("find", "all", "Hledám robota v celé mapě (všechny směry)…"); } });
             else if (w == 2) withMap(new Runnable() { public void run() { setTool(T_POSE); } });
@@ -729,7 +729,7 @@ public class IndoorActivity extends Activity {
                 it[i + 1] = e.optString("name") + " · " + df.format(new java.util.Date(e.optLong("time"))) + " · " + e.optInt("keys") + " klíčů"
                         + (e.optDouble("areaM2", 0) > 0 ? String.format(Locale.US, " · %.0f m²", e.optDouble("areaM2")) : "") + (e.optString("prop").length() > 0 ? " · " + e.optString("prop") : "");
             }
-            new AlertDialog.Builder(IndoorActivity.this).setTitle("Verze mapy v robotu (SD karta modulu: MAROS/slam)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+            new AlertDialog.Builder(IndoorActivity.this).setTitle("Verze mapy v robotu (SD karta modulu: MAROS/slam)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
                 if (w == 0) saveVersion(); else versionItem(v.optJSONObject(w - 1));
             } }).show();
         } });
@@ -754,7 +754,7 @@ public class IndoorActivity extends Activity {
     private void versionItem(final JSONObject v) {
         final String name = v.optString("name");
         String[] it = { "Načíst a pokračovat", "Stáhnout do tohoto telefonu (Stažené/MAROS/slam)", "Smazat" };
-        new AlertDialog.Builder(this).setTitle(name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle(name).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) loadVersion(name);
             else if (w == 1) downloadVersion(v);
             else Ui.confirm(IndoorActivity.this, "Smazat verzi " + name + "?", "Smaže se ze SD karty modulu.", new Runnable() { public void run() {
