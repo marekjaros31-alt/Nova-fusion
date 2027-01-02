@@ -146,7 +146,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         JSONObject st = o.optJSONObject("st"), ca = o.optJSONObject("calc"), fx = o.optJSONObject("fx");
         LinearLayout top = new LinearLayout(this); top.setGravity(android.view.Gravity.CENTER_VERTICAL);
         LinearLayout nm = new LinearLayout(this); nm.setOrientation(LinearLayout.VERTICAL);
-        nm.addView(RadioNet.tv(this, RadioCfg.ROLE[Math.max(0, Math.min(RadioCfg.ROLE.length - 1, rc.role))], Color.WHITE, 17, true));
+        String rn = RadioCfg.ROLE[Math.max(0, Math.min(RadioCfg.ROLE.length - 1, rc.role))]; nm.addView(RadioNet.tv(this, rn.substring(0, 1).toUpperCase(Locale.US) + rn.substring(1), Color.WHITE, 17, true));
         nm.addView(RadioNet.tv(this, "Slot " + (slot + 1) + " · " + RadioCfg.IFACE[Math.max(0, Math.min(3, rc.iface))], 0xFF90A4AE, 12, false));
         top.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
         if (st != null) top.addView(chip(st.optBoolean("ok") ? "Běží" : "Chyba", st.optBoolean("ok")));
