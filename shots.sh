@@ -1,0 +1,8 @@
+#!/bin/bash
+P=cz.maros.phonemodule; mkdir -p out; adb root; sleep 3; adb wait-for-device
+adb install -g phone-module/dist/*.apk; adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
+adb shell settings put secure immersive_mode_confirmations confirmed; adb shell cmd appops set $P MANAGE_EXTERNAL_STORAGE allow
+i=0; while read -r a; do [ -z "$a" ] && continue; i=$((i+1)); adb shell am force-stop $P; adb logcat -c; adb shell am start -W -n "$P/$a" >/dev/null 2>&1; sleep 5
+n=$(printf %02d $i)-${a##*.}; adb exec-out screencap -p > out/$n.png; adb logcat -d -s AndroidRuntime:E | head -30 > out/$n.log; [ -s out/$n.log ] && grep -q FATAL out/$n.log || rm -f out/$n.log
+done < screens.txt
+for f in out/*.png; do convert "$f" -resize 480x "${f%.png}.jpg" 2>/dev/null && rm "$f"; done; ls out
