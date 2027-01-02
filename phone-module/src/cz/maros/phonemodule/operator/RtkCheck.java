@@ -2,7 +2,6 @@ package cz.maros.phonemodule.operator;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /** Srozumitelne "jede RTK?": projde retez zakladna -> korekce -> rover a rekne prvni misto, kde to vazne. Ciste Java. */
 public final class RtkCheck {
@@ -17,7 +16,7 @@ public final class RtkCheck {
         public int corrAge = -2;             // stari korekci v hubu [s], -1 nikdy, -2 hub to nehlasi
         public String src = "";              // kudy korekce jdou
         public int q, sats, roverStrong = -1;
-        public int common = -1;              // signaly (druzice + pasmo) >= 35 dB-Hz na zakladne i na hubu zaroven
+        public int common = -1;              // druzice se signalem >= 35 dB-Hz na zakladne i na hubu zaroven (ve stejnem pasmu)
         public String ver = "";              // firmware prijimace v hubu
     }
 
@@ -32,7 +31,6 @@ public final class RtkCheck {
     public static List<String> run(In i, int[] level) {
         List<String> o = new ArrayList<String>();
         int lv = BAD;
-        String str = i.baseStrong >= 0 ? " (" + i.baseStrong + " družic se silným signálem)" : "";
         if (i.rover && i.q == 4) { lv = OK; o.add("RTK FIX – jede, poloha na centimetry vůči základně"); }
         else if (!i.rover) o.add("Hub není vidět – nemá napájení nebo není ve stejné Wi-Fi jako telefon");
         else if (!i.base && i.corrAge != 0 && (i.corrAge < 0 || i.corrAge > 5)) o.add("Základna není vidět – nemá napájení nebo není ve stejné Wi-Fi jako telefon");
@@ -44,16 +42,16 @@ public final class RtkCheck {
             o.add(i.corrAge < 0 ? "Korekce do hubu nedochází" : "Korekce do hubu přestaly chodit (poslední před " + i.corrAge + " s)");
             o.add("Základna i hub musí být ve stejné Wi-Fi, nebo mít zapnuté rádio / ESP-NOW na stejném kanálu.");
         } else if (i.base && i.baseStrong >= 0 && i.baseStrong < 8) {
-            o.add((i.q == 5 ? "RTK FLOAT" : "RTK se nechytá") + ": základna má slabý příjem" + str);
+            o.add((i.q == 5 ? "RTK FLOAT" : "RTK se nechytá") + ": základna má slabý příjem");
             o.add("Její anténa musí vidět oblohu – dej ji ven nebo za okno. Uvnitř domu RTK FIX nebývá.");
-        } else if (i.roverStrong >= 0 && i.roverStrong < 8 && i.sats < 15) {
-            o.add((i.q == 5 ? "RTK FLOAT" : "RTK se nechytá") + String.format(Locale.US, ": hub má slabý příjem (%d družic se silným signálem)", i.roverStrong));
+        } else if (i.roverStrong >= 0 && i.roverStrong < 8) {
+            o.add((i.q == 5 ? "RTK FLOAT" : "RTK se nechytá") + ": hub má slabý příjem");
             o.add("Anténu hubu dej na volné místo, dál od zdí, stromů a vysílačů.");
         } else {
             lv = WAIT; o.add(i.q == 5 ? "RTK FLOAT – korekce chodí, čeká se na FIX" : "Korekce chodí, hub počítá RTK");
             o.add("Obvykle do 3 minut pod volným nebem. Anténou hubu nehýbej.");
         }
-        if (lv != OK && i.rover && i.base && i.common >= 0) o.add("Silné signály společné základně i hubu: " + i.common + (i.common < 12 ? " – na FIX málo, potřeba asi 12 a víc" : " – na FIX by to mělo stačit"));
+        if (lv != OK && i.rover && i.base && i.common >= 0) o.add("Družice se silným signálem: základna " + Math.max(0, i.baseStrong) + ", hub " + Math.max(0, i.roverStrong) + ", společné " + i.common + (i.common < 8 ? " (na FIX je potřeba asi 8)" : " (na FIX by to mělo stačit)"));
         if (i.q == 5 && oldFw(i.ver)) o.add("Firmware přijímače " + i.ver + ": uživatelé s touto verzí hlásí, že zůstává ve FLOAT. Novější (A04 a vyšší) dává podpora Quectel.");
         if (i.corrAge >= 0 && i.corrAge <= 5) o.add("Korekce jdou přes " + ("wifi".equals(i.src) ? "Wi-Fi" : "radio".equals(i.src) ? "rádio" : "ESP-NOW") + ", stáří " + i.corrAge + " s.");
         if (level != null) level[0] = lv;

@@ -36,6 +36,22 @@ public final class NodeFeed {
         lock = null;
     }
 
+    /** Pevna poloha RTK zakladny natrvalo (vyska nad elipsoidem). false = zakladnu telefon primo neslysi. Odesle se na pozadi. */
+    public boolean fixBase(double lat, double lon, double h) {
+        final GnssNodes r = rx;
+        org.json.JSONArray l = r == null ? null : r.json(r.now()).optJSONArray("rx");
+        for (int i = 0; l != null && i < l.length(); i++) {
+            JSONObject e = l.optJSONObject(i), t = e == null ? null : e.optJSONObject("tlm");
+            if (t == null || e.optLong("age", 99999) > 10000 || !Rovers.isBase(e, t)) continue;
+            double[] q = RtkLink.geoToEcef(lat, lon, h);
+            final GnssNodes.Out o = r.command(e.optString("node"), e.optString("dev"), "raw", String.format(java.util.Locale.US, "PQTMCFGSVIN,W,2,0,0,%.4f,%.4f,%.4f", q[0], q[1], q[2]), r.now(), System.currentTimeMillis());
+            if (o == null) return false;
+            new Thread("base-fix") { public void run() { r.send(o); } }.start();
+            return true;
+        }
+        return false;
+    }
+
     /** Prehled uzlu jako /api/gnss/nodes: primo slysene + z modulu (module muze byt null). */
     public JSONObject nodes(JSONObject module) {
         GnssNodes r = rx;

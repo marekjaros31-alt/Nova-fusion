@@ -3056,6 +3056,11 @@ public class OperatorMapView extends View implements TileCache.Listener {
                 }).show();
     }
 
+    /** Pevna poloha RTK zakladny vybrana na mape (msl = teren [m n. m.] nebo NaN). */
+    public interface BaseFix { void fix(double lat, double lon, double msl); }
+    public volatile BaseFix baseFix;
+    public double[] basePos() { return basePos; }
+
     /** Dlouhe podrzeni na mape. */
     private final Runnable longPress = new Runnable() { public void run() {
         if (moved || !dragging || twoFinger || !geo) return;
@@ -3063,16 +3068,18 @@ public class OperatorMapView extends View implements TileCache.Listener {
         double[] g = unproj(longX, longY);
         if (g == null) return;
         final double[] ll = en2ll(g[0], g[1]);
+        final double longE = g[0], longN = g[1];
         pinLat = ll[0]; pinLon = ll[1]; pinText = "";
         invalidate();
         new android.app.AlertDialog.Builder(getContext()).setTitle(String.format(Locale.US, "%.5f, %.5f", ll[0], ll[1]))
-                .setItems(new String[] { "Adresa tohoto místa", "Trasa sem po silnici", "Let sem vzduchem (dron)", "Přidat jako bod trasy", "Zrušit značku" },
+                .setItems(new String[] { "Adresa tohoto místa", "Trasa sem po silnici", "Let sem vzduchem (dron)", "Přidat jako bod trasy", "Zrušit značku", "Tady stojí anténa RTK základny" },
                         new android.content.DialogInterface.OnClickListener() {
                             public void onClick(android.content.DialogInterface dd, int w) {
                                 if (w == 0) addressOf(ll[0], ll[1], true);
                                 else if (w == 1) routeTo(ll[0], ll[1], RoutePlan.ROAD, null);
                                 else if (w == 2) routeTo(ll[0], ll[1], RoutePlan.AIR, null);
                                 else if (w == 3) { routeEdit = true; addWp(ll[0], ll[1], null); }
+                                else if (w == 5) { double hm = demAt(longE, longN); if (baseFix != null) baseFix.fix(ll[0], ll[1], hm); }
                                 else pinLat = Double.NaN;
                                 invalidate();
                             }

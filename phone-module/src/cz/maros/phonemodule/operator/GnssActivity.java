@@ -783,23 +783,25 @@ public class GnssActivity extends Activity implements android.location.LocationL
     void fixedPos() {
         final List<String> it = new ArrayList<String>();
         final List<double[]> xyz = new ArrayList<double[]>();
-        if (rtk.svinStatus >= 1 && rtk.svinX != 0) { it.add(String.format(Locale.US, "Výsledek survey-in (±%.2f m, %d pozorování)", rtk.svinAcc, rtk.svinObs)); xyz.add(new double[] { rtk.svinX, rtk.svinY, rtk.svinZ }); }
-        if (!Double.isNaN(rtk.baseLat)) { it.add(String.format(Locale.US, "Poloha z RTCM 1005: %.7f, %.7f, %.2f m", rtk.baseLat, rtk.baseLon, rtk.baseH)); xyz.add(new double[] { rtk.baseX, rtk.baseY, rtk.baseZ }); }
-        it.add("Zadat ručně (zeměpisná šířka, délka, výška nad elipsoidem)…");
+        if (rtk.svinStatus >= 1 && rtk.svinX != 0) { it.add(String.format(Locale.US, "Naměřená poloha (±%.1f m)", rtk.svinAcc)); xyz.add(new double[] { rtk.svinX, rtk.svinY, rtk.svinZ }); }
+        if (!Double.isNaN(rtk.baseLat)) { it.add(String.format(Locale.US, "Poloha, kterou teď vysílá: %.7f, %.7f, %.1f m", rtk.baseLat, rtk.baseLon, rtk.baseH)); xyz.add(new double[] { rtk.baseX, rtk.baseY, rtk.baseZ }); }
+        it.add("Zadat souřadnice (třeba z Mapy.cz)…");
         new AlertDialog.Builder(this).setTitle("Pevná poloha základny").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 if (w < xyz.size()) { double[] q = xyz.get(w); sendFixed(q[0], q[1], q[2]); return; }
                 LinearLayout l = new LinearLayout(GnssActivity.this);
                 l.setOrientation(LinearLayout.VERTICAL);
                 int pd = (int) (16 * d); l.setPadding(pd, pd / 2, pd, 0);
-                final EditText la = field(l, "Šířka [°]", Double.isNaN(me.lat) ? "" : String.format(Locale.US, "%.8f", me.lat), true);
-                final EditText lo = field(l, "Délka [°]", Double.isNaN(me.lon) ? "" : String.format(Locale.US, "%.8f", me.lon), true);
-                final EditText hh = field(l, "Výška nad elipsoidem WGS84 [m] (v ČR ≈ nadm. výška + 45 m)", Double.isNaN(me.alt) ? "" : String.format(Locale.US, "%.2f", me.alt), true);
+                Src bs = baseNode();
+                boolean hb = bs != null && !Double.isNaN(bs.lat);
+                final EditText la = field(l, "Šířka, délka", hb ? String.format(Locale.US, "%.7f, %.7f", bs.lat, bs.lon) : "", false);
+                final EditText hh = field(l, "Výška nad elipsoidem [m] – nech, jak je, nebo zadej nadmořskou výšku + 45 m", hb && !Double.isNaN(bs.alt) ? String.format(Locale.US, "%.1f", bs.alt) : "", false);
                 new AlertDialog.Builder(GnssActivity.this).setTitle("Poloha antény základny").setView(l)
                         .setPositiveButton("Nastavit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                             try {
-                                double[] e = RtkLink.geoToEcef(Double.parseDouble(la.getText().toString().replace(',', '.')), Double.parseDouble(lo.getText().toString().replace(',', '.')),
-                                        Double.parseDouble(hh.getText().toString().replace(',', '.')));
+                                double[] q = RtkLink.parseLatLon(la.getText().toString());
+                                if (q == null) { toast("Souřadnice zadej jako 49.4138100, 16.5843300"); return; }
+                                double[] e = RtkLink.geoToEcef(q[0], q[1], Double.parseDouble(hh.getText().toString().trim().replace(',', '.')));
                                 sendFixed(e[0], e[1], e[2]);
                             } catch (Exception ex) { toast("Špatné číslo"); }
                         } }).setNegativeButton("Zrušit", null).show();
@@ -809,8 +811,8 @@ public class GnssActivity extends Activity implements android.location.LocationL
 
     private void sendFixed(double x, double y, double z) {
         baseCmd(String.format(Locale.US, "PQTMCFGSVIN,W,2,0,0,%.4f,%.4f,%.4f", x, y, z));
-        baseCmd("PQTMCFGMSGRATE,W,PQTMSVINSTATUS,0,1");
-        toast("Odesláno – potvrď ULOŽIT a restartuj základnu");
+        baseCmd("PQTMSAVEPAR");
+        toast("Pevná poloha odeslána – základna ji drží i po restartu (firmware 2.9.445+). Zruší ji SURVEY-IN.");
     }
 
     void cmdMenu() {
@@ -1233,7 +1235,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
                     px = x; py = yv;
                 }
                 text(c, String.format(Locale.US, "%.0f s", mx), g.left + 4 * d, g.top + 12 * d, 10, 0xFF90A4AE, false);
-                text(c, "modře stáří korekcí · dole barva fixu (zelená FIX, oranžová FLOAT) · červený pás = starší než 5 s", x0, g.bottom + 18 * d, 10.5f, 0xFF90A4AE, false);
+                text(c, "modře stáří korekcí, dole typ fixu (zelená FIX, oranžová FLOAT)", x0, g.bottom + 18 * d, 10.5f, 0xFF90A4AE, false);
                 yy += rowH;
             }
             if (link) text(c, String.format(Locale.US, "Telefon (NTRIP/TCP): %d B, %d rámců, %d chyb CRC%s", rtk.bytes, rtk.frames, rtk.crcErr, rtk.stationId >= 0 ? " · stanice " + rtk.stationId : ""), x0, yy + 12 * d, 12, 0xFFCFD8DC, false);
@@ -1258,7 +1260,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
                 if (in.base && rv.sats != null && b.sats != null && !rv.sats.isEmpty() && !b.sats.isEmpty()) {
                     java.util.HashSet<String> k = new java.util.HashSet<String>(), k2 = new java.util.HashSet<String>();
                     for (GnssSky.Sv q : b.sats) if (q.cn0 >= 35) k.add(q.sys + q.id + q.band);
-                    for (GnssSky.Sv q : rv.sats) if (q.cn0 >= 35 && k.contains(q.sys + q.id + q.band)) k2.add(q.sys + q.id + q.band);
+                    for (GnssSky.Sv q : rv.sats) if (q.cn0 >= 35 && k.contains(q.sys + q.id + q.band)) k2.add(q.sys + q.id);
                     in.common = k2.size();
                 }
                 JSONObject cr = rv.tlm.optJSONObject("corr");

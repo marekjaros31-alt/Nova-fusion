@@ -533,6 +533,18 @@ public class RtkLink {
         return new double[] { Math.toDegrees(lat), Math.toDegrees(lon), h };
     }
 
+    /** "49.4138100N, 16.5843300E", "49.41, 16.58", "49,41 16,58" -> {sirka, delka} nebo null. */
+    public static double[] parseLatLon(String s) {
+        if (s == null) return null;
+        String t = s.trim().toUpperCase(Locale.ROOT).replaceAll("[NE°]", " ").trim();
+        String[] p = t.contains(".") ? t.split("[,;\\s]+") : t.split(";\\s*|,\\s+|\\s+");
+        if (p.length != 2) return null;
+        try {
+            double la = Double.parseDouble(p[0].replace(',', '.')), lo = Double.parseDouble(p[1].replace(',', '.'));
+            return Math.abs(la) <= 90 && Math.abs(lo) <= 180 && (la != 0 || lo != 0) ? new double[] { la, lo } : null;
+        } catch (NumberFormatException e) { return null; }
+    }
+
     public static double[] geoToEcef(double lat, double lon, double h) {
         double a = 6378137.0, f = 1 / 298.257223563, e2 = f * (2 - f);
         double la = Math.toRadians(lat), lo = Math.toRadians(lon), N = a / Math.sqrt(1 - e2 * Math.sin(la) * Math.sin(la));

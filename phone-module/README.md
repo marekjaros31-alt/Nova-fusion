@@ -1506,6 +1506,11 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.225.0 – pevná poloha základny
+
+- **Pevná poloha základny natrvalo:** v mapě podrž prst na místě antény → „Tady stojí anténa RTK základny“, nebo GNSS → RTK → POLOHA a vlož souřadnice třeba z Mapy.cz. Základna ji použije hned po zapnutí a sama ji už nepřepíše. Zruší ji SURVEY-IN. (Firmware základny 2.9.445+.)
+- **OPRAVA:** slabý příjem hubu se nehlásil, když hub používal 15 a víc družic. Teď je vidět počet silných družic zvlášť u základny, u hubu a společných.
+
 ## 1.224.0 – RTK bez modulu Phone
 
 - **Mapa a simulace ukazují základnu i Sensor Hub bez modulu Phone.** Polohy se berou přímo z Wi-Fi (UDP 4216); když je zapnutý i modul, platí čerstvější údaj.

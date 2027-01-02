@@ -342,8 +342,23 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     /** Uzly slysene primo z Wi-Fi (i bez modulu Phone) + ty, ktere vidi modul. */
     private final NodeFeed feed = new NodeFeed();
+    /** Podrzeni prstu na mape: anténa zakladny stoji presne tady. Vyska: dosavadni ze zakladny (GPS), jinak teren + 45 m (geoid v CR). */
+    private void fixBase(final double lat, final double lon, double msl) {
+        double[] b = map.basePos();
+        if (b == null) { hud.showToast("RTK základna není slyšet – zapni ji ve stejné Wi-Fi"); return; }
+        final double ht = !Double.isNaN(b[2]) ? b[2] : !Double.isNaN(msl) ? msl + 45 + 1.5 : Double.NaN;
+        if (Double.isNaN(ht)) { hud.showToast("Neznám výšku – zadej polohu v GNSS › RTK › POLOHA"); return; }
+        new AlertDialog.Builder(this).setTitle("Pevná poloha základny")
+                .setMessage(String.format(Locale.US, "%.7f, %.7f\nvýška nad elipsoidem %.1f m\n\nTo je %.1f m od polohy, kterou základna vysílá teď. O tolik se posune i dron v mapě. Základna si polohu pamatuje i po restartu, a když ji přemístíš, musíš ji zadat znovu.",
+                        lat, lon, ht, cz.maros.phonemodule.RoutePlan.distM(lat, lon, b[0], b[1])))
+                .setPositiveButton("Nastavit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    hud.showToast(feed.fixBase(lat, lon, ht) ? "Posláno základně" : "Základnu telefon neslyší přímo – musí být ve stejné Wi-Fi");
+                } }).setNegativeButton("Zrušit", null).show();
+    }
+
     private void showNodes(JSONObject module) {
         if (map == null || !resumed) return;
+        if (map.baseFix == null) map.baseFix = new OperatorMapView.BaseFix() { public void fix(double la, double lo, double msl) { fixBase(la, lo, msl); } };
         JSONObject o = feed.nodes(module);
         String[] lb = new String[1];
         map.setBase(BaseStation.find(o, lb), lb[0]);
