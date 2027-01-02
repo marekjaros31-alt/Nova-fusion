@@ -1506,6 +1506,12 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.226.0 – volba IMU v hubu
+
+- **Sensor Hub Drone umí dvě sady čidel:** GY-80, nebo GY-521 + GY-273 + BMP390. Hub pozná sám, která je připojená, i za chodu. Ručně se vybírá v panelu IMU → „Vybrat čidlo“, nebo na webu hubu v Nastavení.
+- Každá sada má vlastní kalibraci, takže se při přepnutí nemusí kalibrovat znovu.
+- Panel IMU ukazuje, co hub na I2C našel, i když IMU chybí.
+
 ## 1.225.0 – pevná poloha základny
 
 - **Pevná poloha základny natrvalo:** v mapě podrž prst na místě antény → „Tady stojí anténa RTK základny“, nebo GNSS → RTK → POLOHA a vlož souřadnice třeba z Mapy.cz. Základna ji použije hned po zapnutí a sama ji už nepřepíše. Zruší ji SURVEY-IN. (Firmware základny 2.9.445+.)

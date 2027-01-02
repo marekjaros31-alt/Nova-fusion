@@ -58,6 +58,7 @@ public class ImuActivity extends Activity {
     static final class Dev {
         String key, title, sub = "";
         int order;
+        String hw = ""; int imuSel = -1;      // sada cidel v hubu a jeji volba (-1 = firmware volbu nema)
         boolean calibratable;
         double roll = Double.NaN, pitch = Double.NaN, raw = Double.NaN;
         long at;
@@ -264,7 +265,7 @@ public class ImuActivity extends Activity {
                 JSONObject t = e == null ? null : e.optJSONObject("tlm");
                 if (t == null) continue;
                 JSONArray im = t.optJSONArray("imu");
-                if (im == null || im.length() < 3) continue;
+                if ((im == null || im.length() < 3) && !t.has("imuHw")) continue;      // hub bez nalezene IMU ukazat taky (jde v nem vybrat cidlo)
                 String node = e.optString("node", t.optString("node", ""));
                 if (node.length() == 0) continue;
                 long ag = e.optLong("age", 99999);
@@ -288,8 +289,11 @@ public class ImuActivity extends Activity {
             v.calibratable = true;
             v.kind = K_NODE; v.node = node; v.devName = ent.get(node).optString("dev", ""); v.url = via.get(node);
             v.imuSt = m.getValue().optInt("imuSt", -1);
+            v.hw = m.getValue().optString("imuHw", ""); v.imuSel = m.getValue().optInt("imuSel", -1);
+            if (v.hw.length() > 0) v.sub = (v.hw.startsWith("nenalezena") ? "IMU " : "") + v.hw + (via.get(node).length() > 0 ? " · přes modul" : "");
             long at = now - ag;
             if (at > v.at || v.at == 0) {
+                if (im == null || im.length() < 3) { v.roll = v.pitch = v.raw = Double.NaN; v.at = at; continue; }
                 v.roll = im.optDouble(0, Double.NaN); v.pitch = im.optDouble(1, Double.NaN); v.raw = im.optDouble(2, Double.NaN); v.at = at;
             }
         }
@@ -344,6 +348,7 @@ public class ImuActivity extends Activity {
             if (v.imuSt >= 0 && (v.imuSt & 2) != 0) { it.add("Ukončit kalibraci kompasu a uložit"); op.add(3); }
             else { it.add("Spustit kalibraci kompasu (otočit robotem dokola, dokončí se sama)"); op.add(2); }
             if (v.imuSt < 0) { it.add("Ukončit kalibraci kompasu a uložit"); op.add(3); }
+            if (v.imuSel >= 0) { it.add("Vybrat čidlo: " + SEL[Math.min(2, v.imuSel)]); op.add(400); }
         } else if (v.kind == K_CHASSIS) {
             boolean busy = v.imuF >= 0 && (v.imuF & 0x80) != 0;
             it.add("Nulovat akcelerometr (podvozek na rovině)"); op.add(11);
@@ -372,7 +377,29 @@ public class ImuActivity extends Activity {
                 } }).setNegativeButton("Zavřít", null).show();
     }
 
+    private static final String[] SEL = { "automaticky", "GY-80", "GY-521 + GY-273 + BMP390" };
+
+    /** Ktera sada cidel v hubu plati (hub_imu.h). */
+    private void pickImu(final Dev v) {
+        new AlertDialog.Builder(this).setTitle("Čidlo – " + v.title)
+                .setSingleChoiceItems(new String[] { "Automaticky (hub pozná sám)", SEL[1], SEL[2] }, Math.min(2, v.imuSel), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
+                    dlg.dismiss();
+                    if (v.url.length() > 0) {
+                        Map<String, String> q = new HashMap<String, String>();
+                        q.put("node", v.node); q.put("dev", v.devName); q.put("op", "cfg"); q.put("arg", "imu_sel=" + w);
+                        api.postTo(v.url, "/api/gnss/cmd", q);
+                    } else {
+                        final cz.maros.phonemodule.GnssNodes g = direct;
+                        final cz.maros.phonemodule.GnssNodes.Out o = g == null ? null : g.command(v.node, v.devName, "cfg", "imu_sel=" + w, g.now(), System.currentTimeMillis());
+                        if (o == null) { toast(v.title + ": zkus to za chvíli znovu"); return; }
+                        new Thread(new Runnable() { public void run() { g.send(o); } }, "imu-sel").start();
+                    }
+                    toast(v.title + ": " + SEL[w] + ". Každé čidlo má vlastní kalibraci.");
+                } }).setNegativeButton("Zavřít", null).show();
+    }
+
     private void imuCmd(final Dev v, int c, String label) {
+        if (c == 400) { pickImu(v); return; }
         if (v.kind == K_PHONE && c != 103) {
             if (c == 301) { OpImuCal.setZero(this, att.camRollRaw, att.camPitchRaw); toast("Telefon operátora: tato poloha je teď vodorovná (Vize i panel IMU)"); }
             else { OpImuCal.clearZero(this); toast("Telefon operátora: nulování náklonu zrušeno"); }
