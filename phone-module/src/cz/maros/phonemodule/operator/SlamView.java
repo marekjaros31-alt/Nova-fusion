@@ -185,7 +185,7 @@ public class SlamView extends View {
         int W = getWidth(), H = getHeight();
         JSONObject o = data;
         if (o == null) {
-            c.drawText(base.length() == 0 ? (mini ? "SLAM" : "SLAM: žádný modul") : err.length() > 0 ? err : "SLAM: načítám…", 8 * d, 20 * d, txt);
+            c.drawText(base.length() == 0 ? (mini ? "SLAM" : "SLAM: žádný modul") : mini ? (err.length() > 0 ? "SLAM –" : "SLAM…") : err.length() > 0 ? err : "SLAM: načítám…", 8 * d, 20 * d, txt);
             border(c, W, H);
             return;
         }

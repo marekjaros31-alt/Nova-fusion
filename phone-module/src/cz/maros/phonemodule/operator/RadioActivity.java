@@ -322,7 +322,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
     private void presetMenu(final NodeSt n, final int slot, final RadioCfg cur) {
         final List<Integer> ids = RadioCfg.presetsFor(cur.iface, cur.role);
         if (ids.isEmpty()) { Toast.makeText(this, "Pro tento transport a funkci nejsou předvolby", Toast.LENGTH_SHORT).show(); return; }
-        new AlertDialog.Builder(this).setTitle("Předvolba – slot " + (slot + 1)).setItems(presetItems(ids), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Předvolba – slot " + (slot + 1)).setItems(cz.maros.phonemodule.compat.Look.items(presetItems(ids)), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             JSONObject e = RadioNet.slot(slot); int id = ids.get(w);
             try { e.put("id", id); if (RadioCfg.preset(id).role == RadioCfg.R_OFF) e.put("role", cur.role); } catch (Exception ignored) { }
             cmd(n, "preset", e, RadioCfg.PRESET_NAME[id] + " – uloženo");
@@ -350,7 +350,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
             new AlertDialog.Builder(RadioActivity.this).setTitle("Slot " + (slot + 1) + " – funkce").setItems(cz.maros.phonemodule.compat.Look.items(rn), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w) {
                 final int role = roles[w]; final List<Integer> ids = RadioCfg.presetsFor(tr, role);
                 if (ids.isEmpty()) { Toast.makeText(RadioActivity.this, "Žádná předvolba", Toast.LENGTH_SHORT).show(); return; }
-                new AlertDialog.Builder(RadioActivity.this).setTitle("Slot " + (slot + 1) + " – " + RadioCfg.ROLE[role]).setItems(presetItems(ids), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int p) {
+                new AlertDialog.Builder(RadioActivity.this).setTitle("Slot " + (slot + 1) + " – " + RadioCfg.ROLE[role]).setItems(cz.maros.phonemodule.compat.Look.items(presetItems(ids)), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int p) {
                     RadioCfg c = RadioCfg.preset(ids.get(p)); c.role = role; defaultPins(n, c);
                     if (tr == RadioCfg.SPI || tr == RadioCfg.UART) pinEditor(n, slot, c, ids.get(p), role);
                     else { JSONObject e = RadioNet.slot(slot); try { e.put("id", ids.get(p)).put("role", role); } catch (Exception ignored) { } cmd(n, "preset", e, "Slot " + (slot + 1) + ": " + RadioCfg.ROLE[role]); }
