@@ -480,7 +480,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
         boolean q = cz.maros.phonemodule.GnssAid.quectel(s.chip);
         e.setHint(q ? "PAIR… / PQTM… (bez $ a *)" : "hex UBX: B5 62 06 04 04 00 FF FF 02 00");
         e.setText(prefs.getString("node.raw." + s.nodeKey, ""));
-        new AlertDialog.Builder(this).setTitle("Příkaz pro " + s.name).setView(e).setPositiveButton("Odeslat", new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Příkaz pro " + s.name).setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Odeslat", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) { String v = e.getText().toString().trim(); prefs.edit().putString("node.raw." + s.nodeKey, v).commit(); if (v.length() > 0) nodeCmd(s, "raw", v); }
         }).setNegativeButton("Zrušit", null).show();
     }
@@ -825,7 +825,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
                 final EditText e = new EditText(GnssActivity.this);
                 e.setHint("PQTM… nebo PAIR… (bez $ a *)");
                 e.setText(prefs.getString("rtk.lastCmd", ""));
-                new AlertDialog.Builder(GnssActivity.this).setTitle("Příkaz").setView(e).setPositiveButton("Odeslat", new DialogInterface.OnClickListener() {
+                new AlertDialog.Builder(GnssActivity.this).setTitle("Příkaz").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Odeslat", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d2, int w2) { String s = e.getText().toString().trim(); prefs.edit().putString("rtk.lastCmd", s).commit(); if (s.length() > 0) baseCmd(s); }
                 }).setNegativeButton("Zrušit", null).show();
             }
@@ -953,7 +953,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
             ln.add("přesnost " + (Double.isNaN(s.acc) ? "–" : "±" + fm(s.acc)) + (Double.isNaN(s.hdop) ? "" : String.format(Locale.US, " · HDOP %.1f", s.hdop)));
             if (s.local) {                                                      // diagnostika: GPS telefonu nema startovat znovu
                 PhoneGps pg = PhoneGps.get(GnssActivity.this);
-                ln.add(pg.running() ? "GPS běží " + dur(System.currentTimeMillis() - pg.onSince) + " · zapnuta " + pg.starts + "× od spuštění aplikace" : "GPS vypnutá" + (pg.err.length() > 0 ? " – " + pg.err : ""));
+                ln.add(pg.running() ? "GPS běží " + dur(System.currentTimeMillis() - pg.onSince) + " · zapnuta " + pg.starts + "×" : "GPS vypnutá" + (pg.err.length() > 0 ? " – " + pg.err : ""));
             }
             if (st != null) ln.add("drift CEP50 " + fm(st[0]) + " · CEP95 " + fm(st[1]));
             if (st != null) ln.add("max " + fm(st[2]) + " · posun " + fm(st[3]) + "/min");

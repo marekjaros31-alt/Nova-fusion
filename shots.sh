@@ -3,6 +3,7 @@ P=cz.maros.phonemodule; mkdir -p out; adb root; sleep 3; adb wait-for-device
 adb install -g phone-module/dist/*.apk || exit 1; adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
 adb shell settings put secure immersive_mode_confirmations confirmed; adb shell cmd appops set $P MANAGE_EXTERNAL_STORAGE allow
 i=0; while IFS="|" read -r a tap wt sfx swipe <&3; do [ -z "$a" ] && continue; i=$((i+1)); adb shell am force-stop $P; adb logcat -c; adb shell am start -W -n "$P/$a" >/dev/null 2>&1; sleep 5
+[ "$sfx" = live ] || [ "${sfx#live}" != "$sfx" ] && { python3 fake.py; sleep 2; }
 if [ -n "$tap" ]; then adb shell input tap $tap; sleep $wt; [ -n "$swipe" ] && { adb shell input swipe $swipe 300; sleep 2; }; fi
 n=$(printf %02d $i)-${a##*.}$sfx; adb exec-out screencap -p > out/$n.png; adb logcat -d -s AndroidRuntime:E | head -30 > out/$n.log; [ -s out/$n.log ] && grep -q FATAL out/$n.log || rm -f out/$n.log
 done 3< screens.txt

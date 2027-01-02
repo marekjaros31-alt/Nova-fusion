@@ -713,7 +713,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         new AlertDialog.Builder(this).setTitle("Spawnpointy – modely, mračna, místa").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d0, int w) {
             if (w == 0) {
                 final android.widget.EditText et = new android.widget.EditText(SimActivity.this); et.setText("Místo " + (sim.spawns.size() + 1));
-                new AlertDialog.Builder(SimActivity.this).setTitle("Název spawnpointu").setView(et).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d1, int w1) {
+                new AlertDialog.Builder(SimActivity.this).setTitle("Název spawnpointu").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d1, int w1) {
                     sim.spawnHere(et.getText().toString().trim().length() > 0 ? et.getText().toString().trim() : "Místo"); toast("Spawnpoint uložen"); } }).setNegativeButton("Zrušit", null).show();
                 return;
             }
@@ -1000,7 +1000,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private interface FSet { void set(double v); }
     private void floatDialog(String title, final double cur, final FSet cb) {
         final EditText e = new EditText(this); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); e.setText(String.valueOf(cur));
-        new AlertDialog.Builder(this).setTitle(title).setView(e)
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e))
             .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int i) { cb.set(parseF(e, cur)); sim.postInvalidate(); } })
             .setNegativeButton("Zrušit", null).show();
     }
@@ -1458,7 +1458,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
         new AlertDialog.Builder(this).setTitle(z.name).setItems(new String[] { "Přejmenovat…", z.allow ? "Změnit na zakázanou zónu" : "Změnit na povolenou oblast", "Překreslit klikáním", "Smazat" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) {
                 final android.widget.EditText ed = new android.widget.EditText(SimActivity.this); ed.setText(z.name);
-                new AlertDialog.Builder(SimActivity.this).setTitle("Název").setView(ed).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface a, int b) { fenceChange(i, ed.getText().toString().trim(), null, null); fenceDialog(); } }).show();
+                new AlertDialog.Builder(SimActivity.this).setTitle("Název").setView(cz.maros.phonemodule.compat.Look.pad(ed)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface a, int b) { fenceChange(i, ed.getText().toString().trim(), null, null); fenceDialog(); } }).show();
             } else if (w == 1) { fenceChange(i, null, !z.allow, null); fenceDialog(); }
             else if (w == 2) { fenceNew = new java.util.ArrayList<double[]>(); fenceNewAllow = z.allow; final String nm = z.name; fenceChange(i, null, null, null); fenceNewName = nm; fenceClick(true); }
             else { fenceChange(i, null, null, null); fenceDialog(); }
@@ -1482,7 +1482,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     private void fenceMargin() {
         final android.widget.EditText ed = new android.widget.EditText(this); ed.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
         ed.setText(String.format(java.util.Locale.US, "%.1f", fence.margin));
-        new AlertDialog.Builder(this).setTitle("Rezerva od hranice [m]").setMessage("Robot zastaví tak daleko před hranicí (+ nejistota polohy). U RC auta počítej i s brzdnou dráhou.").setView(ed)
+        new AlertDialog.Builder(this).setTitle("Rezerva od hranice [m]").setMessage("Robot zastaví tak daleko před hranicí (+ nejistota polohy). U RC auta počítej i s brzdnou dráhou.").setView(cz.maros.phonemodule.compat.Look.pad(ed))
             .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface a, int b) {
                 try { org.json.JSONObject o = fence.json(); o.put("margin", Double.parseDouble(ed.getText().toString().replace(',', '.'))); fence.set(o); fenceSaveLocal(); } catch (Throwable e) { toast("Neplatné číslo"); }
                 fenceDialog();
@@ -1559,7 +1559,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
             else if (w == 3 && ni >= 0) { plan.remove(ni); planMk.remove(ni); }
             else if (w == 4 && ni >= 0) planMk.set(ni, planMk.get(ni).length() > 0 ? "" : "mereni");
             else if (w == 5) { final EditText ed = new EditText(SimActivity.this); ed.setText(planName);
-                new AlertDialog.Builder(SimActivity.this).setTitle("Název trasy").setView(ed).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { planName = ed.getText().toString().trim(); if (planName.isEmpty()) planName = "plán"; planEdit(); } }).show(); return; }
+                new AlertDialog.Builder(SimActivity.this).setTitle("Název trasy").setView(cz.maros.phonemodule.compat.Look.pad(ed)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) { planName = ed.getText().toString().trim(); if (planName.isEmpty()) planName = "plán"; planEdit(); } }).show(); return; }
             else if (w == 6) { planSaveLocal(); }
             else if (w == 7 || w == 8) { planUpload(w == 8); return; }
             else if (w == 9 || w == 10) { planClick(w == 9); return; }
@@ -1927,7 +1927,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
                 if (l == null) toast("Poloha telefonu zatím není"); else cb.at(l.getLatitude(), l.getLongitude(), Double.NaN);
             } else {
                 final EditText e = new EditText(SimActivity.this); e.setHint("název bodu");
-                new AlertDialog.Builder(SimActivity.this).setTitle("Uložit bod zájmu").setView(e).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                new AlertDialog.Builder(SimActivity.this).setTitle("Uložit bod zájmu").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
                     double[] here = sim.poiHere(); MissionPoints.P p = sim.points().add(0, here[0], here[1], 0, 0, 0);
                     p.name = e.getText().toString().trim(); sim.points().setHeading(p, sim.fig && sim.figCtl ? sim.figYaw : sim.posHdg(), sim.slots());
                     toast("Uloženo P" + p.id + (p.name.length() > 0 ? " " + p.name : ""));
@@ -1953,7 +1953,7 @@ public class SimActivity extends Activity implements android.hardware.SensorEven
     }
     private void addressDialog(final LL cb) {
         final EditText e = new EditText(this); e.setHint("ulice, číslo, obec"); e.setText(mp.getString("sim.lastAddr", ""));
-        new AlertDialog.Builder(this).setTitle("Hledat ulici / adresu").setView(e).setPositiveButton("Hledat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Hledat ulici / adresu").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Hledat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             String q = e.getText().toString().trim(); if (q.length() == 0) return;
             mp.edit().putString("sim.lastAddr", q).apply();
             toast("Hledám…");

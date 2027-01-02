@@ -265,7 +265,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void urlDialog() {
         final EditText e = new EditText(this); e.setHint("https://…/scena.spz | .glb | tileset.json"); e.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
-        new AlertDialog.Builder(this).setTitle("Adresa splatu").setView(e).setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Adresa splatu").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             String u = e.getText().toString().trim(); if (u.length() == 0) return;
             String n = u.substring(u.lastIndexOf('/') + 1); if (n.indexOf('?') > 0) n = n.substring(0, n.indexOf('?'));
             String nl = n.toLowerCase(Locale.ROOT); if (nl.equals("tileset.json") || nl.endsWith(".json")) { loadTiles(u, null, "3D Tiles " + u.replaceAll("^https?://([^/]+)/.*$", "$1")); return; }
@@ -311,7 +311,7 @@ public class SplatActivity extends Activity implements GLSurfaceView.Renderer {
             if (w < SF_PRESETS.length) sfQuery(SF_PRESETS[w][1]);
             else if (w == SF_PRESETS.length) {
                 final EditText e = new EditText(SplatActivity.this); e.setHint("např. tokyo street, desert map, harbor"); e.setText(prefs.getString("sf.q", ""));
-                new AlertDialog.Builder(SplatActivity.this).setTitle("Hledat na Sketchfabu").setView(e).setPositiveButton("Hledat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
+                new AlertDialog.Builder(SplatActivity.this).setTitle("Hledat na Sketchfabu").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Hledat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int k) {
                     String q = e.getText().toString().trim(); if (q.length() == 0) return; prefs.edit().putString("sf.q", q).apply(); sfQuery(q);
                 } }).setNegativeButton("Zrušit", null).show();
             } else sketchfabDialog();

@@ -464,7 +464,7 @@ public class ImuActivity extends Activity {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         e.setHint("0 = sever, 90 = východ, 180 = jih, 270 = západ");
-        new AlertDialog.Builder(this).setTitle("Natočit " + v.title + " na kurz").setView(e)
+        new AlertDialog.Builder(this).setTitle("Natočit " + v.title + " na kurz").setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setMessage("Podvozek se otočí na místě podle IMU a kompasu (kurz bez korekce severu z tohoto telefonu). Kolem robota musí být volno.")
                 .setPositiveButton("Natočit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
                     final double t;
@@ -558,7 +558,7 @@ public class ImuActivity extends Activity {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         e.setHint("0 = sever, 90 = východ, 180 = jih, 270 = západ");
-        new AlertDialog.Builder(this).setTitle("Skutečný kurz – " + v.title).setView(e)
+        new AlertDialog.Builder(this).setTitle("Skutečný kurz – " + v.title).setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
                     double t;
                     try { t = Double.parseDouble(e.getText().toString().trim().replace(',', '.')); } catch (Exception x) { toast("Neplatný kurz"); return; }

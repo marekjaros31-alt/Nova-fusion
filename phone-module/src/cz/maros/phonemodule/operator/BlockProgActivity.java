@@ -278,7 +278,7 @@ public class BlockProgActivity extends Activity {
     private interface IntSet { void set(int v); }
     private void numDialog(String title, int cur, final IntSet cb) {
         final EditText e = new EditText(this); e.setInputType(InputType.TYPE_CLASS_NUMBER); e.setText(String.valueOf(cur));
-        new AlertDialog.Builder(this).setTitle(title).setView(e)
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e))
             .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { try { cb.set(Integer.parseInt(e.getText().toString().trim())); } catch (Exception ex) { toast("Neplatné číslo"); } } })
             .setNegativeButton("Zrušit", null).show();
     }

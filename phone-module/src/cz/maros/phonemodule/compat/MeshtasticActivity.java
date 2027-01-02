@@ -80,6 +80,7 @@ public class MeshtasticActivity extends Activity implements MeshtasticBle.Listen
         reqPerms();
 
         LinearLayout bar = Ui.bar(this, "Meshtastic (BLE)");
+        bar.addView(Ui.btn(this, "Zpět", 0, new Runnable() { public void run() { finish(); } }));
         bar.addView(Ui.btn(this, "Hledat", 0xFF2E7D32, new Runnable() { public void run() { pickDevice(); } }), Ui.fixed(this, 72));
         bar.addView(Ui.btn(this, "Zprávy", 0xFF37474F, new Runnable() { public void run() { view = 0; render(); } }), Ui.fixed(this, 66));
         bar.addView(Ui.btn(this, "Uzly", 0xFF37474F, new Runnable() { public void run() { view = 1; render(); } }), Ui.fixed(this, 56));

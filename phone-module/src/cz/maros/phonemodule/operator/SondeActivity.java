@@ -47,6 +47,7 @@ public class SondeActivity extends Activity implements SondeHub.Listener, Locati
 
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0B1015);
         LinearLayout bar = RadioNet.bar(this, "Meteobalóny");
+        bar.addView(RadioNet.btn(this, "Zpět", 0, new Runnable() { public void run() { finish(); } }));
         bar.addView(RadioNet.btn(this, "150 km", 0xFF37474F, new Runnable() { public void run() { setRange(150); } }), RadioNet.fixed(this, 64));
         bar.addView(RadioNet.btn(this, "300 km", 0xFF37474F, new Runnable() { public void run() { setRange(300); } }), RadioNet.fixed(this, 64));
         bar.addView(RadioNet.btn(this, "600 km", 0xFF37474F, new Runnable() { public void run() { setRange(600); } }), RadioNet.fixed(this, 64));

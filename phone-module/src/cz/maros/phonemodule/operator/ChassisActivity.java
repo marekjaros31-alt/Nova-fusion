@@ -118,10 +118,20 @@ public class ChassisActivity extends Activity {
         r3.addView(toolBtn, wl());
         r3.addView(btn("Přiblížit / celé", 0xFF37474F, new Runnable() { public void run() { odo.toggleZoom(); } }), wl());
         btns.addView(r1, new LinearLayout.LayoutParams(-1, 0, 1)); btns.addView(r2, new LinearLayout.LayoutParams(-1, 0, 1)); btns.addView(r3, new LinearLayout.LayoutParams(-1, 0, 1));
-        bottom.addView(btns, new LinearLayout.LayoutParams(0, -1, 1));
-        root.addView(bottom, new LinearLayout.LayoutParams(-1, (int) (170 * d)));
+        bottom.addView(btns); root.addView(bottom);
+        this.bottom = bottom; this.btns = btns; arrange();
         setContentView(root);
     }
+    private LinearLayout bottom, btns;
+    /** Na šířku tlačítka vedle joysticku, na výšku nad ním (jinak by se popisky nevešly). */
+    private void arrange() {
+        boolean tall = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        bottom.setOrientation(tall ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); bottom.setGravity(Gravity.CENTER_HORIZONTAL);
+        bottom.removeView(btns);
+        if (tall) bottom.addView(btns, 0, new LinearLayout.LayoutParams(-1, (int) (144 * d))); else bottom.addView(btns, new LinearLayout.LayoutParams(0, -1, 1));
+        bottom.setLayoutParams(new LinearLayout.LayoutParams(-1, (int) ((tall ? 318 : 170) * d)));
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); arrange(); }
 
     @Override protected void onResume() { super.onResume(); h.post(poll); h.post(driveTick); }
     @Override protected void onPause() { super.onPause(); h.removeCallbacks(poll); h.removeCallbacks(driveTick); if (joy.isActive()) api.drive(0, 0); }

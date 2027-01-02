@@ -280,7 +280,7 @@ public class HudView extends View {
         if (SystemClock.uptimeMillis() < toastUntil && toast.length() > 0) {
             float room = w - leftInset - 4 * pad; android.text.TextPaint tp = new android.text.TextPaint(txt); tp.setColor(Color.WHITE);
             android.text.StaticLayout sl = new android.text.StaticLayout(toast, tp, (int) Math.min(room, tp.measureText(toast) + 2), android.text.Layout.Alignment.ALIGN_CENTER, 1, 0, false);
-            float x = leftInset + (w - leftInset - sl.getWidth()) / 2f, y = h - lh * 2.5f - sl.getHeight();
+            float x = leftInset + (w - leftInset - sl.getWidth()) / 2f, y = h - lh * 2.5f - sl.getHeight() - (h > w ? 190 * d : 0);   // na výšku nad joystickem
             bg.setColor(0xE61B2530); pill(c, x - 1.6f * pad, y - pad, x + sl.getWidth() + 1.6f * pad, y + sl.getHeight() + pad); bg.setColor(PILL);
             c.save(); c.translate(x, y); sl.draw(c); c.restore();
         }

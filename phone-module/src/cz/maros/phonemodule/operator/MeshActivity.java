@@ -195,7 +195,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
         for (JSONObject m : c.msgs.values()) {
             boolean own = m.optBoolean("o");
             LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
-            box.setBackgroundColor(own ? 0xFF1B3A2A : 0xFF1A2530);
+            cz.maros.phonemodule.compat.Look.card(box, own ? 0xFF1B3A2A : 0xFF1A2530); box.setPadding((int) (12 * d), (int) (7 * d), (int) (12 * d), (int) (8 * d));
             String who;
             if ("mt".equals(c.kind)) {
                 String from = m.optString("f"); String fn = m.optString("fn");

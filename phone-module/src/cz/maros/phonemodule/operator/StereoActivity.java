@@ -101,7 +101,7 @@ public class StereoActivity extends Activity {
         info.setBackgroundDrawable(Ui.round(0xB30B1015, 0, dp(10), 0));
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(-2, -2);
         ip.gravity = Gravity.TOP | Gravity.LEFT;
-        root.addView(info, ip);
+        ip.rightMargin = dp(104); root.addView(info, ip);
 
         colMain = new LinearLayout(this); colMain.setOrientation(LinearLayout.VERTICAL);
         colMain.addView(btn("Kamery", new Runnable() { public void run() { assignDialog(); } }));
@@ -207,7 +207,7 @@ public class StereoActivity extends Activity {
         StereoCalib.Result c = cal;
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Kalibrace šachovnicí")
             .setMessage((c != null ? "Teď platí: " + quality(c) + "\n\n" : "") + "Vytiskni kalibracni-sachovnice-A4.pdf (9 × 6 rohů) na 100 % a nalep na rovnou desku. Ukazuj ji oběma kamerám v různých polohách a vždy chvíli drž v klidu. Snímky se ukládají samy, pípnou.\n\nStrana jednoho pole [mm], přeměř pravítkem:")
-            .setView(e)
+            .setView(cz.maros.phonemodule.compat.Look.pad(e))
             .setPositiveButton("Začít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                 try { float v = Float.parseFloat(e.getText().toString().trim().replace(',', '.')); if (!(v >= 5 && v <= 200)) throw new NumberFormatException(); squareMm = v; prefs.edit().putFloat("stereo.square", v).commit(); calStart(); } catch (Exception ex) { toast("Strana pole musí být 5 až 200 mm"); }
             } })
@@ -426,7 +426,7 @@ public class StereoActivity extends Activity {
     private void numDialog(String title, int cur, final IntSet cb) {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER); e.setText(String.valueOf(cur));
-        new AlertDialog.Builder(this).setTitle(title).setView(e)
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e))
             .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                 try { cb.set(Integer.parseInt(e.getText().toString().trim())); } catch (Exception ex) { toast("Neplatné číslo"); }
             } })

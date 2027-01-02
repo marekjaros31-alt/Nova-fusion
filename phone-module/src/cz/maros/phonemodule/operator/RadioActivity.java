@@ -139,30 +139,37 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
 
     private void card(final NodeSt n, final int slot) {
         JSONObject o = n.slot.get(slot);
-        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); cz.maros.phonemodule.compat.Look.card(c); c.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); cz.maros.phonemodule.compat.Look.card(c); c.setPadding((int) (14 * d), (int) (12 * d), (int) (14 * d), (int) (10 * d));
+        final String ek = n.ip + "#" + slot; final boolean more = expanded.contains(ek);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = (int) (8 * d);
         final RadioCfg rc = new RadioCfg(); rc.read(o);
         JSONObject st = o.optJSONObject("st"), ca = o.optJSONObject("calc"), fx = o.optJSONObject("fx");
-        c.addView(RadioNet.tv(this, "Slot " + (slot + 1) + " · " + RadioCfg.ROLE[Math.max(0, Math.min(RadioCfg.ROLE.length - 1, rc.role))] + " · " + RadioCfg.IFACE[Math.max(0, Math.min(3, rc.iface))], Color.WHITE, 15, true));
+        LinearLayout top = new LinearLayout(this); top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        LinearLayout nm = new LinearLayout(this); nm.setOrientation(LinearLayout.VERTICAL);
+        nm.addView(RadioNet.tv(this, RadioCfg.ROLE[Math.max(0, Math.min(RadioCfg.ROLE.length - 1, rc.role))], Color.WHITE, 17, true));
+        nm.addView(RadioNet.tv(this, "Slot " + (slot + 1) + " · " + RadioCfg.IFACE[Math.max(0, Math.min(3, rc.iface))], 0xFF90A4AE, 12, false));
+        top.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
+        if (st != null) top.addView(chip(st.optBoolean("ok") ? "Běží" : "Chyba", st.optBoolean("ok")));
+        c.addView(top);
         if (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) {
             String mod = rc.iface == RadioCfg.UART ? (rc.role == RadioCfg.R_ELRS ? "CRSF" : rc.role == RadioCfg.R_GPSLOG ? "NMEA" : rc.role == RadioCfg.R_MESHT ? "Meshtastic TEXTMSG" : RadioCfg.UCFG[Math.max(0, Math.min(RadioCfg.UCFG.length - 1, rc.ucfg))]) + " · " + rc.baud + " Bd"
                     : RadioCfg.CHIP[Math.max(0, Math.min(2, rc.chip))] + " · " + RadioCfg.MOD[Math.max(0, Math.min(2, rc.mod))]
                       + (rc.mod == RadioCfg.LORA ? String.format(Locale.US, " SF%d / %.1f kHz / 4/%d", rc.sf, rc.bw, rc.cr) : String.format(Locale.US, " %.1f kb/s", rc.br));
             boolean air = rc.iface == RadioCfg.SPI || rc.role <= RadioCfg.R_RTK_LINK;
             c.addView(RadioNet.tv(this, mod + (air ? String.format(Locale.US, " · %.4f MHz · %.1f dBm (e.r.p. %.1f)", rc.freq, rc.pwr, rc.erp()) : ""), 0xFFCFD8DC, 13, false));
-            c.addView(RadioNet.tv(this, "Piny: " + pinText(rc), 0xFF90A4AE, 12, false));
+            if (more) c.addView(RadioNet.tv(this, "Piny: " + pinText(rc), 0xFF90A4AE, 12, false));
         }
         if (ca != null) {
             int lv = ca.optInt("legal");
-            if (rc.iface == RadioCfg.SPI || (rc.iface == RadioCfg.UART && rc.role <= RadioCfg.R_RTK_LINK))
+            if (more && (rc.iface == RadioCfg.SPI || (rc.iface == RadioCfg.UART && rc.role <= RadioCfg.R_RTK_LINK)))
                 c.addView(RadioNet.tv(this, String.format(Locale.US, "240 B za %.0f ms · %.0f B/s · dosah ~%s · klíčovací poměr ≤ %.1f %%%s", ca.optDouble("air240"), ca.optDouble("bps"), RadioCfg.km(ca.optDouble("range")),
                         ca.optDouble("dutyEff"), st != null ? String.format(Locale.US, " (využito %.1f %%)", st.optDouble("used")) : ""), 0xFFB0BEC5, 12, false));
-            c.addView(RadioNet.tv(this, (lv == 2 ? "⛔ " : lv == 1 ? "⚠ " : "✓ ") + ca.optString("lText"), lv == 2 ? 0xFFEF5350 : lv == 1 ? 0xFFFFB74D : 0xFFA5D6A7, 12, false));
+            if (more || lv > 0) c.addView(RadioNet.tv(this, (lv == 2 ? "⛔ " : lv == 1 ? "⚠ " : "✓ ") + ca.optString("lText"), lv == 2 ? 0xFFEF5350 : lv == 1 ? 0xFFFFB74D : 0xFFA5D6A7, 12, false));
             if (ca.optString("err").length() > 0) c.addView(RadioNet.tv(this, "Chyba nastavení: " + ca.optString("err"), 0xFFEF5350, 12, false));
         }
         if (st != null) {
             boolean ok = st.optBoolean("ok");
-            c.addView(RadioNet.tv(this, (ok ? "● " : "○ ") + st.optString("text"), ok ? 0xFFA5D6A7 : 0xFFFFB74D, 13, true));
+            if (more || !ok) c.addView(RadioNet.tv(this, st.optString("text"), ok ? 0xFFA5D6A7 : 0xFFFFB74D, 13, true));
             if (st.optInt("re") > 0) c.addView(RadioNet.tv(this, "Rádio se samo znovu spustilo " + st.optInt("re") + "×", 0xFFFFB74D, 12, false));
             if (st.optInt("irql") > 3) c.addView(RadioNet.tv(this, "Drát IRQ (DIO1, u E80 DIO9) nehlásí události, rádio jede pomaleji. Zkontroluj ho.", 0xFFFFB74D, 12, false));
             long ago = st.optLong("rxAgo", -1);
@@ -170,7 +177,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
                     ? String.format(Locale.US, "odesláno %d · přijato RTCM %d / spojení %d / ping %d · CRC %d · zahozeno %d · fronta %d", st.optInt("tx"), st.optInt("rxRtcm"), st.optInt("rxRelay"), st.optInt("rxPing"), st.optInt("crc"), st.optInt("drops"), st.optInt("q"))
                     : String.format(Locale.US, "odesláno %d · přijato %d · CRC %d · zahozeno %d", st.optInt("tx"), st.optInt("rx"), st.optInt("crc"), st.optInt("drops"));
             if (ago >= 0) stats += String.format(Locale.US, " · příjem před %.1f s%s", ago / 1000.0, rc.iface == RadioCfg.SPI ? String.format(Locale.US, ", RSSI %.0f dBm, SNR %.1f dB", st.optDouble("rssi"), st.optDouble("snr")) : "");
-            c.addView(RadioNet.tv(this, stats, 0xFF90A4AE, 12, false));
+            if (more) c.addView(RadioNet.tv(this, stats, 0xFF90A4AE, 12, false));
             if (st.optInt("rtt", -1) >= 0) c.addView(RadioNet.tv(this, String.format(Locale.US, "ping: %s odpověděl za %d ms, u něj RSSI %.0f dBm, SNR %.1f dB", st.optString("peer"), st.optInt("rtt"), st.optDouble("pRssi"), st.optDouble("pSnr")), 0xFF80DEEA, 12, false));
             // vytizeni komunikace + obousmerna kvalita (jen radiove sloty)
             boolean radio = (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) && ok;
@@ -180,7 +187,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
                 long crc = st.optLong("crc"); double per = (rxTot + crc) > 0 ? 100.0 * crc / (rxTot + crc) : 0;
                 c.addView(RadioNet.tv(this, String.format(Locale.US, "Vytížení kanálu %.1f %% (limit %.1f %%)%s", used, limit,
                         rc.role == RadioCfg.R_GPSBCN ? "" : String.format(Locale.US, " · chybovost paketů %.1f %%", per)), 0xFFB0BEC5, 12, false));
-                c.addView(loadBar(used, limit), new LinearLayout.LayoutParams(-1, (int) (10 * d)));
+                LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, (int) (6 * d)); bl.topMargin = bl.bottomMargin = (int) (4 * d); c.addView(loadBar(used, limit), bl);
                 if (rc.iface == RadioCfg.SPI && st.optLong("rxAgo", -1) >= 0) {
                     String bi = String.format(Locale.US, "Obousměrně: sem RSSI %.0f dBm / SNR %.1f dB", st.optDouble("rssi"), st.optDouble("snr"));
                     if (st.optInt("rtt", -1) >= 0) bi += String.format(Locale.US, "  ↔  k protějšku %.0f dBm / %.1f dB", st.optDouble("pRssi"), st.optDouble("pSnr"));
@@ -198,7 +205,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
             else if ("gpsbcn".equals(k)) t = String.format(Locale.US, "GPS bakon · přijato %d poloh · v loggeru celkem %d", fx.optInt("pts"), fx.optInt("total"));
             if (t != null) c.addView(RadioNet.tv(this, t, 0xFF80CBC4, 12, false));
         }
-        LinearLayout r = new LinearLayout(this);
+        LinearLayout r = new LinearLayout(this); r.setPadding(0, (int) (6 * d), 0, 0);
         if (rc.role == RadioCfg.R_ELRS || rc.role == RadioCfg.R_OPENLRS) r.addView(RadioNet.btn(this, rc.role == RadioCfg.R_OPENLRS ? "Ovladač MAROS LRS" : "Ovladač ELRS", 0xFFC62828, new Runnable() { public void run() { open(ElrsActivity.class, n, slot); } }), RadioNet.wl(this));
         if (rc.role == RadioCfg.R_MESHT || rc.role == RadioCfg.R_MESHC) r.addView(RadioNet.btn(this, "Komunikační centrum", 0xFF6A1B9A, new Runnable() { public void run() { open(MeshActivity.class, n, slot); } }), RadioNet.wl(this));
         if (rc.role == RadioCfg.R_GPSLOG) r.addView(RadioNet.btn(this, "Logger", 0xFF00695C, new Runnable() { public void run() { open(LogActivity.class, n, slot); } }), RadioNet.wl(this));
@@ -207,8 +214,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         if (rc.role == RadioCfg.R_RF433) r.addView(RadioNet.btn(this, "433 ovladače", 0xFF6A1B9A, new Runnable() { public void run() { openLearn(n, slot, "rf433"); } }), RadioNet.wl(this));
         if (rc.role == RadioCfg.R_IR) r.addView(RadioNet.btn(this, "IR ovladač", 0xFF6A1B9A, new Runnable() { public void run() { openLearn(n, slot, "ir"); } }), RadioNet.wl(this));
         r.addView(RadioNet.btn(this, "Předvolba…", 0xFF2E7D32, new Runnable() { public void run() { presetMenu(n, slot, rc); } }), RadioNet.wl(this));
-        if (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) r.addView(RadioNet.btn(this, "Piny…", 0xFF37474F, new Runnable() { public void run() { pinEditor(n, slot, rc, -1, -1); } }), RadioNet.wl(this));
-        c.addView(r, new LinearLayout.LayoutParams(-1, (int) (46 * d)));
+        c.addView(r, new LinearLayout.LayoutParams(-1, (int) (54 * d)));
         if (rc.iface == RadioCfg.SPI) {
             LinearLayout r3 = new LinearLayout(this);
             r3.addView(RadioNet.btn(this, "Funkce…", 0xFF2E7D32, new Runnable() { public void run() { roleMenu(n, slot, rc); } }), RadioNet.wl(this));
@@ -217,22 +223,40 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
             c.addView(r3, new LinearLayout.LayoutParams(-1, (int) (46 * d)));
         }
         LinearLayout r2 = new LinearLayout(this);
-        if (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) r2.addView(RadioNet.btn(this, "Ručně…", 0xFF37474F, new Runnable() { public void run() { editor(n, slot, rc); } }), RadioNet.wl(this));
-        if (rc.role >= RadioCfg.R_RTK_TX && rc.role <= RadioCfg.R_RTK_LINK && rc.iface != RadioCfg.ESPNOW) {
-            r2.addView(RadioNet.btn(this, "Ping", 0xFF00838F, new Runnable() { public void run() { cmd(n, "ping", RadioNet.slot(slot), "Ping odeslán"); } }), RadioNet.wl(this));
-            if (n.base) r2.addView(RadioNet.btn(this, "Přijímače stejně", 0xFF6A1B9A, new Runnable() { public void run() { copyToReceivers(slot, rc); } }), RadioNet.wl(this));
-        }
-        r2.addView(RadioNet.btn(this, "Restart", 0xFF37474F, new Runnable() { public void run() { cmd(n, "restart", RadioNet.slot(slot), "Slot znovu spuštěn"); } }), RadioNet.wl(this));
-        r2.addView(RadioNet.btn(this, "Smazat", 0xFF8E2424, new Runnable() { public void run() { confirmDel(n, slot); } }), RadioNet.wl(this));
-        c.addView(r2, new LinearLayout.LayoutParams(-1, (int) (46 * d)));
+        r2.addView(RadioNet.btn(this, more ? "Méně ▴" : "Podrobnosti ▾", 0, new Runnable() { public void run() { if (!expanded.remove(ek)) expanded.add(ek); renderedSig = ""; render(); } }), RadioNet.wl(this));
+        r2.addView(RadioNet.btn(this, "Další…", 0, new Runnable() { public void run() { moreMenu(n, slot, rc); } }), RadioNet.wl(this));
+        c.addView(r2, new LinearLayout.LayoutParams(-1, (int) (44 * d)));
         body.addView(c, lp);
+    }
+    private final java.util.HashSet<String> expanded = new java.util.HashSet<String>();
+
+    /** Štítek stavu vpravo nahoře na kartě. */
+    private TextView chip(String s, boolean ok) {
+        TextView t = RadioNet.tv(this, s, ok ? 0xFF8BE0AE : 0xFFFFC46B, 12, true);
+        t.setBackgroundDrawable(Ui.round(ok ? 0xFF143526 : 0xFF3A2A10, ok ? 0xFF2A6B4A : 0xFF7A5A12, 11 * d, d)); t.setPadding((int) (10 * d), (int) (3 * d), (int) (10 * d), (int) (4 * d)); return t;
+    }
+
+    /** Méně časté akce slotu. */
+    private void moreMenu(final NodeSt n, final int slot, final RadioCfg rc) {
+        final List<String> it = new ArrayList<String>(); final List<Runnable> ac = new ArrayList<Runnable>();
+        if (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) {
+            it.add("Piny…"); ac.add(new Runnable() { public void run() { pinEditor(n, slot, rc, -1, -1); } });
+            it.add("Nastavit ručně…"); ac.add(new Runnable() { public void run() { editor(n, slot, rc); } });
+        }
+        if (rc.role >= RadioCfg.R_RTK_TX && rc.role <= RadioCfg.R_RTK_LINK && rc.iface != RadioCfg.ESPNOW) {
+            it.add("Ping protějšku"); ac.add(new Runnable() { public void run() { cmd(n, "ping", RadioNet.slot(slot), "Ping odeslán"); } });
+            if (n.base) { it.add("Nastavit přijímače stejně"); ac.add(new Runnable() { public void run() { copyToReceivers(slot, rc); } }); }
+        }
+        it.add("Restartovat slot"); ac.add(new Runnable() { public void run() { cmd(n, "restart", RadioNet.slot(slot), "Slot znovu spuštěn"); } });
+        it.add("Smazat slot…"); ac.add(new Runnable() { public void run() { confirmDel(n, slot); } });
+        new AlertDialog.Builder(this).setTitle("Slot " + (slot + 1)).setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { ac.get(w).run(); } }).show();
     }
 
     /** Vodorovny pruh vytizeni kanalu: zelena do limitu, cervena nad limit, zbytek volny. */
     private android.view.View loadBar(double used, double limit) {
         used = Math.max(0, Math.min(100, used)); limit = Math.max(0, Math.min(100, limit));
         double green = Math.min(used, limit), over = Math.max(0, used - limit), free = Math.max(0, 100 - used);
-        LinearLayout b = new LinearLayout(this); b.setOrientation(LinearLayout.HORIZONTAL); b.setBackgroundColor(0xFF263238);
+        LinearLayout b = new LinearLayout(this); b.setOrientation(LinearLayout.HORIZONTAL); b.setBackgroundColor(0xFF263340);
         addSeg(b, green, 0xFF43A047); addSeg(b, over, 0xFFEF5350); addSeg(b, free, 0x00000000);
         return b;
     }

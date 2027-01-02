@@ -126,7 +126,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         infoOn = prefs.getBoolean("info", true);
         txt.setColor(Color.WHITE);
         txt.setTextSize(12 * d);
-        txt.setTypeface(Typeface.MONOSPACE);
+        txt.setTypeface(cz.maros.phonemodule.compat.Look.medium());
         txt.setShadowLayer(2 * d, 0, 0, Color.BLACK);
         bg.setColor(0xAA000000);
         halo.setStyle(Paint.Style.STROKE); halo.setStrokeJoin(Paint.Join.ROUND); halo.setColor(0xD0000000);
@@ -2917,7 +2917,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         }
         txt.setTextSize(22 * d); txt.setTypeface(Typeface.DEFAULT_BOLD);
         c.drawText(fit(big, txt, tw + 60 * d), tx, y0 + 32 * d, txt);
-        txt.setTypeface(Typeface.MONOSPACE); txt.setTextSize(13 * d);
+        txt.setTypeface(cz.maros.phonemodule.compat.Look.medium()); txt.setTextSize(13 * d);
         c.drawText(fit(small, txt, bw2 - 90 * d), tx, y0 + 54 * d, txt);
         txt.setTextSize(11 * d);
         if (right1.length() > 0) c.drawText(fit(right1, txt, bw2 - 160 * d), tx, y0 + 70 * d, txt);
@@ -3122,7 +3122,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         e.setSingleLine(true);
         e.setText(prefs.getString("route.lastSearch", ""));
         e.selectAll();
-        new android.app.AlertDialog.Builder(getContext()).setTitle("Najít adresu").setView(e)
+        new android.app.AlertDialog.Builder(getContext()).setTitle("Najít adresu").setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Hledat", new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface dd, int w) {
                         final String q = e.getText().toString().trim();

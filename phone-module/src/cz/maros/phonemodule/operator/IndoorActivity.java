@@ -738,7 +738,7 @@ public class IndoorActivity extends Activity {
     private void saveVersion() {
         final android.widget.EditText e = new android.widget.EditText(this);
         e.setText(p.name + " " + storeyName(storey) + " " + new java.text.SimpleDateFormat("d.M. HH.mm", Locale.US).format(new java.util.Date()));
-        new AlertDialog.Builder(this).setTitle("Název verze").setView(e).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Název verze").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             try {
                 savePlan();
                 JSONObject x = new JSONObject().put("propId", p.id).put("propName", p.name).put("storey", storey);

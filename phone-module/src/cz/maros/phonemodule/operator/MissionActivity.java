@@ -367,7 +367,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     static String fmt(double v) { return Math.abs(v - Math.rint(v)) < 0.005 ? String.valueOf(Math.round(v)) : String.format(Locale.US, "%.1f", v); }
     private void numDialog(String title, double v, final Num n) {
         final EditText e = num(v);
-        new AlertDialog.Builder(this).setTitle(title).setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { try { n.set(parse(e)); } catch (NumberFormatException x) { toast("Neplatné číslo"); } } }).setNegativeButton("Zrušit", null).show();
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { try { n.set(parse(e)); } catch (NumberFormatException x) { toast("Neplatné číslo"); } } }).setNegativeButton("Zrušit", null).show();
     }
     private EditText num(double v) { EditText e = new EditText(this); e.setText(String.format(Locale.US, v == Math.rint(v) ? "%.0f" : "%.2f", v)); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED); e.setSelectAllOnFocus(true); return e; }
     private static double parse(EditText e) { return Double.parseDouble(e.getText().toString().trim().replace(',', '.')); }
@@ -539,7 +539,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     }
     private void rename(final Runnable then) {
         final EditText e = new EditText(this); e.setText(f.name); e.setSelectAllOnFocus(true);
-        new AlertDialog.Builder(this).setTitle("Název plánu").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { String s = e.getText().toString().trim(); if (s.length() > 0) { f.name = s; changed(); if (then != null) then.run(); } } }).setNegativeButton("Zrušit", null).show();
+        new AlertDialog.Builder(this).setTitle("Název plánu").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { String s = e.getText().toString().trim(); if (s.length() > 0) { f.name = s; changed(); if (then != null) then.run(); } } }).setNegativeButton("Zrušit", null).show();
     }
     private void save(final int k) {
         if (f.pts.isEmpty()) { toast("Plán je prázdný"); return; } if (f.world != 0 && k != 0) { toast("Cvičná mapa: do jiných formátů jde uložit až trať umístěná do reality"); return; }
@@ -694,7 +694,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     }
     private void hostDialog(final Runnable r) {
         final SharedPreferences ip = getSharedPreferences("inav", MODE_PRIVATE); final EditText e = new EditText(this); e.setText(ip.getString("host", "sensor-hub-drone.local"));
-        new AlertDialog.Builder(this).setTitle("IP Sensor Hub Drone").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { ip.edit().putString("host", e.getText().toString().trim()).commit(); if (link != null) link.stop(); link = null; if (r != null) connect(r); } }).setNegativeButton("Zrušit", null).show();
+        new AlertDialog.Builder(this).setTitle("IP Sensor Hub Drone").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { ip.edit().putString("host", e.getText().toString().trim()).commit(); if (link != null) link.stop(); link = null; if (r != null) connect(r); } }).setNegativeButton("Zrušit", null).show();
     }
     public void onLink(final boolean on, final String m) { h.post(new Runnable() { public void run() { if (dead) return; if (on && whenUp != null) h.postDelayed(new Runnable() { public void run() { Runnable r = whenUp; whenUp = null; msg(""); if (r != null && link != null && link.up) r.run(); } }, 1200); if (!on && up != null) { boolean wr = upI >= 0; up = null; msg(wr ? "spojení s řadičem přerušeno – mise není ověřená, nahraj ji znovu" : "spojení s řadičem přerušeno při čtení"); } } }); }
     public void onState() { }

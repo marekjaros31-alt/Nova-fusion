@@ -531,7 +531,7 @@ public class DataActivity extends Activity implements TileCache.Listener {
         final android.widget.EditText ed = new android.widget.EditText(this);
         ed.setText(o.optString("name"));
         ed.setSelectAllOnFocus(true);
-        new AlertDialog.Builder(this).setTitle("Název oblasti").setView(ed)
+        new AlertDialog.Builder(this).setTitle("Název oblasti").setView(cz.maros.phonemodule.compat.Look.pad(ed))
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
                     try { o.put("name", ed.getText().toString().trim()); a.put(idx, o); } catch (Exception ignored) { }
                     prefs.edit().putString("offline.areas", a.toString()).commit();

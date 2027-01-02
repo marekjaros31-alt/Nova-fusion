@@ -144,7 +144,7 @@ public class Lidar3DActivity extends Activity {
                 new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Uložit sken jako průjezd a porovnat s minulým").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                     if (w > 0) { sendScan(b0, it[w]); return; }
                     final android.widget.EditText ed = new android.widget.EditText(Lidar3DActivity.this); ed.setHint("název místa (např. garáž, zahrada sever)");
-                    new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Nové místo").setView(ed).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                    new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Nové místo").setView(cz.maros.phonemodule.compat.Look.pad(ed)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                         String nm = ed.getText().toString().trim(); if (nm.isEmpty()) nm = "sken"; sendScan(b0, nm); } }).setNegativeButton("Zrušit", null).show();
                 } }).show();
             } });

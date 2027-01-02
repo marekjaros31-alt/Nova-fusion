@@ -145,7 +145,7 @@ public class CloudsActivity extends Activity {
     private void renameDialog(final File f) {
         final EditText et = new EditText(this); String n = f.getName(); final String ext = n.contains(".") ? n.substring(n.lastIndexOf('.')) : "";
         et.setText(n.substring(0, n.length() - ext.length())); et.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Přejmenovat").setView(et).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("Přejmenovat").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             String nn = et.getText().toString().trim().replaceAll("[^\\p{L}\\p{N} ._-]", "_"); if (nn.isEmpty()) return;
             File t = new File(f.getParentFile(), nn + ext); if (t.exists() || !f.renameTo(t)) toast("Nejde přejmenovat"); fill();
         } }).setNegativeButton("Zrušit", null).show();
@@ -356,7 +356,7 @@ public class CloudsActivity extends Activity {
     }
     private void urlDialog() {
         final EditText et = new EditText(this); et.setHint("https://…/metadata.json, cloud.js, .ply, .las, .pcd, .zip"); et.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Stáhnout mračno z odkazu").setMessage("Potree (metadata.json / cloud.js) se stáhne po úrovních detailu, soubory celé.").setView(et)
+        new AlertDialog.Builder(this).setTitle("Stáhnout mračno z odkazu").setMessage("Potree (metadata.json / cloud.js) se stáhne po úrovních detailu, soubory celé.").setView(cz.maros.phonemodule.compat.Look.pad(et))
             .setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
                 String u = et.getText().toString().trim(); if (!u.startsWith("http")) { toast("Zadej odkaz začínající http"); return; }
                 String low = u.toLowerCase(Locale.ROOT), nm = u.replaceFirst("[?#].*$", ""); nm = nm.substring(nm.lastIndexOf('/') + 1);

@@ -45,7 +45,8 @@ public final class Look {
         float[] v = new float[3]; Color.colorToHSV(c | 0xFF000000, v);
         float hue = v[0], s = v[1], l = v[2];
         int fill, line;
-        if (l > 0.84f && s > 0.3f) { fill = c | 0xFF000000; line = mix(fill, Color.WHITE, 0.25f); }                       // zářivá (upozornění): beze změny
+        if (s > 0.7f && l > 0.6f && hue > 8 && hue < 36) { fill = 0xFFC2611E; line = 0xFFE08B4C; }                        // oranžová (pozor, spustit na stroji)
+        else if (l > 0.84f && s > 0.3f) { fill = c | 0xFF000000; line = mix(fill, Color.WHITE, 0.25f); }                       // zářivá (upozornění): beze změny
         else if (s < 0.35f || l < 0.38f && !(s > 0.6f && hue > 60) || hue > 8 && hue < 34 && l < 0.6f) { fill = NEUTRAL; line = 0xFF33434F; }   // šedé, hnědé, tmavé
         else if (hue >= 335 || hue <= 8) { fill = STOP; line = 0xFFDB5A60; }
         else if (hue > 85 && hue < 155) { fill = GO; line = 0xFF3A9E69; }
@@ -83,6 +84,12 @@ public final class Look {
         b.setText(label); b.setTextSize(iconDp > 24 ? 12.5f : 11); b.icon(icon, iconDp, TEXT);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
+    }
+    /** Samotné vstupní pole v dialogu: odsadit od okrajů (ostatní obsah má vlastní odsazení). */
+    public static View pad(View v) {
+        if (!(v instanceof android.widget.EditText) || v.getParent() != null) return v;
+        float d = dp(v.getContext()); android.widget.FrameLayout f = new android.widget.FrameLayout(v.getContext());
+        f.setPadding((int) (20 * d), (int) (8 * d), (int) (20 * d), 0); f.addView(v, new android.widget.FrameLayout.LayoutParams(-1, -2)); return f;
     }
     public static android.widget.TextView section(Context c, String s) {
         float d = dp(c); android.widget.TextView t = new android.widget.TextView(c);

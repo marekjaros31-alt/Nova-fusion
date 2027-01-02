@@ -155,7 +155,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
     private void rename(final Props.Prop p) {
         final EditText e = new EditText(this);
         e.setText(p.name);
-        new AlertDialog.Builder(this).setTitle("Název").setView(e).setPositiveButton("Uložit", new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Název").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) { p.name = e.getText().toString().trim(); store.save(p); fill(); }
         }).setNegativeButton("Zrušit", null).show();
     }
@@ -194,7 +194,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
     private void fromUrl(final Props.Prop target) {
         final EditText e = new EditText(this);
         e.setHint("https://…/dum.ifc (nebo .glb, .zip)");
-        new AlertDialog.Builder(this).setTitle("Model z adresy").setView(e).setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Model z adresy").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 final String url = e.getText().toString().trim();
                 if (url.length() == 0) return;
@@ -287,7 +287,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
         final EditText e = new EditText(this);
         e.setText(String.format(Locale.US, "%.2f", cur));
         e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-        new AlertDialog.Builder(this).setTitle(title).setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) { try { n.set(Double.parseDouble(e.getText().toString().replace(',', '.'))); store.save(p); changed(p); } catch (Exception ex) { toast("Špatné číslo"); } }
         }).setNegativeButton("Zrušit", null).show();
     }
@@ -310,7 +310,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
         final EditText e = new EditText(this);
         e.setText(p.address);
         e.setHint("ulice číslo, obec");
-        new AlertDialog.Builder(this).setTitle("Adresa nemovitosti").setView(e).setPositiveButton("Hledat", new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Adresa nemovitosti").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Hledat", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 final String q = e.getText().toString().trim();
                 if (q.length() == 0) return;
@@ -437,7 +437,7 @@ public class PropertyActivity extends Activity implements TileCache.Listener {
                 if (w == 0) view.navigate(q.storey, q.x, q.y, q.name);
                 else if (w == 1) {
                     final EditText e = new EditText(PropertyActivity.this); e.setText(q.name);
-                    new AlertDialog.Builder(PropertyActivity.this).setTitle("Název").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    new AlertDialog.Builder(PropertyActivity.this).setTitle("Název").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d2, int k) { q.name = e.getText().toString().trim(); store.save(p); view.invalidate(); } }).show();
                 } else { p.pois.remove(q); store.save(p); view.invalidate(); }
             }

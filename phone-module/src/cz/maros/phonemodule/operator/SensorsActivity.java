@@ -418,7 +418,7 @@ public class SensorsActivity extends Activity {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
         e.setText(def == Math.rint(def) ? String.valueOf((long) def) : String.valueOf(def));
-        new AlertDialog.Builder(this).setTitle(title).setView(e)
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                     try { cfg(node, dev, via, key, Double.parseDouble(e.getText().toString().trim().replace(',', '.'))); } catch (Exception x) { toast("Neplatné číslo"); }
                 } }).setNegativeButton("Zrušit", null).show();
@@ -522,7 +522,7 @@ public class SensorsActivity extends Activity {
             List<Card> l = list();
             if (l.isEmpty()) {
                 text(c, "Žádný lidar ani ToF zatím neposlal data", 16 * d, 40 * d, 15, 0xFF90A4AE, true);
-                text(c, "Sensor Hub Drone a LiDAR Bridge posílají stav po Wi-Fi (UDP 4216), podvozek a hlava přes modul.", 16 * d, 64 * d, 12, 0xFF78909C, false);
+                text(c, "Sensor Hub a LiDAR Bridge posílají stav po Wi-Fi, podvozek přes modul.", 16 * d, 64 * d, 12, 0xFF78909C, false);
                 text(c, "Potřebný firmware: 24.11.208 a novější.", 16 * d, 84 * d, 12, 0xFF78909C, false);
                 return;
             }

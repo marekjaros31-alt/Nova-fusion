@@ -35,7 +35,10 @@
 .operator.SondeActivity
 .operator.StereoActivity
 .operator.BlockProgActivity
-.operator.OperatorActivity|100 440|3|panely
-.operator.OperatorActivity|100 440|1|panely2|500 2000 500 500
-.operator.OperatorActivity|100 590|3|modul
+.operator.OperatorActivity|100 300|3|panely
+.operator.OperatorActivity|100 300|1|panely2|500 2000 500 500
+.operator.OperatorActivity|100 450|3|modul
 .operator.SimActivity|1150 990|25|let
+.operator.RadioActivity|5 5|1|live
+.operator.RadioActivity|5 5|1|live2|500 1900 500 700
+.operator.MeshActivity|5 5|1|live

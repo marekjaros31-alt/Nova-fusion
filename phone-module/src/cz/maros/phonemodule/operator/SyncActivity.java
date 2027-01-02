@@ -95,7 +95,7 @@ public class SyncActivity extends Activity {
         String known = peerId != null ? sp.getString("sync.peer." + peerId, null) : null;
         if (known != null) { run(ip, port, known, peerId); return; }
         final EditText et = new EditText(this); et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); et.setHint("4 číslice");
-        new AlertDialog.Builder(this).setTitle("Kód druhého telefonu (je vidět na jeho obrazovce)").setView(et).setPositiveButton("Synchronizovat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("Kód druhého telefonu (je vidět na jeho obrazovce)").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("Synchronizovat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             run(ip, port, et.getText().toString().trim(), peerId); } }).setNegativeButton("Zrušit", null).show();
     }
     private void run(final String ip, final int port, final String code, final String peerId) {
@@ -114,7 +114,7 @@ public class SyncActivity extends Activity {
     }
     private void ipDialog() {
         final EditText et = new EditText(this); et.setHint("např. 192.168.1.23");
-        new AlertDialog.Builder(this).setTitle("IP adresa druhého telefonu").setView(et).setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("IP adresa druhého telefonu").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             go(et.getText().toString().trim(), PhoneSync.PORT, null); } }).setNegativeButton("Zrušit", null).show();
     }
     /** Po synchronizaci: modely domů a simulace se načtou znovu. */

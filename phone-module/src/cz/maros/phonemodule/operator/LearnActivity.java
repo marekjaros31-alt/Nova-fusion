@@ -88,7 +88,7 @@ public class LearnActivity extends Activity implements RadioNet.Listener {
     private void saveDlg() {
         if (lastMsg == null || !lastMsg.optBoolean("captured")) { Toast.makeText(this, "Nejdřív nauč signál tlačítkem „Učit“", Toast.LENGTH_SHORT).show(); return; }
         final EditText e = new EditText(this); e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES); e.setHint(ir ? "např. TV zapnout" : "např. zásuvka obývák");
-        new AlertDialog.Builder(this).setTitle("Uložit: " + lastMsg.optString("last")).setView(e).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Uložit: " + lastMsg.optString("last")).setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             try { JSONObject o = a("save"); o.put("name", e.getText().toString().trim()); net.send(ip, mode, o); } catch (Exception ignored) { }
         } }).setNegativeButton("Zrušit", null).show();
     }

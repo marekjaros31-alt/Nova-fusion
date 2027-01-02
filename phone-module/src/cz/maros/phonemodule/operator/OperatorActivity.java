@@ -594,7 +594,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 if (rec) { api.post("/api/nav", w == 0 ? p("rec", "mark") : p("rec", "stop"), toastResult(w == 0 ? "Bod měření označen" : "Trasa uložena")); return; }
                 if (w == 0) {
                     final android.widget.EditText ed = new android.widget.EditText(OperatorActivity.this); ed.setText("trasa " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date()));
-                    new AlertDialog.Builder(OperatorActivity.this).setTitle("Název trasy").setView(ed).setPositiveButton("Nahrávat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                    new AlertDialog.Builder(OperatorActivity.this).setTitle("Název trasy").setView(cz.maros.phonemodule.compat.Look.pad(ed)).setPositiveButton("Nahrávat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                         Map<String, String> q = new HashMap<String, String>(); q.put("rec", "start"); q.put("name", ed.getText().toString()); api.post("/api/nav", q, toastResult("Nahrávám trasu – jeď"));
                     } }).setNegativeButton("Zrušit", null).show();
                     return;
@@ -969,7 +969,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         e.setHint("heslo modulu");
         new AlertDialog.Builder(this).setTitle("Vzdálený přístup – " + moduleName(base))
                 .setMessage((msg.length() > 0 ? msg + "\n\n" : "") + "Modul je připojený přes ZeroTier/VPN (ne přes místní Wi-Fi) a chce heslo. Nastavuje se ve webovém GUI modulu › Stav › Vzdálený přístup.")
-                .setView(e)
+                .setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Přihlásit", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dd, int w) {
                         asking = false;
@@ -1263,7 +1263,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         String cur = currentUrl.replace("http://", "").replace(":8080", "");
         e.setText(cur.length() > 0 ? cur : "10.0.0.");
         e.setSelection(e.getText().length());
-        new AlertDialog.Builder(this).setTitle("IP adresa modulu").setView(e)
+        new AlertDialog.Builder(this).setTitle("IP adresa modulu").setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Připojit", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dlg, int w) {
                         String ip = e.getText().toString().trim();

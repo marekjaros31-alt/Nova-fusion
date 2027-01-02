@@ -45,7 +45,7 @@ public class Btn extends Button {
     /** Ikona nad popiskem (čárová, v barvě textu). */
     public void icon(String name, int sizeDp, int col) {
         String k = name + sizeDp + ":" + col; if (k.equals(icon)) return; icon = k;
-        setCompoundDrawables(null, new Icon(getContext(), name, sizeDp, col), null, null); setCompoundDrawablePadding((int) (3 * d));
+        setCompoundDrawables(null, new Icon(getContext(), name, sizeDp, col), null, null); setCompoundDrawablePadding((int) ((sizeDp > 24 ? 7 : 3) * d)); setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
     }
 
     @Override public void setTextSize(float v) { sp = v; super.setTextSize(v); }
@@ -57,7 +57,7 @@ public class Btn extends Button {
         boolean fixed = View.MeasureSpec.getMode(w) == View.MeasureSpec.EXACTLY; int W = View.MeasureSpec.getSize(w);
         int pad = (int) ((fixed && W < 110 * d ? 5 : 13) * d);
         sizing = true;                                            // změny odsazení a písma uvnitř měření: bez nového kola rozvržení
-        if (getPaddingLeft() != pad || getPaddingRight() != pad) super.setPadding(pad, Math.min(getPaddingTop(), (int) (10 * d)), pad, Math.min(getPaddingBottom(), (int) (8 * d)));
+        if (icon == null && (getPaddingLeft() != pad || getPaddingRight() != pad)) super.setPadding(pad, Math.min(getPaddingTop(), (int) (10 * d)), pad, Math.min(getPaddingBottom(), (int) (8 * d)));
         float full = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, getResources().getDisplayMetrics()), size = full;
         if (fixed && W > 0 && getText().length() > 0) {
             getPaint().setTextSize(full);
@@ -67,7 +67,11 @@ public class Btn extends Button {
         }
         getPaint().setTextSize(size + 0.01f);                     // vynutí, aby TextView velikost opravdu převzal
         super.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
-        sizing = false;
         super.onMeasure(w, h);
+        if (icon != null && getLayout() != null) {                // ikona i popisek jako jeden blok doprostřed
+            int top = Math.max((int) (4 * d), (getMeasuredHeight() - getLayout().getHeight() - getCompoundPaddingTop() + getPaddingTop()) / 2);
+            if (top != getPaddingTop()) { super.setPadding(pad, top, pad, (int) (2 * d)); super.onMeasure(w, h); }
+        }
+        sizing = false;
     }
 }

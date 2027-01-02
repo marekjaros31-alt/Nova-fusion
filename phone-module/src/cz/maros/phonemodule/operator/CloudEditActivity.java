@@ -269,7 +269,7 @@ public class CloudEditActivity extends Activity {
         final EditText et = new EditText(this);
         String nm = cv.clouds.get(0).name; if (cv.clouds.size() > 1) nm = nm + " spojené"; else nm = nm + " upravené";
         et.setText(nm); et.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Uložit do MAROS/clouds (PLY)").setView(et).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("Uložit do MAROS/clouds (PLY)").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             final String n2 = et.getText().toString().trim().replaceAll("[^\\p{L}\\p{N} ._-]", "_");
             if (n2.isEmpty()) return;
             final File dir = new File(Environment.getExternalStorageDirectory(), "MAROS/clouds"); dir.mkdirs();

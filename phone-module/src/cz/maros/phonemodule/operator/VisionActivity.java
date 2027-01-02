@@ -560,7 +560,7 @@ public class VisionActivity extends Activity {
             }
             final EditText e = new EditText(VisionActivity.this);
             e.setText(sourceUrl());
-            new AlertDialog.Builder(VisionActivity.this).setTitle("MJPEG adresa").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+            new AlertDialog.Builder(VisionActivity.this).setTitle("MJPEG adresa").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                 prefs.edit().putString("src", e.getText().toString().trim()).commit(); restart(); } }).show();
         } }).show();
     }
@@ -692,7 +692,7 @@ public class VisionActivity extends Activity {
     private void m3Dialog(final Runnable done) {
         final EditText ed = new EditText(this); ed.setText(m3.url.length() > 0 ? m3.url : "http://192.168.1.10:8787"); ed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         new AlertDialog.Builder(this).setTitle("MASt3R-SLAM – adresa serveru").setMessage("PC s NVIDIA GPU (Linux), v MASt3R-SLAM spuštěný maros_mast3r_server.py (návod pc-tools/mast3r/README-CZ.md). Zarovnání do mapy MAROS potřebuje Optickou odometrii nebo fúzi s lidarovým SLAM a pohyb aspoň 25 cm.")
-            .setView(ed).setPositiveButton("Připojit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            .setView(cz.maros.phonemodule.compat.Look.pad(ed)).setPositiveButton("Připojit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                 String u = ed.getText().toString().trim(); while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
                 if (u.length() > 0 && !u.startsWith("http")) u = "http://" + u;
                 m3.url = u; m3.on = u.length() > 0; saveSettings(); if (done != null) done.run();
@@ -1627,7 +1627,7 @@ public class VisionActivity extends Activity {
         double E = g[0] * s - g[1] * c, N = g[0] * c + g[1] * s;
         final double[] ll = GeoAr.offset(rg[0], rg[1], E, N);
         final EditText e = new EditText(this); e.setText("Bod " + (myPts.size() + 1));
-        new AlertDialog.Builder(this).setTitle(String.format(Locale.US, "GPS bod %.7f, %.7f", ll[0], ll[1])).setView(e)
+        new AlertDialog.Builder(this).setTitle(String.format(Locale.US, "GPS bod %.7f, %.7f", ll[0], ll[1])).setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setMessage(String.format(Locale.US, "%.1f m od robota · poloha robota: %s", Math.hypot(E, N), robotGeoSrc))
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                     List<GeoAr.Pt> l = new ArrayList<GeoAr.Pt>(myPts); l.add(new GeoAr.Pt(e.getText().toString().trim(), ll[0], ll[1], Double.NaN, 0xFFFF80AB, 2));
