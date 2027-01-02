@@ -79,9 +79,9 @@ public class CloudsActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         d = getResources().getDisplayMetrics().density;
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0F1418);
-        LinearLayout bar = new LinearLayout(this); bar.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d)); bar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t = new TextView(this); t.setText("Mračna bodů"); t.setTextColor(0xFFE1F5FE); t.setTextSize(18); t.setPadding(0, 0, (int) (12 * d), 0);
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Ui.BG);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
+        TextView t = new TextView(this); t.setText("Mračna bodů"); t.setTextColor(0xFFE1F5FE); t.setTextSize(18);
         bar.addView(t);
         bar.addView(btn("Najít mračna", new Runnable() { public void run() { catalog(); } }));
         bar.addView(btn("Import souboru", new Runnable() { public void run() { importFile(); } }));
@@ -90,7 +90,7 @@ public class CloudsActivity extends Activity {
         bar.addView(btn("Limit bodů", new Runnable() { public void run() { limitDialog(); } }));
         bar.addView(btn("Obnovit", new Runnable() { public void run() { fill(); } }));
         bar.addView(btn("Zpět", new Runnable() { public void run() { finish(); } }));
-        HorizontalScrollView hs = new HorizontalScrollView(this); hs.addView(bar); root.addView(hs);
+        root.addView(bar);
         ScrollView sv = new ScrollView(this); list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); list.setPadding((int) (8 * d), 0, (int) (8 * d), (int) (8 * d));
         sv.addView(list); root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -99,7 +99,7 @@ public class CloudsActivity extends Activity {
     @Override protected void onResume() { super.onResume(); if (list != null && list.getChildCount() > 0) fill(); }
     @Override protected void onDestroy() { alive = false; super.onDestroy(); }
     private Button btn(String s, final Runnable r) {
-        Button b = new Button(this); b.setText(s); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x99101820);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(s); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x99101820);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }
@@ -117,7 +117,7 @@ public class CloudsActivity extends Activity {
     }
     private void note(String s) { TextView t = new TextView(this); t.setText(s); t.setTextColor(0xFF90A4AE); t.setTextSize(13); list.addView(t); }
     private void row(final File f) {
-        LinearLayout r = new LinearLayout(this); r.setBackgroundColor(0xFF18222A); r.setPadding((int) (6 * d), (int) (6 * d), (int) (6 * d), (int) (6 * d)); r.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout r = new LinearLayout(this); cz.maros.phonemodule.compat.Look.card(r); r.setPadding((int) (6 * d), (int) (6 * d), (int) (6 * d), (int) (6 * d)); r.setGravity(Gravity.CENTER_VERTICAL);
         ImageView iv = new ImageView(this); iv.setBackgroundColor(0xFF1A2229);
         r.addView(iv, new LinearLayout.LayoutParams((int) (112 * d), (int) (84 * d)));
         LinearLayout tx = new LinearLayout(this); tx.setOrientation(LinearLayout.VERTICAL); tx.setPadding((int) (10 * d), 0, 0, 0);
@@ -133,7 +133,7 @@ public class CloudsActivity extends Activity {
     }
     private void menu(final File f) {
         final String[] it = { "Otevřít / upravit (laso, zředění, šum)", "Spojit s dalšími mračny…", "Přejmenovat…", "Smazat soubor", "Vložit do simulace (kam se díváš)", "Vyjmout z mapy a simulace (soubor zůstane)" };
-        new AlertDialog.Builder(this).setTitle(f.getName()).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle(f.getName()).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             if (w == 0) startActivity(CloudEditActivity.open(CloudsActivity.this, f.getAbsolutePath()));
             else if (w == 1) mergeDialog(f);
             else if (w == 2) renameDialog(f);
@@ -145,7 +145,7 @@ public class CloudsActivity extends Activity {
     private void renameDialog(final File f) {
         final EditText et = new EditText(this); String n = f.getName(); final String ext = n.contains(".") ? n.substring(n.lastIndexOf('.')) : "";
         et.setText(n.substring(0, n.length() - ext.length())); et.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Přejmenovat").setView(et).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("Přejmenovat").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             String nn = et.getText().toString().trim().replaceAll("[^\\p{L}\\p{N} ._-]", "_"); if (nn.isEmpty()) return;
             File t = new File(f.getParentFile(), nn + ext); if (t.exists() || !f.renameTo(t)) toast("Nejde přejmenovat"); fill();
         } }).setNegativeButton("Zrušit", null).show();
@@ -167,7 +167,7 @@ public class CloudsActivity extends Activity {
     private void limitDialog() {
         final int[] v = { Integer.MAX_VALUE, 1000000, 3000000, 8000000, 20000000 };
         String[] it = new String[v.length]; for (int i = 0; i < v.length; i++) it[i] = (v[i] == maxPts() ? "● " : "") + (v[i] == Integer.MAX_VALUE ? "Bez limitu – celé mračno (výchozí)" : PointCloud.fmtCount(v[i]) + " bodů");
-        new AlertDialog.Builder(this).setTitle("Kolik bodů načíst (větší mračna se rovnoměrně zředí)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("Kolik bodů načíst (větší mračna se rovnoměrně zředí)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             getSharedPreferences("maros_clouds", 0).edit().putInt("maxPts", v[w]).commit();
         } }).show();
     }
@@ -326,7 +326,7 @@ public class CloudsActivity extends Activity {
     private void catalog() {
         String[] it = new String[CAT.length];
         for (int i = 0; i < CAT.length; i++) it[i] = CAT[i][0] + "\n   " + CAT[i][1];
-        new AlertDialog.Builder(this).setTitle("Hezká veřejná mračna ke stažení").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) { fetch(CAT[w]); } }).show();
+        new AlertDialog.Builder(this).setTitle("Hezká veřejná mračna ke stažení").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) { fetch(CAT[w]); } }).show();
     }
     private void fetch(final String[] c) {
         if (c[2].equals("potree")) { budgetDialog(c[0], c[3], c[4]); return; }
@@ -343,7 +343,7 @@ public class CloudsActivity extends Activity {
         final long[] v = { 500000, 3000000, 10000000, 30000000, 100000000, 300000000, Long.MAX_VALUE };
         String[] it = { "Náhled – 0,5 mil. bodů", "3 mil. bodů (~60 MB)", "10 mil. bodů (~190 MB)", "30 mil. bodů (~570 MB)", "100 mil. bodů (~1,9 GB)", "300 mil. bodů (~5,7 GB)",
                 String.format(Locale.US, "Celé mračno – omezuje jen volné místo (%.1f GB volno)", free / 1073741824.0) };
-        new AlertDialog.Builder(this).setTitle(title + " – kolik bodů stáhnout (rovnou do souboru, paměť telefonu nevadí)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
+        new AlertDialog.Builder(this).setTitle(title + " – kolik bodů stáhnout (rovnou do souboru, paměť telefonu nevadí)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, final int w) {
             task("Stahuji " + title, new Job() { public String run(Prog pr) throws Exception {
                 File out = uniq(new File(cloudDir(), name + ".ply"));
                 long n = PotreeFetch.loadToFile(url, v[w], out, room, PotreeFetch.HTTP, pp(pr));
@@ -356,7 +356,7 @@ public class CloudsActivity extends Activity {
     }
     private void urlDialog() {
         final EditText et = new EditText(this); et.setHint("https://…/metadata.json, cloud.js, .ply, .las, .pcd, .zip"); et.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Stáhnout mračno z odkazu").setMessage("Potree (metadata.json / cloud.js) se stáhne po úrovních detailu, soubory celé.").setView(et)
+        new AlertDialog.Builder(this).setTitle("Stáhnout mračno z odkazu").setMessage("Potree (metadata.json / cloud.js) se stáhne po úrovních detailu, soubory celé.").setView(cz.maros.phonemodule.compat.Look.pad(et))
             .setPositiveButton("Stáhnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
                 String u = et.getText().toString().trim(); if (!u.startsWith("http")) { toast("Zadej odkaz začínající http"); return; }
                 String low = u.toLowerCase(Locale.ROOT), nm = u.replaceFirst("[?#].*$", ""); nm = nm.substring(nm.lastIndexOf('/') + 1);

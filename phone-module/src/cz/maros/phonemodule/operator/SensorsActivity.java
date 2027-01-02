@@ -94,18 +94,16 @@ public class SensorsActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF1B242C);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         TextView title = new TextView(this);
         title.setText("  Lidary a ToF – nastavení a diagnostika");
         title.setTextColor(Color.WHITE); title.setTextSize(16); title.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button help = new Button(this);
+        Button help = new cz.maros.phonemodule.compat.Btn(this);
         help.setText("Nápověda"); help.setTextColor(Color.WHITE); help.setTextSize(13); help.setBackgroundColor(0xFF263340);
         help.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { help(); } });
         bar.addView(help, new LinearLayout.LayoutParams((int) (110 * d), (int) (46 * d)));
-        Button raw = new Button(this);
+        Button raw = new cz.maros.phonemodule.compat.Btn(this);
         raw.setText("Surová data"); raw.setTextColor(Color.WHITE); raw.setTextSize(13); raw.setBackgroundColor(0xFF2E7D32);
         raw.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             Intent ri = new Intent(SensorsActivity.this, LidarRawActivity.class); ri.putExtra("urls", urls); ri.putExtra("names", names); startActivity(ri);
@@ -113,7 +111,7 @@ public class SensorsActivity extends Activity {
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams((int) (130 * d), (int) (46 * d));
         rl.rightMargin = (int) (4 * d);
         bar.addView(raw, rl);
-        Button back = new Button(this);
+        Button back = new cz.maros.phonemodule.compat.Btn(this);
         back.setText("Zpět"); back.setTextColor(Color.WHITE); back.setTextSize(13); back.setBackgroundColor(0xFF1565C0);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams((int) (90 * d), (int) (46 * d));
@@ -420,7 +418,7 @@ public class SensorsActivity extends Activity {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
         e.setText(def == Math.rint(def) ? String.valueOf((long) def) : String.valueOf(def));
-        new AlertDialog.Builder(this).setTitle(title).setView(e)
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                     try { cfg(node, dev, via, key, Double.parseDouble(e.getText().toString().trim().replace(',', '.'))); } catch (Exception x) { toast("Neplatné číslo"); }
                 } }).setNegativeButton("Zrušit", null).show();
@@ -437,7 +435,7 @@ public class SensorsActivity extends Activity {
     private void speedDialog(final String node, final String dev, final String via, boolean pwm) {
         final String[] it = { "Automaticky (lidar sám, 10 Hz)", "6 Hz (nejhustší body)", "7 Hz", "8 Hz", "9 Hz", "10 Hz", "11 Hz", "12 Hz", "13 Hz (nejrychlejší)" };
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Otáčky lidaru D800")
-                .setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { cfg(node, dev, via, "lidar_hz", w == 0 ? 0 : 5 + w); } });
+                .setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) { cfg(node, dev, via, "lidar_hz", w == 0 ? 0 : 5 + w); } });
         if (!pwm) toast("PWM pin lidaru není zapojený do hubu – volba se uloží, ale lidar pojede dál sám 10 Hz. Zapoj PWM (pin 2 konektoru) na lidar_pwm_pin.");
         b.show();
     }
@@ -524,7 +522,7 @@ public class SensorsActivity extends Activity {
             List<Card> l = list();
             if (l.isEmpty()) {
                 text(c, "Žádný lidar ani ToF zatím neposlal data", 16 * d, 40 * d, 15, 0xFF90A4AE, true);
-                text(c, "Sensor Hub Drone a LiDAR Bridge posílají stav po Wi-Fi (UDP 4216), podvozek a hlava přes modul.", 16 * d, 64 * d, 12, 0xFF78909C, false);
+                text(c, "Sensor Hub a LiDAR Bridge posílají stav po Wi-Fi, podvozek přes modul.", 16 * d, 64 * d, 12, 0xFF78909C, false);
                 text(c, "Potřebný firmware: 24.11.208 a novější.", 16 * d, 84 * d, 12, 0xFF78909C, false);
                 return;
             }

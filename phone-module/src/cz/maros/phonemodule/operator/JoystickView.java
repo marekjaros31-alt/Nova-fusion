@@ -28,8 +28,8 @@ public class JoystickView extends View {
         float d = c.getResources().getDisplayMetrics().density;
         ring.setStyle(Paint.Style.STROKE);
         ring.setStrokeWidth(2 * d);
-        ring.setColor(0x884FC3F7);
-        fill.setColor(0x44000000);
+        ring.setColor(0x664FC3F7);
+        fill.setColor(0x660B1015);
         knob.setColor(0x994FC3F7);
     }
 
@@ -43,8 +43,10 @@ public class JoystickView extends View {
         float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy) - 4;
         c.drawCircle(cx, cy, r, fill);
         c.drawCircle(cx, cy, r, ring);
-        c.drawLine(cx - r, cy, cx + r, cy, ring);
-        c.drawLine(cx, cy - r, cx, cy + r, ring);
+        for (int i = 0; i < 4; i++) {                             // šipky směrů místo kříže
+            float a = r * 0.10f, e = r * 0.86f; c.save(); c.rotate(90 * i, cx, cy);
+            c.drawLine(cx - a, cy - e + a, cx, cy - e, ring); c.drawLine(cx, cy - e, cx + a, cy - e + a, ring); c.restore();
+        }
         knob.setColor(active ? 0xEE4FC3F7 : 0x994FC3F7);
         c.drawCircle(cx + x * r, cy - y * r, r * 0.3f, knob);
     }

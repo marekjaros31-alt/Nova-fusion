@@ -1139,7 +1139,7 @@ public class InteriorView extends View {
         if (b == null || b.slam == null || b.slam.optJSONObject("pose") == null) { act.toast("Žádný robot neposílá SLAM (spusť SLAM v modulu)"); return; }
         final JSONObject ps = b.slam.optJSONObject("pose");
         final String[] dirs = { "na sever", "na východ", "na jih", "na západ" };
-        new android.app.AlertDialog.Builder(getContext()).setTitle("Kam se robot teď dívá?").setItems(dirs, new android.content.DialogInterface.OnClickListener() {
+        new android.app.AlertDialog.Builder(getContext()).setTitle("Kam se robot teď dívá?").setItems(cz.maros.phonemodule.compat.Look.items(dirs), new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface dd, int w) {
                 double bearing = w * 90;                                         // svetova azimut
                 double alpha = 90 - bearing + p.yaw;                             // matematicky uhel v modelu

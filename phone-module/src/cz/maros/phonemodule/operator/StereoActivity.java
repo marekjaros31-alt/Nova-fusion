@@ -98,10 +98,10 @@ public class StereoActivity extends Activity {
         info.setTextColor(0xFFFFFFFF);
         info.setTextSize(13);
         info.setPadding(dp(10), dp(8), dp(10), dp(8));
-        info.setBackgroundColor(0x88000000);
+        info.setBackgroundDrawable(Ui.round(0xB30B1015, 0, dp(10), 0));
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(-2, -2);
         ip.gravity = Gravity.TOP | Gravity.LEFT;
-        root.addView(info, ip);
+        ip.rightMargin = dp(104); root.addView(info, ip);
 
         colMain = new LinearLayout(this); colMain.setOrientation(LinearLayout.VERTICAL);
         colMain.addView(btn("Kamery", new Runnable() { public void run() { assignDialog(); } }));
@@ -207,7 +207,7 @@ public class StereoActivity extends Activity {
         StereoCalib.Result c = cal;
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Kalibrace šachovnicí")
             .setMessage((c != null ? "Teď platí: " + quality(c) + "\n\n" : "") + "Vytiskni kalibracni-sachovnice-A4.pdf (9 × 6 rohů) na 100 % a nalep na rovnou desku. Ukazuj ji oběma kamerám v různých polohách a vždy chvíli drž v klidu. Snímky se ukládají samy, pípnou.\n\nStrana jednoho pole [mm], přeměř pravítkem:")
-            .setView(e)
+            .setView(cz.maros.phonemodule.compat.Look.pad(e))
             .setPositiveButton("Začít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                 try { float v = Float.parseFloat(e.getText().toString().trim().replace(',', '.')); if (!(v >= 5 && v <= 200)) throw new NumberFormatException(); squareMm = v; prefs.edit().putFloat("stereo.square", v).commit(); calStart(); } catch (Exception ex) { toast("Strana pole musí být 5 až 200 mm"); }
             } })
@@ -388,11 +388,11 @@ public class StereoActivity extends Activity {
         if (known.size() < 2) { toast("Potřebuju aspoň 2 kamery – dej Hledat"); if (known.isEmpty()) return; }
         final String[] items = new String[known.size()];
         for (int i = 0; i < known.size(); i++) items[i] = EspCams.label(i, known.get(i));
-        new AlertDialog.Builder(this).setTitle("Levá kamera (L)").setItems(items, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Levá kamera (L)").setItems(cz.maros.phonemodule.compat.Look.items(items), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, final int li) {
                 if (known.get(li).equals(rightIp) && cal != null) setCal(null);      // prohození stran: kalibrace už neplatí
                 leftIp = known.get(li); prefs.edit().putString("stereo.left", leftIp).commit();
-                new AlertDialog.Builder(StereoActivity.this).setTitle("Pravá kamera (R)").setItems(items, new DialogInterface.OnClickListener() {
+                new AlertDialog.Builder(StereoActivity.this).setTitle("Pravá kamera (R)").setItems(cz.maros.phonemodule.compat.Look.items(items), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d2, int ri) {
                         rightIp = known.get(ri); prefs.edit().putString("stereo.right", rightIp).commit();
                         int bm = readBaseline(rightIp); if (bm > 0) { baselineMm = bm; prefs.edit().putInt("stereo.base", bm).commit(); }
@@ -412,7 +412,7 @@ public class StereoActivity extends Activity {
 
     private void detailDialog() {
         final String[] it = { "Šířka výpočtu: " + procW + " (víc = podrobnější, pomalejší)", "Vyhlazení (poloměr bloku): " + blockR, "Báze kamer: " + baselineMm + " mm", "Ohnisko bez kalibrace: " + (int) focalFor(procW) + " px" };
-        new AlertDialog.Builder(this).setTitle("Detail / výkon").setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Detail / výkon").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, int w) {
                 if (w == 0) numDialog("Šířka výpočtu (96..320)", procW, new IntSet() { public void set(int v) { float f = focalPx / procW; procW = Math.max(96, Math.min(320, v)); if (focalPx > 0) focalPx = f * procW; prefs.edit().putInt("stereo.procw", procW).putFloat("stereo.focal", focalPx).commit(); tapX = tapY = -1; } });
                 else if (w == 1) numDialog("Blok – poloměr (1..6)", blockR, new IntSet() { public void set(int v) { blockR = Math.max(1, Math.min(6, v)); prefs.edit().putInt("stereo.blockr", blockR).commit(); } });
@@ -426,7 +426,7 @@ public class StereoActivity extends Activity {
     private void numDialog(String title, int cur, final IntSet cb) {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER); e.setText(String.valueOf(cur));
-        new AlertDialog.Builder(this).setTitle(title).setView(e)
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e))
             .setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                 try { cb.set(Integer.parseInt(e.getText().toString().trim())); } catch (Exception ex) { toast("Neplatné číslo"); }
             } })
@@ -434,9 +434,9 @@ public class StereoActivity extends Activity {
     }
 
     private Button btn(String label, final Runnable r) {
-        Button b = new Button(this); b.setText(label);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(label);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(92), -2); lp.topMargin = dp(4);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(100), dp(44)); lp.topMargin = dp(4);
         b.setLayoutParams(lp);
         return b;
     }

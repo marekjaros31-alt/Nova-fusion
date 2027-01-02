@@ -126,7 +126,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         infoOn = prefs.getBoolean("info", true);
         txt.setColor(Color.WHITE);
         txt.setTextSize(12 * d);
-        txt.setTypeface(Typeface.MONOSPACE);
+        txt.setTypeface(cz.maros.phonemodule.compat.Look.medium());
         txt.setShadowLayer(2 * d, 0, 0, Color.BLACK);
         bg.setColor(0xAA000000);
         halo.setStyle(Paint.Style.STROKE); halo.setStrokeJoin(Paint.Join.ROUND); halo.setColor(0xD0000000);
@@ -1469,9 +1469,9 @@ public class OperatorMapView extends View implements TileCache.Listener {
             world(c, W, H, rFix, en);
         }
         if (mini) {   // nahled: jen ramecek, popisek a satelity robota
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFF4FC3F7); c.drawRect(1, 1, W - 1, H - 1, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xFF33434F); c.drawRect(1, 1, W - 1, H - 1, p);
             int su = gps != null && gps.has("satsUsed") ? gps.optInt("satsUsed") : -1;
-            String lab = "MAPA" + (su >= 0 ? "  " + su + " sat" : "");
+            String lab = "Mapa" + (su >= 0 ? "  " + su + " sat" : "");
             c.drawRect(0, 0, txt.measureText(lab) + 12 * d, 18 * d, bg);
             c.drawText(lab, 6 * d, 13 * d, txt);
         } else drawOverlay(c, W, H, rFix, mode);
@@ -2917,7 +2917,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         }
         txt.setTextSize(22 * d); txt.setTypeface(Typeface.DEFAULT_BOLD);
         c.drawText(fit(big, txt, tw + 60 * d), tx, y0 + 32 * d, txt);
-        txt.setTypeface(Typeface.MONOSPACE); txt.setTextSize(13 * d);
+        txt.setTypeface(cz.maros.phonemodule.compat.Look.medium()); txt.setTextSize(13 * d);
         c.drawText(fit(small, txt, bw2 - 90 * d), tx, y0 + 54 * d, txt);
         txt.setTextSize(11 * d);
         if (right1.length() > 0) c.drawText(fit(right1, txt, bw2 - 160 * d), tx, y0 + 70 * d, txt);
@@ -3033,7 +3033,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         String[] items = air ? new String[] { String.format(Locale.US, "Výška nad terénem (%.0f m)…", q.alt), "Smazat bod", "Adresa bodu", "Vložit bod před" }
                 : new String[] { "Smazat bod", "Adresa bodu", "Vložit bod před" };
         new android.app.AlertDialog.Builder(getContext()).setTitle("Bod " + (i + 1) + (q.name.length() > 0 ? " – " + q.name : ""))
-                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                .setItems(cz.maros.phonemodule.compat.Look.items(items), new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface dd, int w) {
                         int k2 = air ? w : w + 1;
                         if (k2 == 0) {
@@ -3122,7 +3122,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
         e.setSingleLine(true);
         e.setText(prefs.getString("route.lastSearch", ""));
         e.selectAll();
-        new android.app.AlertDialog.Builder(getContext()).setTitle("Najít adresu").setView(e)
+        new android.app.AlertDialog.Builder(getContext()).setTitle("Najít adresu").setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Hledat", new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface dd, int w) {
                         final String q = e.getText().toString().trim();
@@ -3146,7 +3146,7 @@ public class OperatorMapView extends View implements TileCache.Listener {
             double dm = Double.isNaN(cLat) ? -1 : dist(cLat, cLon, pl.lat, pl.lon);
             it[i] = pl.name + (pl.detail.length() > 0 ? "\n" + pl.detail : "") + (dm >= 0 ? (dm >= 1000 ? String.format(Locale.US, " · %.0f km", dm / 1000) : String.format(Locale.US, " · %.0f m", dm)) : "");
         }
-        new android.app.AlertDialog.Builder(getContext()).setTitle("Nalezeno").setItems(it, new android.content.DialogInterface.OnClickListener() {
+        new android.app.AlertDialog.Builder(getContext()).setTitle("Nalezeno").setItems(cz.maros.phonemodule.compat.Look.items(it), new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface dd, int w) {
                 Router.Place pl = l.get(w);
                 pinLat = pl.lat; pinLon = pl.lon; pinText = pl.name;

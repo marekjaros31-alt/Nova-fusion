@@ -105,18 +105,16 @@ public class ImuActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF1B242C);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         TextView title = new TextView(this);
         title.setText("  IMU – horizonty a kompasy");
         title.setTextColor(Color.WHITE); title.setTextSize(16); title.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button help = new Button(this);
+        Button help = new cz.maros.phonemodule.compat.Btn(this);
         help.setText("Jak kalibrovat"); help.setTextColor(Color.WHITE); help.setTextSize(13); help.setBackgroundColor(0xFF263340);
         help.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { help(); } });
         bar.addView(help, new LinearLayout.LayoutParams((int) (130 * d), (int) (46 * d)));
-        Button back = new Button(this);
+        Button back = new cz.maros.phonemodule.compat.Btn(this);
         back.setText("Zpět"); back.setTextColor(Color.WHITE); back.setTextSize(13); back.setBackgroundColor(0xFF1565C0);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams((int) (90 * d), (int) (46 * d));
@@ -325,7 +323,7 @@ public class ImuActivity extends Activity {
         it.add("Zadat skutečný kurz zařízení…");
         if (HeadingCal.has(key)) it.add("Zrušit kalibraci");
         new AlertDialog.Builder(this).setTitle("Kalibrovat sever – " + v.title)
-                .setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
+                .setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
                     double raw = v.raw;
                     if (w == 3) { HeadingCal.clear(key); toast(v.title + ": kalibrace zrušena"); view.refresh(); return; }
                     if (Double.isNaN(raw) || SystemClock.uptimeMillis() - v.at > STALE_MS) { toast(v.title + ": zařízení teď neposílá kurz"); return; }
@@ -372,7 +370,7 @@ public class ImuActivity extends Activity {
             it.add("Kalibrace kompasu telefonu – jak na to"); op.add(103);
         } else return;
         new AlertDialog.Builder(this).setTitle("Akcelerometr a kompas – " + v.title)
-                .setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
+                .setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
                     imuCmd(v, op.get(w), it.get(w));
                 } }).setNegativeButton("Zavřít", null).show();
     }
@@ -466,7 +464,7 @@ public class ImuActivity extends Activity {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         e.setHint("0 = sever, 90 = východ, 180 = jih, 270 = západ");
-        new AlertDialog.Builder(this).setTitle("Natočit " + v.title + " na kurz").setView(e)
+        new AlertDialog.Builder(this).setTitle("Natočit " + v.title + " na kurz").setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setMessage("Podvozek se otočí na místě podle IMU a kompasu (kurz bez korekce severu z tohoto telefonu). Kolem robota musí být volno.")
                 .setPositiveButton("Natočit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
                     final double t;
@@ -560,7 +558,7 @@ public class ImuActivity extends Activity {
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         e.setHint("0 = sever, 90 = východ, 180 = jih, 270 = západ");
-        new AlertDialog.Builder(this).setTitle("Skutečný kurz – " + v.title).setView(e)
+        new AlertDialog.Builder(this).setTitle("Skutečný kurz – " + v.title).setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dlg, int w) {
                     double t;
                     try { t = Double.parseDouble(e.getText().toString().trim().replace(',', '.')); } catch (Exception x) { toast("Neplatný kurz"); return; }

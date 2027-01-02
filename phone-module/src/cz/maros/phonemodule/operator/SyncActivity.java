@@ -57,8 +57,7 @@ public class SyncActivity extends Activity {
         super.onCreate(b);
         d = getResources().getDisplayMetrics().density;
         ps = make(this);
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0F1418); root.setPadding((int) (14 * d), (int) (12 * d), (int) (14 * d), (int) (12 * d));
-        TextView t = tv("Synchronizace telefonů", 20, 0xFF4FC3F7); root.addView(t);
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Ui.BG); root.setPadding((int) (14 * d), (int) (12 * d), (int) (14 * d), (int) (12 * d));
         root.addView(tv("Tento telefon: " + ps.name + "\nKód pro druhý telefon:  " + ps.code, 16, 0xFFFFFFFF));
         root.addView(tv("Na druhém telefonu otevři taky Synchronizaci (stejná Wi-Fi). Vymění se domy, 3D modely, mračna, vrstvy stromů, vložená místa a spawnpointy a nastavení simulace – oběma směry, jen co je nové. Smazané se smaže i tam.", 13, 0xFFB0BEC5));
         big = new CheckBox(this); big.setText("I velké soubory (nad 50 MB – mračna, skeny)"); big.setTextColor(0xFFFFFFFF); big.setChecked(true); root.addView(big);
@@ -69,8 +68,10 @@ public class SyncActivity extends Activity {
         root.addView(btn("Vytvořit Balík MAROS (.zip) a poslat…", new Runnable() { public void run() { exportZip(); } }));
         root.addView(btn("Načíst Balík MAROS…", new Runnable() { public void run() { pickZip(); } }));
         status = tv(ps.last, 13, 0xFFFFE082); root.addView(status);
-        root.addView(btn("Zpět", new Runnable() { public void run() { finish(); } }));
-        ScrollView sv = new ScrollView(this); sv.addView(root); setContentView(sv);
+        ScrollView sv = new ScrollView(this); sv.addView(root);
+        LinearLayout all = new LinearLayout(this); all.setOrientation(LinearLayout.VERTICAL); all.setBackgroundColor(Ui.BG);
+        Ui.header(this, all, "Synchronizace telefonů", new Runnable() { public void run() { finish(); } });
+        all.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1)); setContentView(all);
         try { android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE); lock = wm.createMulticastLock("maros-sync"); lock.setReferenceCounted(false); lock.acquire(); } catch (Throwable e) { }
         try { ps.start(); } catch (Exception e) { status.setText("Nejde poslouchat na síti: " + e.getMessage()); }
         ps.onPulled = new PhoneSync.OnPulled() { public void pulled(final PhoneSync.Stats st, final Exception err) { runOnUiThread(new Runnable() { public void run() {
@@ -94,7 +95,7 @@ public class SyncActivity extends Activity {
         String known = peerId != null ? sp.getString("sync.peer." + peerId, null) : null;
         if (known != null) { run(ip, port, known, peerId); return; }
         final EditText et = new EditText(this); et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); et.setHint("4 číslice");
-        new AlertDialog.Builder(this).setTitle("Kód druhého telefonu (je vidět na jeho obrazovce)").setView(et).setPositiveButton("Synchronizovat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("Kód druhého telefonu (je vidět na jeho obrazovce)").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("Synchronizovat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             run(ip, port, et.getText().toString().trim(), peerId); } }).setNegativeButton("Zrušit", null).show();
     }
     private void run(final String ip, final int port, final String code, final String peerId) {
@@ -113,7 +114,7 @@ public class SyncActivity extends Activity {
     }
     private void ipDialog() {
         final EditText et = new EditText(this); et.setHint("např. 192.168.1.23");
-        new AlertDialog.Builder(this).setTitle("IP adresa druhého telefonu").setView(et).setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+        new AlertDialog.Builder(this).setTitle("IP adresa druhého telefonu").setView(cz.maros.phonemodule.compat.Look.pad(et)).setPositiveButton("Dál", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
             go(et.getText().toString().trim(), PhoneSync.PORT, null); } }).setNegativeButton("Zrušit", null).show();
     }
     /** Po synchronizaci: modely domů a simulace se načtou znovu. */
@@ -171,6 +172,6 @@ public class SyncActivity extends Activity {
         try { if (lock != null) lock.release(); } catch (Throwable e) { }
     }
     private TextView tv(String s, float sz, int c) { TextView t = new TextView(this); t.setText(s); t.setTextSize(sz); t.setTextColor(c); t.setPadding(0, (int) (6 * d), 0, (int) (4 * d)); return t; }
-    private Button btn(String s, final Runnable r) { Button b = new Button(this); b.setText(s); b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } }); return b; }
+    private Button btn(String s, final Runnable r) { Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(s); b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } }); return b; }
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 }

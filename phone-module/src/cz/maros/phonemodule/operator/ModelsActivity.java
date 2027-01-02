@@ -56,8 +56,8 @@ public class ModelsActivity extends Activity {
         super.onCreate(b);
         d = getResources().getDisplayMetrics().density;
         store = PropertyActivity.store(this);
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0F1418);
-        LinearLayout bar = new LinearLayout(this); bar.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d));
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Ui.BG);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         TextView t = new TextView(this); t.setText("Moje 3D modely"); t.setTextColor(0xFFE1F5FE); t.setTextSize(18); t.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(t, new LinearLayout.LayoutParams(0, -1, 1));
         bar.addView(btn("Obnovit", new Runnable() { public void run() { fill(); } }));
@@ -73,7 +73,7 @@ public class ModelsActivity extends Activity {
     @Override protected void onDestroy() { alive = false; synchronized (pending) { pending.notifyAll(); } super.onDestroy(); }
 
     private Button btn(String s, final Runnable r) {
-        Button b = new Button(this); b.setText(s); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x99101820);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(s); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x99101820);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }
@@ -208,7 +208,7 @@ public class ModelsActivity extends Activity {
     // ------------------------------------------------------------ akce
     private void propMenu(final Props.Prop p) {
         String[] it = { "Umístit v mapě (adresa, GPS, zarovnat na OSM, otočit, posunout)…", "Vložit do simulace volnou kamerou (kam se díváš)", "Projít interiér / upravit", "Smazat z nemovitostí…" };
-        new AlertDialog.Builder(this).setTitle(p.name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle(p.name).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w == 0) { Intent i = new Intent(ModelsActivity.this, PropertyActivity.class); i.putExtra("place", p.id); startActivity(i); }
             else if (w == 1) { Intent i = new Intent(ModelsActivity.this, SimActivity.class); i.putExtra("placeProp", p.id); startActivity(i); }
             else if (w == 2) { Intent i = new Intent(ModelsActivity.this, PropertyActivity.class); i.putExtra("open", p.id); startActivity(i); }
@@ -221,7 +221,7 @@ public class ModelsActivity extends Activity {
         final boolean ply = f.getName().toLowerCase(Locale.ROOT).endsWith(".ply");
         String[] it = splat ? (ply ? new String[] { "Otevřít v 3D památkách (let dronem)", "Otevřít jako mračno bodů (úpravy, spojování)" } : new String[] { "Otevřít v 3D památkách (let dronem)" })
                 : new String[] { "Vložit do mapy jako dům (Nemovitosti) a umístit…", "Vložit do simulace volnou kamerou (kam se díváš)", "Létat v něm v 3D památkách (freestyle dron)", "Do simulace jako mapa – jezdit po něm autem, létat uvnitř dronem", "Vyjmout z mapy a simulace (soubor zůstane)" };
-        new AlertDialog.Builder(this).setTitle(f.getName()).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle(f.getName()).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (splat && w == 1) { startActivity(CloudEditActivity.open(ModelsActivity.this, f.getAbsolutePath())); return; }
             if (!splat && w == 4) { int n = SimBase.removePlaced(ModelsActivity.this, f); Toast.makeText(ModelsActivity.this, n > 0 ? "Vyjmuto z mapy a simulace (" + n + "×)" : "V mapě ani v simulaci nebyl", Toast.LENGTH_SHORT).show(); return; }
             if (!splat && w == 3) { Intent i = new Intent(ModelsActivity.this, SimActivity.class); i.putExtra("placeCloud", "mesh:" + f.getAbsolutePath()); startActivity(i); return; }

@@ -287,7 +287,7 @@ public class VisionActivity extends Activity {
             row[i / 2].addView(tile, new LinearLayout.LayoutParams(0, -1, 1));
         }
         grid.addView(rows, new FrameLayout.LayoutParams(-1, -1));
-        Button back = new Button(this);
+        Button back = new cz.maros.phonemodule.compat.Btn(this);
         back.setText("Zpět"); back.setTextColor(Color.WHITE); back.setTextSize(12); back.setBackgroundColor(0xC0263340);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showGrid(false); } });
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams((int) (90 * d), (int) (40 * d), Gravity.TOP | Gravity.RIGHT);
@@ -382,7 +382,7 @@ public class VisionActivity extends Activity {
 
     private void followDialog() {
         final String[] it = { "Sledovat červený předmět", "Sledovat jinou barvu…", "Sledovat vybraný objekt (klepni na něj)", "Nastavení sledování…", "Zastavit sledování" };
-        new AlertDialog.Builder(this).setTitle("Sledování").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Sledování").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) startColorFollow(prefs.getString("fCol", "red"));
             else if (w == 1) {
                 final String[] ck = { "red", "orange", "yellow", "green", "blue", "learned" };
@@ -471,7 +471,7 @@ public class VisionActivity extends Activity {
 
     /** Tlačítko svislého sloupce v Max: pevná šířka (addBtn má šířku 0 s váhou pro vodorovnou lištu – ve sloupci bylo neviditelné). */
     private void addOvlBtn(String t, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (96 * d), (int) (40 * d));
@@ -480,7 +480,7 @@ public class VisionActivity extends Activity {
     }
 
     private void addBtn(LinearLayout bar, String t, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (42 * d), 1);
@@ -548,7 +548,7 @@ public class VisionActivity extends Activity {
         it.add("Rozlišení obrazu…");
         it.add("Hledat ESP32-CAM v síti…");
         it.add("Vlastní MJPEG adresa…");
-        new AlertDialog.Builder(this).setTitle("Zdroj obrazu").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Zdroj obrazu").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w < us.size()) { prefs.edit().putString("src", w < urls.length ? "@module:" + w : us.get(w)).commit(); restart(); return; }
             if (w == us.size()) { localCamDialog(); return; }
             if (nModCam > 0 && w == us.size() + 1) { moduleCamDialog(); return; }
@@ -560,7 +560,7 @@ public class VisionActivity extends Activity {
             }
             final EditText e = new EditText(VisionActivity.this);
             e.setText(sourceUrl());
-            new AlertDialog.Builder(VisionActivity.this).setTitle("MJPEG adresa").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+            new AlertDialog.Builder(VisionActivity.this).setTitle("MJPEG adresa").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                 prefs.edit().putString("src", e.getText().toString().trim()).commit(); restart(); } }).show();
         } }).show();
     }
@@ -586,7 +586,7 @@ public class VisionActivity extends Activity {
         final String cur = prefs.getString("src", "");
         String[] it = new String[a.length()];
         for (int i = 0; i < a.length(); i++) { JSONObject o = a.optJSONObject(i); it[i] = o.optString("label") + (cur.equals("@local:" + o.optString("key")) ? "  ✓" : ""); }
-        new AlertDialog.Builder(this).setTitle("Kamera tohoto telefonu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+        new AlertDialog.Builder(this).setTitle("Kamera tohoto telefonu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
             final JSONObject o = a.optJSONObject(w);
             new AlertDialog.Builder(VisionActivity.this).setTitle("Jak je telefon držený / upevněný?").setItems(new String[] { "Na šířku (obraz beze změny)", "Na výšku (otočit o 90°)", "Na výšku obráceně (270°)", "Vzhůru nohama (180°)" },
                 new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int r) {
@@ -613,7 +613,7 @@ public class VisionActivity extends Activity {
                     if (a == null || a.length() == 0) { toast("Modul nehlásí žádnou kameru"); return; }
                     String[] it = new String[a.length()];
                     for (int i = 0; i < a.length(); i++) { JSONObject o = a.optJSONObject(i); it[i] = o.optString("label") + (o.optString("key").equals(sel) ? "  ✓" : ""); }
-                    new AlertDialog.Builder(VisionActivity.this).setTitle("Kamera modulu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+                    new AlertDialog.Builder(VisionActivity.this).setTitle("Kamera modulu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                         final JSONObject o = a.optJSONObject(w);
                         new Thread(new Runnable() { public void run() {
                             String err = null;
@@ -653,7 +653,7 @@ public class VisionActivity extends Activity {
         String s0 = prefs.getString("src", ""); int mi0 = 0;
         if (s0.startsWith("@module")) try { mi0 = Integer.parseInt(s0.substring(s0.indexOf(':') + 1)); } catch (Exception ignored) { }
         final String base = urls.length > 0 ? urls[Math.min(mi0, urls.length - 1)] : "";
-        new AlertDialog.Builder(this).setTitle(local ? "Rozlišení – kamera tohoto telefonu" : "Rozlišení – kamera modulu").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+        new AlertDialog.Builder(this).setTitle(local ? "Rozlišení – kamera tohoto telefonu" : "Rozlišení – kamera modulu").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
             if (local) { prefs.edit().putInt("localW", rs[w][0]).putInt("localH", rs[w][1]).commit(); toast("Rozlišení " + rs[w][0] + " × " + rs[w][1]); restart(); return; }
             new Thread(new Runnable() { public void run() {
                 String err = null;
@@ -692,7 +692,7 @@ public class VisionActivity extends Activity {
     private void m3Dialog(final Runnable done) {
         final EditText ed = new EditText(this); ed.setText(m3.url.length() > 0 ? m3.url : "http://192.168.1.10:8787"); ed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         new AlertDialog.Builder(this).setTitle("MASt3R-SLAM – adresa serveru").setMessage("PC s NVIDIA GPU (Linux), v MASt3R-SLAM spuštěný maros_mast3r_server.py (návod pc-tools/mast3r/README-CZ.md). Zarovnání do mapy MAROS potřebuje Optickou odometrii nebo fúzi s lidarovým SLAM a pohyb aspoň 25 cm.")
-            .setView(ed).setPositiveButton("Připojit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            .setView(cz.maros.phonemodule.compat.Look.pad(ed)).setPositiveButton("Připojit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                 String u = ed.getText().toString().trim(); while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
                 if (u.length() > 0 && !u.startsWith("http")) u = "http://" + u;
                 m3.url = u; m3.on = u.length() > 0; saveSettings(); if (done != null) done.run();
@@ -733,7 +733,7 @@ public class VisionActivity extends Activity {
         String[] it = { aTxt,
                 "B – z obrazu tohoto zdroje, síť přes obraz (kamera robota / modulu / ESP32-CAM / tento telefon)",
                 "B – z obrazu tohoto zdroje, jen body" };
-        new AlertDialog.Builder(this).setTitle("3D model z obrazu – režim").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("3D model z obrazu – režim").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) {
                 if (ar == 2) { toast("ARCore běží jen na certifikovaných telefonech (developers.google.com/ar/devices). Použij B, nebo MASt3R-SLAM na PC – ten zvládne kameru jakéhokoli telefonu."); h.post(new Runnable() { public void run() { model3dModeDialog(); } }); return; }
                 openArScan(); return;
@@ -1627,7 +1627,7 @@ public class VisionActivity extends Activity {
         double E = g[0] * s - g[1] * c, N = g[0] * c + g[1] * s;
         final double[] ll = GeoAr.offset(rg[0], rg[1], E, N);
         final EditText e = new EditText(this); e.setText("Bod " + (myPts.size() + 1));
-        new AlertDialog.Builder(this).setTitle(String.format(Locale.US, "GPS bod %.7f, %.7f", ll[0], ll[1])).setView(e)
+        new AlertDialog.Builder(this).setTitle(String.format(Locale.US, "GPS bod %.7f, %.7f", ll[0], ll[1])).setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setMessage(String.format(Locale.US, "%.1f m od robota · poloha robota: %s", Math.hypot(E, N), robotGeoSrc))
                 .setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                     List<GeoAr.Pt> l = new ArrayList<GeoAr.Pt>(myPts); l.add(new GeoAr.Pt(e.getText().toString().trim(), ll[0], ll[1], Double.NaN, 0xFFFF80AB, 2));

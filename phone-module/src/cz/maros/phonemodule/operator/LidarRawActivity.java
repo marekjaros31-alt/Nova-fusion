@@ -82,13 +82,13 @@ public class LidarRawActivity extends Activity {
         String[] u = getIntent().getStringArrayExtra("urls"), n = getIntent().getStringArrayExtra("names");
         if (u != null) urls = u; if (n != null) names = n;
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL); bar.setBackgroundColor(0xFF1B242C);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         btn(bar, "Zpět", 0xFF1565C0, new Runnable() { public void run() { finish(); } });
         btn(bar, "Lidary…", 0xFF37474F, new Runnable() { public void run() { sourcesDialog(); } });
         btn(bar, "Střed", 0xFF37474F, new Runnable() { public void run() { view.reset(); } });
         freezeBtn = btn(bar, "Zastavit", 0xFF6D4C41, new Runnable() { public void run() { frozen = !frozen; freezeBtn.setText(frozen ? "Pokračovat" : "Zastavit"); } });
         btn(bar, "Zobrazení…", 0xFF37474F, new Runnable() { public void run() { viewDialog(); } });
-        root.addView(hsWrap(bar));
+        root.addView(bar);
         view = new GridView(this);
         root.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -103,7 +103,7 @@ public class LidarRawActivity extends Activity {
     }
 
     private Button btn(LinearLayout bar, String t, int col, final Runnable r) {
-        Button b = new Button(this); b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(13); b.setBackgroundColor(col);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(13); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, (int) (44 * d)); lp.leftMargin = (int) (4 * d); lp.topMargin = lp.bottomMargin = (int) (3 * d);
         bar.addView(b, lp);
@@ -295,7 +295,7 @@ public class LidarRawActivity extends Activity {
             cb.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
                 public void onCheckedChanged(android.widget.CompoundButton b, boolean v) { s.show = v; prefs.edit().putBoolean("s." + s.key, v).commit(); view.invalidate(); } });
             row.addView(cb, new LinearLayout.LayoutParams(0, -2, 1));
-            Button m = new Button(this); m.setText("Montáž…"); m.setTextSize(12);
+            Button m = new cz.maros.phonemodule.compat.Btn(this); m.setText("Montáž…"); m.setTextSize(12);
             m.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { mountDialog(s); } });
             row.addView(m);
             col.addView(row);
@@ -342,7 +342,7 @@ public class LidarRawActivity extends Activity {
 
     private void viewDialog() {
         String[] it = { dotMode == 0 ? "Body: velké" : "Body: malé", showRing ? "Skrýt kruhy vzdálenosti" : "Ukázat kruhy vzdálenosti" };
-        new AlertDialog.Builder(this).setTitle("Zobrazení").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Zobrazení").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) { dotMode = 1 - dotMode; prefs.edit().putInt("dot", dotMode).commit(); }
             else { showRing = !showRing; prefs.edit().putBoolean("ring", showRing).commit(); }
             view.invalidate();

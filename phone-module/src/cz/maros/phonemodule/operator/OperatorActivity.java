@@ -29,6 +29,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import cz.maros.phonemodule.MainActivity;
+import cz.maros.phonemodule.compat.Bar;
+import cz.maros.phonemodule.compat.Btn;
+import cz.maros.phonemodule.compat.Grid;
+import cz.maros.phonemodule.compat.Look;
 
 import org.json.JSONObject;
 
@@ -102,7 +106,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 hud.showToast(err == null ? "Trasa odeslána do modulu (uložená pro podvozek / letový kontrolér)" : "Trasu se nepodařilo odeslat: " + err);
             } });
         } };
-        map.leftInset = dp(108);
+        map.leftInset = dp(RAIL + 4);
         map.onMiniTap = new Runnable() { public void run() { if (!mapOn) toggleMap(); } };
 
         // SLAM mapa z modulu: okno vedle nahledu, klepnuti = cela obrazovka a zpet
@@ -161,7 +165,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         prefs.edit().remove("op.zeroR").remove("op.zeroP").commit();
         hud.zeroRoll = prefs.getFloat("op.zeroR2", 0);
         hud.zeroPitch = prefs.getFloat("op.zeroP2", 0);
-        hud.leftInset = dp(108);
+        hud.leftInset = dp(RAIL + 4);
         hud.device = "hledám modul…";
         root.addView(hud, new FrameLayout.LayoutParams(-1, -1));
 
@@ -176,50 +180,29 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             }
         });
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(4), dp(28), dp(4), dp(4));
-        Button stop = btn("STOP", new Runnable() { public void run() { stopChassis(); } });
-        style(stop, 0xE0B71C1C, 0xFFEF9A9A);
-        col.addView(stop);
+        // svislá lišta vlevo: STOP je vždy vidět, pod ním nejčastější věci, všechno ostatní je v přehledu Panely
+        LinearLayout rail = new LinearLayout(this); rail.setOrientation(LinearLayout.VERTICAL); rail.setPadding(dp(4), dp(30), dp(4), 0);
+        Btn stop = railBtn("stop", "STOP", new Runnable() { public void run() { stopChassis(); } });
+        stop.setBackgroundColor(0xF0B71C1C); stop.setTextSize(12); rail.addView(stop);
+        LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(0, 0, 0, dp(6));
+        Btn pn = railBtn("grid", "Panely", new Runnable() { public void run() { panels(panelBox == null); } }); pn.setBackgroundColor(0xF01565C0); col.addView(pn);
         // prepinani mezi moduly: klepnuti = seznam se stavem, podrzeni = dalsi modul online
-        modBtn = btn("⇄ Modul", new Runnable() { public void run() { chooseDevice(); } });
+        modBtn = railBtn("module", "Modul", new Runnable() { public void run() { chooseDevice(); } });
         modBtn.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { nextModule(); return true; } });
         col.addView(modBtn);
-        col.addView(btn("Foto", new Runnable() { public void run() { photo(); } }));
-        torchBtn = btn("Světlo", new Runnable() { public void run() { torch(); } });
+        col.addView(railBtn("photo", "Foto", new Runnable() { public void run() { photo(); } }));
+        torchBtn = railBtn("light", "Světlo", new Runnable() { public void run() { torch(); } });
         col.addView(torchBtn);
-        col.addView(btn("Zoom", new Runnable() { public void run() { zoomMenu(); } }));
-        col.addView(btn("Mapa", new Runnable() { public void run() { toggleMap(); } }));
-        col.addView(btn("SLAM", new Runnable() { public void run() { slamState = slamState == 0 ? 1 : 0; prefs.edit().putInt("op.slam", slamState == 0 ? 0 : 1).commit(); layoutMap(); } }));
-        col.addView(btn("Simulace", new Runnable() { public void run() { simulate(false); } }));
-        col.addView(btn("Hra 🎮", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, GameActivity.class)); } }));
-        col.addView(btn("GPS/RTK", new Runnable() { public void run() { gnssDiag(); } }));
-        col.addView(btn("IMU", new Runnable() { public void run() { imuPanel(); } }));
-        col.addView(btn("Podvozek", new Runnable() { public void run() { chassisPanel(); } }));
-        col.addView(btn("Diagnostika", new Runnable() { public void run() { diagPanel(); } }));
-        col.addView(btn("Komunikace", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, RadioActivity.class)); } }));
-        col.addView(btn("Komunikační centrum", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, MeshActivity.class)); } }));
-        col.addView(btn("Mesh BLE", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, cz.maros.phonemodule.compat.MeshtasticActivity.class)); } }));
-        col.addView(btn("Meteobalóny", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SondeActivity.class)); } }));
-        col.addView(btn("Plánovač misí", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, MissionActivity.class)); } }));
-        col.addView(btn("INAV", new Runnable() { public void run() { inavPanel(); } }));
-        col.addView(btn("Lidary", new Runnable() { public void run() { sensorsPanel(); } }));
-        col.addView(btn("3D lidar", new Runnable() { public void run() { String[][] dn = deviceLists(); Intent li = new Intent(OperatorActivity.this, Lidar3DActivity.class); li.putExtra("urls", dn[0]); li.putExtra("names", dn[1]); startActivity(li); } }));
-        col.addView(btn("Vize", new Runnable() { public void run() { visionPanel(); } }));
-        col.addView(btn("Stereo", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, StereoActivity.class)); } }));
-        col.addView(btn("NAV PROG", new Runnable() { public void run() { String[][] dn = deviceLists(); Intent bi = new Intent(OperatorActivity.this, BlockProgActivity.class); bi.putExtra("urls", dn[0]); bi.putExtra("names", dn[1]); startActivity(bi); } }));
-        col.addView(btn("Domy", new Runnable() { public void run() { properties(); } }));
-        col.addView(btn("3D modely", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, ModelsActivity.class)); } }));
-        col.addView(btn("Mračna bodů", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, CloudsActivity.class)); } }));
-        col.addView(btn("Synchronizace telefonů", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SyncActivity.class)); } }));
-        col.addView(btn("Data", new Runnable() { public void run() { dataPanel(); } }));
-        col.addView(btn("Nastavení", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SettingsActivity.class)); } }));
-        col.addView(btn("Menu", new Runnable() { public void run() { menu(); } }));
-        ScrollView sv = new ScrollView(this);
-        sv.addView(col);
-        buttons = sv;
-        root.addView(sv, new FrameLayout.LayoutParams(dp(104), -1, Gravity.LEFT));                          // tlacitka vlevo
+        col.addView(railBtn("zoom", "Zoom", new Runnable() { public void run() { zoomMenu(); } }));
+        mapBtn = railBtn("map", "Mapa", new Runnable() { public void run() { toggleMap(); } });
+        col.addView(mapBtn);
+        slamBtn = railBtn("slam", "SLAM", new Runnable() { public void run() { slamState = slamState == 0 ? 1 : 0; prefs.edit().putInt("op.slam", slamState == 0 ? 0 : 1).commit(); layoutMap(); } });
+        col.addView(slamBtn);
+        col.addView(railBtn("cube", "Simulace", new Runnable() { public void run() { simulate(false); } }));
+        ScrollView sv = new ScrollView(this); sv.setVerticalScrollBarEnabled(false);
+        sv.addView(col); rail.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        buttons = rail;
+        root.addView(rail, new FrameLayout.LayoutParams(dp(RAIL), -1, Gravity.LEFT));
         root.post(new Runnable() { public void run() { layoutMap(); } });                                  // nahled mapy na hlavni obrazovce
 
         setContentView(root);
@@ -236,34 +219,97 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         }
     }
 
-    private Button btn(String label, final Runnable r) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(13);
-        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        style(b, 0xB3101820, 0x5537474F);
-        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        lp.setMargins(0, dp(3), 0, dp(3));
-        b.setLayoutParams(lp);
+    private static final int RAIL = 76;
+    private Btn railBtn(String icon, String label, Runnable r) {
+        Btn b = Look.tile(this, icon, label, 20, r); b.setPadding(0, dp(9), 0, dp(4)); b.setBackgroundColor(0xD9101820);
+        b.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(56)));
         return b;
     }
 
     private int dp(int v) { return Math.round(v * d); }
 
-    /** Zaoblene tlacitko s jemnym okrajem a stisknutym stavem (jednotny vzhled panelu operatora). */
-    private void style(Button b, int fill, int stroke) {
-        android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();
-        sl.addState(new int[] { android.R.attr.state_pressed }, Ui.round(0xEE1565C0, 0xFF90CAF9, 12 * d, 1.2f * d));
-        sl.addState(new int[0], Ui.round(fill, stroke, 12 * d, 1.2f * d));
-        b.setBackgroundDrawable(sl);
-        b.setPadding(dp(4), 0, dp(4), 0);
+    // ------------------------------------------------------------ přehled panelů (dlaždice po skupinách)
+    private FrameLayout panelBox;
+    private void tile(Grid g, String icon, String label, final Runnable r) {
+        Btn b = Look.tile(this, icon, label, 28, new Runnable() { public void run() { panels(false); r.run(); } });
+        b.setPadding(0, dp(12), 0, dp(6)); b.setBackgroundColor(0xFF263238); g.addView(b);
     }
+    private Grid group(LinearLayout l, String title) { l.addView(Look.section(this, title)); Grid g = new Grid(this, 100, 84, 4); l.addView(g, new LinearLayout.LayoutParams(-1, -2)); return g; }
+
+    private void panels(boolean on) {
+        if (!on) { if (panelBox != null) { ((ViewGroup) panelBox.getParent()).removeView(panelBox); panelBox = null; } return; }
+        panels(false);
+        panelBox = new FrameLayout(this); panelBox.setBackgroundColor(Look.BG); panelBox.setClickable(true);
+        LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL);
+        Bar bar = new Bar(this); bar.title("Panely"); Btn bk = new Btn(this); bk.setText("Zpět"); bk.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { panels(false); } }); bar.addView(bk); v.addView(bar);
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding(dp(10), 0, dp(10), dp(24));
+        Grid g = group(l, "Létání a jízda");
+        tile(g, "route", "Plánovač misí", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, MissionActivity.class)); } });
+        tile(g, "drone", "INAV", new Runnable() { public void run() { inavPanel(); } });
+        tile(g, "wheels", "Podvozek", new Runnable() { public void run() { chassisPanel(); } });
+        tile(g, "blocks", "NAV PROG", new Runnable() { public void run() { String[][] dn = deviceLists(); Intent bi = new Intent(OperatorActivity.this, BlockProgActivity.class); bi.putExtra("urls", dn[0]); bi.putExtra("names", dn[1]); startActivity(bi); } });
+        tile(g, "cube", "Simulace 3D", new Runnable() { public void run() { simulate(false); } });
+        tile(g, "game", "Hra", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, GameActivity.class)); } });
+        g = group(l, "Poloha a senzory");
+        tile(g, "sat", "GPS a RTK", new Runnable() { public void run() { gnssDiag(); } });
+        tile(g, "horizon", "IMU a kompasy", new Runnable() { public void run() { imuPanel(); } });
+        tile(g, "lidar", "Lidary a ToF", new Runnable() { public void run() { sensorsPanel(); } });
+        tile(g, "lidar3d", "3D lidar", new Runnable() { public void run() { String[][] dn = deviceLists(); Intent li = new Intent(OperatorActivity.this, Lidar3DActivity.class); li.putExtra("urls", dn[0]); li.putExtra("names", dn[1]); startActivity(li); } });
+        tile(g, "diag", "Diagnostika", new Runnable() { public void run() { diagPanel(); } });
+        g = group(l, "Obraz");
+        tile(g, "eye", "Vize", new Runnable() { public void run() { visionPanel(); } });
+        tile(g, "stereo", "Stereo hloubka", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, StereoActivity.class)); } });
+        tile(g, "video", "Zdroj obrazu", new Runnable() { public void run() { menuAct(31); } });
+        tile(g, "photo", "Kamera modulu", new Runnable() { public void run() { menuAct(15); } });
+        tile(g, "quality", "Kvalita obrazu", new Runnable() { public void run() { menuAct(2); } });
+        tile(g, "focus", "Zaostřit", new Runnable() { public void run() { menuAct(17); } });
+        tile(g, "rotate", "Otočit o 90°", new Runnable() { public void run() { menuAct(3); } });
+        tile(g, "mirror", video.getMirror() ? "Nezrcadlit" : "Zrcadlit", new Runnable() { public void run() { menuAct(4); } });
+        tile(g, "data", "Uložit snímek", new Runnable() { public void run() { menuAct(18); } });
+        g = group(l, "Rádio a spojení");
+        tile(g, "radio", "Komunikace", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, RadioActivity.class)); } });
+        tile(g, "chat", "Komunikační centrum", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, MeshActivity.class)); } });
+        tile(g, "ble", "Mesh BLE", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, cz.maros.phonemodule.compat.MeshtasticActivity.class)); } });
+        tile(g, "balloon", "Meteobalóny", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SondeActivity.class)); } });
+        g = group(l, "Modely a data");
+        tile(g, "house", "Domy", new Runnable() { public void run() { properties(); } });
+        tile(g, "model", "3D modely", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, ModelsActivity.class)); } });
+        tile(g, "cloud", "Mračna bodů", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, CloudsActivity.class)); } });
+        tile(g, "splat", "3D památky", new Runnable() { public void run() { menuAct(34); } });
+        tile(g, "data", "Data a mapy", new Runnable() { public void run() { dataPanel(); } });
+        tile(g, "sync", "Synchronizace telefonů", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SyncActivity.class)); } });
+        g = group(l, "Připojený modul" + (currentUrl.length() > 0 ? " – " + moduleName(currentUrl) : ""));
+        tile(g, "module", "Vybrat modul", new Runnable() { public void run() { menuAct(0); } });
+        tile(g, "ip", "Zadat IP", new Runnable() { public void run() { menuAct(1); } });
+        tile(g, "diag", "Stav modulu", new Runnable() { public void run() { menuAct(21); } });
+        tile(g, "file", "Soubory", new Runnable() { public void run() { menuAct(19); } });
+        tile(g, "photo", "Fotky", new Runnable() { public void run() { menuAct(20); } });
+        tile(g, "map", "Mapa modulu", new Runnable() { public void run() { menuAct(13); } });
+        tile(g, "phone", "Displej modulu", new Runnable() { public void run() { menuAct(16); } });
+        tile(g, "light", "Rozsvítit displej", new Runnable() { public void run() { menuAct(8); } });
+        tile(g, "bell", "Pípnout", new Runnable() { public void run() { menuAct(7); } });
+        tile(g, "phone", "Zavibrovat", new Runnable() { public void run() { menuAct(6); } });
+        tile(g, "zero", "Nula IMU", new Runnable() { public void run() { menuAct(5); } });
+        tile(g, "trash", "Smazat trasy", new Runnable() { public void run() { Ui.confirm(OperatorActivity.this, "Smazat trasy?", "Smažou se trasy na mapě i v modulu.", new Runnable() { public void run() { menuAct(14); } }); } });
+        tile(g, "update", "Aktualizovat modul", new Runnable() { public void run() { menuAct(22); } });
+        tile(g, "link", "Vzdálený přístup", new Runnable() { public void run() { menuAct(23); } });
+        g = group(l, "Hlava");
+        tile(g, "head", hud.headServo() ? "Vypnout serva" : "Zapnout serva", new Runnable() { public void run() { menuAct(10); } });
+        tile(g, "zero", "Na střed", new Runnable() { public void run() { menuAct(11); } });
+        tile(g, "lidar", hud.headScan() ? "Zastavit scan" : "Scan", new Runnable() { public void run() { menuAct(12); } });
+        g = group(l, "Aplikace");
+        tile(g, "settings", "Nastavení", new Runnable() { public void run() { startActivity(new Intent(OperatorActivity.this, SettingsActivity.class)); } });
+        tile(g, "phone", "Přepnout na režim Modul", new Runnable() { public void run() { menuAct(9); } });
+        ScrollView sv = new ScrollView(this); sv.addView(l); v.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        panelBox.addView(v); FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(-1, -1); pp.leftMargin = dp(RAIL); ((ViewGroup) video.getParent()).addView(panelBox, pp);   // lišta se STOP zůstane vidět
+    }
+    /** Otočení displeje: náhledy a údaje přes obraz přepočítat na novou šířku. */
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); h.postDelayed(new Runnable() { public void run() { layoutMap(); } }, 120); }
+    @Override public void onBackPressed() { if (panelBox != null) panels(false); else super.onBackPressed(); }
 
     // ------------------------------------------------------------ connection
 
-    private Button modBtn, torchBtn;
+    private Btn modBtn, torchBtn, mapBtn, slamBtn;
     private JSONObject camSt;
     private double pinchR = 1;
     private long zoomSentAt;
@@ -326,7 +372,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         String info = camSt != null && camSt.has("sensorW") ? "Senzor " + camSt.optInt("sensorW") + "×" + camSt.optInt("sensorH") + " px, stream " + camSt.optInt("w") + "×" + camSt.optInt("h")
                 + String.format(Locale.US, ", teď %.1f×", zNow()).replace('.', ',') + "\nNa videu: dva prsty = zoom, dvojklepnutí = 1× / nativní" : "Na videu: dva prsty = zoom, dvojklepnutí = 1× / nativní";
         new AlertDialog.Builder(this).setTitle("Zoom kamery").setMessage(null)
-                .setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                .setItems(cz.maros.phonemodule.compat.Look.items(names.toArray(new String[0])), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) { sendZoom(vals.get(w), true); }
                 }).setNegativeButton("Zavřít", null).show();
         hud.showToast(info);
@@ -335,9 +381,8 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     private void updateTorchBtn() {
         if (torchBtn == null) return;
         boolean can = camSt == null || !camSt.optBoolean("running") || camSt.optBoolean("hasFlash");
-        torchBtn.setText(torch ? "Světlo ●" : "Světlo");
-        style(torchBtn, torch ? 0xE0B37400 : 0xB3101820, torch ? 0xFFFFE082 : 0x5537474F);
-        torchBtn.setTextColor(can ? Color.WHITE : 0xFF777777);
+        torchBtn.setBackgroundColor(torch ? 0xF0FFB300 : 0xD9101820);
+        int tc = torch ? 0xFF1B1300 : can ? Look.TEXT : 0xFF6B7780; torchBtn.setTextColor(tc); torchBtn.icon("light", 20, tc);
     }
 
     /** Uzly slysene primo z Wi-Fi (i bez modulu Phone) + ty, ktere vidi modul. */
@@ -445,7 +490,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         it.add((cur.length() == 0 ? "● " : "") + "Kamera modulu" + (currentUrl.length() > 0 ? " (" + currentUrl.replace("http://", "") + ")" : ""));
         for (int i = 0; i < cams.size(); i++) it.add((cams.get(i).equals(cur) ? "● " : "") + EspCams.label(i, cams.get(i)));
         it.add("Hledat kamery ESP32-CAM v síti…");
-        new AlertDialog.Builder(this).setTitle("Obraz").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Obraz").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
                 if (w == 0) prefs.edit().putString("op.src", "").commit();
                 else if (w <= cams.size()) prefs.edit().putString("op.src", cams.get(w - 1)).commit();
@@ -503,7 +548,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     private void tasksDialog() {
         final String[] it = { "Automatické mapování (prozkoumat, uložit mapu, domů)", "Vysávání celé mapy", "Vysávání okolí 4 × 4 m", "Zmapovat a vysát",
                 "Sekání trávy (celá mapa)", "Sekání okolí 8 × 8 m", "Domů (na start)", "Zastavit úlohu", "Nastavení úloh…", "Mapovat bez plánu domu (smazat připravenou mapu z robota)", "Podvozek a rychlost autonomie (až 300 %)…", "Záznamník trasy – zaznamenat, přesně opakovat, porovnat měření…", "Fúze polohy: RTK + optický tok PMW3901 + lidar…", "Překážky: ToF záchranná brzda a objíždění (lidar)…" };
-        new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Automatické úlohy").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 8) { taskSettings(); return; }
             if (w == 10) { chassisSpeed(); return; }
             if (w == 11) { teachDialog(); return; }
@@ -547,11 +592,11 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
             String st = rec ? String.format(java.util.Locale.US, "Nahrávám „%s“: %.1f m, %d bodů, %d měření", t.optString("name"), t.optDouble("lenM", 0), t.optInt("pts"), t.optInt("marks")) : t.optString("msg", "");
             final String[] it = rec ? new String[] { "Bod měření tady (značka)", "Ukončit a uložit záznam" }
                     : new String[] { "Začít záznam trasy (jeď ručně nebo autonomně)", "Opakovat trasu od začátku…", "Navázat na trasu od nejbližšího bodu…" };
-            new AlertDialog.Builder(OperatorActivity.this).setTitle(st.length() > 0 ? st : "Záznamník trasy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+            new AlertDialog.Builder(OperatorActivity.this).setTitle(st.length() > 0 ? st : "Záznamník trasy").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
                 if (rec) { api.post("/api/nav", w == 0 ? p("rec", "mark") : p("rec", "stop"), toastResult(w == 0 ? "Bod měření označen" : "Trasa uložena")); return; }
                 if (w == 0) {
                     final android.widget.EditText ed = new android.widget.EditText(OperatorActivity.this); ed.setText("trasa " + new java.text.SimpleDateFormat("d.M. HH.mm", java.util.Locale.US).format(new java.util.Date()));
-                    new AlertDialog.Builder(OperatorActivity.this).setTitle("Název trasy").setView(ed).setPositiveButton("Nahrávat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                    new AlertDialog.Builder(OperatorActivity.this).setTitle("Název trasy").setView(cz.maros.phonemodule.compat.Look.pad(ed)).setPositiveButton("Nahrávat", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                         Map<String, String> q = new HashMap<String, String>(); q.put("rec", "start"); q.put("name", ed.getText().toString()); api.post("/api/nav", q, toastResult("Nahrávám trasu – jeď"));
                     } }).setNegativeButton("Zrušit", null).show();
                     return;
@@ -559,7 +604,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 if (routes == null || routes.length() == 0) { hud.showToast("Zatím žádná uložená trasa"); return; }
                 final String[] rn = new String[routes.length()]; for (int i = 0; i < rn.length; i++) rn[i] = routes.optString(i);
                 final boolean near = w == 2;
-                new AlertDialog.Builder(OperatorActivity.this).setTitle(near ? "Navázat na trasu" : "Opakovat trasu").setItems(rn, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, final int k) {
+                new AlertDialog.Builder(OperatorActivity.this).setTitle(near ? "Navázat na trasu" : "Opakovat trasu").setItems(cz.maros.phonemodule.compat.Look.items(rn), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, final int k) {
                     new AlertDialog.Builder(OperatorActivity.this).setTitle(rn[k]).setMessage("Robot pojede trasu sám (SLAM, překážky objede lidarem). Převezmeš ho joystickem nebo STOP.\n\nNahrát cestou nové 3D mračno (lidar D800) a po dojetí ho porovnat s minulým průjezdem?")
                         .setPositiveButton("Jet a měřit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int w3) { goRepeat(rn[k], near, true); } })
                         .setNeutralButton("Jen jet", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d3, int w3) { goRepeat(rn[k], near, false); } })
@@ -780,7 +825,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
     private void layoutMap() {
         View root = (View) video.getParent();
         int w = Math.max(root.getWidth(), getResources().getDisplayMetrics().widthPixels);
-        int pw = (int) (w * 0.24f), ph = pw * 3 / 4;
+        int pw = (int) (w * (w > video.getResources().getDisplayMetrics().heightPixels ? 0.24f : 0.29f)), ph = pw * 3 / 4;
         FrameLayout.LayoutParams pip = new FrameLayout.LayoutParams(pw, ph, Gravity.TOP | Gravity.RIGHT);
         pip.setMargins(0, dp(30), dp(8), 0);
         FrameLayout.LayoutParams full = new FrameLayout.LayoutParams(-1, -1);
@@ -820,7 +865,10 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         if (slamState == 1) slam.bringToFront();
         joy.bringToFront();
         buttons.bringToFront();
+        if (panelBox != null) panelBox.bringToFront();
+        mapBtn.setBackgroundColor(mapOn ? 0xF01565C0 : 0xD9101820); slamBtn.setBackgroundColor(slamState > 0 ? 0xF01565C0 : 0xD9101820);
         hud.mapMode = mapOn;
+        hud.infoTop = root.getHeight() > root.getWidth() ? dp(36) + ph : 0;
         hud.invalidate();
         map.invalidate();
     }
@@ -856,89 +904,57 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
 
     // ------------------------------------------------------------ menu
 
-    private void menu() {
-        final String[] items = {
-                "Vybrat modul…", "Zadat IP ručně…", "Kvalita obrazu…",
-                "Otočit obraz o 90°", video.getMirror() ? "Zrcadlení vypnout" : "Zrcadlit obraz",
-                "Nastavit nulu IMU", "Vibrace modulu", "Pípnout modulem", "Rozsvítit displej modulu",
-                "Přepnout tento telefon na režim Modul",
-                hud.headServo() ? "Hlava: vypnout serva" : "Hlava: zapnout serva",
-                "Hlava: na střed", hud.headScan() ? "Hlava: zastavit scan" : "Hlava: scan",
-                "Mapa modulu (web)", "Smazat trasy na mapě", "Kamera modulu…", "Displej modulu…",
-                "Ostřit kameru", "Uložit snímek do telefonu", "Soubory modulu", "Fotky modulu", "Stav modulu", "Aktualizovat modul na verzi tohoto telefonu", "Vzdálený přístup (ZeroTier)…", "Simulace 3D (dron, robot, RC auto, auto, letadlo)", "GPS a RTK – diagnostika", "Nastavení (doprava IDS JMK, simulace, mapa)…", "Nemovitosti – 3D modely a interiér…", "Data a mapové podklady (úložiště, offline oblasti)…",
-                "IMU – horizonty a kompasy všech zařízení (kalibrace severu)",
-                "INAV dron – telemetrie, konfigurace, mise a autonomie, řízení (Sensor Hub Drone)",
-                "Obraz – kamera modulu nebo ESP32-CAM 1/2/3…",
-                "Lidary a ToF – nastavení a diagnostika (dron, LiDAR Bridge, podvozek, hlava)",
-                "Vize – objekty, optická odometrie, vizuální SLAM, 3D sken, mapa, trasy v obraze",
-                "3D památky – gaussian splaty (Koloseum, město z dronu, vlastní skeny), let dronem",
-                "Moje 3D modely – náhledy, vložit do mapy jako dům nebo do simulace volnou kamerou",
-                "Plánovač misí – body, křivky, efekty, let ve 3D simulaci, nahrání do INAV"
-        };
-        new AlertDialog.Builder(this).setTitle("MAROS Operátor").setItems(items, new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface dlg, int w) {
-                switch (w) {
-                    case 0: chooseDevice(); break;
-                    case 1: manualIp(); break;
-                    case 2: quality(); break;
-                    case 3:
-                        video.setRotation90(video.getRotation90() + 90);
-                        prefs.edit().putInt("op.rot", video.getRotation90()).commit();
-                        break;
-                    case 4:
-                        video.setMirror(!video.getMirror());
-                        prefs.edit().putBoolean("op.mirror", video.getMirror()).commit();
-                        break;
-                    case 5:
-                        hud.zeroRoll = hud.roll();
-                        hud.zeroPitch = hud.pitch();
-                        prefs.edit().putFloat("op.zeroR2", hud.zeroRoll).putFloat("op.zeroP2", hud.zeroPitch).commit();
-                        hud.showToast("Nula IMU nastavena");
-                        break;
-                    case 6: api.post("/api/phone", p("vibrate", "400"), null); break;
-                    case 7: api.post("/api/phone", p("beep", "1"), null); break;
-                    case 8: api.post("/api/phone", p("wake", "1"), null); break;
-                    case 9: switchToModule(); break;
-                    case 10: api.post("/api/head", p("servo", hud.headServo() ? "0" : "1"), toastResult(hud.headServo() ? "Hlava: serva vypnuta" : "Hlava: serva zapnuta")); break;
-                    case 11: api.post("/api/head", p("center", "1"), toastResult("Hlava: střed")); break;
-                    case 12: api.post("/api/head", p("scan", hud.headScan() ? "0" : "1"), toastResult("Hlava: scan")); break;
-                    case 13: web("map"); break;
-                    case 14:
-                        map.clearTracks();
-                        api.post("/api/track", p("clear", "1"), toastResult("Trasy smazány"));
-                        break;
-                    case 15: chooseCamera(); break;
-                    case 17: cam("af", "1", "Ostřím…"); break;
-                    case 18: saveSnapshot(); break;
-                    case 19: web("files"); break;
-                    case 20: web("photos"); break;
-                    case 21: web("status"); break;
-                    case 22: updateModule(); break;
-                    case 23: zeroTier(); break;
-                    case 24: simulate(false); break;
-                    case 25: gnssDiag(); break;
-                    case 26: startActivity(new Intent(OperatorActivity.this, SettingsActivity.class)); break;
-                    case 27: properties(); break;
-                    case 28: dataPanel(); break;
-                    case 29: imuPanel(); break;
-                    case 30: inavPanel(); break;
-                    case 31: videoSource(); break;
-                    case 32: sensorsPanel(); break;
-                    case 33: visionPanel(); break;
-                    case 34: openSplats(); break;
-                    case 35: startActivity(new Intent(OperatorActivity.this, ModelsActivity.class)); break;
-                    case 36: startActivity(new Intent(OperatorActivity.this, MissionActivity.class)); break;
-                    case 16: {
-                        final String[] modes = { "auto", "always", "system" };
-                        new AlertDialog.Builder(OperatorActivity.this).setTitle("Displej modulu")
-                                .setItems(new String[] { "Při používání (kamera, stream) + 2 min", "Vždy zapnutý (ztlumený)", "Podle systému" }, new DialogInterface.OnClickListener() {
-                                    public void onClick(DialogInterface d2, int k) { api.post("/api/phone", p("screen", modes[k]), toastResult("Displej modulu nastaven")); }
-                                }).show();
-                        break;
-                    }
-                }
+    /** Povely modulu z přehledu panelů. */
+    private void menuAct(int w) {
+        switch (w) {
+            case 0: chooseDevice(); break;
+            case 1: manualIp(); break;
+            case 2: quality(); break;
+            case 3:
+                video.setRotation90(video.getRotation90() + 90);
+                prefs.edit().putInt("op.rot", video.getRotation90()).commit();
+                break;
+            case 4:
+                video.setMirror(!video.getMirror());
+                prefs.edit().putBoolean("op.mirror", video.getMirror()).commit();
+                break;
+            case 5:
+                hud.zeroRoll = hud.roll();
+                hud.zeroPitch = hud.pitch();
+                prefs.edit().putFloat("op.zeroR2", hud.zeroRoll).putFloat("op.zeroP2", hud.zeroPitch).commit();
+                hud.showToast("Nula IMU nastavena");
+                break;
+            case 6: api.post("/api/phone", p("vibrate", "400"), null); break;
+            case 7: api.post("/api/phone", p("beep", "1"), null); break;
+            case 8: api.post("/api/phone", p("wake", "1"), null); break;
+            case 9: switchToModule(); break;
+            case 10: api.post("/api/head", p("servo", hud.headServo() ? "0" : "1"), toastResult(hud.headServo() ? "Hlava: serva vypnuta" : "Hlava: serva zapnuta")); break;
+            case 11: api.post("/api/head", p("center", "1"), toastResult("Hlava: střed")); break;
+            case 12: api.post("/api/head", p("scan", hud.headScan() ? "0" : "1"), toastResult("Hlava: scan")); break;
+            case 13: web("map"); break;
+            case 14:
+                map.clearTracks();
+                api.post("/api/track", p("clear", "1"), toastResult("Trasy smazány"));
+                break;
+            case 15: chooseCamera(); break;
+            case 17: cam("af", "1", "Ostřím…"); break;
+            case 18: saveSnapshot(); break;
+            case 19: web("files"); break;
+            case 20: web("photos"); break;
+            case 21: web("status"); break;
+            case 22: updateModule(); break;
+            case 23: zeroTier(); break;
+            case 31: videoSource(); break;
+            case 34: openSplats(); break;
+            case 16: {
+                final String[] modes = { "auto", "always", "system" };
+                new AlertDialog.Builder(OperatorActivity.this).setTitle("Displej modulu")
+                        .setItems(new String[] { "Při používání (kamera, stream) + 2 min", "Vždy zapnutý (ztlumený)", "Podle systému" }, new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d2, int k) { api.post("/api/phone", p("screen", modes[k]), toastResult("Displej modulu nastaven")); }
+                        }).show();
+                break;
             }
-        }).show();
+        }
     }
 
     // ------------------------------------------------------------ vzdaleny pristup (ZeroTier)
@@ -956,7 +972,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         e.setHint("heslo modulu");
         new AlertDialog.Builder(this).setTitle("Vzdálený přístup – " + moduleName(base))
                 .setMessage((msg.length() > 0 ? msg + "\n\n" : "") + "Modul je připojený přes ZeroTier/VPN (ne přes místní Wi-Fi) a chce heslo. Nastavuje se ve webovém GUI modulu › Stav › Vzdálený přístup.")
-                .setView(e)
+                .setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Přihlásit", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dd, int w) {
                         asking = false;
@@ -1171,7 +1187,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         String n = currentUrl.length() == 0 ? "Modul" : moduleName(currentUrl);
         if (n.length() > 9) n = n.substring(0, 9) + "…";
         int online = devices.size();
-        modBtn.setText("⇄ " + n + (online > 1 ? " (" + online + ")" : ""));
+        modBtn.setText(n + (online > 1 ? " (" + online + ")" : ""));
     }
 
     /** Podrzeni tlacitka: dalsi modul, ktery se hlasi v siti. */
@@ -1221,7 +1237,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         }
         names[list.size()] = "+ Zadat IP ručně…";
         names[list.size() + 1] = "Zapomenout nedostupné";
-        new AlertDialog.Builder(this).setTitle("Moduly (" + devices.size() + " v síti)").setItems(names, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Moduly (" + devices.size() + " v síti)").setItems(cz.maros.phonemodule.compat.Look.items(names), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
                 if (w < list.size()) connect(list.get(w)[0], true);
                 else if (w == list.size()) manualIp();
@@ -1250,7 +1266,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
         String cur = currentUrl.replace("http://", "").replace(":8080", "");
         e.setText(cur.length() > 0 ? cur : "10.0.0.");
         e.setSelection(e.getText().length());
-        new AlertDialog.Builder(this).setTitle("IP adresa modulu").setView(e)
+        new AlertDialog.Builder(this).setTitle("IP adresa modulu").setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Připojit", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dlg, int w) {
                         String ip = e.getText().toString().trim();
@@ -1265,7 +1281,7 @@ public class OperatorActivity extends Activity implements Discovery.Listener, Re
                 "Vysoká – 800×480, 15 fps", "HD – 1280×720, 15 fps (nové telefony)" };
         final String[][] set = { { "320x240", "50", "10" }, { "640x480", "60", "15" },
                 { "800x480", "70", "15" }, { "1280x720", "70", "15" } };
-        new AlertDialog.Builder(this).setTitle("Kvalita obrazu").setItems(names, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Kvalita obrazu").setItems(cz.maros.phonemodule.compat.Look.items(names), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dlg, int w) {
                 Map<String, String> m = new HashMap<String, String>();
                 m.put("size", set[w][0]);

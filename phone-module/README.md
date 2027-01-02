@@ -1506,6 +1506,19 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.228.0 – nový vzhled celé aplikace
+
+- **Jednotný vzhled:** stejné barvy, zaoblená tlačítka a karty, čitelnější písmo. Dialogy, vstupní pole, zaškrtávátka a posuvníky už nevypadají jako z Androidu 2.3. Zelená znamená spustit, červená zastavit nebo smazat, modrá vybrané a hlavní akce.
+- **Operátor:** vlevo úzká lišta s ikonami. STOP je nahoře napevno a neodroluje, ani když je otevřený přehled panelů. Pod ním Panely, Modul, Foto, Světlo, Zoom, Mapa, SLAM a Simulace. Zapnutá mapa a SLAM svítí modře.
+- **Panely:** všechno ostatní je v přehledu s ikonami po skupinách (Létání a jízda, Poloha a senzory, Obraz, Rádio a spojení, Modely a data, Připojený modul, Hlava, Aplikace). Nahrazuje dlouhý sloupec tlačítek i textové Menu. Smazání tras se teď ptá.
+- **Horní lišta panelů:** šipka zpět vlevo, nadpis, akce vpravo. Co se na úzký displej nevejde, je v další řadě (dřív se nadpis lámal po písmenech).
+- **Komunikace:** karta slotu ukazuje jen to podstatné a štítek Běží / Chyba. Piny, statistiky a výpočet dosahu jsou pod „Podrobnosti“, méně časté akce pod „Další…“.
+- **Modul (úvodní obrazovka):** adresa a stav nahoře, chybějící povolení jako karty s vysvětlením.
+- **Údaje přes obraz:** řádky mají podklad, takže jdou číst i na světlém obrazu, a na výšku se nepřekrývají s náhledy ani s joystickem.
+- **Podvozek:** na výšku jsou tlačítka nad joystickem přes celou šířku.
+- Popisek, který se do úzkého tlačítka nevejde, se zmenší. Tlačítka a řádky, kterým se nezměnil obsah, se už při každém obnovení nepřekreslují.
+- Vzhled se dá měnit na jednom místě: `compat/Look.java` (barvy), `Btn`, `Bar`, `Grid`, `Icon` a `res/values*/styles.xml`.
+
 ## 1.227.0 – Meshtastic: víc kanálů a převzetí sítě odkazem
 - Komunikační centrum → Nastavení: rychlost sítě, přesný kmitočet a až 8 kanálů s klíči. Tlačítko „Převzít odkazem“ nastaví všechno z odkazu, který sdílí aplikace Meshtastic (ze schránky se předvyplní).
 - Zprávy ukazují kanál a dá se vybrat, do kterého psát. Když nic nechodí, panel napíše proč (nic neslyší / jiný kanál nebo klíč).

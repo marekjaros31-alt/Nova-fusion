@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -21,7 +20,7 @@ public final class Ui {
     private Ui() { }
 
     public static final int BG = 0xFF0B1015, CARD = 0xFF141C24, LINE = 0xFF263340, TEXT = 0xFFE6EDF3, DIM = 0xFF90A4AE, FAINT = 0xFF607D8B,
-            ACCENT = 0xFF4FC3F7, ACCENT_D = 0xFF1565C0, OK = 0xFF43A047, WARN = 0xFFFFB300, BAD = 0xFFE53935;
+            ACCENT = 0xFF4FC3F7, ACCENT_D = 0xFF1B6FC2, OK = 0xFF43A047, WARN = 0xFFFFB300, BAD = 0xFFE53935;
 
     public static float dp(Context c) { return c.getResources().getDisplayMetrics().density; }
 
@@ -38,7 +37,7 @@ public final class Ui {
         float d = dp(c);
         LinearLayout k = new LinearLayout(c);
         k.setOrientation(LinearLayout.VERTICAL);
-        k.setBackgroundDrawable(round(CARD, LINE, 12 * d, 1));
+        cz.maros.phonemodule.compat.Look.card(k);
         int p = (int) (14 * d);
         k.setPadding(p, (int) (12 * d), p, (int) (12 * d));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -53,7 +52,7 @@ public final class Ui {
     public static TextView text(Context c, LinearLayout parent, String s, float sp, int col, boolean bold) {
         TextView t = new TextView(c);
         t.setText(s); t.setTextSize(sp); t.setTextColor(col);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        if (bold) t.setTypeface(cz.maros.phonemodule.compat.Look.medium());
         parent.addView(t);
         return t;
     }
@@ -90,13 +89,8 @@ public final class Ui {
     /** Tlacitko: plne (primary) nebo obrysove. */
     public static Button button(Context c, String label, boolean primary, final Runnable r) {
         float d = dp(c);
-        Button b = new Button(c);
-        b.setText(label); b.setTextColor(primary ? Color.WHITE : ACCENT); b.setTextSize(13); b.setTypeface(Typeface.DEFAULT_BOLD);
-        StateListDrawable sl = new StateListDrawable();
-        sl.addState(new int[] { android.R.attr.state_pressed }, round(primary ? 0xFF0D47A1 : 0x334FC3F7, ACCENT, 10 * d, 1.2f * d));
-        sl.addState(new int[0], round(primary ? ACCENT_D : 0x00000000, ACCENT, 10 * d, 1.2f * d));
-        b.setBackgroundDrawable(sl);
-        b.setPadding((int) (14 * d), (int) (8 * d), (int) (14 * d), (int) (8 * d));
+        Button b = new cz.maros.phonemodule.compat.Btn(c);
+        b.setText(label); b.setTextColor(primary ? Color.WHITE : 0xFF9ADCF9); b.setBackgroundColor(primary ? 0xFF1565C0 : 0xFF263238);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }
@@ -126,20 +120,8 @@ public final class Ui {
 
     /** Horni lista panelu: nadpis a tlacitko Zpet. */
     public static LinearLayout header(Context c, LinearLayout root, String title, Runnable back) {
-        float d = dp(c);
-        LinearLayout h = new LinearLayout(c);
-        h.setOrientation(LinearLayout.HORIZONTAL);
-        h.setGravity(Gravity.CENTER_VERTICAL);
-        h.setBackgroundColor(0xFF101820);
-        h.setPadding((int) (14 * d), (int) (10 * d), (int) (10 * d), (int) (10 * d));
-        TextView t = new TextView(c);
-        t.setText(title); t.setTextColor(TEXT); t.setTextSize(19); t.setTypeface(Typeface.DEFAULT_BOLD);
-        h.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-        h.addView(button(c, "Zpět", false, back));
-        root.addView(h);
-        View line = new View(c);
-        line.setBackgroundColor(LINE);
-        root.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, (int) d)));
+        cz.maros.phonemodule.compat.Bar h = new cz.maros.phonemodule.compat.Bar(c);
+        h.title(title); h.addView(button(c, "Zpět", false, back)); root.addView(h);
         return h;
     }
 }

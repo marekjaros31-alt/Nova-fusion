@@ -165,17 +165,17 @@ public class GnssActivity extends Activity implements android.location.LocationL
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        String[] tn = { "Přehled", "Drift", "Satelity", "RTK", "A-GNSS", "Zpět" };
+        Ui.header(this, root, "GPS a RTK", new Runnable() { public void run() { finish(); } });
+        LinearLayout bar = new LinearLayout(this); bar.setBackgroundColor(cz.maros.phonemodule.compat.Look.BAR); bar.setPadding((int) (4 * d), (int) (2 * d), (int) (4 * d), (int) (2 * d));
+        String[] tn = { "Přehled", "Drift", "Satelity", "RTK", "A-GNSS" };
         for (int i = 0; i < tn.length; i++) {
             final int k = TAB_IDX[i];
-            Button bt = new Button(this);
+            Button bt = new cz.maros.phonemodule.compat.Btn(this);
             bt.setText(tn[i]); bt.setTextColor(Color.WHITE); bt.setTextSize(13);
             bt.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                if (k < 0) { finish(); return; }
                 tab = k; prefs.edit().putInt("tab", k).commit(); view.scroll = 0; colors(); view.invalidate();
             } });
-            if (k >= 0) tabs.add(bt);
+            tabs.add(bt);
             bar.addView(bt, new LinearLayout.LayoutParams(0, (int) (46 * d), 1));
         }
         root.addView(bar);
@@ -186,7 +186,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
     }
 
     /** Poradi zalozek na liste -> cislo panelu (Drift je novy panel 5, ostatni cisla zustala). */
-    private static final int[] TAB_IDX = { 0, 5, 1, 3, 4, -1 };   // 2 (horizonty) se presunul do panelu IMU
+    private static final int[] TAB_IDX = { 0, 5, 1, 3, 4 };   // 2 (horizonty) se presunul do panelu IMU
 
     private void colors() { for (int i = 0; i < tabs.size(); i++) tabs.get(i).setBackgroundColor(TAB_IDX[i] == tab ? 0xFF1565C0 : 0xFF1B242C); }
 
@@ -480,7 +480,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
         boolean q = cz.maros.phonemodule.GnssAid.quectel(s.chip);
         e.setHint(q ? "PAIR… / PQTM… (bez $ a *)" : "hex UBX: B5 62 06 04 04 00 FF FF 02 00");
         e.setText(prefs.getString("node.raw." + s.nodeKey, ""));
-        new AlertDialog.Builder(this).setTitle("Příkaz pro " + s.name).setView(e).setPositiveButton("Odeslat", new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Příkaz pro " + s.name).setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Odeslat", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) { String v = e.getText().toString().trim(); prefs.edit().putString("node.raw." + s.nodeKey, v).commit(); if (v.length() > 0) nodeCmd(s, "raw", v); }
         }).setNegativeButton("Zrušit", null).show();
     }
@@ -736,7 +736,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
                         try { if (!Double.isNaN(me.lat)) dist = String.format(Locale.US, " · %.0f km", cz.maros.phonemodule.RoutePlan.distM(me.lat, me.lon, Double.parseDouble(a[2]), Double.parseDouble(a[3])) / 1000); } catch (Exception ignored) { }
                         it[i] = a[0] + dist + "\n" + a[1];
                     }
-                    new AlertDialog.Builder(GnssActivity.this).setTitle("Body (mountpoint)").setItems(it, new DialogInterface.OnClickListener() {
+                    new AlertDialog.Builder(GnssActivity.this).setTitle("Body (mountpoint)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface dd, int w) {
                             rtk.mount = l.get(w)[0];
                             getSharedPreferences("gnss_diag", MODE_PRIVATE).edit().putString("rtk.mount", rtk.mount).commit();
@@ -786,7 +786,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
         if (rtk.svinStatus >= 1 && rtk.svinX != 0) { it.add(String.format(Locale.US, "Naměřená poloha (±%.1f m)", rtk.svinAcc)); xyz.add(new double[] { rtk.svinX, rtk.svinY, rtk.svinZ }); }
         if (!Double.isNaN(rtk.baseLat)) { it.add(String.format(Locale.US, "Poloha, kterou teď vysílá: %.7f, %.7f, %.1f m", rtk.baseLat, rtk.baseLon, rtk.baseH)); xyz.add(new double[] { rtk.baseX, rtk.baseY, rtk.baseZ }); }
         it.add("Zadat souřadnice (třeba z Mapy.cz)…");
-        new AlertDialog.Builder(this).setTitle("Pevná poloha základny").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Pevná poloha základny").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 if (w < xyz.size()) { double[] q = xyz.get(w); sendFixed(q[0], q[1], q[2]); return; }
                 LinearLayout l = new LinearLayout(GnssActivity.this);
@@ -819,13 +819,13 @@ public class GnssActivity extends Activity implements android.location.LocationL
         final String[] c = { "PQTMCFGSVIN,R", "PQTMVERNO", "PQTMSAVEPAR", "PQTMSRR", "PQTMCFGMSGRATE,W,PQTMSVINSTATUS,1,1", "PAIR432,1", "PAIR436,1", "Vlastní příkaz…" };
         String[] it = { "Načíst nastavení survey-in", "Verze firmwaru", "Uložit nastavení (NVM)", "Restart přijímače", "Zapnout hlášení survey-in",
                 "RTCM MSM7 (místo MSM4)", "RTCM i s efemeridami", "Vlastní příkaz…" };
-        new AlertDialog.Builder(this).setTitle("Příkazy základny (Quectel)").setItems(it, new DialogInterface.OnClickListener() {
+        new AlertDialog.Builder(this).setTitle("Příkazy základny (Quectel)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dd, int w) {
                 if (w < c.length - 1) { baseCmd(c[w]); return; }
                 final EditText e = new EditText(GnssActivity.this);
                 e.setHint("PQTM… nebo PAIR… (bez $ a *)");
                 e.setText(prefs.getString("rtk.lastCmd", ""));
-                new AlertDialog.Builder(GnssActivity.this).setTitle("Příkaz").setView(e).setPositiveButton("Odeslat", new DialogInterface.OnClickListener() {
+                new AlertDialog.Builder(GnssActivity.this).setTitle("Příkaz").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("Odeslat", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d2, int w2) { String s = e.getText().toString().trim(); prefs.edit().putString("rtk.lastCmd", s).commit(); if (s.length() > 0) baseCmd(s); }
                 }).setNegativeButton("Zrušit", null).show();
             }
@@ -953,7 +953,7 @@ public class GnssActivity extends Activity implements android.location.LocationL
             ln.add("přesnost " + (Double.isNaN(s.acc) ? "–" : "±" + fm(s.acc)) + (Double.isNaN(s.hdop) ? "" : String.format(Locale.US, " · HDOP %.1f", s.hdop)));
             if (s.local) {                                                      // diagnostika: GPS telefonu nema startovat znovu
                 PhoneGps pg = PhoneGps.get(GnssActivity.this);
-                ln.add(pg.running() ? "GPS běží " + dur(System.currentTimeMillis() - pg.onSince) + " · zapnuta " + pg.starts + "× od spuštění aplikace" : "GPS vypnutá" + (pg.err.length() > 0 ? " – " + pg.err : ""));
+                ln.add(pg.running() ? "GPS běží " + dur(System.currentTimeMillis() - pg.onSince) + " · zapnuta " + pg.starts + "×" : "GPS vypnutá" + (pg.err.length() > 0 ? " – " + pg.err : ""));
             }
             if (st != null) ln.add("drift CEP50 " + fm(st[0]) + " · CEP95 " + fm(st[1]));
             if (st != null) ln.add("max " + fm(st[2]) + " · posun " + fm(st[3]) + "/min");

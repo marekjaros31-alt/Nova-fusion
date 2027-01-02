@@ -1,5 +1,6 @@
 package cz.maros.phonemodule.operator;
 
+import cz.maros.phonemodule.compat.Look;
 import cz.maros.phonemodule.MapStorage;
 import cz.maros.phonemodule.ChassisSize;
 import cz.maros.phonemodule.FlowFusion;
@@ -68,7 +69,7 @@ abstract class SimBase extends View implements TileCache.Listener {
         for (int i = 0; i < transit.show.length; i++) transit.show[i] = prefs.getBoolean("transit.t" + i, i != 3);
         transit.url = prefs.getString("transit.url", Transit.STREAMS[0]);
         if (transitOn) transit.setEnabled(true);
-        txt.setColor(Color.WHITE); txt.setTextSize(12 * d); txt.setTypeface(Typeface.MONOSPACE); txt.setShadowLayer(2 * d, 0, 0, Color.BLACK);
+        txt.setColor(Color.WHITE); txt.setTextSize(12 * d); txt.setTypeface(Look.medium()); txt.setShadowLayer(2 * d, 0, 0, Color.BLACK);
         bg.setColor(0xAA000000);
         reset(false);
     }

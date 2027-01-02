@@ -61,7 +61,7 @@ public class SlamView extends View {
         showPlan = c.getSharedPreferences("slamview", 0).getBoolean("plan", false);
         txt.setColor(Color.WHITE);
         txt.setTextSize(12 * d);
-        txt.setTypeface(Typeface.MONOSPACE);
+        txt.setTypeface(cz.maros.phonemodule.compat.Look.medium());
         txt.setShadowLayer(2 * d, 0, 0, Color.BLACK);
         bg.setColor(0xAA000000);
         card.setColor(0xD9121A22);
@@ -185,7 +185,7 @@ public class SlamView extends View {
         int W = getWidth(), H = getHeight();
         JSONObject o = data;
         if (o == null) {
-            c.drawText(base.length() == 0 ? "SLAM: žádný modul" : err.length() > 0 ? err : "SLAM: načítám…", 8 * d, 20 * d, txt);
+            c.drawText(base.length() == 0 ? (mini ? "SLAM" : "SLAM: žádný modul") : mini ? (err.length() > 0 ? "SLAM –" : "SLAM…") : err.length() > 0 ? err : "SLAM: načítám…", 8 * d, 20 * d, txt);
             border(c, W, H);
             return;
         }
@@ -309,6 +309,7 @@ public class SlamView extends View {
         int col = avg >= 0.5 ? 0xFF66BB6A : avg >= 0.25 ? 0xFFFFB300 : 0xFFEF5350;
         String head = String.format(Locale.US, "SLAM %s · shoda %.2f", o.optBoolean("running") ? "běží" : "stojí", score);
         if (mini) {
+            head = String.format(Locale.US, "SLAM %.2f", score);
             c.drawRect(0, 0, txt.measureText(head) + 12 * d, 18 * d, bg);
             p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawCircle(W - 9 * d, 9 * d, 5 * d, p);
             c.drawText(head, 6 * d, 13 * d, txt);
@@ -337,7 +338,7 @@ public class SlamView extends View {
             c.drawRoundRect(bInfo, 10 * d, 10 * d, card);
             p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawCircle(x0 + pad + 5 * d, y0 + pad + 6 * d, 5 * d, p);
             c.drawText(title, x0 + pad + 16 * d, y0 + pad + 11 * d, txt);
-            txt.setTypeface(Typeface.MONOSPACE); txt.setTextSize(12 * d);
+            txt.setTypeface(cz.maros.phonemodule.compat.Look.medium()); txt.setTextSize(12 * d);
             float ly = y0 + pad + 16 * d + lh - 3 * d;
             for (String l : lines) {
                 if (l.length() == 0) continue;
@@ -383,7 +384,7 @@ public class SlamView extends View {
                 p.setStyle(Paint.Style.FILL); p.setColor(0xE6EF5350);
                 RectF gb = new RectF(116 * d, by - 40 * d, W - 70 * d, by - 8 * d);
                 c.drawRoundRect(gb, 8 * d, 8 * d, p);
-                txt.setTypeface(Typeface.DEFAULT_BOLD); c.drawText("Klepni do mapy na cíl (i mimo prozkoumanou oblast)", gb.left + 12 * d, gb.centerY() + 5 * d, txt); txt.setTypeface(Typeface.MONOSPACE);
+                txt.setTypeface(Typeface.DEFAULT_BOLD); c.drawText("Klepni do mapy na cíl (i mimo prozkoumanou oblast)", gb.left + 12 * d, gb.centerY() + 5 * d, txt); txt.setTypeface(cz.maros.phonemodule.compat.Look.medium());
                 bGoalCancel.set(gb.right - 80 * d, gb.top, gb.right, gb.bottom);
                 c.drawText("Zrušit ✕", bGoalCancel.left + 8 * d, gb.centerY() + 5 * d, txt);
             } else bGoalCancel.setEmpty();
@@ -393,7 +394,7 @@ public class SlamView extends View {
     }
 
     private void menu(String title, final String[] it, final Runnable[] act) {
-        new android.app.AlertDialog.Builder(getContext()).setTitle(title).setItems(it, new android.content.DialogInterface.OnClickListener() {
+        new android.app.AlertDialog.Builder(getContext()).setTitle(title).setItems(cz.maros.phonemodule.compat.Look.items(it), new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface dl, int w) { act[w].run(); }
         }).show();
     }
@@ -462,7 +463,7 @@ public class SlamView extends View {
         p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawRoundRect(r, 10 * d, 10 * d, p);
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth((pulse ? 2.5f : 1f) * d); p.setColor(pulse ? 0xFFFFFFFF : 0x40FFFFFF); c.drawRoundRect(r, 10 * d, 10 * d, p);
         c.drawText(s, r.centerX() - txt.measureText(s) / 2, r.centerY() + 4.5f * d, txt);
-        txt.setTypeface(Typeface.MONOSPACE); txt.setTextSize(12 * d);
+        txt.setTypeface(cz.maros.phonemodule.compat.Look.medium()); txt.setTextSize(12 * d);
         return r.right;
     }
 
@@ -474,7 +475,7 @@ public class SlamView extends View {
 
     private void border(Canvas c, int W, int H) {
         if (!mini) return;
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d); p.setColor(0xFFFFB300);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * d); p.setColor(0xFF33434F);
         c.drawRect(1, 1, W - 1, H - 1, p);
     }
 

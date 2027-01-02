@@ -56,9 +56,7 @@ public class DiagActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF1B242C);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         TextView t = new TextView(this); t.setText("  Diagnostika měření"); t.setTextColor(Color.WHITE); t.setTextSize(16); t.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         if (urls.length > 1) bar.addView(btn("Modul", 0xFF37474F, new Runnable() { public void run() { pickModule(); } }), new LinearLayout.LayoutParams((int) (90 * d), (int) (46 * d)));
@@ -68,7 +66,7 @@ public class DiagActivity extends Activity {
         head = new TextView(this); head.setTextColor(0xFFB0BEC5); head.setTextSize(13); head.setPadding((int) (12 * d), (int) (6 * d), (int) (12 * d), (int) (2 * d));
         head.setText("Měří se samo při každé jízdě: úsek mezi dvěma zastaveními (robot stojí ≥ 1 s) se porovná s SLAM. Pro rychlé změření: jeď rovně ~1 m a zastav, pak se otoč o 90–360° a zastav, 3× opakuj.");
         root.addView(head);
-        guard = new TextView(this); guard.setTextColor(0xFFFFE082); guard.setTextSize(14); guard.setPadding((int) (12 * d), (int) (4 * d), (int) (12 * d), (int) (4 * d)); guard.setBackgroundColor(0xFF15202A);
+        guard = new TextView(this); guard.setTextColor(0xFFFFE082); guard.setTextSize(14); guard.setPadding((int) (12 * d), (int) (4 * d), (int) (12 * d), (int) (4 * d)); guard.setBackgroundColor(0xFF141C24);
         root.addView(guard);
         ScrollView sv = new ScrollView(this);
         list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); list.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (8 * d));
@@ -114,7 +112,7 @@ public class DiagActivity extends Activity {
             final JSONObject it = a.optJSONObject(i);
             int lv = it.optInt("level");
             int col = lv == 1 ? 0xFF2E7D32 : lv == 2 ? 0xFFF9A825 : lv == 3 ? 0xFFC62828 : 0xFF546E7A;
-            LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setBackgroundColor(0xFF15202A);
+            LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); cz.maros.phonemodule.compat.Look.card(card);
             card.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d));
             LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
             TextView nm = new TextView(this); nm.setText(it.optString("name")); nm.setTextColor(Color.WHITE); nm.setTextSize(15); nm.setTypeface(Typeface.DEFAULT_BOLD);
@@ -161,7 +159,7 @@ public class DiagActivity extends Activity {
     }
 
     private Button btn(String t, int bg, final Runnable r) {
-        Button b = new Button(this); b.setText(t); b.setTextColor(Color.WHITE); b.setBackgroundColor(bg); b.setTextSize(13);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(t); b.setTextColor(Color.WHITE); b.setBackgroundColor(bg); b.setTextSize(13);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }

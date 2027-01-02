@@ -69,7 +69,7 @@ public class ElrsActivity extends Activity implements RadioNet.Listener {
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, -1, 1); sp.setMargins((int) (6 * d), (int) (6 * d), (int) (6 * d), (int) (6 * d));
         sticks.addView(left, sp); sticks.addView(right, new LinearLayout.LayoutParams(sp));
         root.addView(sticks, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(RadioNet.tv(this, "  Levá: plyn (zůstává) + směrovka · pravá: výškovka + křidélka. Bez telefonu base kanály neposílá (failsafe přijímače).", 0xFF607D8B, 11, false));
+        root.addView(RadioNet.tv(this, "Levá: plyn (zůstává) + směrovka · pravá: výškovka + křidélka. Bez telefonu base kanály neposílá (failsafe přijímače).", 0xFF607D8B, 11, false));
         setContentView(root);
     }
 
@@ -133,7 +133,7 @@ public class ElrsActivity extends Activity implements RadioNet.Listener {
             p.setStyle(Paint.Style.FILL); p.setColor(0xFF15202A); cv.drawCircle(cx, cy, r, p);
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2); p.setColor(0xFF37474F); cv.drawCircle(cx, cy, r, p); cv.drawLine(cx - r, cy, cx + r, cy, p); cv.drawLine(cx, cy - r, cx, cy + r, p);
             p.setStyle(Paint.Style.FILL); p.setColor(throttle ? 0xFFFFB74D : 0xFF4FC3F7); cv.drawCircle(cx + x * r, cy + y * r, r * 0.18f, p);
-            p.setColor(0xFF90A4AE); p.setTextSize(r * 0.12f); cv.drawText(throttle ? "plyn / směrovka" : "výškovka / křidélka", cx - r * 0.55f, cy + r + 2 - r * 0.02f, p);
+            p.setColor(0xFF90A4AE); p.setTextSize(r * 0.12f); cv.drawText(throttle ? "plyn / směrovka" : "výškovka / křidélka", cx - p.measureText(throttle ? "plyn / směrovka" : "výškovka / křidélka") / 2, cy - r - r * 0.06f, p);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getAction() & MotionEvent.ACTION_MASK, idx = (e.getAction() & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;

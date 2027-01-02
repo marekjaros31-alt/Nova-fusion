@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vzhled systémových prvků (dialogy, pole, zaškrtávátka). Barvy jsou stejné jako v compat/Look.java. -->
+<resources>
+    <color name="bg">#0B1015</color>
+    <color name="bar">#10171E</color>
+    <color name="card">#1B2530</color>
+    <color name="line">#33434F</color>
+    <color name="accent">#4FC3F7</color>
+    <color name="text">#E6EDF3</color>
+    <color name="dim">#90A4AE</color>
+
+    <style name="Maros" parent="@android:style/Theme.NoTitleBar">
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+    <style name="Maros.Full">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

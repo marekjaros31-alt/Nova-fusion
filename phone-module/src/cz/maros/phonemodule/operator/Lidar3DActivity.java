@@ -71,7 +71,7 @@ public class Lidar3DActivity extends Activity {
         if (u != null) urls = u; if (n != null) names = n;
         colorMode = prefs.getInt("color", 0);
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xFF0B1016);
-        LinearLayout bar = new LinearLayout(this);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         addBtn(bar, "Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } });
         addBtn(bar, "Konfigurace…", 0xFF1565C0, new Runnable() { public void run() { configWizard(); } });
         runBtn = addBtn(bar, "Start", 0xFF2E7D32, new Runnable() { public void run() { toggleRun(); } });
@@ -96,7 +96,7 @@ public class Lidar3DActivity extends Activity {
     @Override protected void onDestroy() { alive = false; h.removeCallbacks(poll); super.onDestroy(); }
 
     private Button addBtn(LinearLayout bar, String t, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (42 * d), 1); lp.leftMargin = (int) (2 * d);
@@ -141,10 +141,10 @@ public class Lidar3DActivity extends Activity {
                 a = o.optJSONArray("routes"); if (a != null) for (int i = 0; i < a.length(); i++) names.add(a.optString(i)); } catch (Exception ignored) { }
             h.post(new Runnable() { public void run() {
                 final String[] it = new String[names.size() + 1]; it[0] = "＋ Nové místo…"; for (int i = 0; i < names.size(); i++) it[i + 1] = names.get(i);
-                new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Uložit sken jako průjezd a porovnat s minulým").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Uložit sken jako průjezd a porovnat s minulým").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                     if (w > 0) { sendScan(b0, it[w]); return; }
                     final android.widget.EditText ed = new android.widget.EditText(Lidar3DActivity.this); ed.setHint("název místa (např. garáž, zahrada sever)");
-                    new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Nové místo").setView(ed).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+                    new AlertDialog.Builder(Lidar3DActivity.this).setTitle("Nové místo").setView(cz.maros.phonemodule.compat.Look.pad(ed)).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                         String nm = ed.getText().toString().trim(); if (nm.isEmpty()) nm = "sken"; sendScan(b0, nm); } }).setNegativeButton("Zrušit", null).show();
                 } }).show();
             } });
@@ -271,9 +271,9 @@ public class Lidar3DActivity extends Activity {
                 "Jeden lidar – svisle na krokovém motoru (otáčí se dokola)",
                 "Dva lidary – vodorovný pro SLAM + svislý pevně (sken při jízdě)",
                 "Dva lidary – vodorovný pro SLAM + svislý na krokovém motoru" };
-        new AlertDialog.Builder(this).setTitle("3D sken – kolik lidarů a jak").setItems(m, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
+        new AlertDialog.Builder(this).setTitle("3D sken – kolik lidarů a jak").setItems(cz.maros.phonemodule.compat.Look.items(m), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, final int w) {
             final String[] sl = { "LiDAR Bridge (LDS, ~8 m)", "STL-27L na Sensor Hub Drone (25 m)" };
-            new AlertDialog.Builder(Lidar3DActivity.this).setTitle(w <= 2 ? "Kterým lidarem skenuješ" : "Který lidar je SVISLÝ (skenovací)").setItems(sl, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int s) {
+            new AlertDialog.Builder(Lidar3DActivity.this).setTitle(w <= 2 ? "Kterým lidarem skenuješ" : "Který lidar je SVISLÝ (skenovací)").setItems(cz.maros.phonemodule.compat.Look.items(sl), new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int s) {
                 prefs.edit().putInt("mode", w).putString("lidars", w <= 2 ? "1" : "2").putString("scanSrc", String.valueOf(s)).putString("rotating", w == 2 || w == 4 ? "1" : "0").commit();
                 if (w == 2 || w == 4) angleDialog(w); else { prefs.edit().putString("neckSteps", "0").commit(); mountDialog(w); }
             } }).show();
@@ -283,7 +283,7 @@ public class Lidar3DActivity extends Activity {
     private void angleDialog(final int w) {
         final String[] a = w == 2 ? new String[] { "Úhel z kroků motoru (IMU je na pevné základně)", "Úhel z IMU na otočné části s lidarem (jako krk LiDAR Bridge)" }
                 : new String[] { "Úhel z kroků motoru (doporučeno, kompas ruší motor)", "Úhel z rozdílu kurzů IMU obou lidarů" };
-        new AlertDialog.Builder(this).setTitle("Odkud brát úhel otáčení").setItems(a, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int k) {
+        new AlertDialog.Builder(this).setTitle("Odkud brát úhel otáčení").setItems(cz.maros.phonemodule.compat.Look.items(a), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int k) {
             prefs.edit().putString("neckSteps", k == 0 ? "1" : "0").commit();
             mountDialog(w);
         } }).show();
@@ -301,7 +301,7 @@ public class Lidar3DActivity extends Activity {
             lab = new String[] { "Svisle, nulový paprsek dopředu (jako kokpit, výchozí)", "Svisle, nulový paprsek nahoru" };
             mt = new double[][] { { 0, 90, 0 }, { 90, 90, 0 } };
         }
-        new AlertDialog.Builder(this).setTitle("Montáž skenovacího lidaru").setItems(lab, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int k) {
+        new AlertDialog.Builder(this).setTitle("Montáž skenovacího lidaru").setItems(cz.maros.phonemodule.compat.Look.items(lab), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int k) {
             prefs.edit().putString("mountRoll", fmt(mt[k][0])).putString("mountPitch", fmt(mt[k][1])).putString("mountYaw", fmt(mt[k][2])).commit();
             numbersDialog(w);
         } }).show();
@@ -382,7 +382,7 @@ public class Lidar3DActivity extends Activity {
     // ------------------------------------------------------------ zpracování a export
     private void processDialog() {
         final String[] it = { "Barva podle výšky", "Barva podle zdroje (z ruky / svislý / GPS)", "Jednobarevně", "Řez výškou…", "Celé mračno do obrazu", "Pohled shora", "Pohled zboku" };
-        new AlertDialog.Builder(this).setTitle("Zpracování a zobrazení").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Zpracování a zobrazení").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w <= 2) { colorMode = w; prefs.edit().putInt("color", w).commit(); }
             else if (w == 3) sliceDialog();
             else if (w == 4) view.fitPending = true;

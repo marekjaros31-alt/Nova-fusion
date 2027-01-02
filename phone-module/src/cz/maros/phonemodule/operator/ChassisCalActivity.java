@@ -70,9 +70,7 @@ public class ChassisCalActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF1B242C);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         title = new TextView(this);
         title.setTextColor(Color.WHITE); title.setTextSize(16); title.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
@@ -80,7 +78,7 @@ public class ChassisCalActivity extends Activity {
         bar.addView(btn("Zpět", 0xFF1565C0, new Runnable() { public void run() { finish(); } }), new LinearLayout.LayoutParams((int) (80 * d), (int) (46 * d)));
         root.addView(bar);
         live = new TextView(this);
-        live.setTextColor(0xFFFFE082); live.setTextSize(15); live.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d)); live.setBackgroundColor(0xFF15202A);
+        live.setTextColor(0xFFFFE082); live.setTextSize(15); live.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d)); live.setBackgroundColor(0xFF141C24);
         root.addView(live);
         ScrollView sv = new ScrollView(this);
         body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding((int) (12 * d), (int) (6 * d), (int) (12 * d), (int) (12 * d));
@@ -389,7 +387,7 @@ public class ChassisCalActivity extends Activity {
         text(label).setTextColor(0xFFB0BEC5);
         EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        e.setText(val); e.setTextColor(Color.WHITE); e.setBackgroundColor(0xFF1B242C); e.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d));
+        e.setText(val); e.setTextColor(Color.WHITE);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = (int) (6 * d);
         body.addView(e, lp);
         return e;
@@ -397,7 +395,7 @@ public class ChassisCalActivity extends Activity {
     private TextView text(String t) { TextView v = new TextView(this); v.setText(t); v.setTextColor(0xFFE0E0E0); v.setTextSize(14); v.setPadding(0, (int) (4 * d), 0, (int) (2 * d)); body.addView(v); return v; }
     private void note(String t) { TextView v = text(t); v.setTextColor(0xFF90A4AE); v.setTextSize(13); }
     private Button btn(String t, int bg, final Runnable r) {
-        Button b = new Button(this); b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(14); b.setBackgroundColor(bg);
+        Button b = new cz.maros.phonemodule.compat.Btn(this); b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(14); b.setBackgroundColor(bg);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }

@@ -70,9 +70,7 @@ public class ChassisActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF1B242C);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         title = new TextView(this);
         title.setTextColor(Color.WHITE); title.setTextSize(16); title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { nextModule(); } });
@@ -120,10 +118,20 @@ public class ChassisActivity extends Activity {
         r3.addView(toolBtn, wl());
         r3.addView(btn("Přiblížit / celé", 0xFF37474F, new Runnable() { public void run() { odo.toggleZoom(); } }), wl());
         btns.addView(r1, new LinearLayout.LayoutParams(-1, 0, 1)); btns.addView(r2, new LinearLayout.LayoutParams(-1, 0, 1)); btns.addView(r3, new LinearLayout.LayoutParams(-1, 0, 1));
-        bottom.addView(btns, new LinearLayout.LayoutParams(0, -1, 1));
-        root.addView(bottom, new LinearLayout.LayoutParams(-1, (int) (170 * d)));
+        bottom.addView(btns); root.addView(bottom);
+        this.bottom = bottom; this.btns = btns; arrange();
         setContentView(root);
     }
+    private LinearLayout bottom, btns;
+    /** Na šířku tlačítka vedle joysticku, na výšku nad ním (jinak by se popisky nevešly). */
+    private void arrange() {
+        boolean tall = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        bottom.setOrientation(tall ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); bottom.setGravity(Gravity.CENTER_HORIZONTAL);
+        bottom.removeView(btns);
+        if (tall) bottom.addView(btns, 0, new LinearLayout.LayoutParams(-1, (int) (144 * d))); else bottom.addView(btns, new LinearLayout.LayoutParams(0, -1, 1));
+        bottom.setLayoutParams(new LinearLayout.LayoutParams(-1, (int) ((tall ? 318 : 170) * d)));
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); arrange(); }
 
     @Override protected void onResume() { super.onResume(); h.post(poll); h.post(driveTick); }
     @Override protected void onPause() { super.onPause(); h.removeCallbacks(poll); h.removeCallbacks(driveTick); if (joy.isActive()) api.drive(0, 0); }
@@ -256,14 +264,14 @@ public class ChassisActivity extends Activity {
     private void modeMenu() {
         final String[] it = { "Auto (doporučeno) – regulace kol, když je jízda zkalibrovaná a enkodéry fungují", "Closed loop – vždy regulace rychlosti kol z enkodérů", "Open loop – přímý výkon motorů (jako dřív)" };
         final int[] val = { 2, 1, 0 };
-        new AlertDialog.Builder(this).setTitle("Režim jízdy").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Režim jízdy").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             post("/api/chassis/dcfg", m("mode", String.valueOf(val[w])), "režim jízdy uložen");
         } }).show();
     }
 
     private void tuneMenu() {
         final String[] it = { "Kalibrace geometrie po krocích (pulzy/m, rozteč kol)…", "Autotune jízdy (rychlostní regulace kol)…", "Kalibrace otáčení (natočení na kurz)…", "Přerušit kalibraci", "Smazat kalibraci jízdy", "Smazat kalibraci otáčení" };
-        new AlertDialog.Builder(this).setTitle("Kalibrace podvozku (doporučené pořadí shora)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+        new AlertDialog.Builder(this).setTitle("Kalibrace podvozku (doporučené pořadí shora)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
             if (w == 0) { android.content.Intent ci = new android.content.Intent(ChassisActivity.this, ChassisCalActivity.class); ci.putExtra("url", urls.length > 0 ? urls[sel] : ""); startActivity(ci); return; }
             w--;
             if (w == 0) confirm("Autotune jízdy", "Podvozek sám pojede rovně dopředu a pak zpět (každým směrem asi 0,5–1 m): postupně přidá výkon, zjistí, kdy se každé kolo rozjede, "
@@ -383,7 +391,7 @@ public class ChassisActivity extends Activity {
         final int cur = profId();
         String[] items = new String[PROF.length];
         for (int i = 0; i < PROF.length; i++) items[i] = (i == cur ? "● " : "○ ") + PROF[i] + " – " + PROF_INFO[i];
-        new AlertDialog.Builder(this).setTitle("Profil podvozku").setItems(items, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, final int w) {
+        new AlertDialog.Builder(this).setTitle("Profil podvozku").setItems(cz.maros.phonemodule.compat.Look.items(items), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, final int w) {
             if (w == cur) { Toast.makeText(ChassisActivity.this, PROF[w] + " už je aktivní", Toast.LENGTH_SHORT).show(); return; }
             new AlertDialog.Builder(ChassisActivity.this).setTitle("Přepnout na " + PROF[w] + "?")
                     .setMessage("Podvozek uloží profil a restartuje se (asi 5 s). Každý profil má vlastní nastavení a kalibraci – přepnutím zpět se vrátí původní."
@@ -467,7 +475,7 @@ public class ChassisActivity extends Activity {
     /** Nastavení: jízda (kola, rychlosti, regulace), odometrie a kurz, velikost podvozku a rychlost autonomie. */
     private void settingsMenu() {
         String[] it = { "Jízda – kola, rychlosti, regulace…", "Odometrie – kurz z IMU / enkodérů / telefonu, korekce ze SLAM…", "Velikost podvozku a rychlost autonomie (navigace)…" };
-        new AlertDialog.Builder(this).setTitle("Nastavení podvozku").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
+        new AlertDialog.Builder(this).setTitle("Nastavení podvozku").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dl, int w) {
             if (w == 0) settings(); else if (w == 1) odoDialog(); else sizeDialog();
         } }).show();
     }
@@ -582,7 +590,7 @@ public class ChassisActivity extends Activity {
     // ------------------------------------------------------------ helpers
 
     private Button btn(String t, int bg, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(13); b.setBackgroundColor(bg); b.setPadding(2, 2, 2, 2);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;

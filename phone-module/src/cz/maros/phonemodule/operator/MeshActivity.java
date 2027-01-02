@@ -195,7 +195,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
         for (JSONObject m : c.msgs.values()) {
             boolean own = m.optBoolean("o");
             LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
-            box.setBackgroundColor(own ? 0xFF1B3A2A : 0xFF1A2530);
+            cz.maros.phonemodule.compat.Look.card(box, own ? 0xFF1B3A2A : 0xFF1A2530); box.setPadding((int) (12 * d), (int) (7 * d), (int) (12 * d), (int) (8 * d));
             String who;
             if ("mt".equals(c.kind)) {
                 String from = m.optString("f"); String fn = m.optString("fn");
@@ -217,7 +217,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
     private void renderNodes(final Conv c) {
         list.addView(RadioNet.tv(this, "Uzly v dosahu: " + c.nodesTotal + ("mc".equals(c.kind) ? " (z ohlášení ADVERT, podpis se neověřuje)" : ""), 0xFFB0BEC5, 13, true));
         for (final JSONObject n : c.nodes.values()) {
-            LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(0xFF15202A); box.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
+            LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); cz.maros.phonemodule.compat.Look.card(box); box.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
             String name = n.optString("ln"); if (name.length() == 0) name = n.optString("id");
             long ago = n.optLong("_now") - n.optLong("h");
             String type = "mc".equals(c.kind) ? new String[] { "", "chat", "opakovač", "místnost", "senzor" }[Math.max(0, Math.min(4, n.optInt("ty")))] : n.optString("sn");
@@ -240,13 +240,13 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
             final List<String> ids = new ArrayList<String>(); List<String> it = new ArrayList<String>();
             for (int i = 0; i < n; i++) { ids.add("#" + i); it.add("Kanál " + chanName(c, i)); }
             for (JSONObject x : c.nodes.values()) if (x.optInt("ty") == 1 || x.optInt("ty") == 0) { ids.add(x.optString("id")); it.add("Soukromě: " + (x.optString("ln").length() > 0 ? x.optString("ln") : x.optString("id"))); }
-            new AlertDialog.Builder(this).setTitle("Komu (MeshCore)").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            new AlertDialog.Builder(this).setTitle("Komu (MeshCore)").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 String k = ids.get(w); if (k.startsWith("#")) { toCh = Integer.parseInt(k.substring(1)); toNode = ""; } else toNode = k; render(); } }).show();
         } else {
             final List<String> ids = new ArrayList<String>(); List<String> it = new ArrayList<String>(); JSONArray a = c.info != null ? c.info.optJSONArray("chans") : null;
             if (a == null || a.length() == 0) { ids.add("#0"); it.add("Kanál (všichni)"); } else for (int i = 0; i < a.length(); i++) { ids.add("#" + i); it.add("Kanál " + a.optString(i) + " (všichni)"); }
             for (JSONObject n : c.nodes.values()) { ids.add(n.optString("id")); it.add(n.optString("ln").length() > 0 ? n.optString("ln") + " · " + n.optString("id") : n.optString("id")); }
-            new AlertDialog.Builder(this).setTitle("Komu").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { String k = ids.get(w); if (k.startsWith("#")) { toCh = Integer.parseInt(k.substring(1)); toNode = ""; } else toNode = k; render(); } }).show();
+            new AlertDialog.Builder(this).setTitle("Komu").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { String k = ids.get(w); if (k.startsWith("#")) { toCh = Integer.parseInt(k.substring(1)); toNode = ""; } else toNode = k; render(); } }).show();
         }
     }
 
@@ -280,14 +280,14 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
         final int text = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, dec = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
         final JSONArray ms = n.optJSONArray("modems") != null ? n.optJSONArray("modems") : new JSONArray();
         final int[] modem = { n.optInt("modem", -1) };
-        final android.widget.Button bm = new android.widget.Button(this); bm.setText(modemText(ms, modem[0], n)); 
+        final android.widget.Button bm = new cz.maros.phonemodule.compat.Btn(this); bm.setText(modemText(ms, modem[0], n)); 
         TextView t0 = new TextView(this); t0.setText("Rychlost sítě (v aplikaci Nastavení, LoRa, předvolba)"); l.addView(t0); l.addView(bm);
         final android.widget.CheckBox au = new android.widget.CheckBox(this); au.setText("Kmitočet spočítat jako Meshtastic (EU_868)"); au.setChecked(Math.abs(n.optDouble("freq") - n.optDouble("auto")) < 0.0006); l.addView(au);
         final EditText fr = field(l, "Kmitočet [MHz]", String.format(Locale.US, "%.4f", n.optDouble("freq")), dec); fr.setEnabled(!au.isChecked());
         au.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(android.widget.CompoundButton b, boolean on) { fr.setEnabled(!on); } });
         bm.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             String[] it = new String[ms.length()]; for (int k = 0; k < it.length; k++) it[k] = modemText(ms, ms.optJSONArray(k).optInt(0), n);
-            new AlertDialog.Builder(MeshActivity.this).setTitle("Rychlost sítě").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { modem[0] = ms.optJSONArray(w).optInt(0); bm.setText(modemText(ms, modem[0], n)); au.setChecked(true); } }).show();
+            new AlertDialog.Builder(MeshActivity.this).setTitle("Rychlost sítě").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { modem[0] = ms.optJSONArray(w).optInt(0); bm.setText(modemText(ms, modem[0], n)); au.setChecked(true); } }).show();
         } });
         final JSONArray ch = n.optJSONArray("chs") != null ? n.optJSONArray("chs") : new JSONArray(); final int rows = Math.min(8, ch.length() + 1);
         l.addView(RadioNet.tv(this, "Název i klíč kanálu musí sedět přesně, včetně velikosti písmen. Klíč AQ== je veřejný.", 0xFF607D8B, 13, false));

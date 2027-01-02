@@ -105,9 +105,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1015);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setBackgroundColor(0xFF1B242C);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout bar = new cz.maros.phonemodule.compat.Bar(this);
         bar.addView(btn("Zpět", 0xFF263340, new Runnable() { public void run() { finish(); } }), new LinearLayout.LayoutParams((int) (64 * d), (int) (42 * d)));
         for (int i = 0; i < TABS.length; i++) {
             final int k = i;
@@ -205,10 +203,10 @@ public class InavActivity extends Activity implements InavLink.Listener {
     private void toast(String t) { Toast.makeText(this, t, Toast.LENGTH_LONG).show(); }
 
     private Button btn(String label, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(label); b.setTextColor(Color.WHITE); b.setTextSize(12);
         b.setPadding(2, 0, 2, 0);
-        b.setBackgroundDrawable(Ui.round(col, 0x33FFFFFF, 8 * d, 1));
+        b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }
@@ -259,7 +257,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
             if (hubs.isEmpty()) { if (!auto) toast("Žádný Sensor Hub Drone v síti – zadej IP ručně"); hostDialog(); return; }
             String[] it = new String[hubs.size()];
             for (int i = 0; i < it.length; i++) it[i] = hubs.get(i)[0] + " · " + hubs.get(i)[1];
-            new AlertDialog.Builder(InavActivity.this).setTitle("Sensor Hub Drone").setItems(it, new DialogInterface.OnClickListener() {
+            new AlertDialog.Builder(InavActivity.this).setTitle("Sensor Hub Drone").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface dd, int w) { setHost(hubs.get(w)[1]); } }).show();
         } });
     }
@@ -267,7 +265,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
     private void hostDialog() {
         final EditText e = new EditText(this);
         e.setText(prefs.getString("host", "sensor-hub-drone.local"));
-        new AlertDialog.Builder(this).setTitle("IP Sensor Hub Drone (MSP TCP 5761)").setView(e)
+        new AlertDialog.Builder(this).setTitle("IP Sensor Hub Drone (MSP TCP 5761)").setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Připojit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { setHost(e.getText().toString().trim()); } })
                 .setNeutralButton("Najít v síti", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { findHub(false); } })
                 .setNegativeButton("Zrušit", null).show();
@@ -627,13 +625,13 @@ public class InavActivity extends Activity implements InavLink.Listener {
         if (!needDisarmed("Změna nastavení")) return;
         if (s.isLookup()) {
             final String[] it = s.lookup.toArray(new String[0]);
-            new AlertDialog.Builder(this).setTitle(s.name).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { writeSetting(s, it[w]); } }).show();
+            new AlertDialog.Builder(this).setTitle(s.name).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { writeSetting(s, it[w]); } }).show();
             return;
         }
         final EditText e = new EditText(this);
         e.setText(s.text());
         e.setInputType(s.type == InavProto.T_STRING ? InputType.TYPE_CLASS_TEXT : InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
-        new AlertDialog.Builder(this).setTitle(s.name + (s.type == InavProto.T_STRING ? "" : " (" + s.min + "–" + s.max + ")")).setView(e)
+        new AlertDialog.Builder(this).setTitle(s.name + (s.type == InavProto.T_STRING ? "" : " (" + s.min + "–" + s.max + ")")).setView(cz.maros.phonemodule.compat.Look.pad(e))
                 .setPositiveButton("Nastavit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { writeSetting(s, e.getText().toString()); } })
                 .setNegativeButton("Zrušit", null).show();
     }
@@ -776,7 +774,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
     private void wpDialog(final int i) {
         final InavProto.Wp w = wps.get(i);
         String[] it = { "Výška…", "Rychlost…", "Akce: bod trasy", "Akce: čekat 5 s", "Akce: domů a přistát", "Akce: přistát", "Smazat bod" };
-        new AlertDialog.Builder(this).setTitle("Bod " + (i + 1) + " · " + InavProto.wpText(w)).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int k) {
+        new AlertDialog.Builder(this).setTitle("Bod " + (i + 1) + " · " + InavProto.wpText(w)).setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int k) {
             if (k == 0) numDialog("Výška nad startem [m]", w.altCm / 100.0, new Num() { public void set(double v) { w.altCm = (int) Math.round(v * 100); } });
             else if (k == 1) numDialog("Rychlost [m/s]", w.p1 / 100.0, new Num() { public void set(double v) { w.p1 = (int) Math.round(v * 100); } });
             else if (k == 2) { w.action = InavProto.WPA_WAYPOINT; w.p1 = (int) Math.round(defSpeed * 100); }
@@ -794,7 +792,7 @@ public class InavActivity extends Activity implements InavLink.Listener {
         final EditText e = new EditText(this);
         e.setText(String.format(Locale.US, "%.1f", v));
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        new AlertDialog.Builder(this).setTitle(title).setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             try { n.set(Double.parseDouble(e.getText().toString().replace(',', '.'))); misView.invalidate(); } catch (Exception x) { toast("Neplatné číslo"); }
         } }).setNegativeButton("Zrušit", null).show();
     }
@@ -1003,11 +1001,11 @@ public class InavActivity extends Activity implements InavLink.Listener {
         List<String> esp = EspCams.known(this);
         for (int i = 0; i < esp.size(); i++) { us.add(EspCams.streamUrl(esp.get(i))); it.add(EspCams.label(i, esp.get(i))); }
         it.add("Vlastní adresa MJPEG (ESP32-CAM, IP kamera)…");
-        new AlertDialog.Builder(this).setTitle("Obraz").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Obraz").setItems(cz.maros.phonemodule.compat.Look.items(it.toArray(new String[0])), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             if (w < us.size()) { prefs.edit().putString("cam", us.get(w)).commit(); startVideo(); return; }
             final EditText e = new EditText(InavActivity.this);
             e.setText(prefs.getString("cam", "http://10.0.0.50:81/stream"));
-            new AlertDialog.Builder(InavActivity.this).setTitle("MJPEG adresa").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
+            new AlertDialog.Builder(InavActivity.this).setTitle("MJPEG adresa").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int w2) {
                 prefs.edit().putString("cam", e.getText().toString().trim()).commit(); startVideo(); } }).show();
         } }).show();
     }

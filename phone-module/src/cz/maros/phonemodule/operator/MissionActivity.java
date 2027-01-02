@@ -104,10 +104,10 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         barBtn("Celá trasa", 88, new Runnable() { public void run() { wholeDialog(); } });
         bCheck = barBtn("Kontrola", 84, new Runnable() { public void run() { checkDialog(); } });
         Button s = barBtn("▶ Simulace 3D", 112, new Runnable() { public void run() { simulate(); } });
-        s.setBackgroundDrawable(Ui.round(0xFF2E7D32, 0x33FFFFFF, 8 * d, 1));
+        s.setBackgroundColor(0xFF2E7D32);
         barBtn("Soubor", 70, new Runnable() { public void run() { fileDialog(); } });
         bUp = barBtn("Nahrát…", 108, new Runnable() { public void run() { uploadDialog(); } });
-        bUp.setBackgroundDrawable(Ui.round(0xFFE65100, 0x33FFFFFF, 8 * d, 1));
+        bUp.setBackgroundColor(0xFFE65100);
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false); hs.addView(bar); hs.setBackgroundColor(0xFF1B242C);
         root.addView(hs, new LinearLayout.LayoutParams(-1, -2));
@@ -155,7 +155,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         if (!inLobby && f.world != 0) { keep(); showDemo(f.mode); return; }
         lobbyDemo = -1; if (!inLobby) map.saveView(); keep(); inLobby = true; pickHome = pickPoi = false; labels(); lobby.removeAllViews(); lobby.setBackgroundColor(0xFF0B1015); lobby.setClickable(true);
         LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (10 * d));
-        LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout top = new cz.maros.phonemodule.compat.Bar(this);
         top.addView(btn("Zpět", C_BTN, new Runnable() { public void run() { finish(); } }), new LinearLayout.LayoutParams((int) (66 * d), (int) (40 * d)));
         TextView t = new TextView(this); t.setText("Plánovač misí – co chceš naplánovat?"); t.setTextColor(Color.WHITE); t.setTextSize(18); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding((int) (12 * d), 0, 0, 0); top.addView(t); v.addView(top);
         int mode = prefs.getInt("mode", -1);
@@ -190,7 +190,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     private int lobbyDemo = -1, demoStep; private DemoLib.Chapter demoCh; private FlightPlan demoOrig; private boolean simRun;
     private void showDemo(final int m) {
         inLobby = true; lobbyDemo = m; pickHome = pickPoi = false; lobby.removeAllViews(); lobby.setBackgroundColor(0xFF0B1015); lobby.setClickable(true);
-        LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (10 * d)); LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); v.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (10 * d)); LinearLayout top = new cz.maros.phonemodule.compat.Bar(this);
         top.addView(btn("‹ Režimy", C_BTN, new Runnable() { public void run() { lobbyDemo = -1; showLobby(); } }), new LinearLayout.LayoutParams((int) (82 * d), (int) (40 * d)));
         TextView t = new TextView(this); t.setText("Demo: " + FlightPlan.MODE[m]); t.setTextColor(Color.WHITE); t.setTextSize(18); t.setTypeface(Typeface.DEFAULT_BOLD); t.setPadding((int) (12 * d), 0, (int) (12 * d), 0); top.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(btn("Hotové tratě…", 0xFF8D6E00, new Runnable() { public void run() { tracksDialog(m); } }), new LinearLayout.LayoutParams((int) (120 * d), (int) (40 * d))); v.addView(top);
@@ -220,7 +220,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     /** Hotove trate: m = rezim (jen jeho stroje), -1 = vsechny z lobby. */
     private void tracksDialog(final int m) {
         final List<DemoLib.Track> l = m < 0 ? Arrays.asList(DemoLib.TR) : DemoLib.tracks(m); String[] it = new String[l.size()]; for (int i = 0; i < it.length; i++) it[i] = FlightPlan.VEH[l.get(i).veh].replaceAll(" \\(.*", "") + " · " + l.get(i).title + "\n" + l.get(i).desc;
-        new AlertDialog.Builder(this).setTitle("Hotové extrémní tratě").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { FlightPlan q = l.get(w).plan(); placeDialog(q, m >= 0 ? m : q.mode); } }).setNegativeButton("Zavřít", null).show();
+        new AlertDialog.Builder(this).setTitle("Hotové extrémní tratě").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { FlightPlan q = l.get(w).plan(); placeDialog(q, m >= 0 ? m : q.mode); } }).setNegativeButton("Zavřít", null).show();
     }
     /** Umisteni trati na skutecnou mapu: misto, velikost, natoceni a rychlost. */
     private void placeDialog(final FlightPlan src, final int m) {
@@ -271,16 +271,16 @@ public class MissionActivity extends Activity implements InavLink.Listener {
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
     private Button btn(String label, int col, final Runnable r) {
-        Button b = new Button(this);
+        Button b = new cz.maros.phonemodule.compat.Btn(this);
         b.setText(label); b.setTextColor(Color.WHITE); b.setTextSize(12); b.setPadding(2, 0, 2, 0); b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
-        b.setBackgroundDrawable(Ui.round(col, 0x33FFFFFF, 8 * d, 1));
+        b.setBackgroundColor(col);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return b;
     }
     private Button barBtn(String t, int w, Runnable r) { Button b = btn(t, C_BTN, r); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (w * d), (int) (42 * d)); lp.rightMargin = (int) (3 * d); bar.addView(b, lp); return b; }
     private void labels() {
-        bMode.setText(FlightPlan.MODE[f.mode]); bMode.setBackgroundDrawable(Ui.round(M_COL[f.mode], 0x33FFFFFF, 8 * d, 1)); bUp.setText(f.world != 0 ? "Do reality…" : f.mode == FlightPlan.M_INAV ? "Nahrát…" : f.ground() ? "Pro podvozek" : f.mode == FlightPlan.M_DJI ? "Litchi…" : "Do stroje…");
-        bAdd.setText(pickHome ? "Klepni: domov" : pickPoi ? "Klepni: cíl" : add ? "Přidávám body" : "Jen upravuji"); bAdd.setBackgroundDrawable(Ui.round(pickHome || pickPoi ? 0xFFE65100 : add ? C_ON : C_BTN, 0x33FFFFFF, 8 * d, 1));
+        bMode.setText(FlightPlan.MODE[f.mode]); bMode.setBackgroundColor(M_COL[f.mode]); bUp.setText(f.world != 0 ? "Do reality…" : f.mode == FlightPlan.M_INAV ? "Nahrát…" : f.ground() ? "Pro podvozek" : f.mode == FlightPlan.M_DJI ? "Litchi…" : "Do stroje…");
+        bAdd.setText(pickHome ? "Klepni: domov" : pickPoi ? "Klepni: cíl" : add ? "Přidávám body" : "Jen upravuji"); bAdd.setBackgroundColor(pickHome || pickPoi ? 0xFFE65100 : add ? C_ON : C_BTN);
     }
 
     // ------------------------------------------------------------ zmeny, zpet / vpred, vypocet
@@ -346,7 +346,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         String bt = ""; if (f.veh == FlightPlan.V_MAVIC && t != null && t.n > 1) { Mavic.Est es = Mavic.estimate(t); bt = String.format(Locale.US, " · baterie asi %.0f %%", es.used * 100); }
         info.setText(f.name + " · " + f.summary(quick) + bt + (upMsg.length() > 0 ? " · " + upMsg : ""));
         bCheck.setText(f.pts.size() < 2 ? "Kontrola" : t == null ? "Počítám…" : bad > 0 ? "⚠ " + bad + " chyb" : warn > 0 ? "Pozn.: " + warn : "✓ V pořádku");
-        bCheck.setBackgroundDrawable(Ui.round(t == null || f.pts.size() < 2 ? C_BTN : bad > 0 ? 0xFFB71C1C : warn > 0 ? 0xFF8D6E00 : 0xFF2E7D32, 0x33FFFFFF, 8 * d, 1));
+        bCheck.setBackgroundColor(t == null || f.pts.size() < 2 ? C_BTN : bad > 0 ? 0xFFB71C1C : warn > 0 ? 0xFF8D6E00 : 0xFF2E7D32);
     }
 
     // ------------------------------------------------------------ pravy panel: bod nebo cely plan
@@ -367,7 +367,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     static String fmt(double v) { return Math.abs(v - Math.rint(v)) < 0.005 ? String.valueOf(Math.round(v)) : String.format(Locale.US, "%.1f", v); }
     private void numDialog(String title, double v, final Num n) {
         final EditText e = num(v);
-        new AlertDialog.Builder(this).setTitle(title).setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { try { n.set(parse(e)); } catch (NumberFormatException x) { toast("Neplatné číslo"); } } }).setNegativeButton("Zrušit", null).show();
+        new AlertDialog.Builder(this).setTitle(title).setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { try { n.set(parse(e)); } catch (NumberFormatException x) { toast("Neplatné číslo"); } } }).setNegativeButton("Zrušit", null).show();
     }
     private EditText num(double v) { EditText e = new EditText(this); e.setText(String.format(Locale.US, v == Math.rint(v) ? "%.0f" : "%.2f", v)); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED); e.setSelectAllOnFocus(true); return e; }
     private static double parse(EditText e) { return Double.parseDouble(e.getText().toString().trim().replace(',', '.')); }
@@ -461,7 +461,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         if (f.world == 0 && !fxOnly) { new AlertDialog.Builder(this).setTitle("Efekty a tratě").setItems(new String[] { "Efekty (kruh, spirála, osmička…)", "Hotové extrémní tratě…" }, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { if (w == 0) { fxOnly = true; fxDialog(); fxOnly = false; } else tracksDialog(f.mode); } }).show(); return; }
         final int[] k = f.ground() ? FX_FLAT : new int[FlightPlan.FX.length]; if (!f.ground()) for (int i = 0; i < k.length; i++) k[i] = f.mode == FlightPlan.M_FPV || f.mode == FlightPlan.M_RACE ? (i + 13) % k.length : i;   // FPV: trat s branami prvni
         String[] it = new String[k.length]; for (int i = 0; i < k.length; i++) it[i] = FlightPlan.FX[k[i]];
-        new AlertDialog.Builder(this).setTitle("Efekt").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { fxParams(k[w]); } }).show();
+        new AlertDialog.Builder(this).setTitle("Efekt").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { fxParams(k[w]); } }).show();
     }
     private void fxParams(final int k) {
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (16 * d), 0, (int) (16 * d), 0);
@@ -490,7 +490,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     private void wholeDialog() {
         if (f.pts.isEmpty()) { toast("Plán je prázdný"); return; }
         String[] it = { "Přesunout na střed mapy", "Otočit…", "Změnit velikost…", "Zvýšit nebo snížit…", "Posunout na sever / východ…", "Obrátit směr", "Zrcadlit", "Uzavřít okruh", "Zvednout nad překážky", "Smazat všechno" };
-        new AlertDialog.Builder(this).setTitle("Celá trasa").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Celá trasa").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             switch (w) {
                 case 0: { double[] c = f.centroid(); f.transform((map.cLon - c[1]) * FlightPlan.kLon(c[0]), (map.cLat - c[0]) * FlightPlan.K, 0, 1, 0); changed(); break; }
                 case 1: numDialog("Otočit po směru hodin [°]", 90, new Num() { public void set(double v) { f.transform(0, 0, v, 1, 0); changed(); } }); break;
@@ -515,7 +515,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         final List<Traj.Issue> l = t.check(maxAlt(), maxDist());
         if (l.isEmpty()) { new AlertDialog.Builder(this).setTitle("Bez výhrad").setMessage(String.format(Locale.US, "Odstup od terénu a budov aspoň %.0f m.\n\nBudovy jsou z OpenStreetMap a výšky z map. Stromy, dráty a novostavby kontrola nevidí.", f.clear)).setPositiveButton("OK", null).show(); return; }
         String[] it = new String[l.size()]; for (int i = 0; i < it.length; i++) it[i] = (l.get(i).bad ? "⚠ " : "· ") + l.get(i).text;
-        new AlertDialog.Builder(this).setTitle("Kontrola (klepni = ukázat místo)").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { int i = t.idx(l.get(w).s); if (t.n > 1) { map.cLat = f.lat(t.N[i]); map.cLon = f.lon(t.E[i]); sel = t.seg[i]; show(); } } })
+        new AlertDialog.Builder(this).setTitle("Kontrola (klepni = ukázat místo)").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { int i = t.idx(l.get(w).s); if (t.n > 1) { map.cLat = f.lat(t.N[i]); map.cLon = f.lon(t.E[i]); sel = t.seg[i]; show(); } } })
                 .setPositiveButton("Zvednout nad překážky", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { lift(); } }).setNegativeButton("Zavřít", null).show();
     }
 
@@ -539,7 +539,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     }
     private void rename(final Runnable then) {
         final EditText e = new EditText(this); e.setText(f.name); e.setSelectAllOnFocus(true);
-        new AlertDialog.Builder(this).setTitle("Název plánu").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { String s = e.getText().toString().trim(); if (s.length() > 0) { f.name = s; changed(); if (then != null) then.run(); } } }).setNegativeButton("Zrušit", null).show();
+        new AlertDialog.Builder(this).setTitle("Název plánu").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { String s = e.getText().toString().trim(); if (s.length() > 0) { f.name = s; changed(); if (then != null) then.run(); } } }).setNegativeButton("Zrušit", null).show();
     }
     private void save(final int k) {
         if (f.pts.isEmpty()) { toast("Plán je prázdný"); return; } if (f.world != 0 && k != 0) { toast("Cvičná mapa: do jiných formátů jde uložit až trať umístěná do reality"); return; }
@@ -559,7 +559,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
         for (File x : ds) { File[] q = x.listFiles(); if (q == null) continue; Arrays.sort(q); boolean own = x.getPath().contains("MAROS/"); for (File y : q) { String n = y.getName().toLowerCase(Locale.ROOT); if (y.isFile() && y.length() < 8000000 && (n.matches(".*\\.(mission|gpx|kml)$") || n.matches(".*\\.(plan|mise)\\.json$") || n.contains("litchi") && n.endsWith(".csv") || own && n.matches(".*\\.(json|csv)$"))) l.add(y); } }
         if (l.isEmpty()) { toast("V MAROS/missions, MAROS/routes ani ve Stažených není žádná mise"); return; }
         String[] it = new String[l.size()]; for (int i = 0; i < it.length; i++) it[i] = l.get(i).getParentFile().getName() + " / " + l.get(i).getName();
-        new AlertDialog.Builder(this).setTitle("Otevřít").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
+        new AlertDialog.Builder(this).setTitle("Otevřít").setItems(cz.maros.phonemodule.compat.Look.items(it), new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) {
             try {
                 File x = l.get(w); byte[] b = new byte[(int) x.length()]; FileInputStream s = new FileInputStream(x); try { int o = 0, r; while (o < b.length && (r = s.read(b, o, b.length - o)) > 0) o += r; } finally { s.close(); }
                 FlightPlan q = PlanIo.read(x.getName(), b); boolean own = new String(b, 0, Math.min(200, b.length), "UTF-8").contains("maros-flightplan");
@@ -694,7 +694,7 @@ public class MissionActivity extends Activity implements InavLink.Listener {
     }
     private void hostDialog(final Runnable r) {
         final SharedPreferences ip = getSharedPreferences("inav", MODE_PRIVATE); final EditText e = new EditText(this); e.setText(ip.getString("host", "sensor-hub-drone.local"));
-        new AlertDialog.Builder(this).setTitle("IP Sensor Hub Drone").setView(e).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { ip.edit().putString("host", e.getText().toString().trim()).commit(); if (link != null) link.stop(); link = null; if (r != null) connect(r); } }).setNegativeButton("Zrušit", null).show();
+        new AlertDialog.Builder(this).setTitle("IP Sensor Hub Drone").setView(cz.maros.phonemodule.compat.Look.pad(e)).setPositiveButton("OK", new DialogInterface.OnClickListener() { public void onClick(DialogInterface dd, int w) { ip.edit().putString("host", e.getText().toString().trim()).commit(); if (link != null) link.stop(); link = null; if (r != null) connect(r); } }).setNegativeButton("Zrušit", null).show();
     }
     public void onLink(final boolean on, final String m) { h.post(new Runnable() { public void run() { if (dead) return; if (on && whenUp != null) h.postDelayed(new Runnable() { public void run() { Runnable r = whenUp; whenUp = null; msg(""); if (r != null && link != null && link.up) r.run(); } }, 1200); if (!on && up != null) { boolean wr = upI >= 0; up = null; msg(wr ? "spojení s řadičem přerušeno – mise není ověřená, nahraj ji znovu" : "spojení s řadičem přerušeno při čtení"); } } }); }
     public void onState() { }
