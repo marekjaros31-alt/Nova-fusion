@@ -15,7 +15,7 @@ jobs:
         with: {distribution: temurin, java-version: "17"}
       - name: Build APK
         working-directory: phone-module
-        run: bash build.sh
+        run: sed -i "s/for abi in arm64-v8a armeabi-v7a/for abi in arm64-v8a armeabi-v7a x86_64/" build.sh && bash build.sh
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
