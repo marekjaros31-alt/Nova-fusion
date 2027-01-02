@@ -29,6 +29,7 @@ import java.util.TreeMap;
 
 /**
  * Komunikacni centrum Meshtastic / MeshCore: vsechny mesh sloty vsech uzlu MAROS (base station, Sensor Hub Drone) na jednom miste.
+ * Meshtastic umi vic kanalu; celou sit (kanaly, klice, rychlost, kmitocet) jde prevzit odkazem z aplikace Meshtastic (op "meshLink").
  * Zpravy kanalu a prime zpravy (Meshtastic: kanal nebo vybrany uzel; MeshCore: Public / hashtag kanaly), seznam uzlu (jmeno, signal,
  * pocet skoku, poloha, kdy naposledy), nastaveni klienta (jmeno uzlu, kanal, PSK, preposilani; MeshCore jmeno a dalsi kanaly).
  * Zpravy se stahuji z uzlu po castech (op "mesh" od poradoveho cisla), uzly po strankach (op "meshNodes").
@@ -39,7 +40,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
     private LinearLayout tabs, list; private TextView head; private EditText input; private TextView target; private ScrollView sv;
 
     static final class Conv {
-        String ip, node, kind = "mt"; int slot; JSONObject info; long at;
+        String ip, node, kind = "mt"; int slot; JSONObject info, net; long at;
         final TreeMap<Long, JSONObject> msgs = new TreeMap<Long, JSONObject>(); long next = 0;
         final TreeMap<String, JSONObject> nodes = new TreeMap<String, JSONObject>(); long nodesAt; int nodesTotal;
         String key() { return node + "@" + ip + "#" + slot; }
@@ -47,6 +48,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
     }
     private final LinkedHashMap<String, Conv> convs = new LinkedHashMap<String, Conv>();
     private String sel; private boolean showNodes; private String toNode = ""; private int toCh = 0;
+    private long linkAt; private boolean wantSet;
     private long lastDisc, lastPoll; private String sig = "";
 
     @Override
@@ -111,6 +113,16 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
             Conv old = convs.get(c.key()); if (old == null) { convs.put(c.key(), c); if (sel == null) sel = c.key(); poll(c); } else old.kind = k;
             render(); return;
         }
+        if ("meshNet".equals(m)) {
+            Conv c = null; for (Conv x : convs.values()) if (x.ip.equals(ip) && x.slot == o.optInt("slot", -1)) c = x;
+            if (c == null) return;
+            boolean link = linkAt > 0 && SystemClock.uptimeMillis() - linkAt < 15000;
+            if (o.has("err")) { if (link) { linkAt = 0; note("Síť se nepřevzala", o.optString("err")); } return; }
+            c.net = o; c.info = null; poll(c);
+            if (link) { linkAt = 0; JSONArray a = o.optJSONArray("chs"); note("Síť je nastavená", "Kanálů: " + (a != null ? a.length() : 0) + String.format(Locale.US, ", %.4f MHz.", o.optDouble("freq")) + (o.has("warn") ? "\n\n" + o.optString("warn") : "")); }
+            else if (wantSet) { wantSet = false; mtSettings(c); }
+            return;
+        }
         if ("mesh".equals(m)) {
             Conv c = find(ip, o.optString("node", ip), o.optInt("slot", -1)); if (c == null || o.has("err")) return;
             c.kind = o.optString("kind", c.kind); c.info = o; c.at = SystemClock.uptimeMillis();
@@ -142,7 +154,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
         if (c == null) { head.setText("Žádný mesh slot. V panelu Komunikace přidej slot s funkcí Meshtastic nebo MeshCore (SPI modul E22-900M / E80, nebo Meshtastic uzel přes UART)."); return; }
         JSONObject i = c.info;
         if (i != null) {
-            if ("mt".equals(c.kind)) head.setText(String.format(Locale.US, "Já: %s (%s / %s) · kanál %s · klíč %s · přeposílání %s · %s%s", i.optString("me"), i.optString("long"), i.optString("short"), i.optString("chName"),
+            if ("mt".equals(c.kind)) head.setText(String.format(Locale.US, "Já: %s (%s / %s) · %s · klíč %s · přeposílání %s · %s%s", i.optString("me"), i.optString("long"), i.optString("short"), (i.optJSONArray("chans") != null && i.optJSONArray("chans").length() > 1 ? "kanály " + chans(c) : "kanál " + i.optString("chName")),
                     i.optString("psk").length() == 0 ? "bez šifrování" : "AQ==".equals(i.optString("psk")) ? "výchozí (veřejný)" : "vlastní", i.optInt("fwd") == 1 ? "ano" : "ne", i.optBoolean("uart") ? "uzel přes UART (TEXTMSG)" : "přímo na LoRa modulu",
                     i.optString("pub").length() > 0 ? " · 🔑 PKI " + i.optString("pub").substring(0, Math.min(8, i.optString("pub").length())) + "…" : ""));
             else head.setText(String.format(Locale.US, "Já: %s · identita %s… · kanály: %s · opakovač %s · ohlášení %s", i.optString("name"), i.optString("pub"), chans(c), i.optInt("fwd") == 1 ? "ano" : "ne",
@@ -169,10 +181,15 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
             return "uzel " + toNode + nm + (n != null && n.optBoolean("pk") ? " (soukromě 🔒 PKI, s potvrzením)" : " (přímo klíčem kanálu – uzel zatím neposlal klíč, s potvrzením)");
         }
         if ("mc".equals(c.kind)) return "kanál " + chanName(c, toCh);
-        return "kanál " + (c.info != null ? c.info.optString("chName") : "") + " (všichni)";
+        return "kanál " + (c.info == null ? "" : c.info.optJSONArray("chans") != null ? chanName(c, toCh) : c.info.optString("chName")) + " (všichni)";
     }
 
     private void renderMsgs(Conv c) {
+        if ("mt".equals(c.kind) && c.info != null && c.info.has("bad") && !c.info.optBoolean("uart") && c.info.optLong("rx") == 0) {
+            long bad = c.info.optLong("bad");
+            list.addView(RadioNet.tv(this, bad > 0 ? "Slyším " + bad + " zpráv, ale s jiným kanálem nebo klíčem. V Nastavení vlož odkaz na kanály z aplikace Meshtastic."
+                    : "Zatím žádný uzel neslyším. Rychlost sítě a kmitočet musí být stejné jako v aplikaci Meshtastic (Nastavení).", 0xFFFFB74D, 13, true));
+        }
         if (c.msgs.isEmpty()) { list.addView(RadioNet.tv(this, "Zatím žádné zprávy. Base je drží v paměti (posledních 40 na slot).", 0xFF607D8B, 13, false)); return; }
         long now = c.info != null ? c.info.optLong("now") : 0; SimpleDateFormat f = new SimpleDateFormat("d.M. HH:mm", Locale.US);
         for (JSONObject m : c.msgs.values()) {
@@ -184,6 +201,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
                 String from = m.optString("f"); String fn = m.optString("fn");
                 who = own ? "já" : "!00000000".equals(from) ? "uzel přes UART" : (fn.length() > 0 ? fn + " (" + from + ")" : from);
                 if (!"!ffffffff".equals(m.optString("to"))) who = (own ? "já → " + (fn.length() > 0 ? fn : m.optString("to")) : who) + " (přímá" + (m.optBoolean("k") ? " 🔒" : "") + ")";
+                else if (c.info != null && c.info.optJSONArray("chans") != null && c.info.optJSONArray("chans").length() > 1) who += " · " + chanName(c, m.optInt("c"));
             } else if (m.optInt("c") < 0) { String fn = m.optString("fn"); who = (own ? "já → " : "") + (fn.length() > 0 ? fn : m.optString("p")) + " (soukromá)"; }
             else who = (own ? "já" : "kanál") + " · " + chanName(c, m.optInt("c"));
             if (own) { int a = m.optInt("a"); who += a == 1 ? " · ⌛ čeká na potvrzení" : a == 2 ? " · ✓ doručeno" : a == 3 ? " · ✗ nedoručeno" : ""; }
@@ -225,9 +243,10 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
             new AlertDialog.Builder(this).setTitle("Komu (MeshCore)").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
                 String k = ids.get(w); if (k.startsWith("#")) { toCh = Integer.parseInt(k.substring(1)); toNode = ""; } else toNode = k; render(); } }).show();
         } else {
-            final List<String> ids = new ArrayList<String>(); List<String> it = new ArrayList<String>(); ids.add(""); it.add("Kanál (všichni)");
+            final List<String> ids = new ArrayList<String>(); List<String> it = new ArrayList<String>(); JSONArray a = c.info != null ? c.info.optJSONArray("chans") : null;
+            if (a == null || a.length() == 0) { ids.add("#0"); it.add("Kanál (všichni)"); } else for (int i = 0; i < a.length(); i++) { ids.add("#" + i); it.add("Kanál " + a.optString(i) + " (všichni)"); }
             for (JSONObject n : c.nodes.values()) { ids.add(n.optString("id")); it.add(n.optString("ln").length() > 0 ? n.optString("ln") + " · " + n.optString("id") : n.optString("id")); }
-            new AlertDialog.Builder(this).setTitle("Komu").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { toNode = ids.get(w); render(); } }).show();
+            new AlertDialog.Builder(this).setTitle("Komu").setItems(it.toArray(new String[0]), new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { String k = ids.get(w); if (k.startsWith("#")) { toCh = Integer.parseInt(k.substring(1)); toNode = ""; } else toNode = k; render(); } }).show();
         }
     }
 
@@ -236,7 +255,7 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
         if (t.getBytes().length > 180) { Toast.makeText(this, "Zpráva je moc dlouhá (max ~180 B)", Toast.LENGTH_SHORT).show(); return; }
         try {
             JSONObject o = RadioNet.slot(c.slot); o.put("text", t).put("since", c.next);
-            if ("mc".equals(c.kind)) { o.put("ch", toCh); if (toNode.length() > 0) o.put("to", toNode); } else o.put("to", toNode);
+            if ("mc".equals(c.kind)) { o.put("ch", toCh); if (toNode.length() > 0) o.put("to", toNode); } else o.put("to", toNode).put("ch", toCh);
             net.send(c.ip, "meshSend", o); input.setText("");
         } catch (Exception ignored) { }
     }
@@ -247,8 +266,76 @@ public class MeshActivity extends Activity implements RadioNet.Listener {
         Toast.makeText(this, "mt".equals(c.kind) ? "NodeInfo odesláno (jméno + klíč PKI)" : "Podepsané ohlášení odesláno", Toast.LENGTH_SHORT).show();
     }
 
+    private void note(String t, String m) { if (!isFinishing()) new AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("Dobře", null).show(); }
+
+    private EditText field(LinearLayout l, String label, String v, int type) {
+        TextView t = new TextView(this); t.setText(label); l.addView(t);
+        EditText e = new EditText(this); e.setSingleLine(true); e.setText(v); if (type != 0) e.setInputType(type); l.addView(e); return e;
+    }
+    /** Nastaveni site Meshtastic: odkaz z aplikace, nebo rucne rychlost, kmitocet a az 8 kanalu. */
+    private void mtSettings(final Conv c) {
+        if (isFinishing() || c.net == null) return;
+        final JSONObject n = c.net, i = c.info != null ? c.info : new JSONObject(); final boolean haveInfo = c.info != null;
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (14 * d), (int) (6 * d), (int) (14 * d), 0);
+        final int text = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, dec = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+        final JSONArray ms = n.optJSONArray("modems") != null ? n.optJSONArray("modems") : new JSONArray();
+        final int[] modem = { n.optInt("modem", -1) };
+        final android.widget.Button bm = new android.widget.Button(this); bm.setText(modemText(ms, modem[0], n)); 
+        TextView t0 = new TextView(this); t0.setText("Rychlost sítě (v aplikaci Nastavení, LoRa, předvolba)"); l.addView(t0); l.addView(bm);
+        final android.widget.CheckBox au = new android.widget.CheckBox(this); au.setText("Kmitočet spočítat jako Meshtastic (EU_868)"); au.setChecked(Math.abs(n.optDouble("freq") - n.optDouble("auto")) < 0.0006); l.addView(au);
+        final EditText fr = field(l, "Kmitočet [MHz]", String.format(Locale.US, "%.4f", n.optDouble("freq")), dec); fr.setEnabled(!au.isChecked());
+        au.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(android.widget.CompoundButton b, boolean on) { fr.setEnabled(!on); } });
+        bm.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            String[] it = new String[ms.length()]; for (int k = 0; k < it.length; k++) it[k] = modemText(ms, ms.optJSONArray(k).optInt(0), n);
+            new AlertDialog.Builder(MeshActivity.this).setTitle("Rychlost sítě").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { modem[0] = ms.optJSONArray(w).optInt(0); bm.setText(modemText(ms, modem[0], n)); au.setChecked(true); } }).show();
+        } });
+        final JSONArray ch = n.optJSONArray("chs") != null ? n.optJSONArray("chs") : new JSONArray(); final int rows = Math.min(8, ch.length() + 1);
+        l.addView(RadioNet.tv(this, "Název i klíč kanálu musí sedět přesně, včetně velikosti písmen. Klíč AQ== je veřejný.", 0xFF607D8B, 13, false));
+        final EditText[] nm = new EditText[rows], ky = new EditText[rows];
+        for (int k = 0; k < rows; k++) { JSONArray x = ch.optJSONArray(k); nm[k] = field(l, k == 0 ? "Kanál 0 (hlavní) – název" : "Kanál " + k + " – název", x != null ? x.optString(0) : "", text); ky[k] = field(l, "Kanál " + k + " – klíč", x != null ? x.optString(1) : "", text); }
+        final EditText ln = haveInfo ? field(l, "Jméno uzlu", i.optString("long"), text) : null, sh = haveInfo ? field(l, "Zkratka (max 4 znaky)", i.optString("short"), text) : null;
+        final EditText hp = haveInfo ? field(l, "Počet skoků (1–7)", "" + i.optInt("hops", 3), InputType.TYPE_CLASS_NUMBER) : null, im = haveInfo ? field(l, "Ohlásit se každých N minut", "" + i.optInt("infoMin", 180), InputType.TYPE_CLASS_NUMBER) : null;
+        final android.widget.CheckBox fw = new android.widget.CheckBox(this); fw.setText("Přeposílat cizí zprávy"); fw.setChecked(i.optInt("fwd") == 1); if (haveInfo) l.addView(fw);
+        ScrollView s = new ScrollView(this); s.addView(l);
+        new AlertDialog.Builder(this).setTitle(c.title()).setView(s).setPositiveButton("Uložit", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            try {
+                JSONObject o = RadioNet.slot(c.slot); o.put("chs", 1); double f = 0;
+                if (!au.isChecked()) { try { f = Double.parseDouble(fr.getText().toString().trim().replace(',', '.')); } catch (Exception e) { f = -1; } if (!(f >= 863 && f <= 870)) { note("Neuloženo", "Kmitočet musí být 863 až 870 MHz."); return; } }
+                o.put("freq", f); if (modem[0] >= 0) o.put("modem", modem[0]);
+                for (int k = 0; k < rows; k++) {
+                    String a = nm[k].getText().toString().trim(), b = ky[k].getText().toString().trim();
+                    if (k == 0 && a.length() == 0) { note("Neuloženo", "Hlavní kanál musí mít název, výchozí je LongFast."); return; }
+                    if (!MeshLink.keyOk(b)) { note("Neuloženo", "Klíč kanálu " + k + " musí být base64 s délkou 1, 16 nebo 32 bajtů."); return; }
+                    o.put(k == 0 ? "chName" : "n" + k, a).put(k == 0 ? "psk" : "k" + k, b);
+                }
+                if (haveInfo) { o.put("long", ln.getText().toString().trim()).put("short", sh.getText().toString().trim()).put("fwd", fw.isChecked() ? 1 : 0); try { o.put("hops", Integer.parseInt(hp.getText().toString().trim())).put("infoMin", Integer.parseInt(im.getText().toString().trim())); } catch (Exception ignored) { } }
+                net.send(c.ip, "meshCfg", o); c.net = null; Toast.makeText(MeshActivity.this, "Ukládám do uzlu", Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) { }
+        } }).setNeutralButton("Převzít odkazem", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) { linkDialog(c); } }).setNegativeButton("Zrušit", null).show();
+    }
+    private static String modemText(JSONArray ms, int id, JSONObject n) {
+        for (int k = 0; k < ms.length(); k++) { JSONArray m = ms.optJSONArray(k); if (m != null && m.optInt(0) == id) return m.optString(1) + " (" + m.optInt(2) + " kHz, SF" + m.optInt(3) + ")"; }
+        return String.format(Locale.US, "vlastní: %.1f kHz, SF%d", n.optDouble("bw"), n.optInt("sf"));
+    }
+    @SuppressWarnings("deprecation")
+    private void linkDialog(final Conv c) {
+        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (14 * d), (int) (6 * d), (int) (14 * d), 0);
+        l.addView(RadioNet.tv(this, "V aplikaci Meshtastic dej u kanálů sdílet (QR kód) a zkopíruj odkaz. Nastaví se všechny kanály, klíče, rychlost i kmitočet. Odkaz obsahuje klíče, nikomu ho neposílej.", 0xFF607D8B, 13, false));
+        String clip = ""; try { CharSequence q = ((android.text.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getText(); if (q != null) clip = MeshLink.find(q.toString()); } catch (Exception ignored) { }
+        final EditText e = field(l, "Odkaz https://meshtastic.org/e/#…", clip, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this).setTitle("Převzít síť z Meshtastic").setView(l).setPositiveButton("Převzít", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            String u = MeshLink.find(e.getText().toString()); if (u.length() == 0) { note("Síť se nepřevzala", "To není odkaz na kanály Meshtastic. Vlož ho celý i s částí za znakem #."); return; }
+            if (u.length() > 850) { note("Síť se nepřevzala", "Odkaz je moc dlouhý. Vlož ho na webu základny v záložce Síť."); return; }
+            try { JSONObject o = RadioNet.slot(c.slot); o.put("url", u); linkAt = SystemClock.uptimeMillis(); net.send(c.ip, "meshLink", o);
+                h.postDelayed(new Runnable() { public void run() { if (linkAt > 0 && SystemClock.uptimeMillis() - linkAt >= 7900) { linkAt = 0; note("Uzel neodpověděl", "Zkus to znovu. Základna nebo hub musí mít firmware 2.9.454 nebo novější."); } } }, 8000);
+            } catch (Exception ignored) { }
+        } }).setNegativeButton("Zrušit", null).show();
+    }
+
     private void settings() {
-        final Conv c = cur(); if (c == null || c.info == null) return; final JSONObject i = c.info; final boolean mt = "mt".equals(c.kind);
+        final Conv c0 = cur(); if (c0 == null) return;
+        if ("mt".equals(c0.kind) && c0.info != null && c0.info.optJSONArray("chans") != null && !c0.info.optBoolean("uart")) { wantSet = true; net.send(c0.ip, "meshNet", RadioNet.slot(c0.slot)); return; }
+        final Conv c = c0; if (c.info == null) return; final JSONObject i = c.info; final boolean mt = "mt".equals(c.kind);
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (14 * d), (int) (6 * d), (int) (14 * d), 0);
         final String[] keys = mt ? new String[] { "long", "short", "chName", "psk", "fwd", "hops", "infoMin" } : new String[] { "name", "chans", "fwd", "advMin" };
         final String[] lab = mt ? new String[] { "Jméno uzlu (dlouhé)", "Zkratka (max 4 znaky)", "Kanál (LongFast = veřejný; musí sedět s modemem)", "Klíč PSK v Base64 (AQ== = výchozí veřejný, prázdné = bez šifrování)",

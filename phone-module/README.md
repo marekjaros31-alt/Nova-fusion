@@ -1506,6 +1506,12 @@ Operátor › tlačítko **Plánovač misí** (nebo Menu › „Plánovač misí
 - Výchozí výšky v těchto režimech jsou 2–7 m (dosah dálkoměru dronu).
 - Ověřeno na PC proti skutečnému kódu hubu a napodobenině INAV; na skutečném dronu zatím ne.
 
+## 1.227.0 – Meshtastic: víc kanálů a převzetí sítě odkazem
+- Komunikační centrum → Nastavení: rychlost sítě, přesný kmitočet a až 8 kanálů s klíči. Tlačítko „Převzít odkazem“ nastaví všechno z odkazu, který sdílí aplikace Meshtastic (ze schránky se předvyplní).
+- Zprávy ukazují kanál a dá se vybrat, do kterého psát. Když nic nechodí, panel napíše proč (nic neslyší / jiný kanál nebo klíč).
+- Komunikace → karta slotu: „Funkce…“ změní funkci a uzel k ní sám nastaví rádio, „Spojení…“ nastaví hotové spojení na základně i dronu, „Zkontrolovat zapojení“ projde dráty modulu, který neodpovídá. Kmitočet se ukazuje a zadává na 4 desetinná místa.
+- Potřebuje firmware základny / hubu 2.9.454.
+
 ## 1.226.0 – volba IMU v hubu
 
 - **Sensor Hub Drone umí dvě sady čidel:** GY-80, nebo GY-521 + GY-273 + BMP390. Hub pozná sám, která je připojená, i za chodu. Ručně se vybírá v panelu IMU → „Vybrat čidlo“, nebo na webu hubu v Nastavení.

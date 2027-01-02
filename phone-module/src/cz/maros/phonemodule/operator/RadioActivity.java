@@ -93,6 +93,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
 
     @Override public void onMsg(String ip, JSONObject o) {
         String m = o.optString("maros");
+        if ("wire".equals(m) || "pair".equals(m)) { result(o); return; }
         if (!"radio".equals(m) && !"radioNode".equals(m)) return;
         String name = o.optString("node", ip); String key = name + "@" + ip;
         NodeSt n = nodes.get(key);
@@ -148,7 +149,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
                     : RadioCfg.CHIP[Math.max(0, Math.min(2, rc.chip))] + " · " + RadioCfg.MOD[Math.max(0, Math.min(2, rc.mod))]
                       + (rc.mod == RadioCfg.LORA ? String.format(Locale.US, " SF%d / %.1f kHz / 4/%d", rc.sf, rc.bw, rc.cr) : String.format(Locale.US, " %.1f kb/s", rc.br));
             boolean air = rc.iface == RadioCfg.SPI || rc.role <= RadioCfg.R_RTK_LINK;
-            c.addView(RadioNet.tv(this, mod + (air ? String.format(Locale.US, " · %.3f MHz · %.1f dBm (e.r.p. %.1f)", rc.freq, rc.pwr, rc.erp()) : ""), 0xFFCFD8DC, 13, false));
+            c.addView(RadioNet.tv(this, mod + (air ? String.format(Locale.US, " · %.4f MHz · %.1f dBm (e.r.p. %.1f)", rc.freq, rc.pwr, rc.erp()) : ""), 0xFFCFD8DC, 13, false));
             c.addView(RadioNet.tv(this, "Piny: " + pinText(rc), 0xFF90A4AE, 12, false));
         }
         if (ca != null) {
@@ -162,6 +163,8 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         if (st != null) {
             boolean ok = st.optBoolean("ok");
             c.addView(RadioNet.tv(this, (ok ? "● " : "○ ") + st.optString("text"), ok ? 0xFFA5D6A7 : 0xFFFFB74D, 13, true));
+            if (st.optInt("re") > 0) c.addView(RadioNet.tv(this, "Rádio se samo znovu spustilo " + st.optInt("re") + "×", 0xFFFFB74D, 12, false));
+            if (st.optInt("irql") > 3) c.addView(RadioNet.tv(this, "Drát IRQ (DIO1, u E80 DIO9) nehlásí události, rádio jede pomaleji. Zkontroluj ho.", 0xFFFFB74D, 12, false));
             long ago = st.optLong("rxAgo", -1);
             String stats = rc.role <= RadioCfg.R_RTK_LINK
                     ? String.format(Locale.US, "odesláno %d · přijato RTCM %d / spojení %d / ping %d · CRC %d · zahozeno %d · fronta %d", st.optInt("tx"), st.optInt("rxRtcm"), st.optInt("rxRelay"), st.optInt("rxPing"), st.optInt("crc"), st.optInt("drops"), st.optInt("q"))
@@ -206,6 +209,13 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
         r.addView(RadioNet.btn(this, "Předvolba…", 0xFF2E7D32, new Runnable() { public void run() { presetMenu(n, slot, rc); } }), RadioNet.wl(this));
         if (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) r.addView(RadioNet.btn(this, "Piny…", 0xFF37474F, new Runnable() { public void run() { pinEditor(n, slot, rc, -1, -1); } }), RadioNet.wl(this));
         c.addView(r, new LinearLayout.LayoutParams(-1, (int) (46 * d)));
+        if (rc.iface == RadioCfg.SPI) {
+            LinearLayout r3 = new LinearLayout(this);
+            r3.addView(RadioNet.btn(this, "Funkce…", 0xFF2E7D32, new Runnable() { public void run() { roleMenu(n, slot, rc); } }), RadioNet.wl(this));
+            if (rc.role >= RadioCfg.R_RTK_TX && rc.role <= RadioCfg.R_RTK_LINK) r3.addView(RadioNet.btn(this, "Spojení…", 0xFF6A1B9A, new Runnable() { public void run() { pairMenu(n, slot); } }), RadioNet.wl(this));
+            if (st != null && !st.optBoolean("ok")) r3.addView(RadioNet.btn(this, "Zkontrolovat zapojení", 0xFFEF6C00, new Runnable() { public void run() { askAt = SystemClock.uptimeMillis(); cmd(n, "wire", RadioNet.slot(slot), "Zkouška trvá asi sekundu"); } }), RadioNet.wl(this));
+            c.addView(r3, new LinearLayout.LayoutParams(-1, (int) (46 * d)));
+        }
         LinearLayout r2 = new LinearLayout(this);
         if (rc.iface == RadioCfg.SPI || rc.iface == RadioCfg.UART) r2.addView(RadioNet.btn(this, "Ručně…", 0xFF37474F, new Runnable() { public void run() { editor(n, slot, rc); } }), RadioNet.wl(this));
         if (rc.role >= RadioCfg.R_RTK_TX && rc.role <= RadioCfg.R_RTK_LINK && rc.iface != RadioCfg.ESPNOW) {
@@ -244,6 +254,40 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
 
     // ------------------------------------------------------------ povely
     private void cmd(NodeSt n, String op, JSONObject extra, String toast) { net.send(n.ip, op, extra); renderedSig = ""; if (toast != null) Toast.makeText(this, toast, Toast.LENGTH_SHORT).show(); }
+
+    private long askAt;
+    /** Odpoved na zkousku zapojeni a na hotove spojeni. */
+    private void result(JSONObject o) {
+        if (isFinishing() || SystemClock.uptimeMillis() - askAt > 15000) return;
+        String t, m;
+        if ("wire".equals(o.optString("maros"))) {
+            t = "Zapojení modulu"; StringBuilder b = new StringBuilder(o.optString("err")); JSONArray a = o.optJSONArray("sets");
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject s = a.optJSONObject(i); if (s == null) continue; b.append(b.length() > 0 ? "\n\n" : "").append("-".equals(s.optString("n")) ? "Zadané piny" : "Sada " + s.optString("n")).append(": ").append(s.optString("v"));
+                JSONArray w = s.optJSONArray("l"); for (int k = 0; w != null && k < w.length(); k++) { JSONArray q = w.optJSONArray(k); if (q != null && q.optInt(2) == 2) b.append("\n").append(q.optString(0)).append(" (GPIO").append(q.optInt(1)).append("): vadný"); }
+                b.append("\nOdpověď čipu: ").append(s.optString("raw"));
+            }
+            m = b.toString();
+        } else { t = o.optInt("ok") == 1 ? "Spojení nastaveno" : "Spojení se nenastavilo"; m = o.optInt("ok") == 1 ? "Tady je nastaveno. Druhá strana dostala žádost po Wi-Fi, výsledek ukáže její karta slotu." : o.optString("text"); }
+        askAt = 0; renderedSig = ""; new AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("Dobře", null).show();
+    }
+
+    /** Zmenit funkci slotu; uzel k ni sam nastavi kmitocet, modulaci a vykon (firmware 2.9.453+). */
+    private void roleMenu(final NodeSt n, final int slot, final RadioCfg cur) {
+        final int[] r = RadioCfg.rolesFor(cur.iface); String[] it = new String[r.length]; for (int i = 0; i < r.length; i++) it[i] = (r[i] == cur.role ? "● " : "") + RadioCfg.ROLE[r[i]];
+        new AlertDialog.Builder(this).setTitle("Funkce – slot " + (slot + 1)).setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+            if (r[w] == cur.role) return; JSONObject e = RadioNet.slot(slot); try { e.put("role", r[w]); } catch (Exception ignored) { } cmd(n, "set", e, "Slot " + (slot + 1) + ": " + RadioCfg.ROLE[r[w]]);
+        } }).show();
+    }
+    /** Hotove spojeni zakladna - dron: nastavi obe strany (poradi jako pairs() v radio_cfg.h). */
+    private void pairMenu(final NodeSt n, final int slot) {
+        final String[] it = { "868 MHz: dosah i korekce", "2,4 GHz: rychlé korekce", "433 MHz: úzký kanál", "868 MHz: nejdál, jen telemetrie" };
+        new AlertDialog.Builder(this).setTitle("Spojení základna a dron").setItems(it, new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, final int w) {
+            new AlertDialog.Builder(RadioActivity.this).setTitle(it[w]).setMessage("Přepne základnu i dron. Na obou modulech musí být připojená anténa pro toto pásmo, jinak se modul může zničit.").setPositiveButton("Přepnout", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d2, int q) {
+                JSONObject e = RadioNet.slot(slot); try { e.put("id", w).put("both", 1); } catch (Exception ignored) { } askAt = SystemClock.uptimeMillis(); cmd(n, "pair", e, null);
+            } }).setNegativeButton("Zrušit", null).show();
+        } }).show();
+    }
 
     private void confirmDel(final NodeSt n, final int slot) {
         new AlertDialog.Builder(this).setTitle("Smazat slot " + (slot + 1) + "?").setMessage("Funkce se vypne a hardware slotu (UART, piny) se uvolní. Nastavení mesh klienta zůstane uložené.")
@@ -359,7 +403,7 @@ public class RadioActivity extends Activity implements RadioNet.Listener {
                 "GFSK / FLRC / UART vzduch [kb/s]", "GFSK zdvih [kHz]", "Výkon na výstupu modulu [dBm]", "Zesílení PA modulu [dB] (E22-30S ~8, E28-27SX ~14)", "Zisk antény [dBi]",
                 "Vlastní mez klíčovacího poměru [%]", "TCXO z DIO3 [V] (0 = krystal)", "Preambule (LoRa symboly, GFSK/FLRC bajty)", "Synchronizace (LoRa 18 = soukromá, 43 = Meshtastic, 52 = veřejná)",
                 "SX126x RF přepínač z DIO2 (0/1)", "UART rychlost k modulu [Bd]", "ELRS: kanály [Hz] · logger: 1 bod za N×20 ms", "AT příkazy oddělené ; ({F} = kmitočet Hz, {P} = výkon)" };
-        String[] val = { "" + cur.chip, "" + cur.ucfg, "" + cur.mod, fmt(cur.freq, 3), fmt(cur.bw, 2), "" + cur.sf, "" + cur.cr, fmt(cur.br, 2), fmt(cur.fdev, 2), fmt(cur.pwr, 1), fmt(cur.pa, 1),
+        String[] val = { "" + cur.chip, "" + cur.ucfg, "" + cur.mod, fmt(cur.freq, 4), fmt(cur.bw, 2), "" + cur.sf, "" + cur.cr, fmt(cur.br, 2), fmt(cur.fdev, 2), fmt(cur.pwr, 1), fmt(cur.pa, 1),
                 fmt(cur.gain, 2), fmt(cur.duty, 1), fmt(cur.tcxo, 1), "" + cur.pre, "" + cur.sync, "" + cur.dio2, "" + cur.baud, "" + cur.rate, cur.at };
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding((int) (14 * d), (int) (6 * d), (int) (14 * d), 0);
         final TextView prev = RadioNet.tv(this, "", 0xFF1565C0, 13, true); l.addView(prev);
